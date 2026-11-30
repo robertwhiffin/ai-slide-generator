@@ -7,6 +7,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
@@ -29,6 +30,28 @@ from src.utils.html_safety import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/export", tags=["export"])
+
+
+def attachment_disposition(name: str) -> str:
+    """The ``Content-Disposition`` of a download named ``name`` (RFC 6266).
+
+    A header value is latin-1 on the wire, and a deck's title need not be: a title
+    in Japanese passes the routes' own clean-up (``str.isalnum`` is true of kana
+    and kanji), and a header holding it fails the whole response. So a name that
+    is not ASCII goes in ``filename*`` (RFC 5987: UTF-8, percent-encoded), after
+    an ASCII ``filename`` for a client that reads only that: the name with each
+    run of other characters left out, or ``download`` where nothing is left of its
+    stem. An ASCII name is written as it always was. ``name`` is one a route has
+    cleaned already (letters, digits, ``-`` and ``_``, then its extension).
+    """
+    if name.isascii():
+        return f'attachment; filename="{name}"'
+    stem, dot, extension = name.rpartition(".")
+    if not dot or not extension.isascii():
+        stem, dot, extension = name, "", ""
+    ascii_stem = re.sub(r"[^\x00-\x7f]+", "", stem).strip("_.")
+    fallback = f"{ascii_stem or 'download'}{dot}{extension}"
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
 
 
 class ChartImage(BaseModel):
@@ -954,7 +977,7 @@ async def export_pptx_editable_from_records(request: ExportPPTXFromRecordsReques
     return Response(
         content=pptx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        headers={"Content-Disposition": f'attachment; filename="{safe}_editable.pptx"'},
+        headers={"Content-Disposition": attachment_disposition(f"{safe}_editable.pptx")},
     )
 
 
@@ -1014,7 +1037,7 @@ async def export_pptx_screenshot_from_images(request: ExportPPTXFromImagesReques
     return Response(
         content=buf.getvalue(),
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        headers={"Content-Disposition": f'attachment; filename="{safe}_screenshot.pptx"'},
+        headers={"Content-Disposition": attachment_disposition(f"{safe}_screenshot.pptx")},
     )
 
 
@@ -1054,7 +1077,7 @@ async def export_pptx_editable(request: ExportPPTXEditableRequest):
         content=pptx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         headers={
-            "Content-Disposition": f'attachment; filename="{safe_title}_editable.pptx"',
+            "Content-Disposition": attachment_disposition(f"{safe_title}_editable.pptx"),
         },
     )
 
@@ -1442,7 +1465,7 @@ def export_pptx_huashu_from_html(request: ExportPPTXEditableRequest):
     safe_title = "".join(c if c.isalnum() or c in "-_" else "_" for c in title).strip("_") or "slides"
 
     headers = {
-        "Content-Disposition": f'attachment; filename="{safe_title}_huashu.pptx"',
+        "Content-Disposition": attachment_disposition(f"{safe_title}_huashu.pptx"),
         "X-Huashu-Total-Slides": str(len(slides_with_html)),
         "X-Huashu-Succeeded": str(len(slides_with_html) - len(failures)),
     }
