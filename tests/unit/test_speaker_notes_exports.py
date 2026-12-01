@@ -217,9 +217,10 @@ def google_huashu_env(monkeypatch):
 
     recorded: dict = {}
 
-    def fake_build(title, slides_html, *, bypass_validation=False):
+    def fake_build(title, slides_html, *, bypass_validation=False, target="pptx"):
         recorded["title"] = title
         recorded["slides_html"] = slides_html
+        recorded["target"] = target
         return b"x", []
 
     auth = MagicMock()
@@ -269,6 +270,8 @@ def test_google_slides_from_huashu_sends_speaker_notes(client, google_huashu_env
     assert resp.status_code == 200, resp.text
     sent = google_huashu_env["slides_html"]
     assert [s["notes"] for s in sent] == EXPECTED_DECK_NOTES
+    # The Google route has the engine write the deck for Google Slides.
+    assert google_huashu_env["target"] == "gslides"
 
 
 def test_google_slides_from_huashu_sends_talk_track_then_notes(client, google_huashu_env):
@@ -289,7 +292,7 @@ def test_google_slides_from_huashu_sends_talk_track_then_notes(client, google_hu
 def _run_huashu_export(client, monkeypatch, deck: dict) -> list[dict]:
     recorded: dict = {}
 
-    def fake_build(title, slides_html, *, bypass_validation=False):
+    def fake_build(title, slides_html, *, bypass_validation=False, target="pptx"):
         recorded["slides_html"] = slides_html
         return b"x", []
 
