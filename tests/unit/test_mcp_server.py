@@ -4036,10 +4036,12 @@ async def test_create_deck_length_guard_when_enabled(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_get_deck_carries_speaker_notes(fake_request, identity):
-    """The MCP deck payload carries each slide's speaker notes, and the HTML never does.
+async def test_get_deck_reply_keeps_speaker_notes_out(fake_request, identity):
+    """Speaker notes stay out of the MCP reply: the JSON part and the preview HTML.
 
-    Sabotage target: SlideDeck.to_dict dropping the ``speaker_notes`` key.
+    ``get_deck`` replies with links and a small preview, not the structured deck,
+    so a slide's notes are read in the app. Sabotage target: the preview builder
+    rendering ``speaker_notes`` into the page.
     """
     from src.api import mcp_server
 
@@ -4076,7 +4078,8 @@ async def test_get_deck_carries_speaker_notes(fake_request, identity):
 
         result = await mcp_server._get_deck_impl(request=fake_request, session_id="sess-1")
 
-    slides = result["deck"]["slides"]
-    assert [s["speaker_notes"] for s in slides] == ["Open with the question.", ""]
-    assert [s["speaker_notes_source"] for s in slides] == ["model", None]
-    assert "Open with the question." not in result["html_document"]
+    assert result.payload["slide_count"] == 2
+    assert result.preview_html is not None
+    assert "<div class='slide'>1</div>" in result.preview_html
+    for part in result.to_content():
+        assert "Open with the question." not in part.text
