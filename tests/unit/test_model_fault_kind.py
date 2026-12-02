@@ -269,10 +269,12 @@ def _within(seconds: float, classify: Callable[[BaseException], object], error: 
     return outcome["value"]
 
 
-def test_the_five_kinds_and_the_four_transient_ones():
+def test_the_six_kinds_and_the_four_transient_ones():
     kinds = typing.get_args(getattr(ModelFaultKind, "__value__", ModelFaultKind))
-    assert len(kinds) == 5
-    assert set(kinds) == {"rate_limited", "server_error", "timeout", "connection", "not_transient"}
+    assert len(kinds) == 6
+    assert set(kinds) == {
+        "rate_limited", "server_error", "timeout", "connection", "refused", "not_transient"
+    }
     assert isinstance(TRANSIENT_FAULT_KINDS, frozenset)
     assert TRANSIENT_FAULT_KINDS == frozenset(
         {"rate_limited", "server_error", "timeout", "connection"}

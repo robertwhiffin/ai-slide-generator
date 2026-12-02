@@ -19,7 +19,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Any, Callable, Literal, Protocol
 
 import httpx
@@ -74,8 +74,10 @@ from src.services.model_calls import (
     DEFAULT_RETRY_POLICY,
     TRANSIENT_FAULT_KINDS,
     FairCallLimiter,
+    ModelRefusalError,
     RetryPolicy,
     call_model,
+    current_call_group,
     get_model_call_limiter,
     model_fault_kind,
 )
@@ -244,6 +246,7 @@ def bind_structured_output_model(
     schema: type[BaseModel],
     transport_options: Mapping[str, Any] | None = None,
     extra_tools: Sequence[Mapping[str, Any]] = (),
+    agent_key: str = "model",
 ) -> Any:
     """The one structured-output binding seam; it returns the bound model.
 
@@ -301,6 +304,7 @@ def bind_structured_output_model(
         if extra_tools
         else (
             bound_model
+            | RunnableLambda(partial(raise_if_refused, agent_key=agent_key))
             | RunnableLambda(_default_omitted_finding_objectives)
             | PydanticToolsParser(tools=[schema], first_tool_only=True)
             | RunnableLambda(_require_structured_output)
@@ -359,6 +363,34 @@ def _default_omitted_finding_objectives(message: Any) -> Any:
     if not changed:
         return message
     return message.model_copy(update={"tool_calls": tool_calls})
+
+
+#: How FMAPI / the AI Gateway reports a declined request on the newer Claude models
+#: (Opus 5 and 5.5, Sonnet 5.5, Haiku 5.5): HTTP 200, no tool call, 0-5 output tokens and
+#: ``finish_reason: "content_filter"`` (Anthropic's ``stop_reason: "refusal"``, converted).
+#: An HTTP 400 "Output blocked by content filtering policy" is a different, output-side
+#: filter and stays a provider error.
+_REFUSAL_FINISH_REASONS: frozenset[str] = frozenset({"content_filter"})
+
+
+def raise_if_refused(message: Any, *, agent_key: str) -> Any:
+    """Return *message*, or raise ``ModelRefusalError`` when the model declined.
+
+    Checked before anything reads the reply: a refusal must end the call, never be
+    nudged, parsed or retried (each repeat counts against the workspace's shared model
+    profile).  Logged once here, as ``model_refused``, with the chat request id.
+    """
+    metadata = getattr(message, "response_metadata", None) or {}
+    finish_reason = metadata.get("finish_reason")
+    if finish_reason in _REFUSAL_FINISH_REASONS:
+        logger.warning(
+            "model_refused agent=%s finish_reason=%s request_id=%s",
+            agent_key,
+            finish_reason,
+            current_call_group(),
+        )
+        raise ModelRefusalError(agent_key=agent_key, finish_reason=finish_reason)
+    return message
 
 
 def _require_structured_output(parsed: Any) -> Any:
@@ -589,6 +621,7 @@ class DatabricksModelAdapter:
                 configuration=configuration,
                 schema=schema,
                 transport_options=self._transport_options,
+                agent_key=agent_key,
             )
             return call_model(
                 lambda: structured_model.invoke(prompt),
@@ -677,6 +710,8 @@ class DatabricksModelAdapter:
                     policy=self._retry_policy,
                     limiter=self._limiter,
                 )
+            # A refusal ends the loop: never nudged, never sent again.
+            raise_if_refused(reply, agent_key=agent_key)
             tool_calls = list(reply.tool_calls)
             malformed_calls = list(reply.invalid_tool_calls)
             for call in tool_calls:
