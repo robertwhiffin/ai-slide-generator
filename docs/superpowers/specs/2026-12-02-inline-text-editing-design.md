@@ -33,8 +33,9 @@ formatting a rewording needs.
 4. **Bullets can be added and removed.** Enter at the end of a list item adds a bullet;
    Backspace in an empty bullet removes it. (owner)
 5. **Formatting is reached through a small floating bar** that appears just above selected text
-   (B, I, U, bullet-list toggle), and also through ⌘B / ⌘I / ⌘U (Ctrl on Windows/Linux). The bar
-   disappears when nothing is selected. (owner — "option 1")
+   (B, I, U, and — inside a list — an "Add bullet" button), and also through ⌘B / ⌘I / ⌘U (Ctrl
+   on Windows/Linux). The bar disappears when nothing is selected. (owner — "option 1"; the
+   mockup showed a bullet *toggle*, narrowed to "Add bullet" in lists — see §6.4, my call)
 6. **The pop-up editor is removed**, including its stage-toolbar pencil button ("Edit slide
    HTML") and its "insert image" button. (owner)
 7. **Works on every deck, Agent and Legacy alike.** The Legacy freeze is about generation; this is
@@ -65,7 +66,10 @@ formatting a rewording needs.
   not come back.
 - **Corrupting the slide.** Saving must change only the text (and the inline formatting / list
   items) the user touched. Layout, classes, styles, scripts, chart containers and the slide
-  wrapper must survive byte-for-byte outside the edited element. A save must never write the
+  wrapper must survive unchanged outside the edited element — DOM-equivalent: parsing the saved
+  and the original HTML gives the same tree everywhere but the edited element. (Byte identity
+  is not attainable through a DOM parse, and the iframe renders the parsed tree anyway; the old
+  editor round-tripped the same way.) A save must never write the
   *rendered* DOM back (chart canvases, script-mutated nodes, injected editing attributes).
 - **Becoming a Google Slides clone.** No formatting toolbar beyond §2.5, no layout tools.
 - **Weakening the slide sandbox.** The stage iframe stays `sandbox="allow-scripts"` (no
@@ -124,16 +128,19 @@ So **no backend change is required** for correctness. This is a front-end build.
 4. **Escape:** reverts the element to how it was when editing began and leaves editing. Focus
    returns to the stage so paging works again.
 5. **Click away / Tab out / page to another slide:** commits the element (if changed) and
-   leaves editing. A brief "Saved" acknowledgement shows. The thumbnail updates from the
-   refreshed deck.
+   leaves editing. A small status chip on the stage shows "Saving…" then "Saved" (not a toast:
+   toasts last 5 s and would stack on every box). The thumbnail updates from the refreshed deck.
+   While a box is being edited, wheel and arrow keys never page; click away first.
 6. **Undo within the element** (⌘Z) is the browser's native contenteditable undo. Undo *after*
    a save is the existing save-point restore — no new undo UI. (my call)
 
 ### 6.4 Formatting bar (option 1)
 - Appears above a non-empty text selection inside the element being edited; hidden otherwise.
-- Buttons: **B**, *I*, U, and a bullet-list toggle. Active state reflects the selection.
-- The bullet toggle turns the current paragraph(s) into list items or back. (my call on the
-  exact semantics; the owner asked for "adding removing bullets")
+- Buttons: **B**, *I*, U. Active state reflects the selection.
+- **Inside a list only**, an "Add bullet" button inserts a new empty bullet after the current
+  one. Turning a paragraph into a list (or back) is a structural change and is out for this
+  version. Removing a bullet is Backspace in an empty bullet. (my call — the owner asked for
+  "adding removing bullets"; Enter/Backspace already do both, the button makes adding visible)
 - Same actions on ⌘B / ⌘I / ⌘U.
 - The bar is rendered at a readable size regardless of the stage's scale (it must not shrink
   with a small slide).
@@ -163,8 +170,8 @@ So **no backend change is required** for correctness. This is a front-end build.
 - **409 version conflict / 423 lock / 409 busy:** show the server's message in a toast, refresh
   the deck (as `handleUpdateSlide` does today), and drop the local edit. The user's typed text
   should be recoverable — at minimum, the toast says the edit was not saved. (my call)
-- **Network / 5xx:** keep the element showing the user's text, show "Could not save — try
-  again" with a retry, and do not page away silently.
+- **Network / 5xx:** keep the element showing the user's text, and the status chip shows
+  "Not saved" with a **Retry** button that re-sends the slide.
 
 ## 7. Constraints the builder must respect
 
