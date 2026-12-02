@@ -44,6 +44,15 @@ const LINK_FIXTURE =
   '<div class="slide"><h1>Linked</h1><p>See <a id="in-link" href="https://example.com/in">the docs</a> here</p>' +
   '<a id="out-link" href="https://example.com/out"><canvas width="240" height="120"></canvas></a></div>';
 
+/**
+ * Units: h1 = '0', p = '1'. The slide's own script cancels mousedown on the h1 (as a drag
+ * handler might), so the browser neither focuses the h1 nor places the caret on a click.
+ */
+const SWALLOW_FIXTURE =
+  '<div class="slide"><h1>Old title</h1><p>Body text</p><script>' +
+  'document.querySelector("h1").addEventListener("mousedown", function (e) { e.preventDefault(); });' +
+  '</script></div>';
+
 const FRAME_ID = 'bridge-under-test';
 
 test.use({ viewport: { width: 1600, height: 900 } });
@@ -927,6 +936,59 @@ test.describe('edit bridge contract', () => {
     await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
     await page.keyboard.type('AB');
     await expect.poll(() => innerHtml(frame, 'h1')).toBe('ABOld title');
+  });
+
+  test('the caret lands at the click point even when a slide script cancels the mousedown', async ({ page }) => {
+    // Brief: if the caret did not land in the unit after the click, the bridge places it with
+    // caretRangeFromPoint. Here the slide's own script cancels the browser's mousedown handling.
+    const frame = await mountBridge(page, SWALLOW_FIXTURE);
+    // Just inside the left edge of the "t" of "title", so the caret goes before it. That is not
+    // where a bare focus() would put it (the start of the box).
+    const beforeT = await frame.locator('h1').evaluate((el) => {
+      const range = document.createRange();
+      range.setStart(el.firstChild!, 4);
+      range.setEnd(el.firstChild!, 5);
+      const glyph = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      return { x: glyph.left - box.left + 1, y: glyph.top - box.top + glyph.height / 2 };
+    });
+    await frame.locator('h1').click({ position: beforeT });
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await expect(frame.locator('h1')).toBeFocused();
+    await page.keyboard.type('AB');
+    await expect.poll(() => innerHtml(frame, 'h1')).toBe('Old ABtitle');
+  });
+
+  test('a selection that reaches outside the box being edited reports no rect', async ({ page }) => {
+    // Brief: edit-selection carries the range's rect only when the range is non-collapsed and
+    // inside the unit being edited; otherwise rect is null, so no bar shows for it.
+    const frame = await mountBridge(page);
+    await frame.locator('p').click();
+    await waitForMsg(page, 'edit-start for the p', isType('start', '1'));
+    const from = (await msgs(page)).length;
+
+    // From the start of the p to inside the last li. This listener is added after the bridge's,
+    // so once it has run the bridge has posted its edit-selection for this range.
+    const selected = await frame.locator('body').evaluate(
+      () =>
+        new Promise<string>((resolve) => {
+          document.addEventListener('selectionchange', function seen() {
+            document.removeEventListener('selectionchange', seen);
+            resolve(getSelection()!.toString());
+          });
+          const p = document.querySelector('p')!;
+          const li = document.querySelector('li:last-child')!;
+          getSelection()!.setBaseAndExtent(p.firstChild!, 0, li.firstChild!, 3);
+        }),
+    );
+    expect(selected).toContain('Body text'); // non-collapsed, and it leaves the p
+
+    // Messages from one window arrive in order: once the end is in, so is that edit-selection.
+    await page.keyboard.press('Escape');
+    const { index: endAt } = await waitForMsg(page, 'edit-end for the p', isType('end', '1'), from);
+    const selections = (await msgs(page)).slice(from, endAt).filter(isType('selection', '1'));
+    expect(selections.length).toBeGreaterThan(0);
+    expect(selections[selections.length - 1].rect).toBeNull();
   });
 
   test('clicking again inside the box being edited keeps one session', async ({ page }) => {
