@@ -62,7 +62,7 @@ Keyboard navigation is driven by a `window`-level `keydown` listener in `SlideVi
 
 **Focus guard — WHY it tests `document.activeElement`:** The guard calls `isTypingTarget(document.activeElement)` before paging. It does **not** rely on `stopPropagation`.
 
-The reason matters: PRD workstream 8 will add inline WYSIWYG editable regions directly on the stage. If the guard used propagation-stopping, events inside those editable regions would stop propagating before reaching the window listener — which looks correct today but would silently break the moment workstream 8 adds an editable element that captures keydown for its own editing. The `document.activeElement` check covers any future editable element automatically, without any change to the guard.
+The reason matters: the stage has editable regions (see [In-place text editing](#in-place-text-editing)). If the guard used propagation-stopping, events inside an editable element would stop propagating before reaching the window listener, which would silently break paging the moment an element captured keydown for its own editing. The `document.activeElement` check covers any such element without any change to the guard. (The text boxes themselves live inside the slide frame, so their keys never reach the window at all; the edit bridge forwards keys only while no box is open.)
 
 ### In-place text editing
 
@@ -99,7 +99,7 @@ Text on the stage is edited where it sits: click a box, type, click away. The co
 
 All slide iframes — both the full-size stage iframe and each ribbon thumbnail — are rendered via `buildSlideDocument` in `frontend/src/services/slideDocument.ts`. This function injects a Content-Security-Policy `<meta>` tag that blocks outbound network requests from LLM-generated slide content (`connect-src 'none'`, `form-action 'none'`, restricted `script-src`).
 
-**The viewer did not introduce a new rendering path.** It reuses the same `buildSlideDocument` function used by `PresentationMode` and the visual editor. Any future rendering surface must route through this function — bypassing it removes the CSP protection.
+**The viewer did not introduce a new rendering path.** It reuses the same `buildSlideDocument` function used by `PresentationMode`. Any future rendering surface must route through this function — bypassing it removes the CSP protection.
 
 ### Drawer State
 
