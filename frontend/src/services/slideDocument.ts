@@ -13,6 +13,7 @@
 // (the "black screen until you toggle fullscreen" bug). They are static,
 // well-known hosts and are not an exfiltration channel (connect-src stays 'none').
 import type { SlideDeck } from '../types/slide';
+import { EDIT_ID_ATTR, EDIT_KIND_ATTR } from './inlineEdit';
 
 export const SLIDE_CSP =
   "default-src 'none'; " +
@@ -38,6 +39,256 @@ export const KEY_BRIDGE_SCRIPT = `
     }, '*');
   }, true);
 </script>`;
+
+/**
+ * The in-place text-editing bridge (editable stage only). Trusted: authored here, not by the
+ * LLM. It runs inside the sandboxed slide frame, on a slide annotated by
+ * annotateEditableUnits, and talks to the stage only through the `tellr:edit-*` messages of
+ * editBridgeProtocol.ts.
+ *
+ * Session: at most one unit is open (contenteditable) at a time; `session` holds it with the
+ * innerHTML it had when editing began. The input listeners sit on `document` in the capture
+ * phase:
+ *   - mousedown in a unit other than the open one closes the open one (commit) and opens it;
+ *     the browser's own handling then puts the caret at the click point. A mousedown outside
+ *     every unit closes the open unit and is default-prevented. One mousedown from box A into
+ *     box B therefore posts commit A, end A, start B, in that order.
+ *   - While a unit is open, keys edit it and nothing is forwarded: Escape reverts, Tab commits,
+ *     Enter is a line break except in a list, Mod+B/I/U run the bridge's own format command.
+ *     With no unit open, every keydown and wheel is forwarded (nav keys default-prevented).
+ *   - focusout of the open unit (focus moving to the parent page, or anywhere else) commits.
+ * exit() clears the session before it touches the DOM, so the blur and focusout it causes, or
+ * a later one, find no session: each session posts at most one commit or cancel and one end.
+ * A `tellr:edit-format` message is obeyed only from window.parent and only while a unit is
+ * open. Clicks on links are always cancelled, so a slide link never navigates the frame.
+ */
+export const EDIT_BRIDGE_SCRIPT = `
+<script id="tellr-edit-bridge">
+(function () {
+  'use strict';
+  var ID_ATTR = '${EDIT_ID_ATTR}';
+  var KIND_ATTR = '${EDIT_KIND_ATTR}';
+  var UNIT = '[' + ID_ATTR + ']';
+  var NAV_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'];
+  var FORMAT_COMMANDS = ['bold', 'italic', 'underline', 'addBullet'];
+  var SHORTCUTS = { b: 'bold', i: 'italic', u: 'underline' };
+
+  // The open unit: { el, id, kind, original } while one is being edited, else null.
+  var session = null;
+
+  function post(msg) {
+    window.parent.postMessage(msg, '*');
+  }
+
+  function unitOf(node) {
+    var el = node && node.nodeType === 3 ? node.parentNode : node;
+    return el && el.closest ? el.closest(UNIT) : null;
+  }
+
+  function selectionStartsIn(el) {
+    var sel = getSelection();
+    return sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer);
+  }
+
+  function start(unit, x, y) {
+    var s = {
+      el: unit,
+      id: unit.getAttribute(ID_ATTR),
+      kind: unit.getAttribute(KIND_ATTR) === 'list' ? 'list' : 'text',
+      original: unit.innerHTML
+    };
+    session = s;
+    unit.setAttribute('contenteditable', 'true');
+    post({ type: 'tellr:edit-start', id: s.id, kind: s.kind });
+    // The browser's mousedown handling runs after this listener and places the caret at the
+    // click point. If it did not land in the unit, put it there.
+    setTimeout(function () {
+      if (session !== s) return;
+      if (selectionStartsIn(unit)) {
+        if (document.activeElement !== unit) unit.focus({ preventScroll: true });
+        return;
+      }
+      var range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+      unit.focus({ preventScroll: true });
+      if (range && unit.contains(range.startContainer)) {
+        var sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    }, 0);
+  }
+
+  // Closes the open unit. 'commit' posts its HTML if it changed; 'cancel' puts back the HTML
+  // it had when editing began. The session is cleared first, so this is idempotent.
+  function exit(how) {
+    var s = session;
+    if (!s) return;
+    session = null;
+    if (how === 'cancel') {
+      s.el.innerHTML = s.original;
+      post({ type: 'tellr:edit-cancel', id: s.id });
+    } else if (s.el.innerHTML !== s.original) {
+      post({ type: 'tellr:edit-commit', id: s.id, html: s.el.innerHTML });
+    }
+    s.el.removeAttribute('contenteditable');
+    if (selectionStartsIn(s.el)) getSelection().removeAllRanges();
+    if (document.activeElement === s.el) s.el.blur();
+    post({ type: 'tellr:edit-end', id: s.id });
+  }
+
+  function postSelection() {
+    var s = session;
+    if (!s) return;
+    var sel = getSelection();
+    var rect = null;
+    if (sel.rangeCount > 0 && !sel.isCollapsed) {
+      var range = sel.getRangeAt(0);
+      if (s.el.contains(range.commonAncestorContainer)) {
+        var r = range.getBoundingClientRect();
+        rect = { x: r.x, y: r.y, width: r.width, height: r.height };
+      }
+    }
+    post({
+      type: 'tellr:edit-selection',
+      id: s.id,
+      rect: rect,
+      marks: {
+        bold: document.queryCommandState('bold'),
+        italic: document.queryCommandState('italic'),
+        underline: document.queryCommandState('underline')
+      }
+    });
+  }
+
+  // A new empty bullet after the one holding the caret (list units only).
+  function addBullet(list) {
+    var sel = getSelection();
+    if (sel.rangeCount === 0) return;
+    var node = sel.getRangeAt(0).startContainer;
+    var el = node.nodeType === 3 ? node.parentNode : node;
+    var li = el && el.closest ? el.closest('li') : null;
+    if (!li || !list.contains(li)) return;
+    var range = document.createRange();
+    range.selectNodeContents(li);
+    range.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.execCommand('insertParagraph');
+  }
+
+  // Runs a format command on the open unit's selection, then reports the new marks (with a
+  // bare caret, bold changes only the typing style and no selectionchange fires).
+  function format(command) {
+    if (command === 'addBullet') {
+      if (session.kind === 'list') addBullet(session.el);
+    } else {
+      document.execCommand(command);
+    }
+    postSelection();
+  }
+
+  document.addEventListener('mousedown', function (e) {
+    var unit = unitOf(e.target);
+    if (session && session.el === unit) return; // the caret moves within the open unit
+    exit('commit');
+    if (unit) start(unit, e.clientX, e.clientY);
+    else e.preventDefault();
+  }, true);
+
+  document.addEventListener('focusout', function (e) {
+    if (!session || e.target !== session.el) return;
+    if (e.relatedTarget && session.el.contains(e.relatedTarget)) return;
+    exit('commit');
+  }, true);
+
+  document.addEventListener('keydown', function (e) {
+    if (!session) {
+      post({
+        type: 'tellr:edit-key',
+        key: e.key,
+        shiftKey: e.shiftKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey
+      });
+      if (NAV_KEYS.indexOf(e.key) !== -1) e.preventDefault();
+      return;
+    }
+    if (e.isComposing) return; // an input method owns Enter and Escape while it composes
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      exit('cancel');
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      exit('commit');
+    } else if (e.key === 'Enter') {
+      // Enter in a list is left to the browser: it adds an li.
+      if (session.kind === 'text' || e.shiftKey) {
+        e.preventDefault();
+        document.execCommand('insertLineBreak');
+      }
+    } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.length === 1) {
+      var command = SHORTCUTS[e.key.toLowerCase()];
+      if (command) {
+        e.preventDefault(); // or the browser toggles the mark a second time
+        format(command);
+      }
+    }
+  }, true);
+
+  document.addEventListener('wheel', function (e) {
+    if (!session) post({ type: 'tellr:edit-wheel', deltaY: e.deltaY });
+  }, { capture: true, passive: true });
+
+  // Paste is plain text only: each line break becomes a line break, or a new bullet in a list.
+  document.addEventListener('paste', function (e) {
+    var s = session;
+    if (!s) return;
+    e.preventDefault();
+    var text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+    var lines = text.split(/\\r\\n?|\\n/);
+    for (var i = 0; i < lines.length; i++) {
+      if (i > 0) document.execCommand(s.kind === 'list' ? 'insertParagraph' : 'insertLineBreak');
+      if (lines[i]) document.execCommand('insertText', false, lines[i]);
+    }
+  }, true);
+
+  function refuseDrop(e) {
+    if (unitOf(e.target)) e.preventDefault();
+  }
+  document.addEventListener('dragover', refuseDrop, true);
+  document.addEventListener('drop', refuseDrop, true);
+
+  function refuseNavigation(e) {
+    var t = e.target;
+    if (t && t.closest && t.closest('a, area')) e.preventDefault();
+  }
+  document.addEventListener('click', refuseNavigation, true);
+  document.addEventListener('auxclick', refuseNavigation, true);
+
+  document.addEventListener('selectionchange', postSelection);
+
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent || !session) return;
+    var data = e.data;
+    if (!data || data.type !== 'tellr:edit-format') return;
+    if (FORMAT_COMMANDS.indexOf(data.command) !== -1) format(data.command);
+  });
+
+  document.execCommand('styleWithCSS', false, false);
+  post({ type: 'tellr:edit-ready', unitCount: document.querySelectorAll(UNIT).length });
+})();
+</script>`;
+
+/**
+ * Unit outlines for the editable stage: a text cursor, a light outline on hover and the
+ * editing outline on the open unit. Outlines only, so nothing moves (spec section 7).
+ */
+export const EDIT_BRIDGE_STYLE = `
+  [${EDIT_ID_ATTR}] { cursor: text; }
+  [${EDIT_ID_ATTR}]:hover { outline: 1.5px solid rgba(59, 130, 246, 0.55); outline-offset: 2px; }
+  [${EDIT_ID_ATTR}][contenteditable="true"] { outline: 2px solid #2563eb; outline-offset: 2px; }
+`;
 
 // Uniform root-slide reset shared by EVERY render/export surface (tile and
 // visual-editor previews, filmstrip, presentation, screenshot capture, PDF,
@@ -240,6 +491,11 @@ export interface SlideDocumentOptions {
   extraHeadStyle?: string;
   /** Include the keyboard bridge (presentation mode only). */
   includeKeyBridge?: boolean;
+  /**
+   * Include the in-place text-editing bridge and its outlines (the editable stage only).
+   * The slide HTML must already carry annotateEditableUnits' unit attributes.
+   */
+  includeEditBridge?: boolean;
 }
 
 /** Build a complete, CSP-protected HTML document for a single slide. */
@@ -254,6 +510,9 @@ export function buildSlideDocument(
   const extra = opts.extraHeadStyle ?? '';
   const scripts = opts.scripts ?? '';
   const bridge = opts.includeKeyBridge ? KEY_BRIDGE_SCRIPT : '';
+  // Empty without the option, so every other document stays byte-identical.
+  const editStyle = opts.includeEditBridge ? EDIT_BRIDGE_STYLE : '';
+  const editBridge = opts.includeEditBridge ? EDIT_BRIDGE_SCRIPT : '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -262,12 +521,12 @@ export function buildSlideDocument(
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   ${externalScriptsHtml}
-  <style>${css}\n${extra}</style>
+  <style>${css}\n${extra}${editStyle}</style>
 </head>
 <body>
   ${slideHtml}
   ${scripts ? `<script>${scripts}</script>` : ''}
-  ${bridge}
+  ${bridge}${editBridge}
 </body>
 </html>`;
 }
