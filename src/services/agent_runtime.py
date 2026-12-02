@@ -13,6 +13,7 @@ Definition, and an attempt to resolve it fails as an unknown model-driven role.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Iterator, Mapping, Sequence
@@ -393,6 +394,48 @@ def raise_if_refused(message: Any, *, agent_key: str) -> Any:
     return message
 
 
+def _content_blocks(content: Any) -> list[Mapping[str, Any]] | None:
+    """*content* as a list of typed blocks, or ``None`` when it is plain text.
+
+    The newer Claude models can send ``content`` as a block list that starts with a
+    ``reasoning`` block, and ``ChatDatabricks`` serialises any non-string content to a JSON
+    string, so a string that parses to a list of typed blocks is read as that list.
+    """
+    blocks = content
+    if isinstance(content, str):
+        if not content.lstrip().startswith("["):
+            return None
+        try:
+            blocks = json.loads(content)
+        except ValueError:
+            return None
+    if (
+        isinstance(blocks, list)
+        and blocks
+        and all(isinstance(block, Mapping) and "type" in block for block in blocks)
+    ):
+        return blocks
+    return None
+
+
+def _visible_turn(message: Any) -> Any:
+    """*message* with only its visible text, to be sent back as an assistant turn.
+
+    A reasoning block (and anything else that is not a ``text`` block) is dropped: the
+    model's reasoning must stay out of the visible turn, never be replayed as output.
+    Plain-text content is returned unchanged.
+    """
+    blocks = _content_blocks(getattr(message, "content", None))
+    if blocks is None:
+        return message
+    text = "".join(
+        block["text"]
+        for block in blocks
+        if block.get("type") == "text" and isinstance(block.get("text"), str)
+    )
+    return message.model_copy(update={"content": text})
+
+
 def _require_structured_output(parsed: Any) -> Any:
     """Refuse a reply that called no tool (``tool_choice="auto"`` permits one).
 
@@ -717,6 +760,9 @@ class DatabricksModelAdapter:
             for call in tool_calls:
                 if call["name"] == schema_name:
                     return schema.model_validate(call["args"])
+            # The history keeps only what the model said aloud: its reasoning is never
+            # sent back as visible assistant text.
+            turn = _visible_turn(reply)
             if not tool_calls and not malformed_calls:
                 if nudged:
                     raise OutputParserException(
@@ -724,11 +770,11 @@ class DatabricksModelAdapter:
                     )
                 nudged = True
                 # An empty assistant turn is rejected by some providers; prose is kept.
-                if reply.content:
-                    messages.append(reply)
+                if turn.content:
+                    messages.append(turn)
                 messages.append(HumanMessage(content=f"Respond by calling {schema_name}."))
                 continue
-            messages.append(reply)
+            messages.append(turn)
             # One question per round: only the first call runs.  Each other call
             # is still answered (an unanswered call is a rejected history) and is
             # not counted, so the model reads one answer before it asks again.
