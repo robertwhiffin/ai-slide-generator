@@ -1,0 +1,1008 @@
+/**
+ * Task 4: the viewer wires the editable stage, and the pop-up editor's entry point is gone.
+ *
+ * Contract: task-4-brief.md Step 1, as corrected by PLAN-CORRECTIONS C19, C21, C23 and the Task 2
+ * and Task 3 addenda, plus the supervisor's task-4-rulings.md (S1-S6, T4-A1..T4-A9). Each test
+ * names the item it pins.
+ *
+ * Harness:
+ *   - The viewer renders the REAL SlideStage; nothing in the slide pane is mocked. The contract is
+ *     the viewer and the stage together.
+ *   - jsdom never loads srcdoc, so the edit bridge never runs (C22). Each bridge message is
+ *     simulated with window.dispatchEvent(new MessageEvent('message', { data, source })), with
+ *     `source` the stage frame's contentWindow, captured BEFORE any paging or deck change (a
+ *     replaced frame's window is the source of a commit that arrives late).
+ *   - The api module is mocked with importOriginal, so ApiError is the real class. A small fake
+ *     server stands behind api.updateSlide and api.getSlides. Each PATCH waits until the test
+ *     settles it; a resolved PATCH writes the html into the server's deck and answers the stored
+ *     form `{ index, slide_id, html }`; getSlides returns a fresh copy of the server's deck.
+ *   - Host keeps the viewer's props in state and feeds onSlideChange's deck back in as the
+ *     slideDeck prop, as AppLayout does. A test changes props (readOnly, a session switch, a deck
+ *     another user changed) through `v.set`, in one React update.
+ *   - ToastProvider; localStorage is an in-memory stub (local Node 25/26 gives jsdom none); the
+ *     feedback drawer starts closed; decks carry no content_hash, so auto-verification stays out.
+ *
+ * C21: today's stage document is built through the `reset` variable; this file never spells the
+ * stage's own extraHeadStyle option literally (a Python parity scan counts that text).
+ */
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { SlideViewer } from './SlideViewer';
+import { ToastProvider } from '../../contexts/ToastContext';
+import { api, ApiError } from '../../services/api';
+import {
+  annotateEditableUnits,
+  EDIT_ID_ATTR,
+  mergeUnitEdit,
+  stripEditAnnotations,
+} from '../../services/inlineEdit';
+import { buildSlideDocument, SLIDE_PREVIEW_RESET_STYLE } from '../../services/slideDocument';
+import type { Slide, SlideDeck } from '../../types/slide';
+import type { DrawerCallbacks } from '../../types/finding';
+
+vi.mock('../../services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/api')>();
+  return {
+    ...actual,
+    api: {
+      getSlides: vi.fn(),
+      updateSlide: vi.fn(),
+      verifySlide: vi.fn(),
+    },
+  };
+});
+
+class MemoryStorage implements Storage {
+  private store = new Map<string, string>();
+  get length() { return this.store.size; }
+  clear() { this.store.clear(); }
+  getItem(key: string) { return this.store.has(key) ? this.store.get(key)! : null; }
+  key(i: number) { return Array.from(this.store.keys())[i] ?? null; }
+  removeItem(key: string) { this.store.delete(key); }
+  setItem(key: string, value: string) { this.store.set(key, String(value)); }
+}
+
+// ── fixtures ─────────────────────────────────────────────────────────────────
+
+const H1 = '<div class="slide"><h1>Title 1</h1><p>Body 1</p></div>';
+const H2 = '<div class="slide"><h1>Title 2</h1><p>Body 2</p></div>';
+const H3 = '<div class="slide"><h1>Title 3</h1><p>Body 3</p></div>';
+
+/** The unit id the editing model gives the element `selector` finds in `html`. */
+function unitId(html: string, selector: string): string {
+  const doc = new DOMParser().parseFromString(
+    '<!DOCTYPE html><body>' + annotateEditableUnits(html).html,
+    'text/html',
+  );
+  const id = doc.body.querySelector(selector)?.getAttribute(EDIT_ID_ATTR);
+  if (id == null) throw new Error(`no unit for ${selector}`);
+  return id;
+}
+
+/** Every fixture slide has the same shape, so one pair of ids serves all three. */
+const TITLE = unitId(H1, 'h1');
+const BODY = unitId(H1, 'p');
+
+/** The html the stage sends for an edit (checked against the editing model below). */
+const withTitle = (html: string, n: number, title: string) => html.replace(`Title ${n}`, title);
+const withBody = (html: string, n: number, body: string) => html.replace(`Body ${n}`, body);
+
+type SlideSpec = [slideId: string, html: string];
+
+function deckOf(...specs: SlideSpec[]): SlideDeck {
+  return {
+    title: 'Deck',
+    slide_count: specs.length,
+    css: '.slide h1 { color: rgb(1, 2, 3); }',
+    external_scripts: ['https://cdn.jsdelivr.net/npm/chart.js@4.4.0'],
+    scripts: '',
+    slides: specs.map(([slide_id, html], index) => ({ index, slide_id, html, scripts: '' })),
+  };
+}
+
+const DECK = () => deckOf(['s1', H1], ['s2', H2], ['s3', H3]);
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+const reset = SLIDE_PREVIEW_RESET_STYLE;
+
+/** Today's read-only stage document for a deck's slide (Global Constraints). */
+function todayDoc(deck: SlideDeck, slide: Slide): string {
+  return buildSlideDocument(slide.html, {
+    css: deck.css,
+    externalScripts: deck.external_scripts,
+    scripts: slide.scripts || '',
+    extraHeadStyle: reset,
+  });
+}
+
+/** The editable stage document: today's options on the annotated html, plus the bridge. */
+function editableDoc(deck: SlideDeck, slide: Slide): string {
+  return buildSlideDocument(annotateEditableUnits(slide.html).html, {
+    css: deck.css,
+    externalScripts: deck.external_scripts,
+    scripts: slide.scripts || '',
+    extraHeadStyle: reset,
+    includeEditBridge: true,
+  });
+}
+
+const BUSY = (n: number) =>
+  `Your edit to slide ${n} wasn't saved because the deck was busy or had changed. Showing the latest version.`;
+const LOCKED = (n: number) =>
+  `Your edit to slide ${n} wasn't saved because someone else is editing this deck.`;
+const GONE = "Your edit wasn't saved because the slide was removed.";
+
+// ── the fake server behind api.updateSlide / api.getSlides ──────────────────
+
+interface PatchCall {
+  index: number;
+  html: string;
+  sessionId: string;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
+/**
+ * The server's decks. A PATCH writes the slide that sat at `index` when it was sent, found by
+ * slide_id when it lands, so a deck the test reorders meanwhile stays consistent.
+ */
+function fakeServer(decks: Record<string, SlideDeck>) {
+  const store = new Map(Object.entries(decks).map(([id, d]) => [id, clone(d)]));
+  const calls: PatchCall[] = [];
+  vi.mocked(api.updateSlide).mockImplementation(
+    (index: number, html: string, sessionId: string) =>
+      new Promise<Slide>((resolve, reject) => {
+        const target = store.get(sessionId)?.slides[index]?.slide_id;
+        calls.push({
+          index,
+          html,
+          sessionId,
+          resolve: () => {
+            const deck = store.get(sessionId);
+            const at = deck ? deck.slides.findIndex((s) => s.slide_id === target) : -1;
+            if (!deck || at < 0) throw new Error(`no slide ${index} in ${sessionId}`);
+            deck.slides[at] = { ...deck.slides[at], html };
+            // The stored form the real endpoint answers with (C19).
+            resolve({ index, slide_id: target, html } as unknown as Slide);
+          },
+          reject,
+        });
+      }),
+  );
+  vi.mocked(api.getSlides).mockImplementation(async (sessionId: string) => ({
+    session_id: sessionId,
+    slide_deck: store.has(sessionId) ? clone(store.get(sessionId)!) : null,
+  }));
+
+  function call(i: number): PatchCall {
+    const c = calls[i];
+    if (!c) throw new Error(`api.updateSlide call #${i + 1} was never made`);
+    return c;
+  }
+
+  return {
+    /** Another user (or the agent) changed the stored deck. */
+    set(sessionId: string, deck: SlideDeck) {
+      store.set(sessionId, clone(deck));
+    },
+    async resolve(i: number) {
+      await act(async () => {
+        call(i).resolve();
+        await flush();
+      });
+    },
+    async reject(i: number, error: unknown) {
+      await act(async () => {
+        call(i).reject(error);
+        await flush();
+      });
+    },
+  };
+}
+
+// ── the host (AppLayout's part) ──────────────────────────────────────────────
+
+const noop = () => undefined;
+const callbacks: DrawerCallbacks = { onApplyFinding: noop, onDismissFinding: noop, onDiscussFinding: noop };
+
+interface HostState {
+  deck: SlideDeck;
+  deckKey: string;
+  sessionId: string | null;
+  readOnly: boolean;
+  withSlideChange: boolean;
+  withSend: boolean;
+  insertDisabled: boolean;
+  imageGenerationAvailable: boolean;
+}
+
+type SendFn = (content: string, ctx?: { indices: number[]; slide_htmls: string[] }) => void;
+
+interface Spies {
+  onSlideChange: Mock<(deck: SlideDeck) => void>;
+  onSendMessage: Mock<SendFn>;
+  onVerificationComplete: Mock<() => void>;
+}
+
+function mount(initial: Partial<HostState> = {}) {
+  const spies: Spies = {
+    onSlideChange: vi.fn<(deck: SlideDeck) => void>(),
+    onSendMessage: vi.fn<SendFn>(),
+    onVerificationComplete: vi.fn<() => void>(),
+  };
+  const first: HostState = {
+    deck: DECK(),
+    deckKey: 'sess-1',
+    sessionId: 'sess-1',
+    readOnly: false,
+    withSlideChange: true,
+    withSend: true,
+    insertDisabled: false,
+    imageGenerationAvailable: false,
+    ...initial,
+  };
+  const control: { set: (patch: Partial<HostState>) => void } = { set: noop };
+
+  function Host() {
+    const [s, setS] = useState(first);
+    control.set = (patch) => setS((prev) => ({ ...prev, ...patch }));
+    return (
+      <ToastProvider>
+        <textarea aria-label="Chat input" />
+        <SlideViewer
+          slideDeck={s.deck}
+          deckKey={s.deckKey}
+          findings={[]}
+          callbacks={callbacks}
+          onReorder={noop}
+          onSlideChange={
+            s.withSlideChange
+              ? (deck: SlideDeck) => {
+                  spies.onSlideChange(deck);
+                  setS((prev) => ({ ...prev, deck }));
+                }
+              : undefined
+          }
+          onSendMessage={s.withSend ? spies.onSendMessage : undefined}
+          readOnly={s.readOnly}
+          onVerificationComplete={spies.onVerificationComplete}
+          sessionId={s.sessionId}
+          insertDisabled={s.insertDisabled}
+          imageGenerationAvailable={s.imageGenerationAvailable}
+        />
+      </ToastProvider>
+    );
+  }
+
+  render(<Host />);
+  return {
+    spies,
+    /** Changes the host's props in one React update. */
+    set(patch: Partial<HostState>) {
+      act(() => control.set(patch));
+    },
+  };
+}
+
+// ── bridge messages and queries ──────────────────────────────────────────────
+
+async function flush() {
+  for (let round = 0; round < 3; round++) {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    if (!vi.isFakeTimers()) await new Promise((r) => setTimeout(r, 0));
+  }
+}
+
+type Source = MessageEventSource | null;
+
+async function post(data: unknown, source: Source) {
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data, source }));
+    await flush();
+  });
+}
+
+const start = (id: string, source: Source) => post({ type: 'tellr:edit-start', id, kind: 'text' }, source);
+const commit = (id: string, html: string, source: Source) =>
+  post({ type: 'tellr:edit-commit', id, html }, source);
+const end = (id: string, source: Source) => post({ type: 'tellr:edit-end', id }, source);
+
+/** One box, typed and left: start, commit, end. */
+async function editBox(id: string, html: string, source: Source) {
+  await start(id, source);
+  await commit(id, html, source);
+  await end(id, source);
+}
+
+const frame = () => screen.getByTestId('slide-stage-frame') as HTMLIFrameElement;
+function frameWin(): Window {
+  const w = frame().contentWindow;
+  if (!w) throw new Error('stage frame has no contentWindow');
+  return w;
+}
+const srcdoc = () => frame().getAttribute('srcdoc');
+const chip = () => screen.queryByTestId('stage-edit-status');
+const retry = () => screen.queryByTestId('stage-edit-retry');
+const toasts = () => screen.queryAllByTestId('toast');
+const optimize = () => screen.getByTestId('stage-optimize-layout');
+const imageAction = () => screen.getByTestId('stage-generate-image');
+const dialog = () => screen.queryByRole('dialog');
+const position = () => screen.getByTestId('stage-position');
+const updateCalls = () => vi.mocked(api.updateSlide).mock.calls.map(([i, h, s]) => [i, h, s]);
+
+function goToSlide(n: number) {
+  fireEvent.click(screen.getByTestId(`ribbon-thumb-${n - 1}`));
+  expect(position()).toHaveTextContent(`${n} / `);
+}
+
+function sentIndices(spies: Spies): number[][] {
+  return spies.onSendMessage.mock.calls.map(([, ctx]) => ctx?.indices ?? []);
+}
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', new MemoryStorage());
+  localStorage.setItem(
+    'tellr-viewer-view-state',
+    JSON.stringify({ drawerOpen: false, drawerHeight: 180, activeTab: 'feedback' }),
+  );
+  vi.mocked(api.updateSlide).mockReset();
+  vi.mocked(api.getSlides).mockReset();
+  vi.mocked(api.verifySlide).mockReset();
+  // The refusal and failure paths log; keep the run readable.
+  vi.spyOn(console, 'error').mockImplementation(noop);
+  vi.spyOn(console, 'warn').mockImplementation(noop);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+// ── tests ────────────────────────────────────────────────────────────────────
+
+describe('SlideViewer in-place text editing: harness', () => {
+  it('fixture sanity: the expected save strings are what the editing model produces', () => {
+    for (const [html, n] of [[H1, 1], [H2, 2], [H3, 3]] as const) {
+      const annotated = annotateEditableUnits(html).html;
+      expect(unitId(html, 'h1')).toBe(TITLE);
+      expect(unitId(html, 'p')).toBe(BODY);
+      const title = mergeUnitEdit(annotated, TITLE, 'New title');
+      if (!title) throw new Error('merge refused');
+      expect(stripEditAnnotations(title.html)).toBe(withTitle(html, n, 'New title'));
+      const both = mergeUnitEdit(title.html, BODY, 'New body');
+      if (!both) throw new Error('merge refused');
+      expect(stripEditAnnotations(both.html)).toBe(withBody(withTitle(html, n, 'New title'), n, 'New body'));
+    }
+    expect(TITLE).not.toBe(BODY);
+  });
+});
+
+describe('SlideViewer: the pop-up editor entry point is gone (brief Step 1)', () => {
+  it('no Edit slide HTML button', () => {
+    fakeServer({ 'sess-1': DECK() });
+    mount();
+    expect(screen.getByTestId('stage-toolbar')).toBeInTheDocument();
+    expect(screen.queryByTestId('stage-edit-slide')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Edit slide HTML' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Edit Slide' })).toBeNull();
+
+    // The delete control stays, and still names the slide on screen (it keeps indexWhenOpened).
+    goToSlide(2);
+    fireEvent.click(screen.getByTestId('stage-delete-slide'));
+    expect(screen.getByText('Delete slide 2?')).toBeInTheDocument();
+  });
+});
+
+describe('SlideViewer: editable only for an editor outside a turn (brief Step 1, Global Constraints)', () => {
+  it('an editor outside a turn gets the editable stage: pointer-events auto, the annotated document, and a box saves', async () => {
+    fakeServer({ 'sess-1': DECK() });
+    mount();
+    const deck = DECK();
+    expect(frame().style.pointerEvents).toBe('auto');
+    expect(srcdoc()).toBe(editableDoc(deck, deck.slides[0]));
+    expect(frame().getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame().tabIndex).toBe(-1);
+
+    await editBox(TITLE, 'New title', frameWin());
+    expect(updateCalls()).toEqual([[0, withTitle(H1, 1, 'New title'), 'sess-1']]);
+  });
+
+  it.each([
+    ['readOnly', { readOnly: true }],
+    ['no onSlideChange', { withSlideChange: false }],
+    ['insertDisabled (a turn is running)', { insertDisabled: true }],
+    ['no sessionId', { sessionId: null }],
+  ] as const)(
+    "not editable when %s: pointer-events none, today's document byte for byte, and a box from the frame saves nothing",
+    async (_label, props) => {
+      fakeServer({ 'sess-1': DECK() });
+      mount(props);
+      const deck = DECK();
+      expect(frame().style.pointerEvents).toBe('none');
+      expect(srcdoc()).toBe(todayDoc(deck, deck.slides[0]));
+      expect(srcdoc()).not.toContain(EDIT_ID_ATTR);
+      expect(frame().getAttribute('sandbox')).toBe('allow-scripts');
+      expect(frame().tabIndex).toBe(-1);
+
+      await editBox(TITLE, 'Forged title', frameWin());
+      expect(api.updateSlide).not.toHaveBeenCalled();
+      expect(chip()).toBeNull();
+    },
+  );
+});
+
+describe('SlideViewer handleCommitText (brief Step 1, C19, S3, S6)', () => {
+  it('a commit saves by slide id, refreshes, returns saved', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    const win = frameWin(); // s1 is on screen
+    await start(TITLE, win);
+
+    // While the box is open the deck is reordered: s1 is now second.
+    const reordered = deckOf(['s2', H2], ['s1', H1], ['s3', H3]);
+    server.set('sess-1', reordered);
+    v.set({ deck: reordered });
+
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    const sent = withTitle(H1, 1, 'New title');
+    expect(updateCalls()).toEqual([[1, sent, 'sess-1']]);
+    // The refresh follows the PATCH's answer, never precedes it.
+    expect(api.getSlides).not.toHaveBeenCalled();
+    expect(chip()).toHaveTextContent(/^Saving…$/);
+
+    await server.resolve(0);
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    const refreshed = v.spies.onSlideChange.mock.calls[0][0];
+    expect(refreshed.slides.map((s) => [s.slide_id, s.html])).toEqual([
+      ['s2', H2],
+      ['s1', sent],
+      ['s3', H3],
+    ]);
+    expect(v.spies.onVerificationComplete).toHaveBeenCalledTimes(1);
+    // saved: the stage shows Saved, and nothing else was said.
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(retry()).toBeNull();
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('409 shows the busy copy and refreshes', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    const win = frameWin();
+    await start(TITLE, win);
+    // Paging mid-edit: slide 3 is on screen when the commit arrives, so n is the edited slide's
+    // own position (2), not the position on screen.
+    fireEvent.click(screen.getByTestId('stage-next'));
+    expect(position()).toHaveTextContent('3 / 3');
+    await commit(TITLE, 'Refused title', win);
+    await end(TITLE, win);
+    expect(updateCalls()).toEqual([[1, withTitle(H2, 2, 'Refused title'), 'sess-1']]);
+
+    // The server's deck changed meanwhile; the refresh brings it.
+    const agent = '<div class="slide"><h1>Agent title</h1><p>Agent body</p></div>';
+    server.set('sess-1', deckOf(['s1', H1], ['s2', agent], ['s3', H3]));
+    await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+
+    expect(screen.getByText(BUSY(2))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    expect(v.spies.onSlideChange.mock.calls[0][0].slides[1].html).toBe(agent);
+    // rejected: no chip, no Retry.
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+  });
+
+  it('423 shows the lock copy and refreshes', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(3);
+    await editBox(TITLE, 'Locked title', frameWin());
+    expect(updateCalls()).toEqual([[2, withTitle(H3, 3, 'Locked title'), 'sess-1']]);
+
+    await server.reject(0, new ApiError(423, 'Session is locked'));
+    expect(screen.getByText(LOCKED(3))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+  });
+
+  it.each([
+    ['500', () => new ApiError(500, 'Failed to update slide')],
+    ['403', () => new ApiError(403, 'Failed to update slide')],
+    ['a network TypeError', () => new TypeError('Failed to fetch')],
+  ] as const)('%s returns failed without a toast; Retry re-sends the same save', async (_label, error) => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    mount();
+    goToSlide(2);
+    await editBox(TITLE, 'New title', frameWin());
+    const sent = withTitle(H2, 2, 'New title');
+    expect(updateCalls()).toEqual([[1, sent, 'sess-1']]);
+
+    await server.reject(0, error());
+    expect(chip()).toHaveTextContent(/^Not saved/);
+    expect(retry()).not.toBeNull();
+    expect(toasts()).toHaveLength(0);
+
+    await act(async () => {
+      fireEvent.click(retry()!);
+      await flush();
+    });
+    expect(updateCalls()).toEqual([
+      [1, sent, 'sess-1'],
+      [1, sent, 'sess-1'],
+    ]);
+    await server.resolve(1);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  it('slide gone shows its copy', async () => {
+    fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    const win = frameWin();
+    await start(TITLE, win);
+    // Another editor deleted slide 2 while the box was open.
+    v.set({ deck: deckOf(['s1', H1], ['s3', H3]) });
+    await commit(TITLE, 'Orphan title', win);
+    await end(TITLE, win);
+
+    expect(api.updateSlide).not.toHaveBeenCalled();
+    expect(screen.getByText(GONE)).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+  });
+
+  it('S3: with no sessionId a commit sends no PATCH and is not saved', async () => {
+    fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    const win = frameWin();
+    await start(TITLE, win);
+    // C5: editing was switched off with the box open, and its commit still comes through.
+    v.set({ sessionId: null });
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(api.updateSlide).not.toHaveBeenCalled();
+    expect(chip()).toHaveTextContent(/^Not saved/);
+  });
+
+  it('T4-A9: a refetch failure after a successful PATCH still shows Saved', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    vi.mocked(api.getSlides).mockRejectedValue(new TypeError('Failed to fetch'));
+    const v = mount();
+    await editBox(TITLE, 'New title', frameWin());
+    await server.resolve(0);
+
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+    expect(retry()).toBeNull();
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+  });
+
+  it('T4-A7: a 409 whose refresh fails is still rejected', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    vi.mocked(api.getSlides).mockRejectedValue(new TypeError('Failed to fetch'));
+    mount();
+    await editBox(TITLE, 'New title', frameWin());
+    await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(screen.getByText(BUSY(1))).toBeInTheDocument();
+    expect(chip()).toBeNull();
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+    expect(retry()).toBeNull();
+  });
+
+  it('a refresh superseded by a session switch never reaches the new session (the edit counter)', async () => {
+    const deckB = deckOf(
+      ['s1', '<div class="slide"><h1>Deck B</h1><p>Body B</p></div>'],
+      ['s2', H2],
+      ['s3', H3],
+    );
+    const server = fakeServer({ 'sess-A': DECK(), 'sess-B': deckB });
+    const v = mount({ deckKey: 'sess-A', sessionId: 'sess-A' });
+    await editBox(TITLE, 'Title in A', frameWin());
+    expect(updateCalls()).toEqual([[0, withTitle(H1, 1, 'Title in A'), 'sess-A']]);
+
+    v.set({ deckKey: 'sess-B', sessionId: 'sess-B', deck: deckB });
+    await server.resolve(0);
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+    expect(srcdoc()).toContain('Deck B');
+    expect(srcdoc()).not.toContain('Title in A');
+  });
+});
+
+describe('S6 / Task 3 addendum: a commit after editing was switched off still saves (T4-A6)', () => {
+  it('a commit after the lock is lost still saves, and a 423 shows the lock copy', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    const win = frameWin();
+    await start(TITLE, win);
+    // AppLayout on losing the lock: readOnly, and no onSlideChange (nor onSendMessage).
+    v.set({ readOnly: true, withSlideChange: false, withSend: false });
+    expect(frame().style.pointerEvents).toBe('none');
+
+    await commit(TITLE, 'Late title', win);
+    await end(TITLE, win);
+    expect(updateCalls()).toEqual([[1, withTitle(H2, 2, 'Late title'), 'sess-1']]);
+
+    await server.reject(0, new ApiError(423, 'Session is locked'));
+    expect(screen.getByText(LOCKED(2))).toBeInTheDocument();
+    // rejected: no Not saved chip and no Retry.
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+    // S3: no refetch without onSlideChange.
+    expect(api.getSlides).not.toHaveBeenCalled();
+  });
+
+  it('a commit after a turn started still saves, and a 409 shows the busy copy and refreshes', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    const win = frameWin();
+    await start(TITLE, win);
+    v.set({ insertDisabled: true });
+    await commit(TITLE, 'Late title', win);
+    await end(TITLE, win);
+    expect(updateCalls()).toEqual([[0, withTitle(H1, 1, 'Late title'), 'sess-1']]);
+
+    await server.reject(0, new ApiError(409, 'Session is currently processing another request'));
+    expect(screen.getByText(BUSY(1))).toBeInTheDocument();
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+  });
+
+  it('a commit after a turn started that the server accepts is saved and refreshed', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    const win = frameWin();
+    await start(TITLE, win);
+    v.set({ insertDisabled: true });
+    await commit(TITLE, 'Late title', win);
+    await end(TITLE, win);
+    await server.resolve(0);
+    expect(updateCalls()).toEqual([[0, withTitle(H1, 1, 'Late title'), 'sess-1']]);
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    expect(v.spies.onSlideChange.mock.calls[0][0].slides[0].html).toBe(withTitle(H1, 1, 'Late title'));
+    expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+});
+
+describe('S1: text saves are serialised (T4-A1)', () => {
+  it.each([
+    ['saved', 'resolve'],
+    ['failed (500)', 'fail'],
+    ['refused (409)', 'refuse'],
+  ] as const)(
+    'text saves run one at a time, in order (first save %s)',
+    async (_label, outcome) => {
+      const server = fakeServer({ 'sess-1': DECK() });
+      const v = mount();
+      const win = frameWin();
+      await editBox(TITLE, 'New title', win); // box A
+      await editBox(BODY, 'New body', win); // box B, on the same slide
+      const first = withTitle(H1, 1, 'New title');
+      const both = withBody(first, 1, 'New body');
+
+      // The second save waits for the first.
+      expect(updateCalls()).toEqual([[0, first, 'sess-1']]);
+
+      // While the first is in flight the deck is reordered: s1 is now third. The second save
+      // looks its slide up only once it goes (C19, S1).
+      const reordered = deckOf(['s2', H2], ['s3', H3], ['s1', H1]);
+      server.set('sess-1', reordered);
+      v.set({ deck: reordered });
+      expect(updateCalls()).toEqual([[0, first, 'sess-1']]);
+
+      if (outcome === 'resolve') {
+        await server.resolve(0);
+      } else if (outcome === 'fail') {
+        await server.reject(0, new ApiError(500, 'Failed to update slide'));
+      } else {
+        await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+      }
+      await act(async () => {
+        await flush();
+      });
+
+      // A refused or failed first save does not block the second, which goes in commit order.
+      expect(updateCalls()).toEqual([
+        [0, first, 'sess-1'],
+        [2, both, 'sess-1'],
+      ]);
+    },
+  );
+
+  it('three saves in a row go one after another, each only after the one before settles', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    mount();
+    const win = frameWin();
+    await editBox(TITLE, 'T-a', win);
+    await editBox(BODY, 'B-a', win);
+    await editBox(TITLE, 'T-b', win);
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
+    await server.resolve(0);
+    expect(api.updateSlide).toHaveBeenCalledTimes(2);
+    await server.reject(1, new ApiError(500, 'Failed to update slide'));
+    expect(api.updateSlide).toHaveBeenCalledTimes(3);
+    expect(updateCalls().map(([, html]) => html)).toEqual([
+      withTitle(H1, 1, 'T-a'),
+      withBody(withTitle(H1, 1, 'T-a'), 1, 'B-a'),
+      withBody(withTitle(H1, 1, 'T-b'), 1, 'B-a'),
+    ]);
+  });
+});
+
+describe('S2 / C23: Optimize and Generate image wait for the text save', () => {
+  const OPTIMIZE_MESSAGE = /^Optimize the layout of this slide/;
+
+  it('optimize waits for the text save', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    await editBox(TITLE, 'New title', frameWin());
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(optimize());
+    await act(async () => {
+      await flush();
+    });
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+
+    await server.resolve(0);
+    expect(v.spies.onSendMessage).toHaveBeenCalledTimes(1);
+    expect(v.spies.onSendMessage.mock.calls[0][0]).toMatch(OPTIMIZE_MESSAGE);
+    expect(sentIndices(v.spies)).toEqual([[1]]);
+  });
+
+  it("T4-A2: Optimize clicked with a box open waits for that box's save", async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    const win = frameWin();
+    await start(TITLE, win);
+
+    fireEvent.click(optimize());
+    await act(async () => {
+      await flush();
+    });
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+
+    // The click blurred the frame: its commit and end arrive after the click (the probe).
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(updateCalls()).toEqual([[1, withTitle(H2, 2, 'New title'), 'sess-1']]);
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+
+    await server.resolve(0);
+    expect(v.spies.onSendMessage).toHaveBeenCalledTimes(1);
+    expect(v.spies.onSendMessage.mock.calls[0][0]).toMatch(OPTIMIZE_MESSAGE);
+    expect(sentIndices(v.spies)).toEqual([[1]]);
+  });
+
+  it('S2: Optimize acts on the slide on screen at the click, even when the user pages before the save lands', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    const win = frameWin();
+    await start(TITLE, win);
+    fireEvent.click(optimize());
+    fireEvent.click(screen.getByTestId('stage-next'));
+    expect(position()).toHaveTextContent('3 / 3');
+
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await server.resolve(0);
+    expect(sentIndices(v.spies)).toEqual([[1]]);
+  });
+
+  it('S2: Optimize finds that slide by slide_id in the latest deck', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    const win = frameWin();
+    await start(TITLE, win);
+    fireEvent.click(optimize());
+    // s2 is third by the time the box ends.
+    const moved = deckOf(['s1', H1], ['s3', H3], ['s2', H2]);
+    server.set('sess-1', moved);
+    v.set({ deck: moved });
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(updateCalls()).toEqual([[2, withTitle(H2, 2, 'New title'), 'sess-1']]);
+    await server.resolve(0);
+    expect(sentIndices(v.spies)).toEqual([[2]]);
+  });
+
+  it('S2: Optimize sends nothing when the slide on screen at the click is gone', async () => {
+    fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    const win = frameWin();
+    await start(TITLE, win);
+    fireEvent.click(optimize());
+    // s2 was deleted while the box was open.
+    v.set({ deck: deckOf(['s1', H1], ['s3', H3]) });
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await act(async () => {
+      await flush();
+    });
+    expect(screen.getByText(GONE)).toBeInTheDocument();
+    expect(api.updateSlide).not.toHaveBeenCalled();
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('T4-A3 (a): the box ends unchanged, and Optimize sends right after, with no PATCH', async () => {
+    fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    const win = frameWin();
+    await start(TITLE, win);
+    fireEvent.click(optimize());
+    await act(async () => {
+      await flush();
+    });
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+
+    await end(TITLE, win);
+    expect(v.spies.onSendMessage).toHaveBeenCalledTimes(1);
+    expect(sentIndices(v.spies)).toEqual([[0]]);
+    expect(api.updateSlide).not.toHaveBeenCalled();
+  });
+
+  it('T4-A3 (b): the box never ends, and Optimize sends after 1000 ms', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T12:00:00Z'));
+    fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    const win = frameWin();
+    await start(TITLE, win);
+    fireEvent.click(optimize());
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999);
+    });
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+      await flush();
+    });
+    expect(v.spies.onSendMessage).toHaveBeenCalledTimes(1);
+    expect(sentIndices(v.spies)).toEqual([[0]]);
+    expect(api.updateSlide).not.toHaveBeenCalled();
+  });
+
+  it('T4-A4: a second Optimize click while waiting sends once', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    const win = frameWin();
+    await start(TITLE, win);
+    fireEvent.click(optimize());
+    fireEvent.click(optimize()); // while the box is open
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    fireEvent.click(optimize()); // while the save is in flight
+    await act(async () => {
+      await flush();
+    });
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+
+    await server.resolve(0);
+    await act(async () => {
+      await flush();
+    });
+    expect(v.spies.onSendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('S2: a turn that starts while Optimize or Generate image waits stops them', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount({ imageGenerationAvailable: true });
+    const win = frameWin();
+    await start(TITLE, win);
+    fireEvent.click(optimize());
+    fireEvent.click(imageAction());
+    v.set({ insertDisabled: true });
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
+    await server.resolve(0);
+    await act(async () => {
+      await flush();
+    });
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
+  it('T4-A5: Generate image waits for the text save', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    mount({ imageGenerationAvailable: true });
+    goToSlide(2);
+    await editBox(TITLE, 'New title', frameWin());
+
+    fireEvent.click(imageAction());
+    await act(async () => {
+      await flush();
+    });
+    expect(dialog()).toBeNull();
+
+    await server.resolve(0);
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('T4-A5: Generate image waits for an open box and its save', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    mount({ imageGenerationAvailable: true });
+    const win = frameWin();
+    await start(TITLE, win);
+
+    fireEvent.click(imageAction());
+    await act(async () => {
+      await flush();
+    });
+    expect(dialog()).toBeNull();
+
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+
+    await server.resolve(0);
+    expect(dialog()).not.toBeNull();
+  });
+
+  it('C19 / C23: once the text save has settled, Optimize and Generate image act at once again', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount({ imageGenerationAvailable: true });
+    await editBox(TITLE, 'New title', frameWin());
+    await server.resolve(0);
+
+    fireEvent.click(imageAction());
+    expect(dialog()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(optimize());
+    expect(v.spies.onSendMessage).toHaveBeenCalledTimes(1);
+    expect(sentIndices(v.spies)).toEqual([[0]]);
+  });
+});
+
+describe('S5: a session switch remounts the stage (T4-A8)', () => {
+  it("a session switch drops the old deck's held failure", async () => {
+    // Deck B is a duplicate of A: same slide ids, same html.
+    const server = fakeServer({ 'sess-A': DECK(), 'sess-B': DECK() });
+    const v = mount({ deckKey: 'sess-A', sessionId: 'sess-A' });
+    await editBox(TITLE, 'A failed title', frameWin());
+    await server.reject(0, new ApiError(500, 'Failed to update slide'));
+    expect(chip()).toHaveTextContent(/^Not saved/);
+
+    v.set({ deckKey: 'sess-B', sessionId: 'sess-B', deck: DECK() });
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+    expect(srcdoc()).not.toContain('A failed title');
+
+    await editBox(BODY, 'B body', frameWin());
+    expect(updateCalls()).toEqual([
+      [0, withTitle(H1, 1, 'A failed title'), 'sess-A'],
+      [0, withBody(H1, 1, 'B body'), 'sess-B'],
+    ]);
+    await server.resolve(1);
+    expect(
+      updateCalls().some(([, html, sessionId]) => sessionId === 'sess-B' && String(html).includes('A failed title')),
+    ).toBe(false);
+  });
+});

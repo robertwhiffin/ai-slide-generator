@@ -39,6 +39,8 @@ interface SlideStageProps {
   /** In-place text editing. It also needs `onCommitText`; without both the stage is read-only. */
   editable?: boolean;
   onCommitText?: (slideId: string, html: string) => Promise<TextCommitResult>;
+  /** True when an accepted edit-start opens a box, false when that session closes (by any path). */
+  onEditingChange?: (open: boolean) => void;
 }
 
 /** Slides author against a fixed 1280x720 canvas (same constants as SlideTile). */
@@ -425,6 +427,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   externalScripts,
   editable = false,
   onCommitText,
+  onEditingChange,
 }) => {
   const { currentIndex, next, prev, first, last } = useViewer();
   const lastWheelRef = useRef(0);
@@ -442,6 +445,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   /** The record whose editable document is on screen (null while the read-only one is). */
   const recordRef = useRef<LiveRecord | null>(null);
   const sessionRef = useRef<EditSession | null>(null);
+  // Latest callback, so handlers and timers see the current prop. Only ever called from handlers.
+  const onEditingChangeRef = useRef(onEditingChange);
+  onEditingChangeRef.current = onEditingChange;
   const seqRef = useRef(0);
   const [session, setSession] = useState<EditSession | null>(null);
   const [selection, setSelection] = useState<{ rect: SelectionRect; marks: Marks } | null>(null);
@@ -557,7 +563,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   });
 
   const closeSession = useCallback(() => {
+    const wasOpen = sessionRef.current !== null;
     sessionRef.current = null;
+    if (wasOpen) onEditingChangeRef.current?.(false);
     setSession(null);
     setSelection(null);
   }, []);
@@ -709,6 +717,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     sessionRef.current = s;
     setSession(s);
     setSelection(null);
+    onEditingChangeRef.current?.(true);
   };
 
   const commitBox = (s: EditSession, editedHtml: string) => {

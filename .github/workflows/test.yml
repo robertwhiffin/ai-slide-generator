@@ -810,6 +810,7 @@ jobs:
               - edit-bridge
               - graph-release-admin-journey
               - graph-release-review
+              - inline-text-edit
               - presenter-view
               - slide-style-preview
               - svg-raster-export

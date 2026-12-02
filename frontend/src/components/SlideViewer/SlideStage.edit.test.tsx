@@ -21,6 +21,7 @@
  * the stage's own extraHeadStyle option literally (a Python parity scan counts that text).
  */
 import { act, createEvent, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SlideStage, type TextCommitResult } from './SlideStage';
 import { ViewerProvider } from '../../contexts/ViewerContext';
@@ -132,6 +133,8 @@ interface StageProps {
   externalScripts: string[];
   editable?: boolean;
   onCommitText?: CommitFn;
+  /** Task 4 (S2): the stage reports a box opening and closing. */
+  onEditingChange?: (open: boolean) => void;
 }
 
 /** The stage, with a textarea outside it standing in for the chat box. */
@@ -1693,5 +1696,158 @@ describe('SlideStage format bar', () => {
       await select(TITLE, RECT, win);
       expect(bar()).not.toBeNull();
     });
+  });
+});
+
+// ── Task 4: onEditingChange (ruling S2, T4-A10) ──────────────────────────────
+
+describe('SlideStage onEditingChange (Task 4, S2, T4-A10)', () => {
+  /**
+   * The stage under a parent that keeps the reported value in state, as a viewer could. A report
+   * made while the stage renders makes React warn "Cannot update a component while rendering a
+   * different component": S2 says it is never called during render.
+   */
+  function EditingHost(props: StageProps & { log: string[] }) {
+    const { log, onEditingChange, ...stage } = props;
+    const [open, setOpen] = useState(false);
+    return (
+      <div>
+        <span data-testid="editing-open">{String(open)}</span>
+        <Harness
+          {...stage}
+          onEditingChange={(value) => {
+            log.push(`editing:${value}`);
+            onEditingChange?.(value);
+            setOpen(value);
+          }}
+        />
+      </div>
+    );
+  }
+
+  function renderEditing(initial: Partial<StageProps>, log: string[] = []) {
+    const onEditingChange = vi.fn<(open: boolean) => void>();
+    let current: StageProps = { slides: deck(), css: CSS, externalScripts: EXT, ...initial };
+    const r = render(<EditingHost {...current} log={log} onEditingChange={onEditingChange} />);
+    return {
+      log,
+      onEditingChange,
+      update(patch: Partial<StageProps>) {
+        current = { ...current, ...patch };
+        r.rerender(<EditingHost {...current} log={log} onEditingChange={onEditingChange} />);
+      },
+    };
+  }
+
+  /**
+   * The open/close transitions in a log: a repeated report is no transition, and a closed stage
+   * saying "false" before any box opened is harmless, so neither is counted.
+   */
+  function transitions(log: readonly string[]): string[] {
+    const out: string[] = [];
+    for (const entry of log) {
+      if (entry === 'editing:false' && !out.includes('editing:true')) continue;
+      if (out[out.length - 1] === entry) continue;
+      out.push(entry);
+    }
+    return out;
+  }
+
+  const lastReport = (fn: { mock: { calls: Array<[boolean]> } }) => fn.mock.calls.at(-1)?.[0];
+
+  let consoleError: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    consoleError = vi.spyOn(console, 'error');
+  });
+
+  function expectNoRenderPhaseReports() {
+    const renderPhase = consoleError.mock.calls.filter((args: unknown[]) =>
+      args.some((a) => typeof a === 'string' && a.includes('while rendering a different component')),
+    );
+    expect(renderPhase).toEqual([]);
+  }
+
+  it('reports true when an accepted edit-start opens a box and false when edit-end closes it; a refused start reports no open box', async () => {
+    const h = renderEditing({ editable: false, onCommitText: saves().fn });
+    await start(TITLE, 'text', frameWin()); // refused: the stage is not editable
+    h.update({ editable: true });
+    await start(TITLE, 'text', window); // refused: another source
+    await start(TITLE, 'text', null);
+    expect(h.onEditingChange).not.toHaveBeenCalledWith(true);
+    expect(screen.getByTestId('editing-open')).toHaveTextContent('false');
+
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    expect(lastReport(h.onEditingChange)).toBe(true);
+    expect(screen.getByTestId('editing-open')).toHaveTextContent('true');
+
+    await end(TITLE, win);
+    expect(lastReport(h.onEditingChange)).toBe(false);
+    expect(screen.getByTestId('editing-open')).toHaveTextContent('false');
+    expect(transitions(h.log)).toEqual(['editing:true', 'editing:false']);
+    expectNoRenderPhaseReports();
+  });
+
+  it("a changed box's onCommitText call comes before its false, also when editing is switched off mid-edit", async () => {
+    const log: string[] = [];
+    const fn = vi.fn<CommitFn>(() => {
+      log.push('commit');
+      return new Promise<TextCommitResult>(() => undefined);
+    });
+    const h = renderEditing({ editable: true, onCommitText: fn }, log);
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(transitions(log)).toEqual(['editing:true', 'commit', 'editing:false']);
+
+    // C5: the box is open when editing is switched off; its commit and end still come through.
+    await start(BODY, 'text', win);
+    h.update({ editable: false });
+    await commit(BODY, 'New body', win);
+    await end(BODY, win);
+    expect(transitions(log)).toEqual([
+      'editing:true',
+      'commit',
+      'editing:false',
+      'editing:true',
+      'commit',
+      'editing:false',
+    ]);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expectNoRenderPhaseReports();
+  });
+
+  it('the C5 cap reports false when the open box never ends', async () => {
+    useClock();
+    const h = renderEditing({ editable: true, onCommitText: saves().fn });
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    expect(lastReport(h.onEditingChange)).toBe(true);
+
+    h.update({ editable: false });
+    advance(999);
+    expect(lastReport(h.onEditingChange)).toBe(true);
+    advance(1);
+    expect(lastReport(h.onEditingChange)).toBe(false);
+    expect(transitions(h.log)).toEqual(['editing:true', 'editing:false']);
+  });
+
+  it('the close after a rejected save reports false', async () => {
+    const s = saves();
+    const h = renderEditing({ editable: true, onCommitText: s.fn });
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'Refused title', win);
+    await end(TITLE, win);
+    // A second box opens on the same slide while the first save is still out.
+    await start(BODY, 'text', win);
+    expect(lastReport(h.onEditingChange)).toBe(true);
+
+    // C6: the refusal drops the slide's record, which closes the box built on it.
+    await s.settle(0, { status: 'rejected' });
+    expect(lastReport(h.onEditingChange)).toBe(false);
+    expect(screen.getByTestId('editing-open')).toHaveTextContent('false');
+    expect(transitions(h.log)).toEqual(['editing:true', 'editing:false', 'editing:true', 'editing:false']);
   });
 });
