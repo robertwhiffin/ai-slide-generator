@@ -946,6 +946,122 @@ describe('SlideStage status chip', () => {
     await end(BODY, win);
     expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_BOTH]);
   });
+
+  // Re-review (task 3), S11.2: a later save that covers only some of a failure's units drops
+  // those units, so Retry never writes a failed edit over a newer saved edit of the same box.
+  it('a partial cover drops the covered units: Retry sends the failed title with the newer saved body', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    const win = frameWin();
+    await saveTitle(win);
+    await saveBody(win);
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_BOTH]);
+    await s.settle(0, { status: 'failed' });
+    await s.settle(1, { status: 'failed' });
+    expect(chip()).toHaveTextContent(/^Not saved/);
+    next();
+    prevSlide();
+    expect(position()).toHaveTextContent('1 / 3');
+    expect(srcdoc()).toBe(editableDoc(HTML_0, SCRIPTS_0));
+
+    const newestBody = HTML_0.replace('Body zero', 'Newest body');
+    const win2 = frameWin();
+    await start(BODY, 'text', win2);
+    await commit(BODY, 'Newest body', win2);
+    await end(BODY, win2);
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', newestBody]);
+    await s.settle(2, { status: 'saved', html: newestBody });
+    update({ slides: deck({ 'slide-0': newestBody }) });
+    expect(chip()).toHaveTextContent(/^Not saved/);
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn).toHaveBeenCalledTimes(4);
+    expect(s.fn.mock.calls[3]).toEqual(['slide-0', newestBody.replace('Title zero', 'New title')]);
+    expect(s.fn.mock.calls[3][1]).not.toContain('>New body<');
+  });
+
+  // Re-review (task 3), S11.3: with another slide on screen, Retry rebases onto the deck's
+  // current html for the failed slide, so a later saved edit of that slide survives.
+  it('Retry from another slide rebases onto the deck html and keeps a later saved edit', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    await failTitleThenPageAwayAndBack(s);
+
+    await saveBody(frameWin());
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_BODY]);
+    await s.settle(1, { status: 'saved', html: H_BODY });
+    update({ slides: deck({ 'slide-0': H_BODY }) });
+    next();
+    expect(position()).toHaveTextContent('2 / 3');
+    const slide1Frame = frame();
+    expect(chip()).toHaveTextContent(/^Not saved/);
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn).toHaveBeenCalledTimes(3);
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_BOTH]);
+    expect(chip()).toHaveTextContent(/^Saving…$/);
+    // The slide on screen is untouched by the retry.
+    expect(frame()).toBe(slide1Frame);
+    expect(srcdoc()).toBe(editableDoc(HTML_1, ''));
+  });
+
+  // Re-review (task 3), S11: unit ids count only the boxes that hold text, so a box emptied and
+  // saved shifts every later id once the slide is annotated again. Covers and Retry must still
+  // match each failed edit to its own box, never to the box that now has its id.
+  const EMPTY_TITLE = HTML_0.replace('Title zero', '');
+
+  async function emptyTitleThenFailBodyAndPageBack(
+    s: ReturnType<typeof saves>,
+    update: (patch: Partial<StageProps>) => void,
+  ) {
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await commit(TITLE, '', win);
+    await end(TITLE, win);
+    expect(s.fn.mock.calls[0]).toEqual(['slide-0', EMPTY_TITLE]);
+    await s.settle(0, { status: 'saved', html: EMPTY_TITLE });
+    update({ slides: deck({ 'slide-0': EMPTY_TITLE }) });
+    await saveBody(win);
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', EMPTY_TITLE.replace('Body zero', 'New body')]);
+    await s.settle(1, { status: 'failed' });
+    next();
+    prevSlide();
+    // Rebuilt from the stored html: the empty title is no unit now, so the body's id moved.
+    expect(srcdoc()).toBe(editableDoc(EMPTY_TITLE, SCRIPTS_0));
+    expect(unitId(EMPTY_TITLE, 'p')).not.toBe(BODY);
+  }
+
+  it('after a saved emptied box, Retry puts the failed edit back in its own box', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    await emptyTitleThenFailBodyAndPageBack(s, update);
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn).toHaveBeenCalledTimes(3);
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', EMPTY_TITLE.replace('Body zero', 'New body')]);
+  });
+
+  it('after a saved emptied box, a saved edit of the box that took its id neither covers nor overwrites the failed edit', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    await emptyTitleThenFailBodyAndPageBack(s, update);
+
+    const list = unitId(EMPTY_TITLE, 'ul');
+    expect(list).toBe(BODY);
+    const listSaved = EMPTY_TITLE.replace('</ul>', '<li>Point c</li></ul>');
+    const win = frameWin();
+    await start(list, 'list', win);
+    await commit(list, LIST_EDIT, win);
+    await end(list, win);
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', listSaved]);
+    await s.settle(2, { status: 'saved', html: listSaved });
+    update({ slides: deck({ 'slide-0': listSaved }) });
+    expect(chip()).toHaveTextContent(/^Not saved/);
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn).toHaveBeenCalledTimes(4);
+    expect(s.fn.mock.calls[3]).toEqual(['slide-0', listSaved.replace('Body zero', 'New body')]);
+  });
 });
 
 // ── paging ───────────────────────────────────────────────────────────────────

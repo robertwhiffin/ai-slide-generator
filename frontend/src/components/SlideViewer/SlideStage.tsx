@@ -6,6 +6,7 @@ import { useViewer } from '../../contexts/ViewerContext';
 import { buildSlideDocument, SLIDE_PREVIEW_RESET_STYLE } from '../../services/slideDocument';
 import {
   annotateEditableUnits,
+  EDIT_ID_ATTR,
   mergeUnitEdit,
   stripEditAnnotations,
   type UnitKind,
@@ -109,7 +110,7 @@ interface LiveRecord {
   slideId: string;
   /** The slide with unit annotations and every box committed on it, saved or not. */
   annotatedHtml: string;
-  /** Unit id → the raw html of that unit's latest commit on this record (S11). */
+  /** Unit key (see `unitKeyOf`) → the raw html of that unit's latest commit on this record (S11). */
   unitEdits: Map<string, string>;
   /** What the stage believes the server holds: the build input, then the newest saved send. */
   storedHtml: string;
@@ -198,7 +199,7 @@ interface SaveTicket {
   /** The live record it was sent from (its html is an own-save key there), else null. */
   record: LiveRecord | null;
   /**
-   * The unit edits its html carries: unit id → raw html. A save from a record carries that
+   * The unit edits its html carries: unit key → raw html. A save from a record carries that
    * record's whole map, since its base came from the record (S11).
    */
   unitEdits: ReadonlyMap<string, string>;
@@ -220,9 +221,40 @@ function uncovered(failure: SaveTicket, saves: Iterable<SaveCover>): Map<string,
   const left = new Map(failure.unitEdits);
   for (const save of saves) {
     if (save.slideId !== failure.slideId || save.seq <= failure.seq) continue;
-    for (const id of save.units) left.delete(id);
+    for (const key of save.units) left.delete(key);
   }
   return left;
+}
+
+function slideBody(html: string): HTMLElement {
+  return new DOMParser().parseFromString('<!DOCTYPE html><body>' + html, 'text/html').body;
+}
+
+/**
+ * A unit's key across records: the child-index path from the body to its element, and its tag.
+ * Unit ids count only the boxes that hold text, so a box emptied and saved shifts every later id
+ * once the slide is annotated again; a path does not move, since an edit only replaces a unit's
+ * own children. Covers and Retry rebases compare keys, never ids.
+ */
+function unitKeyOf(annotatedHtml: string, id: string): string | null {
+  const body = slideBody(annotatedHtml);
+  const unit = Array.from(body.querySelectorAll(`[${EDIT_ID_ATTR}]`)).find(
+    (el) => el.getAttribute(EDIT_ID_ATTR) === id,
+  );
+  if (!unit) return null;
+  const path: number[] = [];
+  for (let el: Element = unit; el !== body && el.parentElement; el = el.parentElement) {
+    path.unshift(Array.prototype.indexOf.call(el.parentElement.children, el));
+  }
+  return `${path.join('/')}:${unit.localName}`;
+}
+
+/** The unit id the element at `key` has in `annotatedHtml`, or null when it is no unit there. */
+function unitIdAt(annotatedHtml: string, key: string): string | null {
+  const [path, tagName] = key.split(':');
+  let el: Element | undefined = slideBody(annotatedHtml);
+  for (const i of path.split('/')) el = el?.children[Number(i)];
+  return el && el.localName === tagName ? el.getAttribute(EDIT_ID_ATTR) : null;
 }
 
 /** Merges each unit edit into `base`, skipping a unit that is not there (S11). */
@@ -233,10 +265,11 @@ function applyUnitEdits(
   let html = base;
   let changed = false;
   const applied = new Map<string, string>();
-  for (const [id, raw] of edits) {
-    const merged = mergeUnitEdit(html, id, raw);
+  for (const [key, raw] of edits) {
+    const id = unitIdAt(html, key);
+    const merged = id === null ? null : mergeUnitEdit(html, id, raw);
     if (!merged) continue;
-    applied.set(id, raw);
+    applied.set(key, raw);
     html = merged.html;
     changed = changed || merged.changed;
   }
@@ -572,7 +605,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       const rebased = applyUnitEdits(live.annotatedHtml, edits);
       if (!rebased.changed) return; // already there: nothing to send
       live.annotatedHtml = rebased.html;
-      for (const [id, raw] of rebased.applied) live.unitEdits.set(id, raw);
+      for (const [key, raw] of rebased.applied) live.unitEdits.set(key, raw);
       // A box whose commit is still on its way builds on the rebased edits too, so its save
       // does not undo them.
       const s = sessionRef.current;
@@ -630,8 +663,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     const onRecord = recordRef.current === s.record;
     if (onRecord) s.record.annotatedHtml = merged.html;
     // S11: set before the save goes, and the save carries the record's whole map, since the
-    // session's base came from that record.
-    s.record.unitEdits.set(s.unitId, editedHtml);
+    // session's base came from that record. The merge found the unit, so it has a key.
+    const key = unitKeyOf(merged.html, s.unitId);
+    if (key !== null) s.record.unitEdits.set(key, editedHtml);
     submit({
       slideId: s.slideId,
       html: stripEditAnnotations(merged.html),
