@@ -109,6 +109,8 @@ interface LiveRecord {
   slideId: string;
   /** The slide with unit annotations and every box committed on it, saved or not. */
   annotatedHtml: string;
+  /** Unit id → the raw html of that unit's latest commit on this record (S11). */
+  unitEdits: Map<string, string>;
   /** What the stage believes the server holds: the build input, then the newest saved send. */
   storedHtml: string;
   storedSeq: number;
@@ -127,6 +129,7 @@ function buildRecord(inputs: DocInputs): LiveRecord {
   return {
     slideId: inputs.slideId,
     annotatedHtml,
+    unitEdits: new Map(),
     storedHtml: inputs.html,
     storedSeq: 0,
     pendingKeys: [],
@@ -170,8 +173,6 @@ type Marks = { bold: boolean; italic: boolean; underline: boolean };
 
 /** One box being edited. */
 interface EditSession {
-  /** Order stamp at edit-start (shared counter with saves). */
-  seq: number;
   /** The frame window the box lives in. Its commit and end count even after paging replaced it. */
   source: Window;
   slideId: string;
@@ -190,44 +191,76 @@ function isBoxOpen(session: EditSession | null, live: LiveRecord | null): sessio
 }
 
 interface SaveTicket {
+  /** Send order. */
   seq: number;
-  /** Order stamp its edits start from: its box's edit-start, or the click, for a Retry of the record. */
-  carriesFrom: number;
   slideId: string;
   html: string;
   /** The live record it was sent from (its html is an own-save key there), else null. */
   record: LiveRecord | null;
+  /**
+   * The unit edits its html carries: unit id → raw html. A save from a record carries that
+   * record's whole map, since its base came from the record (S11).
+   */
+  unitEdits: ReadonlyMap<string, string>;
+}
+
+/** Enough of a save to tell which units of which slide it wrote, and when it was sent. */
+type SaveCover = Pick<SaveTicket, 'seq' | 'slideId'> & { units: readonly string[] };
+
+function coverOf(save: SaveTicket): SaveCover {
+  return { seq: save.seq, slideId: save.slideId, units: [...save.unitEdits.keys()] };
 }
 
 /**
- * S4: a later successful save clears a failure when it carries the failed edit: same slide, sent
- * from the same live record, from a box that opened after the failed commit. Its base came from
- * that record, so its html contains the failed edit.
+ * S11: the failed save's unit edits that no later save of the same slide among `saves` carries.
+ * A later save that carries a unit holds either this edit (it came from the same record) or a
+ * newer edit of that box, so the failed edit of that unit is not the one to restore.
  */
-function carries(save: SaveTicket, failure: SaveTicket): boolean {
-  return (
-    failure.record !== null &&
-    save.record === failure.record &&
-    save.slideId === failure.slideId &&
-    save.carriesFrom > failure.seq
-  );
+function uncovered(failure: SaveTicket, saves: Iterable<SaveCover>): Map<string, string> {
+  const left = new Map(failure.unitEdits);
+  for (const save of saves) {
+    if (save.slideId !== failure.slideId || save.seq <= failure.seq) continue;
+    for (const id of save.units) left.delete(id);
+  }
+  return left;
+}
+
+/** Merges each unit edit into `base`, skipping a unit that is not there (S11). */
+function applyUnitEdits(
+  base: string,
+  edits: ReadonlyMap<string, string>,
+): { html: string; changed: boolean; applied: Map<string, string> } {
+  let html = base;
+  let changed = false;
+  const applied = new Map<string, string>();
+  for (const [id, raw] of edits) {
+    const merged = mergeUnitEdit(html, id, raw);
+    if (!merged) continue;
+    applied.set(id, raw);
+    html = merged.html;
+    changed = changed || merged.changed;
+  }
+  return { html, changed, applied };
 }
 
 type ChipStatus = 'saving' | 'saved' | 'failed';
 
 /**
- * The status chip (spec §6.3.5, ruling S4). It shows the newest save's state, except that a
- * failure stays until its Retry is sent or a later save that carries it succeeds. It holds one
- * failure, the newest. "Saved" hides after SAVED_CHIP_MS; any new save cancels that.
+ * The status chip (spec §6.3.5, rulings S4 and S11). It shows the newest save's state, except that
+ * a failure stays until its Retry is sent or later successful saves of its slide cover every unit
+ * it edited. It holds one failure, the newest. "Saved" hides after SAVED_CHIP_MS; any new save
+ * cancels that.
  */
 function useSaveStatus() {
   const latestSeqRef = useRef(0);
   const failureRef = useRef<SaveTicket | null>(null);
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Saves not answered yet. */
+  const inFlightRef = useRef(new Set<SaveTicket>());
+  /** Saves that succeeded and could still cover a failure an older in-flight save reports. */
+  const succeededRef = useRef<SaveCover[]>([]);
   const [latest, setLatest] = useState<'saving' | 'saved' | null>(null);
   const [failure, setFailureState] = useState<SaveTicket | null>(null);
-  /** Per live record, the newest save that succeeded. */
-  const [newestSaved] = useState(() => new WeakMap<LiveRecord, SaveTicket>());
 
   useEffect(() => {
     const timer = hideTimerRef;
@@ -248,25 +281,35 @@ function useSaveStatus() {
 
   const begin = (save: SaveTicket) => {
     cancelHide();
+    inFlightRef.current.add(save);
     latestSeqRef.current = save.seq;
     setLatest('saving');
   };
 
   const settle = (save: SaveTicket, status: TextCommitResult['status']) => {
+    const inFlight = inFlightRef.current;
+    inFlight.delete(save);
+    if (status === 'saved') succeededRef.current.push(coverOf(save));
+
     const current = failureRef.current;
-    if (status === 'saved' && save.record) {
-      const prev = newestSaved.get(save.record);
-      if (!prev || save.seq > prev.seq) newestSaved.set(save.record, save);
-    }
     if (status === 'failed') {
-      // Answers can come back out of order: a later save that carries this edit may already
-      // have succeeded, and then the edit is stored and there is nothing to retry.
-      const stored = save.record ? newestSaved.get(save.record) : undefined;
-      const superseded = stored !== undefined && carries(stored, save);
-      if (!superseded && (!current || save.seq > current.seq)) setFailure(save);
-    } else if (status === 'saved' && current && carries(save, current)) {
-      setFailure(null);
+      if (!current || save.seq > current.seq) {
+        // Answers can come back out of order: later saves that already succeeded may have
+        // stored every unit this one edited, and then there is nothing to retry.
+        const left = uncovered(save, succeededRef.current);
+        if (left.size > 0) setFailure({ ...save, unitEdits: left });
+      }
+    } else if (status === 'saved' && current) {
+      // A partial cover drops those units from the failure; a full cover clears it.
+      const left = uncovered(current, [coverOf(save)]);
+      if (left.size === 0) setFailure(null);
+      else if (left.size < current.unitEdits.size) setFailure({ ...current, unitEdits: left });
     }
+
+    // Only a save still in flight can fail later, and only a save sent after it can cover it.
+    const oldest = Math.min(...Array.from(inFlight, (t) => t.seq));
+    succeededRef.current = succeededRef.current.filter((c) => c.seq > oldest);
+
     // An older save settling never replaces the newer one's state.
     if (save.seq !== latestSeqRef.current) return;
     if (status === 'saved') {
@@ -288,8 +331,12 @@ function useSaveStatus() {
     return f;
   };
 
+  /** The failure's unit edits that no later save still in flight carries (S11). */
+  const notInFlight = (f: SaveTicket): Map<string, string> =>
+    uncovered(f, Array.from(inFlightRef.current, coverOf));
+
   const status: ChipStatus | null = failure ? 'failed' : latest;
-  return { status, begin, settle, takeFailure };
+  return { status, begin, settle, takeFailure, notInFlight };
 }
 
 /**
@@ -508,20 +555,52 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       // S4: the record still holds the failed edit and every later one on that slide, so
       // re-send all of it; the failed payload alone would revert the later edits.
       submit({
-        carriesFrom: ++seqRef.current,
         slideId: live.slideId,
         html: stripEditAnnotations(live.annotatedHtml),
         record: live,
+        unitEdits: new Map(live.unitEdits),
       });
-    } else {
-      // C20: the record is gone (paged away, rebuilt): re-send exactly what failed.
-      submit({
-        carriesFrom: failed.carriesFrom,
-        slideId: failed.slideId,
-        html: failed.html,
-        record: null,
-      });
+      return;
     }
+
+    // S11: the record is gone (paged away, rebuilt), so its snapshot may predate later edits of
+    // the slide. Rebase the failed unit edits onto the slide's latest html instead. A unit that a
+    // later save still in flight carries has a newer edit: leave it to that save.
+    const edits = chip.notInFlight(failed);
+    if (live !== null && live.slideId === failed.slideId) {
+      // The slide is on screen again: its record holds the deck's html plus every box since.
+      const rebased = applyUnitEdits(live.annotatedHtml, edits);
+      if (!rebased.changed) return; // already there: nothing to send
+      live.annotatedHtml = rebased.html;
+      for (const [id, raw] of rebased.applied) live.unitEdits.set(id, raw);
+      // A box whose commit is still on its way builds on the rebased edits too, so its save
+      // does not undo them.
+      const s = sessionRef.current;
+      if (isBoxOpen(s, live)) {
+        s.baseAnnotatedHtml = applyUnitEdits(s.baseAnnotatedHtml, rebased.applied).html;
+      }
+      submit({
+        slideId: live.slideId,
+        html: stripEditAnnotations(rebased.html),
+        record: live,
+        unitEdits: new Map(live.unitEdits),
+      });
+      return;
+    }
+    const deckSlide = slides.find((sl) => sl.slide_id === failed.slideId);
+    if (!deckSlide) {
+      // The slide is gone: send what failed unchanged, and the viewer reports the removal.
+      submit({ slideId: failed.slideId, html: failed.html, record: null, unitEdits: failed.unitEdits });
+      return;
+    }
+    const rebased = applyUnitEdits(annotateEditableUnits(deckSlide.html).html, edits);
+    if (!rebased.changed) return; // already stored: nothing to send
+    submit({
+      slideId: failed.slideId,
+      html: stripEditAnnotations(rebased.html),
+      record: null,
+      unitEdits: rebased.applied,
+    });
   };
 
   // ── bridge messages ──
@@ -530,7 +609,6 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     const live = recordRef.current;
     if (!live) return;
     const s: EditSession = {
-      seq: ++seqRef.current,
       source,
       slideId: live.slideId,
       unitId,
@@ -551,11 +629,14 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     s.baseAnnotatedHtml = merged.html;
     const onRecord = recordRef.current === s.record;
     if (onRecord) s.record.annotatedHtml = merged.html;
+    // S11: set before the save goes, and the save carries the record's whole map, since the
+    // session's base came from that record.
+    s.record.unitEdits.set(s.unitId, editedHtml);
     submit({
-      carriesFrom: s.seq,
       slideId: s.slideId,
       html: stripEditAnnotations(merged.html),
       record: onRecord ? s.record : null,
+      unitEdits: new Map(s.record.unitEdits),
     });
   };
 

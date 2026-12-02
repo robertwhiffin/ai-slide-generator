@@ -842,6 +842,110 @@ describe('SlideStage status chip', () => {
     expect(frame()).toBe(slide1Frame);
     expect(srcdoc()).toBe(editableDoc(HTML_1, ''));
   });
+
+  // T3-A10 (S11): Retry rebases the failed save's unit edits onto the slide's latest html, so
+  // it never overwrites an edit made after paging away and back rebuilt the slide.
+  const NEWER = HTML_0.replace('Title zero', 'Newer title');
+  const prevSlide = () => fireEvent.click(screen.getByTestId('stage-prev'));
+
+  async function failTitleThenPageAwayAndBack(s: ReturnType<typeof saves>) {
+    await saveTitle(frameWin());
+    await s.settle(0, { status: 'failed' });
+    expect(chip()).toHaveTextContent(/^Not saved/);
+    next();
+    prevSlide();
+    expect(position()).toHaveTextContent('1 / 3');
+    // Rebuilt from the stored html: the failed title is no longer on screen.
+    expect(srcdoc()).toBe(editableDoc(HTML_0, SCRIPTS_0));
+  }
+
+  it('(i) Retry after paging away and back keeps a later saved edit', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    await failTitleThenPageAwayAndBack(s);
+
+    await saveBody(frameWin());
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_BODY]);
+    await s.settle(1, { status: 'saved', html: H_BODY });
+    update({ slides: deck({ 'slide-0': H_BODY }) });
+    expect(chip()).toHaveTextContent(/^Not saved/);
+    expect(retry()).toHaveTextContent(/^Retry$/);
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn).toHaveBeenCalledTimes(3);
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_BOTH]);
+    expect(chip()).toHaveTextContent(/^Saving…$/);
+  });
+
+  it('(ii) a later saved edit of the same box supersedes its failed edit', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    await failTitleThenPageAwayAndBack(s);
+
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'Newer title', win);
+    await end(TITLE, win);
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', NEWER]);
+    await s.settle(1, { status: 'saved', html: NEWER });
+    update({ slides: deck({ 'slide-0': NEWER }) });
+
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(retry()).toBeNull();
+    advance(1500);
+    expect(chip()).toBeNull();
+    expect(s.fn).toHaveBeenCalledTimes(2);
+    expect(s.fn.mock.calls.slice(1).some(([, html]) => html.includes('>New title<'))).toBe(false);
+  });
+
+  // S11 reading: a later edit of the same box that is still being saved also supersedes the
+  // failed edit, so Retry must not write the older text over it.
+  it('Retry does not revert a later edit of the same box that is still being saved', async () => {
+    const s = saves();
+    renderStage({ editable: true, onCommitText: s.fn });
+    await failTitleThenPageAwayAndBack(s);
+
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'Newer title', win);
+    await end(TITLE, win);
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', NEWER]);
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn).toHaveBeenCalledTimes(2);
+    expect(chip()).toHaveTextContent(/^Saving…$/);
+    expect(retry()).toBeNull();
+
+    await s.settle(1, { status: 'saved', html: NEWER });
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(s.fn).toHaveBeenCalledTimes(2);
+  });
+
+  // S11 reading: the slide on screen takes the rebased edits, so a later box never undoes them.
+  it('after a rebased Retry, the next box builds on the retried edit', async () => {
+    const s = saves();
+    renderStage({ editable: true, onCommitText: s.fn });
+    await failTitleThenPageAwayAndBack(s);
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_TITLE]);
+    await saveBody(frameWin());
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_BOTH]);
+  });
+
+  it('a rebased Retry while a box is still open: that box keeps the retried edit', async () => {
+    const s = saves();
+    renderStage({ editable: true, onCommitText: s.fn });
+    await failTitleThenPageAwayAndBack(s);
+
+    const win = frameWin();
+    await start(BODY, 'text', win);
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_TITLE]);
+    await commit(BODY, 'New body', win);
+    await end(BODY, win);
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_BOTH]);
+  });
 });
 
 // ── paging ───────────────────────────────────────────────────────────────────
