@@ -575,6 +575,28 @@ describe('SlideStage own saves keep the frame', () => {
     expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_BODY]);
     expect(s.fn.mock.calls[1][1]).not.toContain('Refused title');
   });
+
+  // Review (task 3): S5's "stored html" never moves back when the answers come out of order.
+  it('an older save answering saved after a newer one does not move the stored html back', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    const frameBefore = frame();
+    const srcBefore = srcdoc();
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await start(BODY, 'text', win);
+    await commit(BODY, 'New body', win);
+    await end(BODY, win);
+    await s.settle(1, { status: 'saved', html: H_BOTH });
+    await s.settle(0, { status: 'saved', html: H_TITLE });
+
+    // The deck comes back holding the newer save: it is the stage's own, so the frame stays.
+    update({ slides: deck({ 'slide-0': H_BOTH }) });
+    expect(frame()).toBe(frameBefore);
+    expect(srcdoc()).toBe(srcBefore);
+  });
 });
 
 // ── status chip ──────────────────────────────────────────────────────────────
@@ -724,6 +746,58 @@ describe('SlideStage status chip', () => {
     expect(chip()).toHaveTextContent(/^Saving…$/);
     await s.settle(1, { status: 'saved', html: H_BOTH });
     expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  // Review (task 3), S4: a failure is cleared by a later save that carries it. Answers can come
+  // back out of order, so that save may have succeeded before the failure is reported.
+  it('a failure reported after a later save that carries it succeeded never shows', async () => {
+    const s = saves();
+    renderStage({ editable: true, onCommitText: s.fn });
+    const win = frameWin();
+    await saveTitle(win);
+    await saveBody(win);
+    await s.settle(1, { status: 'saved', html: H_BOTH });
+    expect(chip()).toHaveTextContent(/^Saved$/);
+
+    await s.settle(0, { status: 'failed' });
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(retry()).toBeNull();
+    advance(1500);
+    expect(chip()).toBeNull();
+  });
+
+  it("a failure still shows when only another slide's later save succeeded first", async () => {
+    const s = saves();
+    renderStage({ editable: true, onCommitText: s.fn });
+    await saveTitle(frameWin());
+    next();
+    const win1 = frameWin();
+    await start(TITLE_1, 'text', win1);
+    await commit(TITLE_1, 'Fresh title', win1);
+    await end(TITLE_1, win1);
+    await s.settle(1, { status: 'saved', html: HTML_1.replace('Title one', 'Fresh title') });
+
+    await s.settle(0, { status: 'failed' });
+    expect(chip()).toHaveTextContent(/^Not saved/);
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_TITLE]);
+  });
+
+  // Review (task 3): a Retry that cannot be sent must not throw the failed edit away.
+  it('Retry with no onCommitText keeps the failure', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    await saveTitle(frameWin());
+    await s.settle(0, { status: 'failed' });
+    update({ onCommitText: undefined });
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(chip()).toHaveTextContent(/^Not saved/);
+    expect(retry()).not.toBeNull();
+
+    update({ onCommitText: s.fn });
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_TITLE]);
   });
 
   it('a new save cancels the Saved hide timer', async () => {

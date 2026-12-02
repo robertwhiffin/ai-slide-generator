@@ -226,6 +226,8 @@ function useSaveStatus() {
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [latest, setLatest] = useState<'saving' | 'saved' | null>(null);
   const [failure, setFailureState] = useState<SaveTicket | null>(null);
+  /** Per live record, the newest save that succeeded. */
+  const [newestSaved] = useState(() => new WeakMap<LiveRecord, SaveTicket>());
 
   useEffect(() => {
     const timer = hideTimerRef;
@@ -252,8 +254,16 @@ function useSaveStatus() {
 
   const settle = (save: SaveTicket, status: TextCommitResult['status']) => {
     const current = failureRef.current;
+    if (status === 'saved' && save.record) {
+      const prev = newestSaved.get(save.record);
+      if (!prev || save.seq > prev.seq) newestSaved.set(save.record, save);
+    }
     if (status === 'failed') {
-      if (!current || save.seq > current.seq) setFailure(save);
+      // Answers can come back out of order: a later save that carries this edit may already
+      // have succeeded, and then the edit is stored and there is nothing to retry.
+      const stored = save.record ? newestSaved.get(save.record) : undefined;
+      const superseded = stored !== undefined && carries(stored, save);
+      if (!superseded && (!current || save.seq > current.seq)) setFailure(save);
     } else if (status === 'saved' && current && carries(save, current)) {
       setFailure(null);
     }
@@ -489,6 +499,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   };
 
   const retrySave = () => {
+    // Nothing can send it: keep the failure (and its Retry) rather than drop the edit.
+    if (!onCommitText) return;
     const failed = chip.takeFailure();
     if (!failed) return;
     const live = recordRef.current;
