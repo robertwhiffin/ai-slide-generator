@@ -1225,6 +1225,61 @@ describe('SlideStage status chip', () => {
     expect(s.fn).toHaveBeenCalledTimes(3);
     expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_TITLE]);
   });
+
+  // Re-review 2 (S13.2, S13.7): the read-only document shows the deck's html, but once editing
+  // returns, the reused record's document carries every box committed on it, saved or not.
+  it('editing switched off and back on shows the slide with its unsaved edit', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    await saveTitle(frameWin());
+    await s.settle(0, { status: 'failed' });
+
+    update({ editable: false });
+    expect(srcdoc()).toBe(todayDoc(HTML_0, SCRIPTS_0));
+    update({ editable: true });
+    expect(srcdoc()).toBe(editableDoc(H_TITLE, SCRIPTS_0));
+
+    await saveBody(frameWin());
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_BOTH]);
+  });
+
+  // Re-review 2 (R7): a rebased Retry also reaches a box whose frame was paged away, so that
+  // box's late commit carries the retried edit instead of writing over it.
+  it('a rebased Retry reaches a box left open by paging away: its late commit keeps the retried edit', async () => {
+    const s = saves();
+    const { update } = renderStage({ editable: true, onCommitText: s.fn });
+    await failTitleThenRebuildRecord(s, update);
+    const win = frameWin();
+    await start(BODY, 'text', win);
+    next();
+    expect(position()).toHaveTextContent('2 / 3');
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_TITLE]);
+    await commit(BODY, 'New body', win);
+    await end(BODY, win);
+    expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_BOTH]);
+
+    prevSlide();
+    expect(srcdoc()).toBe(editableDoc(H_BOTH, SCRIPTS_0, { css: CSS_2 }));
+  });
+
+  // Re-review 2 (R6): a rejected save closes a box on its record even after paging away, so that
+  // box's late commit never resubmits the refused text from its base.
+  it('a rejected save off screen: a late commit from its slide never resubmits the refused text', async () => {
+    const s = saves();
+    renderStage({ editable: true, onCommitText: s.fn });
+    const win = frameWin();
+    await saveBody(win);
+    expect(s.fn.mock.calls[0]).toEqual(['slide-0', H_BODY]);
+    await start(TITLE, 'text', win);
+    next();
+    await s.settle(0, { status: 'rejected' });
+
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(s.fn.mock.calls.slice(1).some(([, html]) => html.includes('>New body<'))).toBe(false);
+  });
 });
 
 // ── paging ───────────────────────────────────────────────────────────────────
