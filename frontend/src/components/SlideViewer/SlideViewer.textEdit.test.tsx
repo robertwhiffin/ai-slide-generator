@@ -746,6 +746,26 @@ describe('S1: text saves are serialised (T4-A1)', () => {
       withBody(withTitle(H1, 1, 'T-b'), 1, 'B-a'),
     ]);
   });
+
+  it('a save queued behind another sends nothing once the session has switched', async () => {
+    // Deck B shares A's slide ids in another order. Looked up in B's deck, s1 is third, so the
+    // queued save would write A's slide 1 over A's slide 3.
+    const deckB = deckOf(['s2', H2], ['s3', H3], ['s1', H1]);
+    const server = fakeServer({ 'sess-A': DECK(), 'sess-B': deckB });
+    const v = mount({ deckKey: 'sess-A', sessionId: 'sess-A' });
+    const win = frameWin();
+    await editBox(TITLE, 'New title', win); // in flight
+    await editBox(BODY, 'New body', win); // queued behind it
+    const first = withTitle(H1, 1, 'New title');
+    expect(updateCalls()).toEqual([[0, first, 'sess-A']]);
+
+    v.set({ deckKey: 'sess-B', sessionId: 'sess-B', deck: deckB });
+    await server.resolve(0);
+    await act(async () => {
+      await flush();
+    });
+    expect(updateCalls()).toEqual([[0, first, 'sess-A']]);
+  });
 });
 
 describe('S2 / C23: Optimize and Generate image wait for the text save', () => {
@@ -921,6 +941,31 @@ describe('S2 / C23: Optimize and Generate image wait for the text save', () => {
     await end(TITLE, win);
     expect(api.updateSlide).toHaveBeenCalledTimes(1);
     await server.resolve(0);
+    await act(async () => {
+      await flush();
+    });
+    expect(v.spies.onSendMessage).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
+  it('S2: losing the lock while Optimize or Generate image waits stops them, also once it comes back', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount({ imageGenerationAvailable: true });
+    const win = frameWin();
+    await start(TITLE, win);
+    fireEvent.click(optimize());
+    fireEvent.click(imageAction());
+    // AppLayout on losing the lock: readOnly, and no onSlideChange nor onSendMessage.
+    v.set({ readOnly: true, withSlideChange: false, withSend: false });
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
+    await server.resolve(0);
+    await act(async () => {
+      await flush();
+    });
+    // The lock comes back. Neither action that was voided fires late.
+    v.set({ readOnly: false, withSlideChange: true, withSend: true });
     await act(async () => {
       await flush();
     });

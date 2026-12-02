@@ -571,8 +571,8 @@ const ViewerBody = forwardRef<
     return link;
   };
 
-  // Notes-only save (D8): never touches the slide HTML. Mirrors handleUpdateSlide's
-  // refresh and conflict handling, and rethrows so the drawer shows its error.
+  // Notes-only save (D8): never touches the slide HTML. Refreshes like the other slide
+  // writes (guarded by the edit counter), and rethrows so the drawer shows its error.
   const handleSaveNotes = async (index: number, slideId: string, fields: { speaker_notes?: string; talk_track?: string }) => {
     if (!sessionId || !onSlideChange) return;
     const editId = ++deckEditCounterRef.current;
