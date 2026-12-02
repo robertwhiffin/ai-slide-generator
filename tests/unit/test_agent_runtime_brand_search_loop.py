@@ -909,10 +909,13 @@ def test_no_toolset_binds_and_calls_exactly_as_today(monkeypatch, context_kwargs
     assert chat.raw_inputs == [result.diagnostics.assembled_prompt]
     (chain,) = helper_returns
     assert type(chain) is RunnableSequence
-    assert len(chain.steps) == 4
-    assert chain.steps[1].func is runtime_module._default_omitted_finding_objectives
-    assert isinstance(chain.steps[2], PydanticToolsParser)
-    assert chain.steps[3].func is runtime_module._require_structured_output
+    assert len(chain.steps) == 5
+    # The refusal check runs first, before anything reads the reply.
+    assert chain.steps[1].func.func is runtime_module.raise_if_refused
+    assert chain.steps[1].func.keywords == {"agent_key": "builder"}
+    assert chain.steps[2].func is runtime_module._default_omitted_finding_objectives
+    assert isinstance(chain.steps[3], PydanticToolsParser)
+    assert chain.steps[4].func is runtime_module._require_structured_output
 
 
 def test_an_adapter_without_the_loop_still_serves_a_run_without_a_toolset():

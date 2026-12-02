@@ -45,12 +45,31 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-ModelFaultKind = Literal["rate_limited", "server_error", "timeout", "connection", "not_transient"]
+ModelFaultKind = Literal[
+    "rate_limited", "server_error", "timeout", "connection", "refused", "not_transient"
+]
 
 #: The kinds a retry or a later turn can succeed on.
 TRANSIENT_FAULT_KINDS: frozenset[str] = frozenset(
     {"rate_limited", "server_error", "timeout", "connection"}
 )
+
+
+class ModelRefusalError(Exception):
+    """The model declined the request: its reply carries a refusal finish reason.
+
+    A refusal is a verdict on the request, not a fault that clears by itself, and every
+    repeat counts against the workspace's shared model profile, so it is never retried,
+    nudged or re-run.  The text is code-owned: the provider's own words never reach it.
+    """
+
+    def __init__(self, *, agent_key: str, finish_reason: str) -> None:
+        self.agent_key = agent_key
+        self.finish_reason = finish_reason
+        super().__init__(
+            f"the {agent_key} model declined the request (finish_reason={finish_reason})"
+        )
+
 
 # Checked before the connection classes: APITimeoutError subclasses APIConnectionError and
 # httpx.TimeoutException subclasses httpx.TransportError.
@@ -87,7 +106,8 @@ def model_fault_kind(error: BaseException) -> ModelFaultKind:
     """Name the provider fault behind *error*, read off its ``raise ... from`` chain.
 
     Walks ``__cause__ or __context__`` with a seen-set; the first recognised link decides:
-    a timeout class, then a connection class, then ``InternalError``, then an
+    a ``ModelRefusalError`` (``refused``: the model declined, never transient), a
+    timeout class, then a connection class, then ``InternalError``, then an
     ``openai.APIStatusError`` by status.  An error with no recognised cause is
     ``not_transient``.
     """
@@ -95,6 +115,8 @@ def model_fault_kind(error: BaseException) -> ModelFaultKind:
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
         seen.add(id(current))
+        if isinstance(current, ModelRefusalError):
+            return "refused"
         if isinstance(current, _TIMEOUT_ERRORS):
             return "timeout"
         if isinstance(current, _CONNECTION_ERRORS):

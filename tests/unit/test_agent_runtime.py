@@ -2067,9 +2067,11 @@ def test_production_run_binds_exactly_as_before_and_reads_no_usage(monkeypatch):
     # ``with_config`` wrapper sits around it.
     assert type(helper_returns[0]) is RunnableSequence
     assert helper_returns[0].first is bound
-    assert len(helper_returns[0].steps) == 4
+    assert len(helper_returns[0].steps) == 5
+    # The refusal check runs first, before anything reads the reply.
+    assert helper_returns[0].steps[1].func.func is runtime_module.raise_if_refused
     assert (
-        helper_returns[0].steps[1].func
+        helper_returns[0].steps[2].func
         is runtime_module._default_omitted_finding_objectives
     )
 
