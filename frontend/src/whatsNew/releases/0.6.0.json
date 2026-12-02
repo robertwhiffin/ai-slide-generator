@@ -1,0 +1,11 @@
+{
+  "version": "0.6.0",
+  "date": "2026-12-02",
+  "items": [
+    { "title": "Exports that match your slides", "body": "PowerPoint and Google Slides exports now keep your layout, line breaks, tables and styling as Tellr shows them." },
+    { "title": "Talk Tracks and Notes", "body": "Agent mode decks now come with a talk track and notes for each slide, editable in the Talk track and Notes tabs." },
+    { "title": "Presenter view", "body": "While presenting, press P to open a private window with your talk track and next slide, or N to show your notes." },
+    { "title": "Notes in your exports", "body": "PowerPoint and Google Slides exports put each slide's talk track and notes in the speaker notes." },
+    { "title": "One bad slide no longer sinks the deck", "body": "If a slide can't be exported, the rest of the deck still downloads and Tellr tells you which slide failed." }
+  ]
+}
