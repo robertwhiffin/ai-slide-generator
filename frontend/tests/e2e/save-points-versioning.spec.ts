@@ -247,7 +247,7 @@ test.describe('Save Points - No-Genie Mode', () => {
 
   test('save point dropdown shows version entries', async ({ page }) => {
     const v1 = makeVersionListItem(1, 'Generated 3 slide(s)');
-    const v2 = makeVersionListItem(2, 'Edited slide 2 (HTML)');
+    const v2 = makeVersionListItem(2, 'Edited text on slide 2');
 
     await setupSavePointMocks(page, {
       versionState: { versions: [v2, v1], current_version: 2 },
@@ -264,13 +264,13 @@ test.describe('Save Points - No-Genie Mode', () => {
 
     // Both versions should appear in the dropdown
     await expect(page.getByText('Generated 3 slide(s)')).toBeVisible({ timeout: 3000 });
-    await expect(page.getByText('Edited slide 2 (HTML)')).toBeVisible({ timeout: 3000 });
+    await expect(page.getByText('Edited text on slide 2')).toBeVisible({ timeout: 3000 });
   });
 
   test('sequential edits each produce a version entry', async ({ page }) => {
     const v1 = makeVersionListItem(1, 'Generated 3 slide(s)');
-    const v2 = makeVersionListItem(2, 'Edited slide 2 (HTML)');
-    const v3 = makeVersionListItem(3, 'Edited slide 1 (HTML)');
+    const v2 = makeVersionListItem(2, 'Edited text on slide 2');
+    const v3 = makeVersionListItem(3, 'Edited text on slide 1');
 
     await setupSavePointMocks(page, {
       versionState: { versions: [v3, v2, v1], current_version: 3 },
@@ -287,8 +287,8 @@ test.describe('Save Points - No-Genie Mode', () => {
 
     // All three versions visible
     await expect(page.getByText('Generated 3 slide(s)')).toBeVisible({ timeout: 3000 });
-    await expect(page.getByText('Edited slide 2 (HTML)')).toBeVisible({ timeout: 3000 });
-    await expect(page.getByText('Edited slide 1 (HTML)')).toBeVisible({ timeout: 3000 });
+    await expect(page.getByText('Edited text on slide 2')).toBeVisible({ timeout: 3000 });
+    await expect(page.getByText('Edited text on slide 1')).toBeVisible({ timeout: 3000 });
   });
 
   test('no-genie verification returns unable_to_verify and sync still fires', async ({ page }) => {
@@ -375,7 +375,7 @@ test.describe('Save Points - Version Preview', () => {
 
   test('clicking a version entry triggers preview fetch', async ({ page }) => {
     const v1 = makeVersionListItem(1, 'Generated 3 slide(s)');
-    const v2 = makeVersionListItem(2, 'Edited slide 2 (HTML)');
+    const v2 = makeVersionListItem(2, 'Edited text on slide 2');
     let previewFetched = false;
 
     await setupSavePointMocks(page, {
@@ -535,8 +535,8 @@ test.describe('User Journey - No-Genie: cumulative edits in save points', () => 
     });
 
     const v1 = makeVersionListItem(1, 'Generated 3 slide(s)');
-    const v2 = makeVersionListItem(2, 'Edited slide 2 (HTML)');
-    const v3 = makeVersionListItem(3, 'Edited slide 1 (HTML)');
+    const v2 = makeVersionListItem(2, 'Edited text on slide 2');
+    const v3 = makeVersionListItem(3, 'Edited text on slide 1');
 
     await setupSavePointMocks(page, {
       versionState: { versions: [v3, v2, v1], current_version: 3 },
@@ -547,10 +547,10 @@ test.describe('User Journey - No-Genie: cumulative edits in save points', () => 
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildVersionPreviewResponse(1, 'Generated 3 slide(s)', originalDeck)) });
     });
     await page.route(/\/api\/slides\/versions\/2\?/, (route) => {
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildVersionPreviewResponse(2, 'Edited slide 2 (HTML)', deckAfterEditSlide2)) });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildVersionPreviewResponse(2, 'Edited text on slide 2', deckAfterEditSlide2)) });
     });
     await page.route(/\/api\/slides\/versions\/3\?/, (route) => {
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildVersionPreviewResponse(3, 'Edited slide 1 (HTML)', deckAfterBothEdits)) });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildVersionPreviewResponse(3, 'Edited text on slide 1', deckAfterBothEdits)) });
     });
 
     await goToGenerator(page);
@@ -570,13 +570,13 @@ test.describe('User Journey - No-Genie: cumulative edits in save points', () => 
 
     // --- Preview v2 (only slide 2 edited): title should reflect edit on slide 2 ---
     await savePointButton.click();
-    await page.getByText('Edited slide 2 (HTML)').click();
+    await page.getByText('Edited text on slide 2').click();
     await page.waitForTimeout(1500);
     await expect(savePointButton).toContainText('Previewing v2');
 
     // --- Preview v3 (BOTH edits): THIS IS THE KEY BUG ASSERTION ---
     await savePointButton.click();
-    await page.getByText('Edited slide 1 (HTML)').click();
+    await page.getByText('Edited text on slide 1').click();
     await page.waitForTimeout(1500);
     await expect(savePointButton).toContainText('Previewing v3');
     // The deck title is the same, but the slide count should still be 3

@@ -3958,7 +3958,7 @@ class ChatService:
         try:
             self.create_save_point(
                 session_id=session_id,
-                description=f"Edited slide {index + 1} (HTML)",
+                description=f"Edited text on slide {index + 1}",
                 deck=current_deck,
             )
         except Exception as e:

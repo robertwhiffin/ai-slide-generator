@@ -281,7 +281,7 @@ class TestPanelEditPlusChatEdit:
                 html_content=deck.knit(), slide_count=len(deck.slides),
                 deck_dict=deck.to_dict(),
             )
-            service.create_save_point(session_id, "Edited slide 1 (HTML)")
+            service.create_save_point(session_id, "Edited text on slide 1")
 
             # Chat edit on slide 2
             chat_html = _modify_slide_html(deck, 1, "chat-edit")

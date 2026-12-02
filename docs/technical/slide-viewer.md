@@ -25,8 +25,8 @@ AppLayout
 └── SlideViewer (flex-1)
     ├── ThumbnailRibbon (w-40, fixed left)       ← thumbnails, drag-reorder, unseen dots, insert gaps, New chips
     └── [stage column]
-        ├── stage toolbar                        ← verify / new slide / edit HTML / delete (edit mode only)
-        ├── SlideStage (flex-1)                  ← single slide iframe + prev/next arrows
+        ├── stage toolbar                        ← verify / new slide / delete (edit mode only)
+        ├── SlideStage (flex-1)                  ← single slide iframe + prev/next arrows + in-place text editing (format bar, save chip)
         └── FeedbackDrawer (collapsible bottom)  ← tabbed shell: AI feedback, Notes
 ```
 
@@ -64,33 +64,36 @@ Keyboard navigation is driven by a `window`-level `keydown` listener in `SlideVi
 
 The reason matters: PRD workstream 8 will add inline WYSIWYG editable regions directly on the stage. If the guard used propagation-stopping, events inside those editable regions would stop propagating before reaching the window listener — which looks correct today but would silently break the moment workstream 8 adds an editable element that captures keydown for its own editing. The `document.activeElement` check covers any future editable element automatically, without any change to the guard.
 
-**Iframe boundary (INVARIANT — the stage iframe must take neither pointer nor keyboard focus):**
-Keydown inside the slide iframe fires in the iframe's own browsing context and
-**never reaches the parent `window` listener**, and in the parent
-`document.activeElement` becomes the `<iframe>` element itself.
+### In-place text editing
 
-That is why `SlideStage` renders the iframe with **both** `pointer-events: none` **and**
-`tabIndex={-1}`. Both are required: `pointer-events` only blocks the mouse, so on its own a
-Tab key still moves focus into the iframe and reintroduces the trap below. Without it
-the iframe swallowed input in two user-visible ways: a single click on the slide
-moved focus into the iframe and killed keyboard paging permanently (and `Escape`
-could not recover it, because the iframe is *inside* `stageRef`, so the containment
-check skipped the refocus), and wheel-over-the-stage paging did not work anywhere
-except a ~16px margin around the slide, because the iframe covered the rest.
-`ThumbnailRibbon` does the same for its preview iframes.
+Text on the stage is edited where it sits: click a box, type, click away. The code is in `frontend/src/components/SlideViewer/SlideStage.tsx` (the stage), `FormatBar.tsx` (the floating bar), `frontend/src/services/inlineEdit.ts` (the editing model and sanitiser), `frontend/src/services/editBridgeProtocol.ts` (the message types) and the edit bridge, `EDIT_BRIDGE_SCRIPT`, in `frontend/src/services/slideDocument.ts`.
 
-**Accepted trade-off:** because the slide cannot receive pointer events, users cannot select
-or copy text out of a slide, follow in-slide links, or use Chart.js hover tooltips. Those all
-worked when the slide was a scrolling tile. The stage is a pager, so this is judged an
-acceptable loss for now — but it IS a loss, not a no-op, and it is the reason to be careful
-about "just re-enabling pointer events" to fix a future interaction bug. If in-slide
-interaction is wanted back, it needs a deliberate design that keeps paging and focus working
-(see the workstream 8 notes below).
+**Why the bridge runs inside the frame.** The other option was to render the slide into a shadow root on the parent page while editing. That is a second rendering path with its own CSS and script isolation problems, and every surface must go through `buildSlideDocument`. `buildSlideDocument` adds the bridge only when the stage is editable, so the read-only stage, the thumbnail ribbon, presentation mode and exports render as before.
 
-Note: the `sandbox="allow-scripts"` attribute does **not** make iframe content
-non-interactive. `sandbox` governs capabilities such as form submission and
-navigation; it does not disable input elements or stop them receiving focus. The
-`pointer-events: none` + `tabIndex={-1}` pair is what keeps focus out, not `sandbox`.
+**The editable gate.** `SlideViewer` makes the stage editable only when the viewer is not read-only, the deck has an `onSlideChange` handler, there is a session, and no turn is running (`insertDisabled`, which AppLayout sets from `isGenerating`). The stage also needs `onCommitText`. Without both it renders the read-only document, so editing is off for people who can only view the deck and while the AI is working. If editing is switched off with a box open, the stage keeps that box's document for up to one second so the box can save first, then closes it. The save still goes through, and the server decides whether to accept it.
+
+**Pointer and focus.** The stage's iframe always has `sandbox="allow-scripts"` and `tabIndex={-1}`. Its `pointer-events` is `auto` only while the stage is editable and `none` otherwise, so a read-only slide takes no clicks or wheel and they reach the stage container. `sandbox` does not stop a frame taking focus; `tabIndex={-1}` and the pointer rule do. Keydown and wheel inside the frame never reach the viewer's `window` listener, which is why the bridge forwards them while no box is open (see Boxes and keys). A read-only slide therefore still cannot be selected, its chart tooltips do not show, and its links do not work. Links in an editable slide never navigate the frame.
+
+**The message protocol.** The bridge and the stage talk only through the `tellr:edit-*` messages typed in `editBridgeProtocol.ts`. The bridge posts `edit-ready`, `edit-start`, `edit-commit`, `edit-cancel`, `edit-end`, `edit-selection`, `edit-key` and `edit-wheel`. The stage posts `edit-format` back. The stage reads every message through `parseBridgeMessage`, which rejects anything that is not exactly one of the eight bridge messages. The presentation-mode `tellr:slide-key` message is not part of this protocol.
+
+**Source checks.** The stage acts on bridge messages only when they come from its own frame's `contentWindow`. `edit-commit`, `edit-cancel` and `edit-end` must also come from the window the open box was opened in, and must name that box. The bridge obeys `edit-format` only from `window.parent`, and only while a box is open. The slide's own scripts share the frame and can post too, so commit content is untrusted: `edit-commit` carries the box's raw `innerHTML`, and `mergeUnitEdit` sanitises it before it is merged into the slide.
+
+**Boxes and keys.** Each text block or list is a unit. Clicking one opens it as a box, and only one box is open at a time. Clicking another box commits the first and opens the second. Clicking outside every box commits and closes the open one, and so does moving focus out of the frame. Tab commits. Escape restores the box to how it was when it opened and sends no commit. ⌘/Ctrl+B, I and U toggle bold, italic and underline. Enter adds a line break, or a new bullet in a list. While a box is open nothing is forwarded, so typing never pages. With no box open, the bridge forwards every key (`edit-key`) and wheel (`edit-wheel`), and the stage pages from them with the viewer's key map and the same wheel threshold and cooldown as its own wheel.
+
+**Focus after a box.** After Tab, focus stays in the frame, so the next key is forwarded. After Escape, the stage moves focus to its root (`data-testid="slide-stage"`, `tabIndex={-1}`) if the frame still held it, so the viewer's key handler pages at once. Losing editability with a box open, or with the frame focused, does the same. A click into another box or out of the slide leaves focus where the user put it.
+
+**Format bar.** Selecting text inside an open box shows a floating bar above the selection: Bold, Italic, Underline and, in a list, Add bullet. The bar's mousedown is cancelled, so a click keeps focus and the box in the frame. After each command the bridge reports the marks at the selection, which set the buttons' pressed state.
+
+**Saving.** When a box closes with a change, the stage sends the whole slide's HTML to `onCommitText`: the slide as stored, with every box edited on it so far, saved or not. The viewer's `handleCommitText` runs saves one at a time, in commit order, because the server's session lock does not wait and a second save in flight would get a 409. Each save finds the slide by its id in the latest deck, PATCHes it, and refetches the deck. The server records each save as a save point described as "Edited text on slide N" (see [Save Points / Versioning](save-points-versioning.md)). The result decides what the save chip in the top right of the stage shows:
+- `saved`: "Saving…" while the save is in flight, then "Saved" for 1.5 seconds.
+- `rejected` (the server answered 409 or 423, or the slide was removed): the viewer shows a toast and refreshes the deck. The stage drops that slide's record, closes any box still open on it, and rebuilds the frame from the refreshed deck.
+- `failed` (anything else): the chip shows "Not saved" with a Retry button. Retry sends each slide's failed edits again.
+
+**Own saves keep the frame.** After the stage's own save, the refreshed deck carries the HTML the stage sent. The stage keeps the frame, so the next box opens without a reload, when that `slide.html` is the HTML it sent (or one it already holds for the slide) and the css, scripts and external scripts are unchanged. Otherwise the frame reloads from the refreshed deck.
+
+**Records and paging.** The stage keeps one edit record per slide for its lifetime, so edits survive paging away and back. A record is dropped when its slide leaves the deck or a save is rejected. The viewer keys the stage on the deck key, so a session switch starts with no records and no pending Retry.
+
+**Optimize layout and Generate image.** Both wait for an open box to close (at most one second) and for the save chain to finish, so the request sees the text the user has just typed. With nothing pending they act at once.
 
 ### Security Invariant — `buildSlideDocument`
 
@@ -188,7 +191,10 @@ A reviewer's `message` is written for the fixer and is technical (hex codes, siz
 | File | Responsibility |
 |------|----------------|
 | `frontend/src/components/SlideViewer/SlideViewer.tsx` | Public entry point. Wraps `ViewerProvider`. Renders empty state when deck is null or has no slides. Owns keyboard listener, seen-state lifecycle, stage CRUD (including the manual insert), the new-slide indicator effect, presentation-mode handle (`SlideViewerHandle` ref). |
-| `frontend/src/components/SlideViewer/SlideStage.tsx` | Renders the single current slide in a sandboxed iframe via `buildSlideDocument`. Handles wheel-paging (threshold + cooldown). Shows prev/next arrow controls and slide position counter. |
+| `frontend/src/components/SlideViewer/SlideStage.tsx` | Renders the single current slide in a sandboxed iframe via `buildSlideDocument`. Handles wheel-paging (threshold + cooldown). Shows prev/next arrow controls and slide position counter. When the viewer makes it editable, it runs in-place text editing: opens and closes text boxes from the bridge's messages, keeps one edit record per slide, sends each save through `onCommitText`, shows the save chip (Saving…, Saved, or Not saved with Retry) and places the format bar. See [In-place text editing](#in-place-text-editing). |
+| `frontend/src/components/SlideViewer/FormatBar.tsx` | Floating Bold, Italic, Underline and (in a list) Add bullet buttons over the selection in an open text box. Its mousedown is cancelled, so the slide frame keeps focus. |
+| `frontend/src/services/inlineEdit.ts` | Editing model (pure DOM, no React). `annotateEditableUnits` marks the editable text and list units of a slide, `mergeUnitEdit` sanitises one unit's edited HTML into the slide, and `stripEditAnnotations` gives the HTML that is saved. |
+| `frontend/src/services/editBridgeProtocol.ts` | The `tellr:edit-*` message types between the edit bridge in the slide frame and the stage, and `parseBridgeMessage`, which accepts only the exact shape of each message. |
 | `frontend/src/components/SlideViewer/ThumbnailRibbon.tsx` | Vertical ribbon of scaled slide thumbnails (each at `134/1280 ≈ 10.5%` scale). Drives current-slide selection on click. Supports drag-reorder via `@dnd-kit`. Shows amber unseen dot per slide, the insert gaps ("+") between thumbnails, and the "New" chip and ring on slides the indicator flags. Wheel events scroll the list only. |
 | `frontend/src/components/SlideViewer/FeedbackDrawer.tsx` | Collapsible tabbed drawer docked to the bottom of the stage column. One `feedback` tab today; tabbed shell ready for `notes`. Drag-resize handle (pointer capture). Shows per-slide findings led by their plain message, with a per-finding Show details toggle and Apply / Dismiss / Discuss actions. |
 | `frontend/src/components/SlideViewer/newSlides.ts` | Pure half of the new-slide indicator: `diffNewSlides`, `syntheticSlideId`, `NEW_SLIDE_INDICATOR_MS`. |
@@ -226,7 +232,7 @@ The stage toolbar (visible only when `readOnly=false`) provides:
 
 - **Verify** — calls `api.verifySlide(sessionId, currentIndex)`, updates the verification badge.
 - **New slide** (`stage-insert-slide`) — inserts a blank slide after the current one: `api.insertSlide(currentIndex + 1, sessionId)` posts to `POST /api/slides` with no HTML, so the server builds the deck's own blank frame (see [Backend Overview](backend-overview.md), "Inserting a blank slide by hand"). The viewer then refetches the deck with `api.getSlides`, hands it up through `onSlideChange`, and selects the new slide (see "New-slide indicator" below).
-- **Edit HTML** — opens `HTMLEditorModal`; on save calls `api.updateSlide(currentIndex, html, sessionId)`, then refreshes the deck.
+- **Edit text** — not a button: click text on the slide to edit it in place. See [In-place text editing](#in-place-text-editing).
 - **Delete** — confirms via `ConfirmDialog`, calls `api.deleteSlide(currentIndex, sessionId)`, then refreshes the deck.
 
 All CRUD handlers guard against concurrent edits with a monotonic `deckEditCounterRef` and surface 409 conflicts to the user with a refresh. A `deckKey` change (a session switch) and unmounting the viewer also move the counter on, so an in-flight refetch never hands the old session's deck to the new one (AppLayout's version gate resets on a switch and would accept it).
@@ -282,33 +288,9 @@ A blank slide is decided structurally by `frontend/src/services/blankSlide.ts` (
 
 Speaker notes are the first planned second tab (PRD workstream TBD).
 
-### Inline WYSIWYG editor (workstream 8)
+### Inline WYSIWYG editor
 
-PRD workstream 8 will add editable text regions on the slide. **Read the iframe-boundary
-invariant above before starting** — this is the part of the design most likely to trip you up.
-
-The stage iframe currently sets `pointer-events: none` and `tabIndex={-1}`, so the slide
-takes neither mouse nor keyboard focus. Making the slide editable means undoing that, and the
-moment focus can enter the iframe, two things break:
-
-- **Keyboard paging stops.** Keydowns fire in the iframe's browsing context and never reach
-  the parent `window` listener. `isTypingTarget` cannot help: it never runs, because the
-  event does not arrive. This is not a guard bug — it is a browsing-context boundary.
-- **Wheel-to-page stops** over the slide area, for the same reason.
-
-Two workable approaches, in order of preference:
-
-1. **Keep editing in the parent document.** Overlay editable regions positioned over the
-   slide rather than inside the iframe. The existing focus guard then works unchanged,
-   because `document.activeElement` is a real parent-document element and
-   `isTypingTarget` sees it (`INPUT`/`TEXTAREA`/`contentEditable`).
-2. **If editing must live inside the iframe,** forward keyboard events out with a
-   `postMessage` bridge — `KEY_BRIDGE_SCRIPT` in `frontend/src/services/slideDocument.ts`
-   already does exactly this for presentation mode (`includeKeyBridge`). You would then
-   need an explicit "am I editing?" signal so paging is suppressed during editing rather
-   than inferred from focus.
-
-Either way, the paging and focus model needs revisiting; it will not carry over for free.
+The in-place text editor (PRD workstream 8) is documented in [In-place text editing](#in-place-text-editing), under Key Concepts. Read its pointer and focus rules before changing how the stage takes pointer input or keyboard focus: paging depends on them.
 
 ---
 
