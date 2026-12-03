@@ -1108,3 +1108,146 @@ test.describe('edit bridge contract', () => {
     });
   });
 });
+
+// ── text colour, font size and the hold ───────────────────────────────────────
+//
+// The format bar's colour and size menus send tellr:edit-style; the bridge wraps the selection
+// in spans carrying only that property (execCommand marks the selection, the bridge swaps each
+// mark for a span). A menu with a text field sends tellr:edit-hold first: focus may then leave
+// the frame without closing the box, and the next style applies to the remembered selection.
+// tellr:edit-resume gives focus back to the box; tellr:edit-exit closes it with a commit.
+
+/** The last edit-selection for unit id, once one matching pred has arrived from index `from`. */
+async function selectionAfter(page: Page, id: string, pred: (m: Msg) => boolean, from = 0): Promise<Msg> {
+  return (await waitForMsg(page, `edit-selection for ${id}`, (m) => isType('selection', id)(m) && pred(m), from)).msg;
+}
+
+const hasStyle = (prop: string, value: string | number) => (m: Msg) =>
+  (m.style as Record<string, unknown> | undefined)?.[prop] === value;
+
+test.describe('edit bridge: text colour, size and the hold', () => {
+  test('edit-style colour wraps the selection in one colour span, and the commit carries it', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await selectContents(frame, 'h1');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    await selectionAfter(page, '0', hasStyle('color', 'rgb(255, 54, 33)'));
+    expect(await innerHtml(frame, 'h1')).toBe('<span style="color: rgb(255, 54, 33);">Old title</span>');
+
+    await clickOutsideUnits(frame);
+    await waitForMsg(page, 'edit-end for the h1', isType('end', '0'));
+    const commit = (await msgs(page)).find(isType('commit', '0'))!;
+    expect(commit.html).toBe('<span style="color: rgb(255, 54, 33);">Old title</span>');
+    expect(commit.html).not.toContain('<font');
+  });
+
+  test('edit-style font-size across two bullets styles the text of each, with no <font> left', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('li', { hasText: 'One' }).click();
+    await waitForMsg(page, 'edit-start for the list', isType('start', '2'));
+    await selectContents(frame, 'ul');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'font-size', value: '40px' });
+    await selectionAfter(page, '2', hasStyle('fontSize', 40));
+    const html = await innerHtml(frame, 'ul');
+    expect(html).not.toContain('<font');
+    const items = await frame.locator('ul li').evaluateAll((lis) =>
+      lis.map((li) => ({ text: li.textContent, size: getComputedStyle(li.firstElementChild ?? li).fontSize })),
+    );
+    expect(items).toEqual([
+      { text: 'One', size: '40px' },
+      { text: 'Two', size: '40px' },
+    ]);
+  });
+
+  test('re-colouring styled text replaces its colour instead of nesting a second one', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await selectContents(frame, 'h1');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    const first = await waitForMsg(page, 'red', (m) => isType('selection', '0')(m) && hasStyle('color', 'rgb(255, 54, 33)')(m));
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#00a972' });
+    await selectionAfter(page, '0', hasStyle('color', 'rgb(0, 169, 114)'), first.index + 1);
+    const colours = await frame
+      .locator('h1')
+      .evaluate((h1) => Array.from(h1.querySelectorAll('*')).map((el) => (el as HTMLElement).style.color).filter(Boolean));
+    expect(colours).toEqual(['rgb(0, 169, 114)']);
+    expect(await frame.locator('h1').textContent()).toBe('Old title');
+  });
+
+  test('a null value clears the colour from the selected text', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await selectContents(frame, 'h1');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    const coloured = await waitForMsg(page, 'red', (m) => isType('selection', '0')(m) && hasStyle('color', 'rgb(255, 54, 33)')(m));
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: null });
+    await selectionAfter(page, '0', (m) => !hasStyle('color', 'rgb(255, 54, 33)')(m), coloured.index + 1);
+    expect(await frame.locator('h1 [style*="color"]').count()).toBe(0);
+    expect(await frame.locator('h1').textContent()).toBe('Old title');
+  });
+
+  test('edit-style with an unknown property, or no box open, does nothing', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' }); // no box
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await selectContents(frame, 'h1');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'background', value: '#ff3621' });
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'font-size', value: '30px' });
+    await selectionAfter(page, '0', hasStyle('fontSize', 30));
+    expect(await innerHtml(frame, 'h1')).toBe('<span style="font-size: 30px;">Old title</span>');
+  });
+
+  test('hold keeps the box open while focus is in the parent; a style then applies to the remembered selection', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await selectContents(frame, 'h1');
+    await waitForMsg(page, 'edit-selection', (m) => isType('selection', '0')(m) && m.rect != null);
+    await postFromParent(page, { type: 'tellr:edit-hold' });
+    const held = await waitForMsg(page, 'edit-held for the h1', isType('held', '0'));
+    expect(held.msg).toEqual({ type: 'tellr:edit-held', id: '0' });
+    await page.locator('#parent-focus-target').click(); // focus leaves the frame (a hex field)
+    await expect(page.locator('#parent-focus-target')).toBeFocused();
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    await selectionAfter(page, '0', hasStyle('color', 'rgb(255, 54, 33)'));
+    // Messages from one window arrive in order: an end posted on the focus loss would be here.
+    expect(lifecycle(await msgs(page))).toEqual(['start:0']);
+    expect(await innerHtml(frame, 'h1')).toBe('<span style="color: rgb(255, 54, 33);">Old title</span>');
+
+    await postFromParent(page, { type: 'tellr:edit-resume' });
+    await expect(frame.locator('h1')).toBeFocused();
+    await clickOutsideUnits(frame);
+    await waitForMsg(page, 'edit-end for the h1', isType('end', '0'));
+    expect(lifecycle(await msgs(page))).toEqual(['start:0', 'commit:0', 'end:0']);
+  });
+
+  test('exit closes a held box and commits its change', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await page.keyboard.type('X');
+    await postFromParent(page, { type: 'tellr:edit-hold' });
+    await page.locator('#parent-focus-target').click();
+    await postFromParent(page, { type: 'tellr:edit-exit' });
+    await waitForMsg(page, 'edit-end for the h1', isType('end', '0'));
+    const all = await msgs(page);
+    expect(lifecycle(all)).toEqual(['start:0', 'commit:0', 'end:0']);
+    expect(all.find(isType('commit', '0'))!.html).toContain('X');
+    expect(await editables(frame)).toEqual([]);
+  });
+
+  test('without a hold, focus moving to the parent still closes the box', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await page.keyboard.type('X');
+    await postFromParent(page, { type: 'tellr:edit-resume' }); // a stray resume holds nothing
+    await page.locator('#parent-focus-target').click();
+    await waitForMsg(page, 'edit-end for the h1', isType('end', '0'));
+    expect(lifecycle(await msgs(page))).toEqual(['start:0', 'commit:0', 'end:0']);
+  });
+});

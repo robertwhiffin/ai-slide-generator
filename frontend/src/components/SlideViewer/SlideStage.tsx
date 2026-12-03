@@ -16,7 +16,10 @@ import {
   type FormatCommand,
   type ParentToBridge,
   type SelectionRect,
+  type SelectionTextStyle,
+  type TextStyleProperty,
 } from '../../services/editBridgeProtocol';
+import { deckSwatches, normaliseColor } from '../../services/textStyle';
 import { FormatBar } from './FormatBar';
 
 /**
@@ -494,7 +497,13 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   onRetryConflictRef.current = onRetryConflict;
   const seqRef = useRef(0);
   const [session, setSession] = useState<EditSession | null>(null);
-  const [selection, setSelection] = useState<{ rect: SelectionRect; marks: Marks } | null>(null);
+  // The bridge has answered tellr:edit-hold for the open box: the menus' fields may take focus.
+  const [holdReady, setHoldReady] = useState(false);
+  const [selection, setSelection] = useState<{
+    rect: SelectionRect;
+    marks: Marks;
+    style?: SelectionTextStyle;
+  } | null>(null);
   const [barPos, setBarPos] = useState<{ top: number; left: number } | null>(null);
   /** Bumped when a rejected save drops the record, so the frame reloads even on equal srcDoc (C6). */
   const [rebuilds, setRebuilds] = useState(0);
@@ -612,6 +621,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     if (wasOpen) onEditingChangeRef.current?.(false);
     setSession(null);
     setSelection(null);
+    setHoldReady(false);
   }, []);
 
   // C5: losing editability moves focus to the stage root when the frame holds it (a box open,
@@ -764,6 +774,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     sessionRef.current = s;
     setSession(s);
     setSelection(null);
+    setHoldReady(false);
     onEditingChangeRef.current?.(true);
   };
 
@@ -853,7 +864,12 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         const s = sessionRef.current;
         if (!isBoxOpen(s, recordRef.current) || msg.id !== s.unitId) return;
         onActivityRef.current?.();
-        setSelection(msg.rect ? { rect: msg.rect, marks: msg.marks } : null);
+        setSelection(msg.rect ? { rect: msg.rect, marks: msg.marks, style: msg.style } : null);
+        break;
+      }
+      case 'tellr:edit-held': {
+        const s = sessionRef.current;
+        if (isBoxOpen(s, recordRef.current) && msg.id === s.unitId) setHoldReady(true);
         break;
       }
       // While a box is open, keys and wheel never page (spec §6.3.5, S3).
@@ -899,13 +915,31 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     setBarPos((p) => (p && p.top === pos.top && p.left === pos.left ? p : pos));
   }, [barOpen, selection, scale]);
 
-  const sendFormat = (command: FormatCommand) => {
+  /** Posts to the frame the open box lives in (if one is open). */
+  const postToBox = (msg: ParentToBridge) => {
     const s = sessionRef.current;
     if (!isBoxOpen(s, recordRef.current)) return;
-    const msg: ParentToBridge = { type: 'tellr:edit-format', command };
     // '*': the sandboxed frame has an opaque origin, so no named target origin would match.
     s.source.postMessage(msg, '*');
   };
+  const sendFormat = (command: FormatCommand) => postToBox({ type: 'tellr:edit-format', command });
+  const sendStyle = (property: TextStyleProperty, value: string | null) =>
+    postToBox({ type: 'tellr:edit-style', property, value });
+  const hold = () => postToBox({ type: 'tellr:edit-hold' });
+  const release = () => {
+    setHoldReady(false);
+    postToBox({ type: 'tellr:edit-resume' });
+  };
+  const exitHeld = () => {
+    setHoldReady(false);
+    postToBox({ type: 'tellr:edit-exit' });
+  };
+
+  // The deck's colours as picker swatches: its CSS plus the slide on stage.
+  const swatches = useMemo(() => deckSwatches(css, slide?.html ?? ''), [css, slide?.html]);
+  const textStyle = selection?.style
+    ? { color: normaliseColor(selection.style.color), fontSize: selection.style.fontSize || null }
+    : undefined;
 
   if (!slide) {
     return (
@@ -1000,6 +1034,13 @@ export const SlideStage: React.FC<SlideStageProps> = ({
           marks={selection.marks}
           showAddBullet={session.kind === 'list'}
           onCommand={sendFormat}
+          textStyle={textStyle}
+          swatches={swatches}
+          onStyle={sendStyle}
+          onHold={hold}
+          onRelease={release}
+          onExit={exitHeld}
+          holdReady={holdReady}
         />
       )}
 

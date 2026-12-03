@@ -61,6 +61,19 @@ export const KEY_BRIDGE_SCRIPT = `
  * a later one, find no session: each session posts at most one commit or cancel and one end.
  * A `tellr:edit-format` message is obeyed only from window.parent and only while a unit is
  * open. Clicks on links are always cancelled, so a slide link never navigates the frame.
+ *
+ * Text colour and size (`tellr:edit-style`, also parent-only and open-unit-only): fontName with
+ * a marker face makes the browser wrap exactly the selected text in <font> marks, split across
+ * bullets and inline marks; each mark becomes a <span> carrying only the one property, the same
+ * property is dropped from styled elements inside it (so a re-colour replaces, never nests), and
+ * the selection is put back over the new spans. A null value drops the property from every
+ * styled element the selection touches.
+ *
+ * The hold (`tellr:edit-hold` / `-resume` / `-exit`): a colour or size menu with a text field
+ * takes focus from the frame. While held, focusout does not close the unit; the selection is
+ * remembered (and kept up to date while the frame has focus), and a format or style command
+ * first restores it. resume ends the hold and gives the unit focus and its selection back; exit
+ * ends the hold and closes the unit with a commit.
  */
 export const EDIT_BRIDGE_SCRIPT = `
 <script id="tellr-edit-bridge">
@@ -71,9 +84,12 @@ export const EDIT_BRIDGE_SCRIPT = `
   var UNIT = '[' + ID_ATTR + ']';
   var NAV_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'];
   var FORMAT_COMMANDS = ['bold', 'italic', 'underline', 'addBullet'];
+  var STYLE_PROPERTIES = ['color', 'font-size'];
+  var MAX_STYLE_VALUE = 64;
+  var MARK_FACE = 'tellr-style-mark';
   var SHORTCUTS = { b: 'bold', i: 'italic', u: 'underline' };
 
-  // The open unit: { el, id, kind, original } while one is being edited, else null.
+  // The open unit: { el, id, kind, original, held, saved } while one is being edited, else null.
   var session = null;
 
   function post(msg) {
@@ -95,7 +111,9 @@ export const EDIT_BRIDGE_SCRIPT = `
       el: unit,
       id: unit.getAttribute(ID_ATTR),
       kind: unit.getAttribute(KIND_ATTR) === 'list' ? 'list' : 'text',
-      original: unit.innerHTML
+      original: unit.innerHTML,
+      held: false,
+      saved: null
     };
     session = s;
     unit.setAttribute('contenteditable', 'true');
@@ -136,10 +154,45 @@ export const EDIT_BRIDGE_SCRIPT = `
     post({ type: 'tellr:edit-end', id: s.id });
   }
 
+  // The open unit's selection, remembered while held so a command can restore it.
+  function saveRange() {
+    var s = session;
+    var sel = getSelection();
+    if (s && sel.rangeCount > 0 && s.el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      s.saved = sel.getRangeAt(0).cloneRange();
+    }
+  }
+
+  function restoreRange() {
+    var s = session;
+    if (!s) return;
+    if (document.activeElement !== s.el) s.el.focus({ preventScroll: true });
+    if (s.saved) {
+      var sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(s.saved);
+    }
+  }
+
+  // The computed colour and size where the selection starts.
+  function textStyleAt(s, sel) {
+    var el = s.el;
+    if (sel.rangeCount > 0) {
+      var range = sel.getRangeAt(0);
+      var node = range.startContainer;
+      if (node.nodeType === 1 && node.childNodes[range.startOffset]) node = node.childNodes[range.startOffset];
+      var at = node.nodeType === 3 ? node.parentNode : node;
+      if (at && at.nodeType === 1 && s.el.contains(at)) el = at;
+    }
+    var cs = getComputedStyle(el);
+    return { color: cs.color, fontSize: parseFloat(cs.fontSize) || 0 };
+  }
+
   function postSelection() {
     var s = session;
     if (!s) return;
     var sel = getSelection();
+    if (s.held && document.hasFocus()) saveRange();
     var rect = null;
     if (sel.rangeCount > 0 && !sel.isCollapsed) {
       var range = sel.getRangeAt(0);
@@ -156,8 +209,73 @@ export const EDIT_BRIDGE_SCRIPT = `
         bold: document.queryCommandState('bold'),
         italic: document.queryCommandState('italic'),
         underline: document.queryCommandState('underline')
-      }
+      },
+      style: textStyleAt(s, sel)
     });
+  }
+
+  function dropProperty(el, property) {
+    el.style.removeProperty(property);
+    if (!el.getAttribute('style')) el.removeAttribute('style');
+  }
+
+  // Sets (value) or clears (null) one text style on the open unit's selection.
+  function applyStyle(property, value) {
+    var s = session;
+    if (s.held) restoreRange();
+    var sel = getSelection();
+    if (sel.rangeCount === 0 || sel.isCollapsed) return;
+    var range = sel.getRangeAt(0);
+    if (!s.el.contains(range.commonAncestorContainer)) return;
+    var i;
+    if (value === null) {
+      var styled = s.el.querySelectorAll('[style]');
+      for (i = 0; i < styled.length; i++) {
+        if (range.intersectsNode(styled[i]) && styled[i].style.getPropertyValue(property)) {
+          dropProperty(styled[i], property);
+        }
+      }
+    } else {
+      document.execCommand('fontName', false, MARK_FACE);
+      var marks = s.el.querySelectorAll('font[face="' + MARK_FACE + '"]');
+      var first = null;
+      var last = null;
+      for (i = 0; i < marks.length; i++) {
+        var mark = marks[i];
+        var span = document.createElement('span');
+        span.style.setProperty(property, value);
+        var inner = mark.querySelectorAll('[style]');
+        for (var j = 0; j < inner.length; j++) dropProperty(inner[j], property);
+        while (mark.firstChild) span.appendChild(mark.firstChild);
+        mark.parentNode.replaceChild(span, mark);
+        // The browser puts the mark inside a styled wrapper the selection covers exactly (a
+        // re-colour of the same words). Drop the property from every such wrapper, and unwrap
+        // one left bare, so the new span replaces the old style rather than nesting under it.
+        var up = span.parentNode;
+        while (up && up !== s.el && up.nodeType === 1) {
+          var above = up.parentNode;
+          if (up.textContent === span.textContent && up.style.getPropertyValue(property)) {
+            dropProperty(up, property);
+            if (up.localName === 'span' && up.attributes.length === 0) {
+              while (up.firstChild) above.insertBefore(up.firstChild, up);
+              above.removeChild(up);
+            }
+          }
+          up = above;
+        }
+        if (!first) first = span;
+        last = span;
+      }
+      if (first) {
+        var r = document.createRange();
+        r.setStartBefore(first);
+        r.setEndAfter(last);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+    }
+    if (s.held) saveRange();
+    postSelection();
   }
 
   // A new empty bullet after the one holding the caret (list units only).
@@ -179,6 +297,7 @@ export const EDIT_BRIDGE_SCRIPT = `
   // Runs a format command on the open unit's selection, then reports the new marks (with a
   // bare caret, bold changes only the typing style and no selectionchange fires).
   function format(command) {
+    if (session.held) restoreRange();
     if (command === 'addBullet') {
       if (session.kind === 'list') addBullet(session.el);
     } else {
@@ -196,7 +315,7 @@ export const EDIT_BRIDGE_SCRIPT = `
   }, true);
 
   document.addEventListener('focusout', function (e) {
-    if (!session || e.target !== session.el) return;
+    if (!session || e.target !== session.el || session.held) return;
     if (e.relatedTarget && session.el.contains(e.relatedTarget)) return;
     exit('commit');
   }, true);
@@ -271,8 +390,27 @@ export const EDIT_BRIDGE_SCRIPT = `
   window.addEventListener('message', function (e) {
     if (e.source !== window.parent || !session) return;
     var data = e.data;
-    if (!data || data.type !== 'tellr:edit-format') return;
-    if (FORMAT_COMMANDS.indexOf(data.command) !== -1) format(data.command);
+    if (!data) return;
+    if (data.type === 'tellr:edit-format') {
+      if (FORMAT_COMMANDS.indexOf(data.command) !== -1) format(data.command);
+    } else if (data.type === 'tellr:edit-style') {
+      var v = data.value;
+      if (STYLE_PROPERTIES.indexOf(data.property) === -1) return;
+      if (v !== null && (typeof v !== 'string' || v.length > MAX_STYLE_VALUE)) return;
+      applyStyle(data.property, v);
+    } else if (data.type === 'tellr:edit-hold') {
+      session.held = true;
+      saveRange();
+      post({ type: 'tellr:edit-held', id: session.id });
+    } else if (data.type === 'tellr:edit-resume') {
+      if (!session.held) return;
+      session.held = false;
+      restoreRange();
+      postSelection();
+    } else if (data.type === 'tellr:edit-exit') {
+      session.held = false;
+      exit('commit');
+    }
   });
 
   document.execCommand('styleWithCSS', false, false);

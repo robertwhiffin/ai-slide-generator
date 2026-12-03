@@ -242,3 +242,28 @@ So **no backend change is required** for correctness. This is a front-end build.
 - Placement maths for the floating bar across the stage's scale transform.
 - Test strategy split between Vitest (pure HTML-merge / sanitise functions, bridge message
   handling) and Playwright (the real interaction and paging regressions).
+
+---
+
+## Addendum — 2026-12-03: font size and text colour
+
+After trying the build on devloop, the owner added **font size and text colour** to the floating
+bar, and chose that over a full Genie-Slides-style Style pane for now. The Style pane (font
+family, alignment, spacing, link, background, border) stays a separate, later project. This
+narrows §3's "Styling" non-goal: size and colour of selected text are in; fonts, alignment and
+links are still out.
+
+- **Size (owner).** A trigger in the bar shows the size where the selection starts. It opens a
+  menu of px presets and a field for any size from 6 to 200 px (Enter applies). **Default**
+  removes a size that was set. (The preset list and the range are my call.)
+- **Colour (owner: "a colour picker like this", Genie Slides' fill picker).** It has a
+  saturation/brightness square, a hue slider, an opacity slider, hex and opacity fields, and
+  swatches. The swatches are **the deck's own colours** (from its CSS and the slide, most used
+  first, plus black and white), so a hand edit stays on palette. Genie's gradient and image
+  fills and its colour search are left out because they don't apply to text. (My call.)
+- **What is saved.** A `<span>` with only `color` (literal colours, saved as hex) and/or
+  `font-size` (px), validated on save by the same rules the bar uses. Anything else in a style
+  still unwraps the span.
+- **Risk to watch.** The design reviewer treats an off-palette colour as a rogue colour, so a
+  later AI pass over that slide may "fix" a colour the user chose. Picking from the swatches
+  avoids this.

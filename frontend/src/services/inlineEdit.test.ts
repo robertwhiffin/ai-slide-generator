@@ -856,6 +856,79 @@ describe('mergeUnitEdit: the sanitiser (each case asserts the stripped saved HTM
     });
   });
 
+  // Text colour and font size from the format bar: the bridge writes a span whose style holds
+  // only `color` and/or `font-size` (Chrome serialises the colour as rgb()/rgba()). The
+  // allow-list keeps such a span when every value is a literal colour or an in-range px size
+  // (textStyle.ts), written back canonically: colours as lower-case hex, mark resets first,
+  // then color, then font-size. Anything else in the style still unwraps the span.
+  describe('text colour and size spans', () => {
+    const BIG = '<div class="slide"><h1>Big title</h1></div>';
+    const LIST = '<div class="slide"><ul><li>One</li><li>Two</li></ul></div>';
+
+    it('a colour span is kept, its rgb() colour written as hex', () => {
+      const { saved, result } = saveEdit(BIG, '0', 'Big <span style="color: rgb(255, 54, 33);">title</span>');
+      expect(result.changed).toBe(true);
+      expect(saved).toBe('<div class="slide"><h1>Big <span style="color: #ff3621;">title</span></h1></div>');
+    });
+
+    it('a font-size span is kept', () => {
+      const { saved } = saveEdit(BIG, '0', 'Big <span style="font-size: 40px;">title</span>');
+      expect(saved).toBe('<div class="slide"><h1>Big <span style="font-size: 40px;">title</span></h1></div>');
+    });
+
+    it('colour, size and a mark reset together are kept in one canonical style', () => {
+      const { saved } = saveEdit(
+        BIG,
+        '0',
+        'Big <span style="font-size:40PX; color: rgba(255, 54, 33, 0.5); font-weight: normal">title</span>',
+      );
+      expect(saved).toBe(
+        '<div class="slide"><h1>Big <span style="font-weight: normal; color: #ff362180; font-size: 40px;">title</span></h1></div>',
+      );
+    });
+
+    it('a span is unwrapped when any colour or size value is not allowed, or anything else rides along', () => {
+      for (const style of [
+        'color: red',
+        'color: var(--accent)',
+        'color: currentColor',
+        'color: url(https://x.test/a.png)',
+        'color: #ff3621 !important',
+        'font-size: 11pt',
+        'font-size: 2em',
+        'font-size: 3px',
+        'font-size: 400px',
+        'color: #ff3621; position: absolute',
+        'font-size: 40px; background: #ff3621',
+        'color: #ff3621; color: #00ff00',
+      ]) {
+        const { saved } = saveEdit(BIG, '0', `Big <span style="${style}">title</span>`);
+        expect(saved, style).toBe('<div class="slide"><h1>Big title</h1></div>');
+      }
+    });
+
+    it('a <font color> from execCommand is still unwrapped', () => {
+      const { saved } = saveEdit(BIG, '0', 'Big <font color="#ff0000">title</font>');
+      expect(saved).toBe('<div class="slide"><h1>Big title</h1></div>');
+    });
+
+    it('a colour span inside a bullet is kept', () => {
+      const { saved } = saveEdit(LIST, '0', '<li><span style="color: rgb(0, 169, 114);">One</span></li><li>Two</li>');
+      expect(saved).toBe(
+        '<div class="slide"><ul><li><span style="color: #00a972;">One</span></li><li>Two</li></ul></div>',
+      );
+    });
+
+    it('a kept colour span still has its children sanitised', () => {
+      const { saved } = saveEdit(
+        BIG,
+        '0',
+        'Big <span style="color: #ff3621;">ti<span style="background:red">t</span>le<script>x()</script></span>',
+      );
+      expect(saved).toBe('<div class="slide"><h1>Big <span style="color: #ff3621;">title</span></h1></div>');
+    });
+  });
+
   describe('NBSP (brief sanitiser case, S10, C12)', () => {
     const PLAIN = '<div class="slide"><p>x</p></div>';
     const WITH_NBSP = '<div class="slide"><p>x\u00a0y</p></div>';

@@ -1736,6 +1736,79 @@ describe('SlideStage format bar', () => {
     expect(screen.getByTestId('format-underline')).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('the bar shows the size and colour the bridge reports, and offers the deck colours as swatches', async () => {
+    renderStage({ editable: true, onCommitText: saves().fn });
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await post(
+      { type: 'tellr:edit-selection', id: TITLE, rect: RECT, marks: NO_MARKS, style: { color: 'rgb(255, 54, 33)', fontSize: 27.6 } },
+      win,
+    );
+    expect(screen.getByTestId('format-size')).toHaveTextContent('28');
+    expect(screen.getByTestId('format-color')).toHaveAttribute('data-color', '#ff3621');
+    press(screen.getByTestId('format-color'));
+    // CSS colours rgb(1, 2, 3), plus black and white.
+    expect(screen.getByTestId('color-swatch-010203')).toBeInTheDocument();
+    expect(screen.getByTestId('color-swatch-000000')).toBeInTheDocument();
+  });
+
+  it('a size menu holds the box, posts tellr:edit-style for a preset, then resumes', async () => {
+    renderStage({ editable: true, onCommitText: saves().fn });
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await start(TITLE, 'text', win);
+    await select(TITLE, RECT, win);
+    press(screen.getByTestId('format-size'));
+    press(screen.getByTestId('format-size-option-40'));
+    expect(postSpy.mock.calls).toEqual([
+      [{ type: 'tellr:edit-hold' }, '*'],
+      [{ type: 'tellr:edit-style', property: 'font-size', value: '40px' }, '*'],
+      [{ type: 'tellr:edit-resume' }, '*'],
+    ]);
+  });
+
+  it("a menu's text fields stay disabled until the frame answers the hold (tellr:edit-held)", async () => {
+    renderStage({ editable: true, onCommitText: saves().fn });
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await select(TITLE, RECT, win);
+    press(screen.getByTestId('format-color'));
+    expect(screen.getByTestId('color-hex-input')).toBeDisabled();
+    expect(screen.getByTestId('color-alpha-input')).toBeDisabled();
+    await post({ type: 'tellr:edit-held', id: TITLE }, window); // not from the frame
+    await post({ type: 'tellr:edit-held', id: 'nope' }, win); // not the open box
+    expect(screen.getByTestId('color-hex-input')).toBeDisabled();
+    await post({ type: 'tellr:edit-held', id: TITLE }, win);
+    expect(screen.getByTestId('color-hex-input')).toBeEnabled();
+    expect(screen.getByTestId('color-alpha-input')).toBeEnabled();
+
+    // Closing the menu ends the hold: a reopened menu waits for a fresh answer.
+    fireEvent.keyDown(screen.getByTestId('color-hex-input'), { key: 'Escape' });
+    press(screen.getByTestId('format-size'));
+    expect(screen.getByTestId('format-size-input')).toBeDisabled();
+    await post({ type: 'tellr:edit-held', id: TITLE }, win);
+    expect(screen.getByTestId('format-size-input')).toBeEnabled();
+  });
+
+  it('pressing outside the bar with a colour menu open posts tellr:edit-exit before the resume', async () => {
+    renderStage({ editable: true, onCommitText: saves().fn });
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await start(TITLE, 'text', win);
+    await select(TITLE, RECT, win);
+    press(screen.getByTestId('format-color'));
+    press(screen.getByTestId('color-swatch-010203'));
+    await act(async () => {
+      fireEvent.pointerDown(screen.getByTestId('stage-position'));
+    });
+    expect(postSpy.mock.calls).toEqual([
+      [{ type: 'tellr:edit-hold' }, '*'],
+      [{ type: 'tellr:edit-style', property: 'color', value: '#010203' }, '*'],
+      [{ type: 'tellr:edit-exit' }, '*'],
+      [{ type: 'tellr:edit-resume' }, '*'],
+    ]);
+  });
+
   it('Add bullet shows only for list units', async () => {
     renderStage({ editable: true, onCommitText: saves().fn });
     const win = frameWin();

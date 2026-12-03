@@ -11,6 +11,7 @@
  * Every parse happens in body context (a `<body>` prefix), as the stage's own document
  * does. A bare fragment parse would hoist a leading <style> into <head> and lose it.
  */
+import { normaliseColor, normaliseFontSize } from './textStyle';
 
 export const EDIT_ID_ATTR = 'data-tellr-edit';
 export const EDIT_KIND_ATTR = 'data-tellr-edit-kind';
@@ -150,23 +151,35 @@ function cloneKept(el: Element, ctx: Ctx): Element {
   return copy;
 }
 
+const oneOf =
+  (...allowed: string[]) =>
+  (value: string): string | null =>
+    allowed.includes(value) ? value : null;
+
 /**
- * The declarations a mark-reset span may carry, with their allowed values, in canonical order.
- * Un-bolding a word in a heading the deck's CSS makes bold gives `<span style="font-weight:
- * normal;">` (spec §6.6 lets the allow-list grow for this), and the same for italic and underline.
+ * The declarations a styled span may carry, each with the function that returns its canonical
+ * value (or null when the value is not allowed), in canonical order.
+ *   - Mark resets: un-bolding a word in a heading the deck's CSS makes bold gives `<span
+ *     style="font-weight: normal;">` (spec §6.6 lets the allow-list grow for this), and the same
+ *     for italic and underline.
+ *   - Text colour and font size from the format bar, checked by textStyle.ts: literal colours
+ *     only, written back as hex, and px sizes in range.
  */
-const MARK_RESETS: ReadonlyArray<readonly [string, ReadonlySet<string>]> = [
-  ['font-weight', new Set(['normal', '400'])],
-  ['font-style', new Set(['normal'])],
-  ['text-decoration', new Set(['none'])],
-  ['text-decoration-line', new Set(['none'])],
+const SPAN_STYLES: ReadonlyArray<readonly [string, (value: string) => string | null]> = [
+  ['font-weight', oneOf('normal', '400')],
+  ['font-style', oneOf('normal')],
+  ['text-decoration', oneOf('none')],
+  ['text-decoration-line', oneOf('none')],
+  ['color', normaliseColor],
+  ['font-size', normaliseFontSize],
 ];
 
 /**
- * The canonical style of a span whose only attribute is a `style` made solely of mark resets,
- * or null for any other element. Written from the allow-list's own strings, never copied.
+ * The canonical style of a span whose only attribute is a `style` made solely of allowed
+ * declarations, each named once, or null for any other element. Written from the canonical
+ * values, never copied.
  */
-function markResetStyle(el: Element): string | null {
+function allowedSpanStyle(el: Element): string | null {
   if (tag(el) !== 'span' || el.attributes.length !== 1) return null;
   const style = el.getAttribute('style');
   if (style === null) return null;
@@ -176,13 +189,12 @@ function markResetStyle(el: Element): string | null {
     const colon = decl.indexOf(':');
     if (colon < 0) return null;
     const name = decl.slice(0, colon).trim().toLowerCase();
-    const value = decl.slice(colon + 1).trim().toLowerCase();
-    const allowed = MARK_RESETS.find(([n]) => n === name)?.[1];
-    if (!allowed?.has(value)) return null;
-    found.set(name, value);
+    const canonical = SPAN_STYLES.find(([n]) => n === name)?.[1](decl.slice(colon + 1).trim().toLowerCase());
+    if (!canonical || found.has(name)) return null;
+    found.set(name, canonical);
   }
   if (found.size === 0) return null;
-  return MARK_RESETS.filter(([n]) => found.has(n))
+  return SPAN_STYLES.filter(([n]) => found.has(n))
     .map(([n]) => `${n}: ${found.get(n)};`)
     .join(' ');
 }
@@ -191,7 +203,7 @@ function markResetStyle(el: Element): string | null {
 function keptCopy(el: Element, ctx: Ctx): Element | null {
   if (ctx.known.has(signature(el))) return cloneKept(el, ctx);
   const name = tag(el);
-  const reset = markResetStyle(el);
+  const reset = allowedSpanStyle(el);
   if (reset !== null) {
     const span = ctx.doc.createElement('span');
     span.setAttribute('style', reset);

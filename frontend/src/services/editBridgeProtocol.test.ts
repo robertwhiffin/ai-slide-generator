@@ -21,6 +21,7 @@ const VALID = {
   commitEmpty: { type: 'tellr:edit-commit', id: '1', html: '' },
   cancel: { type: 'tellr:edit-cancel', id: '0' },
   end: { type: 'tellr:edit-end', id: '0' },
+  held: { type: 'tellr:edit-held', id: '0' },
   selection: {
     type: 'tellr:edit-selection',
     id: '1',
@@ -32,6 +33,13 @@ const VALID = {
     id: '1',
     rect: null,
     marks: { bold: false, italic: true, underline: true },
+  },
+  selectionStyled: {
+    type: 'tellr:edit-selection',
+    id: '1',
+    rect: { x: 12.5, y: 40, width: 96.25, height: 22 },
+    marks: { bold: false, italic: false, underline: false },
+    style: { color: 'rgb(255, 54, 33)', fontSize: 28 },
   },
   key: {
     type: 'tellr:edit-key',
@@ -62,13 +70,14 @@ describe('parseBridgeMessage accepts each BridgeToParent variant (brief Step 1)'
     expect(parseBridgeMessage(input)).toEqual(sample);
   });
 
-  it('covers all eight message types', () => {
+  it('covers all nine message types', () => {
     const types = new Set(Object.values(VALID).map((m) => m.type));
     expect([...types].sort()).toEqual(
       [
         'tellr:edit-cancel',
         'tellr:edit-commit',
         'tellr:edit-end',
+        'tellr:edit-held',
         'tellr:edit-key',
         'tellr:edit-ready',
         'tellr:edit-selection',
@@ -122,6 +131,13 @@ describe('parseBridgeMessage rejects anything else (brief Step 1)', () => {
     expect(parseBridgeMessage({ type: 'tellr:edit-format', command: 'bold' })).toBeNull();
   });
 
+  it('rejects the parent-to-bridge style and hold messages: they are not BridgeToParent', () => {
+    expect(parseBridgeMessage({ type: 'tellr:edit-style', property: 'color', value: '#ff3621' })).toBeNull();
+    expect(parseBridgeMessage({ type: 'tellr:edit-hold' })).toBeNull();
+    expect(parseBridgeMessage({ type: 'tellr:edit-resume' })).toBeNull();
+    expect(parseBridgeMessage({ type: 'tellr:edit-exit' })).toBeNull();
+  });
+
   it.each([
     // the brief's three named cases
     ['start with id: 3', VALID.startText, ['id'], 3],
@@ -133,6 +149,8 @@ describe('parseBridgeMessage rejects anything else (brief Step 1)', () => {
     ['end with id: 3', VALID.end, ['id'], 3],
     ['selection with id: 3', VALID.selection, ['id'], 3],
     ['end with id: null', VALID.end, ['id'], null],
+    ['held with id: 3', VALID.held, ['id'], 3],
+    ['held with no id', VALID.held, ['id'], REMOVE],
     // missing fields
     ['ready with no unitCount', VALID.ready, ['unitCount'], REMOVE],
     ['start with no id', VALID.startText, ['id'], REMOVE],
@@ -165,6 +183,15 @@ describe('parseBridgeMessage rejects anything else (brief Step 1)', () => {
     ['key with metaKey: null', VALID.key, ['metaKey'], null],
     ['wheel with deltaY: "120"', VALID.wheel, ['deltaY'], '120'],
     ['wheel with deltaY: null', VALID.wheel, ['deltaY'], null],
+    // the optional text style, when present, must be whole and well typed
+    ['selection with style: null', VALID.selectionStyled, ['style'], null],
+    ['selection with style: "red"', VALID.selectionStyled, ['style'], 'red'],
+    ['selection with style.color: 5', VALID.selectionStyled, ['style', 'color'], 5],
+    ['selection with style.color missing', VALID.selectionStyled, ['style', 'color'], REMOVE],
+    ['selection with an over-long style.color', VALID.selectionStyled, ['style', 'color'], 'x'.repeat(65)],
+    ['selection with style.fontSize: "28"', VALID.selectionStyled, ['style', 'fontSize'], '28'],
+    ['selection with style.fontSize missing', VALID.selectionStyled, ['style', 'fontSize'], REMOVE],
+    ['selection with style.fontSize: -1', VALID.selectionStyled, ['style', 'fontSize'], -1],
   ] as Array<[string, object, string[], unknown]>)('rejects %s', (_name, base, path, value) => {
     expect(parseBridgeMessage(withField(base, path, value))).toBeNull();
   });

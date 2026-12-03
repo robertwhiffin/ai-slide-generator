@@ -13,6 +13,21 @@
 
 export type FormatCommand = 'bold' | 'italic' | 'underline' | 'addBullet';
 
+/** The inline text styles the format bar sets (values checked by textStyle.ts). */
+export type TextStyleProperty = 'color' | 'font-size';
+
+/**
+ * The text style at the start of the selection, as the frame computes it: the colour as the
+ * browser serialises it (normally rgb()/rgba()) and the font size in px.
+ */
+export interface SelectionTextStyle {
+  color: string;
+  fontSize: number;
+}
+
+/** Longest colour string the parser accepts; a computed colour is far shorter. */
+const MAX_COLOR_LENGTH = 64;
+
 /** A selection's bounding box, in slide CSS px (the frame's own viewport). */
 export interface SelectionRect {
   x: number;
@@ -27,11 +42,15 @@ export type BridgeToParent =
   | { type: 'tellr:edit-commit'; id: string; html: string }
   | { type: 'tellr:edit-cancel'; id: string }
   | { type: 'tellr:edit-end'; id: string }
+  /** The bridge is holding the box (an answer to tellr:edit-hold): focus may now leave the frame. */
+  | { type: 'tellr:edit-held'; id: string }
   | {
       type: 'tellr:edit-selection';
       id: string;
       rect: SelectionRect | null;
       marks: { bold: boolean; italic: boolean; underline: boolean };
+      /** Absent from a bridge that does not report it; never null when present. */
+      style?: SelectionTextStyle;
     }
   | {
       type: 'tellr:edit-key';
@@ -43,7 +62,24 @@ export type BridgeToParent =
     }
   | { type: 'tellr:edit-wheel'; deltaY: number };
 
-export type ParentToBridge = { type: 'tellr:edit-format'; command: FormatCommand };
+/**
+ * Parent to bridge.
+ *   - edit-format: a mark or Add bullet, on the open box's selection.
+ *   - edit-style: set a text colour or font size on the selection (value null clears it).
+ *   - edit-hold: the format bar is about to take focus (a colour or size menu with a text
+ *     field). The bridge keeps the box open through the coming focus loss, remembers the
+ *     selection (so a later edit-style applies to it) and answers tellr:edit-held. The menu's
+ *     fields stay disabled until that answer: a focus loss the bridge sees before the hold
+ *     would close the box.
+ *   - edit-resume: the menu closed; focus goes back to the box with its selection.
+ *   - edit-exit: the user clicked away while the menu held the box; close it and commit.
+ */
+export type ParentToBridge =
+  | { type: 'tellr:edit-format'; command: FormatCommand }
+  | { type: 'tellr:edit-style'; property: TextStyleProperty; value: string | null }
+  | { type: 'tellr:edit-hold' }
+  | { type: 'tellr:edit-resume' }
+  | { type: 'tellr:edit-exit' };
 
 type Fields = Record<string, unknown>;
 
@@ -61,6 +97,14 @@ function isString(v: unknown): v is string {
 
 function isBoolean(v: unknown): v is boolean {
   return typeof v === 'boolean';
+}
+
+function parseTextStyle(v: unknown): SelectionTextStyle | undefined {
+  if (!isFields(v)) return undefined;
+  const { color, fontSize } = v;
+  if (!isString(color) || color.length > MAX_COLOR_LENGTH) return undefined;
+  if (!isNumber(fontSize) || fontSize < 0) return undefined;
+  return { color, fontSize };
 }
 
 function parseRect(v: unknown): SelectionRect | null | undefined {
@@ -98,13 +142,18 @@ export function parseBridgeMessage(data: unknown): BridgeToParent | null {
       return isString(id) ? { type: 'tellr:edit-cancel', id } : null;
     case 'tellr:edit-end':
       return isString(id) ? { type: 'tellr:edit-end', id } : null;
+    case 'tellr:edit-held':
+      return isString(id) ? { type: 'tellr:edit-held', id } : null;
     case 'tellr:edit-selection': {
       const rect = parseRect(data.rect);
       const { marks } = data;
       if (!isString(id) || rect === undefined || !isFields(marks)) return null;
       const { bold, italic, underline } = marks;
       if (!isBoolean(bold) || !isBoolean(italic) || !isBoolean(underline)) return null;
-      return { type: 'tellr:edit-selection', id, rect, marks: { bold, italic, underline } };
+      const base = { type: 'tellr:edit-selection', id, rect, marks: { bold, italic, underline } } as const;
+      if (!('style' in data)) return base;
+      const style = parseTextStyle(data.style);
+      return style ? { ...base, style } : null;
     }
     case 'tellr:edit-key': {
       const { key, shiftKey, ctrlKey, metaKey, altKey } = data;

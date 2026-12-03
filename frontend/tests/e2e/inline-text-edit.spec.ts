@@ -269,6 +269,56 @@ test.describe('in-place text editing in the viewer', () => {
     expect(state.patches[0].html).toMatch(/<p><b>Body\s?<\/b>\s?text here<\/p>/);
   });
 
+  test('colour from a swatch, then a typed hex, while the box stays open', async ({ page }) => {
+    const state = await openEditableDeck(page);
+    const word = await pointOnWord(page, 'p', 'Body');
+    await page.mouse.dblclick(word.x, word.y);
+    const p = stageFrame(page).locator('p');
+    await expect(p).toHaveAttribute('contenteditable', 'true');
+
+    await page.getByTestId('format-color').click();
+    await expect(page.getByTestId('format-color-menu')).toBeVisible();
+    await page.getByTestId('color-swatch-000000').click();
+    await expect(p.locator('span[style]')).toHaveCSS('color', 'rgb(0, 0, 0)');
+
+    // Typing in the hex field takes focus from the frame; the menu holds the box open.
+    await page.getByTestId('color-hex-input').fill('00A972');
+    await page.getByTestId('color-hex-input').press('Enter');
+    await expect(p.locator('span[style]')).toHaveCSS('color', 'rgb(0, 169, 114)');
+    await expect(p).toHaveAttribute('contenteditable', 'true');
+    expect(state.patches).toHaveLength(0);
+
+    await clickAwayOnPage(page);
+    await waitForPatches(state, 1);
+    expect(state.patches[0].index).toBe(0);
+    expect(state.patches[0].html).toMatch(/<p><span style="color: #00a972;">Body\s?<\/span>\s?text here<\/p>/);
+    expect(state.patches[0].html).not.toContain('<font');
+    await expect(page.getByTestId('format-color-menu')).toHaveCount(0);
+  });
+
+  test('font size from the menu: a preset, then a typed size', async ({ page }) => {
+    const state = await openEditableDeck(page);
+    const word = await pointOnWord(page, 'p', 'Body');
+    await page.mouse.dblclick(word.x, word.y);
+    const p = stageFrame(page).locator('p');
+    await expect(p).toHaveAttribute('contenteditable', 'true');
+
+    await page.getByTestId('format-size').click();
+    await page.getByTestId('format-size-option-40').click();
+    await expect(p.locator('span[style]')).toHaveCSS('font-size', '40px');
+    await expect(page.getByTestId('format-size')).toHaveText(/40/);
+
+    await page.getByTestId('format-size').click();
+    await page.getByTestId('format-size-input').fill('30');
+    await page.getByTestId('format-size-input').press('Enter');
+    await expect(p.locator('span[style]')).toHaveCSS('font-size', '30px');
+    await expect(p).toHaveAttribute('contenteditable', 'true');
+
+    await clickAwayOnPage(page);
+    await waitForPatches(state, 1);
+    expect(state.patches[0].html).toMatch(/<p><span style="font-size: 30px;">Body\s?<\/span>\s?text here<\/p>/);
+  });
+
   test('Enter adds a bullet and Backspace removes an empty one', async ({ page }) => {
     const state = await openEditableDeck(page);
     const ul = stageFrame(page).locator('ul');
