@@ -1841,6 +1841,7 @@ describe('SlideStage format bar', () => {
     press(screen.getByTestId('color-swatch-010203'));
     await act(async () => {
       fireEvent.pointerDown(screen.getByTestId('stage-position'));
+      fireEvent.click(screen.getByTestId('stage-position')); // a real press ends in a click
     });
     expect(postSpy.mock.calls).toEqual([
       [{ type: 'tellr:edit-hold', seq: expect.any(Number) }, '*'],

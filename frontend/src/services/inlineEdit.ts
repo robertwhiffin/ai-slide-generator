@@ -16,6 +16,12 @@ import { normaliseColor, normaliseFontSize } from './textStyle';
 export const EDIT_ID_ATTR = 'data-tellr-edit';
 export const EDIT_KIND_ATTR = 'data-tellr-edit-kind';
 export const MAX_UNIT_HTML_LENGTH = 20_000;
+/**
+ * Marks a span the editor created for a text colour or size. The edit bridge only ever changes
+ * a span that carries it, so styling the deck wrote is never touched, and a colour set in an
+ * earlier session can still be cleared. It is saved with the slide (empty value).
+ */
+export const STYLE_MARKER_ATTR = 'data-tellr-style';
 
 export type UnitKind = 'text' | 'list';
 
@@ -175,12 +181,17 @@ const SPAN_STYLES: ReadonlyArray<readonly [string, (value: string) => string | n
 ];
 
 /**
- * The canonical style of a span whose only attribute is a `style` made solely of allowed
- * declarations, each named once, or null for any other element. Written from the canonical
- * values, never copied.
+ * The canonical style of a span whose attributes are a `style` made solely of allowed
+ * declarations, each named once, and at most the editor's empty marker (STYLE_MARKER_ATTR), or
+ * null for any other element. Written from the canonical values, never copied.
  */
 function allowedSpanStyle(el: Element): string | null {
-  if (tag(el) !== 'span' || el.attributes.length !== 1) return null;
+  if (tag(el) !== 'span') return null;
+  for (const name of el.getAttributeNames()) {
+    if (name === 'style') continue;
+    if (name === STYLE_MARKER_ATTR && el.getAttribute(name) === '') continue;
+    return null;
+  }
   const style = el.getAttribute('style');
   if (style === null) return null;
   const found = new Map<string, string>();
@@ -206,6 +217,7 @@ function keptCopy(el: Element, ctx: Ctx): Element | null {
   const reset = allowedSpanStyle(el);
   if (reset !== null) {
     const span = ctx.doc.createElement('span');
+    if (el.hasAttribute(STYLE_MARKER_ATTR)) span.setAttribute(STYLE_MARKER_ATTR, '');
     span.setAttribute('style', reset);
     return span;
   }

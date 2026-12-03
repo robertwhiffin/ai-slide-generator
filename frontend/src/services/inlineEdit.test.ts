@@ -907,6 +907,44 @@ describe('mergeUnitEdit: the sanitiser (each case asserts the stripped saved HTM
       }
     });
 
+    it("the editor's marker (data-tellr-style) is kept on its spans, in canonical form", () => {
+      const { saved } = saveEdit(
+        BIG,
+        '0',
+        'Big <span style="color: rgb(255, 54, 33);" data-tellr-style="">title</span>',
+      );
+      expect(saved).toBe(
+        '<div class="slide"><h1>Big <span data-tellr-style="" style="color: #ff3621;">title</span></h1></div>',
+      );
+    });
+
+    it('a marker with a value, or beside any other attribute, unwraps the span', () => {
+      for (const span of [
+        '<span data-tellr-style="x" style="color: #ff3621;">title</span>',
+        '<span data-tellr-style="" class="k" style="color: #ff3621;">title</span>',
+        '<span data-tellr-style="">title</span>',
+      ]) {
+        const { saved } = saveEdit(BIG, '0', `Big ${span}`);
+        expect(saved, span).toBe('<div class="slide"><h1>Big title</h1></div>');
+      }
+    });
+
+    it("a deck span the editor wrapped inside is kept whole by signature, with the editor's span inside it", () => {
+      const slide = '<div class="slide"><p>Revenue <span style="color:#00a972;font-weight:700">23%</span> growth</p></div>';
+      const { saved } = saveEdit(
+        slide,
+        '0',
+        '<span data-tellr-style="" style="color: rgb(255, 54, 33);">Revenue </span>' +
+          '<span style="color:#00a972;font-weight:700"><span data-tellr-style="" style="color: rgb(255, 54, 33);">23%</span></span>' +
+          '<span data-tellr-style="" style="color: rgb(255, 54, 33);"> growth</span>',
+      );
+      expect(saved).toBe(
+        '<div class="slide"><p><span data-tellr-style="" style="color: #ff3621;">Revenue </span>' +
+          '<span style="color:#00a972;font-weight:700"><span data-tellr-style="" style="color: #ff3621;">23%</span></span>' +
+          '<span data-tellr-style="" style="color: #ff3621;"> growth</span></p></div>',
+      );
+    });
+
     it('a <font color> from execCommand is still unwrapped', () => {
       const { saved } = saveEdit(BIG, '0', 'Big <font color="#ff0000">title</font>');
       expect(saved).toBe('<div class="slide"><h1>Big title</h1></div>');

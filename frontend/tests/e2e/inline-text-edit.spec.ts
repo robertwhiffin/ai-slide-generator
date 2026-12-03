@@ -297,7 +297,7 @@ test.describe('in-place text editing in the viewer', () => {
     await clickAwayOnPage(page);
     await waitForPatches(state, 1);
     expect(state.patches[0].index).toBe(0);
-    expect(state.patches[0].html).toMatch(/<p><span style="color: #00a972;">Body\s?<\/span>\s?text here<\/p>/);
+    expect(state.patches[0].html).toMatch(/<p><span data-tellr-style="" style="color: #00a972;">Body\s?<\/span>\s?text here<\/p>/);
     expect(state.patches[0].html).not.toContain('<font');
     await expect(page.getByTestId('format-color-menu')).toHaveCount(0);
   });
@@ -322,8 +322,34 @@ test.describe('in-place text editing in the viewer', () => {
 
     await clickAwayOnPage(page);
     await waitForPatches(state, 1);
-    expect(state.patches[0].html).toMatch(/<p><span style="font-size: 30px;">Body\s?<\/span>\s?text here<\/p>/);
+    expect(state.patches[0].html).toMatch(/<p><span data-tellr-style="" style="font-size: 30px;">Body\s?<\/span>\s?text here<\/p>/);
   });
+
+  for (const [what, target] of [
+    ['the Next button', 'stage-next'],
+    ['a thumbnail', 'ribbon-thumb-2'],
+  ] as const) {
+    test(`clicking ${what} while a menu holds the box saves the edit and closes it; the next click pages`, async ({ page }) => {
+      const state = await openEditableDeck(page);
+      const word = await pointOnWord(page, 'p', 'Body');
+      await page.mouse.dblclick(word.x, word.y);
+      await expect(stageFrame(page).locator('p')).toHaveAttribute('contenteditable', 'true');
+      await page.getByTestId('format-size').click();
+      await page.getByTestId('format-size-option-40').click();
+      await page.getByTestId('format-size').click();
+      await page.getByTestId('format-size-input').click(); // focus on the page; the box is held
+
+      await page.getByTestId(target).click();
+      await waitForPatches(state, 1);
+      expect(state.patches[0].index).toBe(0);
+      expect(state.patches[0].html).toContain('font-size: 40px;');
+      await expect(position(page)).toHaveText('1 / 3'); // that click only closed the menu and the box
+      await expect(page.getByTestId('format-size-menu')).toHaveCount(0);
+
+      await page.getByTestId(target).click();
+      await expect(position(page)).not.toHaveText('1 / 3');
+    });
+  }
 
   test('Enter adds a bullet and Backspace removes an empty one', async ({ page }) => {
     const state = await openEditableDeck(page);

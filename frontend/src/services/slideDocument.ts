@@ -13,7 +13,7 @@
 // (the "black screen until you toggle fullscreen" bug). They are static,
 // well-known hosts and are not an exfiltration channel (connect-src stays 'none').
 import type { SlideDeck } from '../types/slide';
-import { EDIT_ID_ATTR, EDIT_KIND_ATTR } from './inlineEdit';
+import { EDIT_ID_ATTR, EDIT_KIND_ATTR, STYLE_MARKER_ATTR } from './inlineEdit';
 
 export const SLIDE_CSP =
   "default-src 'none'; " +
@@ -64,13 +64,15 @@ export const KEY_BRIDGE_SCRIPT = `
  *
  * Text colour and size (`tellr:edit-style`, also parent-only and open-unit-only) are DOM work,
  * not execCommand: each selected run of text (text nodes split at the selection's ends) gets the
- * property. Only "editor spans" are ever changed: a span whose one attribute is a style made only
- * of the properties the editor writes. A run whose nearest such wrapper holds exactly that run
- * gets the property set on the wrapper (a re-colour replaces, never nests); any other run is
- * wrapped in a new editor span, inside whatever the deck wrote, so a class or deck style keeps
- * every other declaration and the new value wins. A null value removes the property from editor
- * spans around the selected runs only, splitting a span that reaches beyond them. Styling the
- * deck wrote is never touched.
+ * property. Only "editor spans" are ever changed: spans the editor made, which carry its marker
+ * attribute (STYLE_MARKER_ATTR) beside a style of editor properties. A deck span never carries
+ * the marker, so it is never changed, even one whose only attribute is a style. A run whose
+ * nearest editor span holds exactly that run (with only plain marks between) gets the property
+ * set on that span (a re-colour replaces, never nests); any other run is wrapped in a new editor
+ * span, inside whatever the deck wrote, so a class or deck style keeps every other declaration
+ * and the new value wins. A null value removes the property from editor spans around the
+ * selected runs only, splitting a span that reaches beyond them (an icon beside the words stays).
+ * The whitespace between bullets is never wrapped. Styling the deck wrote is never touched.
  *
  * Undo: the bridge keeps its own history of the unit's innerHTML (a step per format or style
  * command, per paste, and per burst of typing) and answers Mod+Z / Mod+Shift+Z / Ctrl+Y and the
@@ -105,6 +107,8 @@ export const EDIT_BRIDGE_SCRIPT = `
     'color', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'text-decoration-line',
     'text-decoration-style', 'text-decoration-color', 'text-decoration-thickness'
   ];
+  var MARKER = '${STYLE_MARKER_ATTR}';
+  var PLAIN_MARKS = ['b', 'strong', 'i', 'em', 'u'];
   var SHORTCUTS = { b: 'bold', i: 'italic', u: 'underline' };
 
   // The open unit while one is being edited, else null:
@@ -280,10 +284,11 @@ export const EDIT_BRIDGE_SCRIPT = `
     });
   }
 
-  // A span the editor may change: one attribute, a style of editor properties only.
+  // A span the editor made (it carries the marker), with a style of editor properties only. A
+  // span the deck wrote never carries the marker, so it is never changed, whatever its style.
   function isEditorSpan(el) {
-    if (!el || el.nodeType !== 1 || el.localName !== 'span') return false;
-    if (el.attributes.length !== 1 || !el.hasAttribute('style')) return false;
+    if (!el || el.nodeType !== 1 || el.localName !== 'span' || !el.hasAttribute(MARKER)) return false;
+    if (el.attributes.length !== (el.hasAttribute('style') ? 2 : 1)) return false;
     for (var i = 0; i < el.style.length; i++) {
       if (EDITOR_PROPERTIES.indexOf(el.style[i]) === -1) return false;
     }
@@ -305,6 +310,8 @@ export const EDIT_BRIDGE_SCRIPT = `
     var walker = document.createTreeWalker(unit, NodeFilter.SHOW_TEXT);
     for (var n = walker.nextNode(); n; n = walker.nextNode()) {
       if (!n.nodeValue || !range.intersectsNode(n)) continue;
+      // The whitespace between bullets is not text the user sees; a span there is not a bullet.
+      if (!/\\S/.test(n.nodeValue) && /^(ul|ol)$/.test(n.parentNode.localName)) continue;
       var from = n === range.startContainer ? range.startOffset : 0;
       var to = n === range.endContainer ? range.endOffset : n.nodeValue.length;
       if (from < to) cuts.push([n, from, to]);
@@ -319,11 +326,14 @@ export const EDIT_BRIDGE_SCRIPT = `
     return out;
   }
 
-  // The outermost editor span holding exactly this run (and nothing else), or null.
+  // The outermost editor span holding exactly this run (and nothing else), or null. The search
+  // stops at anything the deck wrote other than a plain mark: setting the value above a class
+  // span (say) would leave the class's own colour winning.
   function wrapperOf(run, unit) {
     var found = null;
     for (var a = run.parentNode; a && a !== unit && a.textContent === run.nodeValue; a = a.parentNode) {
       if (isEditorSpan(a)) found = a;
+      else if (PLAIN_MARKS.indexOf(a.localName) === -1 || a.attributes.length > 0) break;
     }
     return found;
   }
@@ -342,9 +352,16 @@ export const EDIT_BRIDGE_SCRIPT = `
       return;
     }
     var span = document.createElement('span');
+    span.setAttribute(MARKER, '');
     span.style.setProperty(property, value);
     run.parentNode.insertBefore(span, run);
     span.appendChild(run);
+  }
+
+  // Whether a piece split off by isolate holds anything worth keeping: text, or an element with
+  // its own look (an icon, an image, a break). An empty copy of a mark around nothing does not.
+  function worthKeeping(fragment) {
+    return fragment.textContent !== '' || fragment.querySelector('[class], [style], [id], img, svg, br, canvas') !== null;
   }
 
   // Splits el so it holds only run: what came before and after it go to copies of el.
@@ -357,12 +374,12 @@ export const EDIT_BRIDGE_SCRIPT = `
     after.setStartAfter(run);
     after.setEnd(el, el.childNodes.length);
     var tail = after.extractContents();
-    if (head.textContent) {
+    if (worthKeeping(head)) {
       var a = el.cloneNode(false);
       a.appendChild(head);
       el.parentNode.insertBefore(a, el);
     }
-    if (tail.textContent) {
+    if (worthKeeping(tail)) {
       var b = el.cloneNode(false);
       b.appendChild(tail);
       el.parentNode.insertBefore(b, el.nextSibling);

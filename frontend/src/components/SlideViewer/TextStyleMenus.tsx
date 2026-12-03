@@ -36,6 +36,24 @@ interface HeldMenuProps extends HoldCallbacks {
 
 const NAV_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']);
 
+/** How long a press may take to become a click before the swallow below gives up. */
+const SWALLOW_CLICK_MS = 1500;
+
+/** Stops the next click anywhere on the page from reaching its target (capture phase). */
+function swallowNextClick(): void {
+  const stop = (e: Event) => {
+    e.stopPropagation();
+    e.preventDefault();
+    done();
+  };
+  const timer = window.setTimeout(() => done(), SWALLOW_CLICK_MS);
+  function done() {
+    window.clearTimeout(timer);
+    window.removeEventListener('click', stop, true);
+  }
+  window.addEventListener('click', stop, true);
+}
+
 /**
  * A menu under a format-bar button that holds the box being edited while it is open.
  *
@@ -121,7 +139,13 @@ const HeldMenu: React.FC<HeldMenuProps> = ({
     const onPointerDown = (e: Event) => {
       const target = e.target as Node | null;
       if (!target || panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
-      if (!(target as Element).closest?.(BAR_SELECTOR)) cb.current.onExit();
+      if (!(target as Element).closest?.(BAR_SELECTOR)) {
+        cb.current.onExit();
+        // This press only closes the menu and the box. Its click must not act: Next, a
+        // thumbnail or a toolbar action would replace the slide's frame before the box has
+        // committed (a held box ignores the blur that would otherwise make it commit).
+        swallowNextClick();
+      }
       setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {

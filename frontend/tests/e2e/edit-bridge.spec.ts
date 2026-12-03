@@ -1133,12 +1133,12 @@ test.describe('edit bridge: text colour, size and the hold', () => {
     await selectContents(frame, 'h1');
     await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
     await selectionAfter(page, '0', hasStyle('color', 'rgb(255, 54, 33)'));
-    expect(await innerHtml(frame, 'h1')).toBe('<span style="color: rgb(255, 54, 33);">Old title</span>');
+    expect(await innerHtml(frame, 'h1')).toBe('<span data-tellr-style="" style="color: rgb(255, 54, 33);">Old title</span>');
 
     await clickOutsideUnits(frame);
     await waitForMsg(page, 'edit-end for the h1', isType('end', '0'));
     const commit = (await msgs(page)).find(isType('commit', '0'))!;
-    expect(commit.html).toBe('<span style="color: rgb(255, 54, 33);">Old title</span>');
+    expect(commit.html).toBe('<span data-tellr-style="" style="color: rgb(255, 54, 33);">Old title</span>');
     expect(commit.html).not.toContain('<font');
   });
 
@@ -1198,7 +1198,7 @@ test.describe('edit bridge: text colour, size and the hold', () => {
     await postFromParent(page, { type: 'tellr:edit-style', property: 'background', value: '#ff3621' });
     await postFromParent(page, { type: 'tellr:edit-style', property: 'font-size', value: '30px' });
     await selectionAfter(page, '0', hasStyle('fontSize', 30));
-    expect(await innerHtml(frame, 'h1')).toBe('<span style="font-size: 30px;">Old title</span>');
+    expect(await innerHtml(frame, 'h1')).toBe('<span data-tellr-style="" style="font-size: 30px;">Old title</span>');
   });
 
   test('hold keeps the box open while focus is in the parent; a style then applies to the remembered selection', async ({ page }) => {
@@ -1216,7 +1216,7 @@ test.describe('edit bridge: text colour, size and the hold', () => {
     await selectionAfter(page, '0', hasStyle('color', 'rgb(255, 54, 33)'));
     // Messages from one window arrive in order: an end posted on the focus loss would be here.
     expect(lifecycle(await msgs(page))).toEqual(['start:0']);
-    expect(await innerHtml(frame, 'h1')).toBe('<span style="color: rgb(255, 54, 33);">Old title</span>');
+    expect(await innerHtml(frame, 'h1')).toBe('<span data-tellr-style="" style="color: rgb(255, 54, 33);">Old title</span>');
 
     await postFromParent(page, { type: 'tellr:edit-resume' });
     await expect(frame.locator('h1')).toBeFocused();
@@ -1420,7 +1420,7 @@ test.describe('edit bridge: focus, Escape and undo with styles', () => {
     await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
     await selectionAfter(page, '0', hasStyle('color', 'rgb(255, 54, 33)'));
     const styled = await innerHtml(frame, 'h1');
-    expect(styled).toBe('<span style="color: rgb(255, 54, 33);">Old title</span>');
+    expect(styled).toBe('<span data-tellr-style="" style="color: rgb(255, 54, 33);">Old title</span>');
 
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => innerHtml(frame, 'h1')).toBe('Old title');
@@ -1441,5 +1441,112 @@ test.describe('edit bridge: focus, Escape and undo with styles', () => {
     await expect.poll(() => innerHtml(frame, 'h1')).toBe('Old title new');
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => innerHtml(frame, 'h1')).toBe('Old title');
+  });
+});
+
+// ── re-review: deck spans styled only inline, icons, list whitespace, class under an editor span ──
+
+/**
+ * Units: #p = '0', #icon = '1', ul = '2'. #p's span is the commonest deck shape: a span whose ONLY
+ * attribute is a style (with a declaration the editor never writes). #icon is an editor span
+ * (it carries the marker, as one saved from an earlier session would) holding an icon and text.
+ */
+const INLINE_DECK_FIXTURE =
+  '<div class="slide"><style>.accent { color: rgb(0, 0, 255); }</style>' +
+  '<p id="p">Revenue <span style="color:#00a972;font-weight:700">23%</span> growth</p>' +
+  '<p id="icon"><span data-tellr-style="" style="color: rgb(0, 169, 114);"><i class="fa fa-check"></i>Done more</span></p>' +
+  '<ul><li>One</li>\n  <li><span data-tellr-style="" style="color: rgb(0, 169, 114);"><span class="accent">Two</span></span></li></ul></div>';
+
+/** What would be saved for unit `id` from its commit, run through the real merge and strip. */
+async function savedFor(page: Page, slideHtml: string, id: string): Promise<string> {
+  const commit = (await msgs(page)).filter(isType('commit', id)).at(-1)!;
+  return page.evaluate(
+    async ({ slideHtml, id, html }) => {
+      const ie = await import('/src/services/inlineEdit.ts');
+      const merged = ie.mergeUnitEdit(ie.annotateEditableUnits(slideHtml).html, id, html)!;
+      return ie.stripEditAnnotations(merged.html);
+    },
+    { slideHtml, id, html: commit.html! },
+  );
+}
+
+test.describe('edit bridge: deck spans styled only inline, and other re-review cases', () => {
+  test('colouring a paragraph saves the deck span whole (bold kept) with the new colour inside it', async ({ page }) => {
+    const frame = await mountBridge(page, INLINE_DECK_FIXTURE);
+    await frame.locator('#p').click();
+    await waitForMsg(page, 'edit-start for #p', isType('start', '0'));
+    await selectContents(frame, '#p');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    await selectionAfter(page, '0', hasStyle('color', 'rgb(255, 54, 33)'));
+    await clickOutsideUnits(frame);
+    await waitForMsg(page, 'edit-end for #p', isType('end', '0'));
+    const saved = await savedFor(page, INLINE_DECK_FIXTURE, '0');
+    expect(saved).toContain(
+      '<span style="color:#00a972;font-weight:700"><span data-tellr-style="" style="color: #ff3621;">23%</span></span>',
+    );
+  });
+
+  test('sizing exactly the deck-styled word keeps the deck span and saves the size', async ({ page }) => {
+    const frame = await mountBridge(page, INLINE_DECK_FIXTURE);
+    await frame.locator('#p').click();
+    await waitForMsg(page, 'edit-start for #p', isType('start', '0'));
+    await selectWord(frame, '#p span', '23%');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'font-size', value: '40px' });
+    await selectionAfter(page, '0', hasStyle('fontSize', 40));
+    await clickOutsideUnits(frame);
+    await waitForMsg(page, 'edit-end for #p', isType('end', '0'));
+    expect(await savedFor(page, INLINE_DECK_FIXTURE, '0')).toContain(
+      '<span style="color:#00a972;font-weight:700"><span data-tellr-style="" style="font-size: 40px;">23%</span></span>',
+    );
+  });
+
+  test('Default on the deck-styled word changes nothing', async ({ page }) => {
+    const frame = await mountBridge(page, INLINE_DECK_FIXTURE);
+    await frame.locator('#p').click();
+    await waitForMsg(page, 'edit-start for #p', isType('start', '0'));
+    const before = await innerHtml(frame, '#p');
+    await selectWord(frame, '#p span', '23');
+    const from = (await msgs(page)).length;
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: null });
+    await selectionAfter(page, '0', () => true, from);
+    expect(await frame.locator('#p span').first().getAttribute('style')).toBe('color:#00a972;font-weight:700');
+    expect((await innerHtml(frame, '#p')).replace(/<\/?span[^>]*>/g, '')).toBe(before.replace(/<\/?span[^>]*>/g, ''));
+  });
+
+  test('Default on part of an editor span keeps the icon beside it', async ({ page }) => {
+    const frame = await mountBridge(page, INLINE_DECK_FIXTURE);
+    await frame.locator('#icon').click();
+    await waitForMsg(page, 'edit-start for #icon', isType('start', '1'));
+    await selectWord(frame, '#icon', 'Done');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: null });
+    await selectionAfter(page, '1', () => true);
+    await expect(frame.locator('#icon i.fa-check')).toHaveCount(1);
+    expect((await runs(frame, '#icon')).map((r) => [r.text, r.color])).toEqual([
+      ['Done', 'rgb(0, 0, 0)'],
+      ['more', 'rgb(0, 169, 114)'],
+    ]);
+  });
+
+  test('a style across bullets wraps the bullets’ text, never the whitespace between them', async ({ page }) => {
+    const frame = await mountBridge(page, INLINE_DECK_FIXTURE);
+    await frame.locator('li', { hasText: 'One' }).click();
+    await waitForMsg(page, 'edit-start for the list', isType('start', '2'));
+    await selectContents(frame, 'ul');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'font-size', value: '30px' });
+    await selectionAfter(page, '2', hasStyle('fontSize', 30));
+    const strays = await frame.locator('ul').evaluate((ul) =>
+      Array.from(ul.children).filter((c) => c.localName !== 'li').length,
+    );
+    expect(strays).toBe(0);
+  });
+
+  test('re-colouring a class-coloured word inside an editor span changes the word', async ({ page }) => {
+    const frame = await mountBridge(page, INLINE_DECK_FIXTURE);
+    await frame.locator('li', { hasText: 'Two' }).click();
+    await waitForMsg(page, 'edit-start for the list', isType('start', '2'));
+    await selectWord(frame, '.accent', 'Two');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    await selectionAfter(page, '2', hasStyle('color', 'rgb(255, 54, 33)'));
+    expect((await runs(frame, 'ul')).find((r) => r.text === 'Two')!.color).toBe('rgb(255, 54, 33)');
   });
 });

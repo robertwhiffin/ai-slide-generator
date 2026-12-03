@@ -43,7 +43,9 @@ function renderBar(textStyle: { color: string | null; fontSize: number | null } 
   const onExit = vi.fn(() => calls.push('exit'));
   const view = render(
     <div>
-      <button data-testid="elsewhere">elsewhere</button>
+      <button data-testid="elsewhere" onClick={() => calls.push('elsewhere-click')}>
+        elsewhere
+      </button>
       <FormatBar
         top={0}
         left={0}
@@ -228,15 +230,18 @@ describe('FormatBar menus and the hold', () => {
     expect(calls).toEqual(['hold', 'release']);
   });
 
-  it('pressing outside the bar and its menus closes the box first (exit), then releases', async () => {
+  it('pressing outside the bar and its menus closes the box first (exit), then releases, and that click does not act', async () => {
     const { calls } = renderBar();
     openSize();
     await tick();
     act(() => {
-      fireEvent.pointerDown(screen.getByTestId('elsewhere'), { button: 0, pointerType: 'mouse' });
+      click(screen.getByTestId('elsewhere'));
     });
     expect(screen.queryByTestId('format-size-menu')).toBeNull();
     expect(calls).toEqual(['hold', 'exit', 'release']);
+    // Only that one click is swallowed.
+    click(screen.getByTestId('elsewhere'));
+    expect(calls).toEqual(['hold', 'exit', 'release', 'elsewhere-click']);
   });
 
   it('pressing another bar control closes the menu without closing the box', async () => {
