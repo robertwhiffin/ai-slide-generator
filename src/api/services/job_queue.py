@@ -520,8 +520,8 @@ def _run_streaming_generator(
             and passed positionally by both call sites.
         turn_deadline: ``time.monotonic()`` value of the job's hard timeout
             (from ``_turn_deadline``): the turn's model calls never start a retry
-            wait that would end at or after it.  Appended last and passed
-            positionally by both call sites.  Installed first, inside the job's
+            wait that would end at or after it.  Appended after ``stage_slide``
+            and passed positionally by both call sites.  Installed first, inside the job's
             context.
         stage_elements: Optional graph-only list of the elements the user
             pointed at.  Appended after ``turn_deadline`` so the deadline keeps

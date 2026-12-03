@@ -475,6 +475,15 @@ class TestStreamingRouteForwardsTheElements:
         assert call.kwargs.get("stage_elements") == _SEVERAL
         assert call.kwargs.get("stage_slide") == _STAGE_WITH_ID
 
+    def test_a_legacy_turn_forwards_no_elements(self, route_env):
+        """Graph-only gate on /chat/stream, as for the stage: dropped on Legacy."""
+        _require_elements_field()
+        sid = _seed_session(route_env["factory"], deck_mode="legacy")
+        call = _stream(route_env, _body(sid, _STAGE_WITH_ID, _ONE))
+        assert call.kwargs["engine_mode"] == "monolith"  # precondition
+        assert "stage_elements" in call.kwargs, "the route must pass the keyword"
+        assert call.kwargs["stage_elements"] is None
+
     @pytest.mark.parametrize(
         "elements",
         [
@@ -515,6 +524,15 @@ class TestAsyncRoutePutsTheElementsInThePayload:
         sid = _seed_session(route_env["factory"])
         payload = _enqueued(route_env, _body(sid, _STAGE_WITH_ID))
         assert "stage_elements" in payload, "the job payload has no stage_elements key"
+        assert payload["stage_elements"] is None
+
+    def test_a_legacy_turn_enqueues_no_elements(self, route_env):
+        """Graph-only gate on /chat/async, as for the stage: the Legacy job carries None."""
+        _require_elements_field()
+        sid = _seed_session(route_env["factory"], deck_mode="legacy")
+        payload = _enqueued(route_env, _body(sid, _STAGE_WITH_ID, _ONE))
+        assert payload["engine_mode"] == "monolith"  # precondition
+        assert "stage_elements" in payload
         assert payload["stage_elements"] is None
 
     @pytest.mark.parametrize(
