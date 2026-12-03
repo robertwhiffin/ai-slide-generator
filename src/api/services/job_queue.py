@@ -253,6 +253,8 @@ async def process_chat_request(request_id: str, payload: dict) -> None:
     is_graph = payload.get("engine_mode") == "graph"
     # Graph-only snapshot of the slide on stage; absent on a Legacy turn and on pre-existing jobs.
     stage_slide = payload.get("stage_slide")
+    # Graph-only list of the elements the user pointed at; absent on MCP and older jobs.
+    stage_elements = payload.get("stage_elements")
 
     chat_service = get_chat_service()
     session_manager = get_session_manager()
@@ -305,6 +307,7 @@ async def process_chat_request(request_id: str, payload: dict) -> None:
                     engine_mode,
                     stage_slide,
                     _turn_deadline(request_id, engine_mode),
+                    stage_elements,
                 ),
             ):
                 if event.type == StreamEventType.COMPLETE:
@@ -335,6 +338,7 @@ async def process_chat_request(request_id: str, payload: dict) -> None:
                     engine_mode,
                     stage_slide,
                     _turn_deadline(request_id, engine_mode),
+                    stage_elements,
                 ),
             ):
                 if event.type == StreamEventType.COMPLETE:
@@ -492,6 +496,7 @@ def _run_streaming_generator(
     engine_mode: str = "monolith",
     stage_slide: Optional[Dict[str, Any]] = None,
     turn_deadline: Optional[float] = None,
+    stage_elements: Optional[list] = None,
 ) -> list:
     """Run the streaming generator and collect events.
 
@@ -518,6 +523,9 @@ def _run_streaming_generator(
             wait that would end at or after it.  Appended last and passed
             positionally by both call sites.  Installed first, inside the job's
             context.
+        stage_elements: Optional graph-only list of the elements the user
+            pointed at.  Appended after ``turn_deadline`` so the deadline keeps
+            its slot, and passed positionally by both call sites.
 
     Returns:
         List of all events from the generator
@@ -534,6 +542,7 @@ def _run_streaming_generator(
             image_ids=image_ids,
             engine_mode=engine_mode,
             stage_slide=stage_slide,
+            stage_elements=stage_elements,
         ):
             events.append(event)
     except PersistedRuntimeError as exc:

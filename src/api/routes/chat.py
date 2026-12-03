@@ -403,6 +403,31 @@ def apply_new_deck_tool_defaults(
     _apply_genie_one_default(agent_config_data, client_set_fields=client_set_fields)
 
 
+def _pointed_elements(stage_slide: Optional[dict], elements) -> Optional[list]:
+    """The elements to carry for this turn, as plain dicts, or None.
+
+    Carried only when something was pointed at AND the stage slide has a
+    ``slide_id``; an empty list counts as nothing.  Items may be ``StageElement``
+    models (a route) or dicts (already dumped).
+    """
+    if not elements or not stage_slide or not stage_slide.get("slide_id"):
+        return None
+    return [e if isinstance(e, dict) else e.model_dump() for e in elements]
+
+
+def _pointed_metadata(stage_slide: Optional[dict], elements) -> Optional[dict]:
+    """The chat chip's metadata for the user's row, or None when nothing was pointed."""
+    pointed = _pointed_elements(stage_slide, elements)
+    if pointed is None:
+        return None
+    return {
+        "pointed": {
+            "slide_number": stage_slide["slide_number"],
+            "labels": [e["label"] for e in pointed],
+        }
+    }
+
+
 def _maybe_create_session(request: ChatRequest, session_manager) -> bool:
     """Create a session if request.session_id is missing, or sync agent_config if provided.
 
@@ -648,6 +673,10 @@ async def send_message_streaming(
             request.message,
             message_type="user_input",
             requested_deck_mode=request.deck_mode,
+            metadata=_pointed_metadata(
+                request.stage_slide.model_dump() if request.stage_slide else None,
+                request.stage_elements,
+            ),
         )
     except SessionNotFoundError as e:
         await asyncio.to_thread(session_manager.release_session_lock, request.session_id)
@@ -698,6 +727,13 @@ async def send_message_streaming(
         else None
     )
 
+    # Graph-only, like the stage: a Legacy turn forwards no pointed elements.
+    stage_elements = (
+        _pointed_elements(stage_slide, request.stage_elements)
+        if engine_mode == "graph"
+        else None
+    )
+
     async def generate_events() -> AsyncGenerator[str, None]:
         """Generate SSE events from the chat service."""
         import queue
@@ -733,6 +769,7 @@ async def send_message_streaming(
                     user_message_persisted=True,
                     # Graph-only: a Legacy turn forwards no stage.
                     stage_slide=stage_slide,
+                    stage_elements=stage_elements,
                 ):
                     event_queue.put(event)
             except Exception as e:
@@ -810,6 +847,7 @@ async def enter_chat_turn(
     slide_context: Optional[dict] = None,
     image_ids: Optional[list[str]] = None,
     stage_slide: Optional[dict] = None,
+    stage_elements: Optional[list] = None,
     extra_payload: Optional[dict] = None,
 ) -> EnteredTurn:
     """Enter one async chat turn: from the session lock to the queued job.
@@ -824,7 +862,8 @@ async def enter_chat_turn(
 
     The job payload is ``extra_payload`` overlaid by the turn's own keys, so
     ``extra_payload`` can add keys but never replace one.  ``stage_slide``
-    reaches only a graph turn.
+    reaches only a graph turn, and so do ``stage_elements`` (which also need a
+    ``stage_slide`` that carries a ``slide_id``).
 
     Every failure is cleaned up here (lock release, the request's error mark,
     rollback or discard) and then raised for the caller to answer:
@@ -916,6 +955,7 @@ async def enter_chat_turn(
                 message_type="user_query",
                 request_id=request_id,
                 requested_deck_mode=requested_deck_mode,
+                metadata=_pointed_metadata(stage_slide, stage_elements),
             )
 
             # ws4d D2 — resolved AFTER the user message is persisted just above,
@@ -968,6 +1008,12 @@ async def enter_chat_turn(
                     "engine_mode": engine_mode,
                     # Graph-only: None on a Legacy turn, even if one was supplied.
                     "stage_slide": stage_slide if engine_mode == "graph" else None,
+                    # Graph-only too; always present, None when nothing was pointed.
+                    "stage_elements": (
+                        _pointed_elements(stage_slide, stage_elements)
+                        if engine_mode == "graph"
+                        else None
+                    ),
                 },
             )
         except DeckModeLockedError:
@@ -1096,6 +1142,11 @@ async def submit_chat_async(
             ),
             image_ids=request.image_ids,
             stage_slide=request.stage_slide.model_dump() if request.stage_slide else None,
+            stage_elements=(
+                [e.model_dump() for e in request.stage_elements]
+                if request.stage_elements
+                else None
+            ),
         )
     except SessionBusyError:
         raise HTTPException(

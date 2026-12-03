@@ -63,6 +63,8 @@ _EMPTY_FOR: dict[str, Any] = {
     "describe_only":        False,
     # None, not {}: "no slide on stage" — the raw viewer snapshot or nothing.
     "stage_slide":          None,
+    # None, not []: "nothing pointed at" — the element dicts or nothing.
+    "stage_elements":       None,
     "landed_positions":     set(),
     "placeheld_positions":  set(),
     "reviewed_positions":   set(),
@@ -306,6 +308,13 @@ class GraphState(TypedDict, total=False):
     # architect retry and the analyst loop run inside the same turn and so keep
     # it.  Single-writer, no reducer; JSON-native ({"turn": str, "vals": dict|None}).
     stage_slide: Optional[dict]
+
+    # The elements the user pointed at on the stage slide (``[{path, tag, label,
+    # text}]`` or ``None``).  Written by invoke_graph on EVERY invocation as
+    # ``scoped(turn_id, ...)`` and read only through scoped_vals, for the same
+    # reason stage_slide is: a pointer from an earlier turn must never read on
+    # this one.  Single-writer, no reducer; JSON-native.
+    stage_elements: Optional[list]
 
     # When this turn started, in epoch seconds: ``time.time()``, never a
     # monotonic clock, because it crosses the checkpointer and the nodes compare

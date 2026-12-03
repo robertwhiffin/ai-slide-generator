@@ -63,6 +63,7 @@ MODEL_PAYLOAD_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
                 "slide_numbering",
                 "slide_references",
                 "stage_slide",
+                "pointed_elements",
                 "previous_deck_review",
                 "available_design_contract",
                 "template_sections",

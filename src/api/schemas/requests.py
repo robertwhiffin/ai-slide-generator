@@ -71,6 +71,22 @@ class StageSlideContext(BaseModel):
     )
 
 
+PointLabel = Literal["Title", "Text", "List", "Table", "Chart", "Image", "Shape", "Box"]
+
+
+class StageElement(BaseModel):
+    """One part of the slide on stage that the user pointed at (Agent mode only).
+
+    ``path`` and ``tag`` locate the element for the server; only ``label`` and
+    ``text`` ever reach the model.
+    """
+
+    path: str = Field(..., pattern=r"^\d{1,4}(\.\d{1,4}){0,63}$")
+    tag: str = Field(..., pattern=r"^[a-z][a-z0-9-]{0,31}$")
+    label: PointLabel
+    text: str = Field(default="", max_length=120)
+
+
 class ChatRequest(BaseModel):
     """Request model for chat endpoint.
 
@@ -79,6 +95,7 @@ class ChatRequest(BaseModel):
         message: User's natural language message
         slide_context: Optional context for slide editing
         stage_slide: Optional snapshot of the slide on stage (Agent mode only)
+        stage_elements: Optional parts of the stage slide the user pointed at
         agent_config: Optional agent configuration for session creation
     """
 
@@ -101,6 +118,14 @@ class ChatRequest(BaseModel):
         description=(
             "The slide on stage when the message was sent. Forwarded to the "
             "graph engine only; Legacy turns ignore it."
+        ),
+    )
+    stage_elements: Optional[list[StageElement]] = Field(
+        default=None,
+        max_length=20,
+        description=(
+            "The parts of the stage slide the user pointed at. Agent mode only; "
+            "ignored without a stage_slide that carries a slide_id."
         ),
     )
     image_ids: Optional[list[str]] = Field(

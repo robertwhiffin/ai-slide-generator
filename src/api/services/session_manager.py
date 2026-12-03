@@ -2106,6 +2106,7 @@ class SessionManager:
         message_type: str,
         request_id: Optional[str] = None,
         requested_deck_mode: Optional[str] = None,
+        metadata: Optional[dict] = None,
     ) -> Dict[str, Any]:
         """Save a user message, locking the deck's Deck Mode if it is still unlocked.
 
@@ -2130,6 +2131,8 @@ class SessionManager:
             message_type: Message type classification.
             request_id: Optional chat request ID for async polling.
             requested_deck_mode: ``"agent"``, ``"legacy"`` or None (no choice sent).
+            metadata: Optional JSON-native metadata stored on the row (the chat
+                chip's ``{"pointed": ...}``).
 
         Returns:
             ``add_message``'s keys plus ``deck_mode`` (the deck's mode after the
@@ -2202,7 +2205,7 @@ class SessionManager:
                 role="user",
                 content=content,
                 message_type=message_type,
-                metadata=None,
+                metadata=metadata,
                 request_id=request_id,
             )
 

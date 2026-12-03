@@ -4922,6 +4922,14 @@ def architect_node(state: dict) -> Dict[str, Any]:
         # What the data analyst can query this turn (names and descriptions only).
         "data_sources": _analyst_data_sources(actor_config),
     }
+    # What the user pointed at on the stage slide: label and text only, never a
+    # path or a tag.  Present only when this turn pointed at something AND the
+    # stage slide resolved against the deck.
+    pointed = scoped_vals(state, "stage_elements")
+    if pointed and slide_payload["stage_slide"] is not None:
+        payload["pointed_elements"] = [
+            {"label": e["label"], "text": e["text"]} for e in pointed
+        ]
 
     # ---- ask, plan, and at most once ask again (spec §5) ---------------------
     # Every answer is planned BEFORE anything is said or written: _plan_answer
