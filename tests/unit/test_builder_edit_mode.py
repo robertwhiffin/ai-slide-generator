@@ -810,7 +810,8 @@ def test_a_failing_slides_messages_are_joined_in_order(graph_env):
     reaches nobody.
 
     Sabotage: keep only the first message, only the failing ones, sort them, join
-    with another separator, or mix in another position's -> red."""
+    with another separator, or mix in another position's -> red.  The messages are
+    surfaced in neither sorted nor reverse-sorted order, so a sort cannot pass."""
     _seeded(graph_env, (0, 1, 2))
     graph_env.skills.set(
         "build_reviewer",
@@ -818,9 +819,9 @@ def test_a_failing_slides_messages_are_joined_in_order(graph_env):
             {
                 0: [("cross_slide_repetition", "Repeats the agenda")],
                 1: [
+                    ("brief_not_delivered", FAILING_MESSAGE),
                     ("overflow", "Body text overflows the frame"),
                     ("cross_slide_repetition", "Repeats the opener"),
-                    ("brief_not_delivered", FAILING_MESSAGE),
                 ],
             }
         ),
@@ -828,10 +829,12 @@ def test_a_failing_slides_messages_are_joined_in_order(graph_env):
 
     t = _turn(graph_env, _ops_out(deck_changes=DeckChanges(audience=NEW_AUDIENCE)))
 
+    messages = [FAILING_MESSAGE, "Body text overflows the frame", "Repeats the opener"]
+    assert messages not in (sorted(messages), sorted(messages, reverse=True)), "fixture"
     joined = (
         REVIEW_PREFIX
-        + "Body text overflows the frame; Repeats the opener; "
         + FAILING_MESSAGE
+        + "; Body text overflows the frame; Repeats the opener"
     )
     assert t.updates["target_positions"] == [1]
     assert _instructions(t.merged) == {1: joined}
