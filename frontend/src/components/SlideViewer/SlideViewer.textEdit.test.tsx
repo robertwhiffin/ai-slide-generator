@@ -233,6 +233,7 @@ interface Spies {
   onSlideChange: Mock<(deck: SlideDeck) => void>;
   onSendMessage: Mock<SendFn>;
   onVerificationComplete: Mock<() => void>;
+  onStageActivity: Mock<() => void>;
 }
 
 function mount(initial: Partial<HostState> = {}) {
@@ -240,6 +241,7 @@ function mount(initial: Partial<HostState> = {}) {
     onSlideChange: vi.fn<(deck: SlideDeck) => void>(),
     onSendMessage: vi.fn<SendFn>(),
     onVerificationComplete: vi.fn<() => void>(),
+    onStageActivity: vi.fn<() => void>(),
   };
   const first: HostState = {
     deck: DECK(),
@@ -280,6 +282,7 @@ function mount(initial: Partial<HostState> = {}) {
           sessionId={s.sessionId}
           insertDisabled={s.insertDisabled}
           imageGenerationAvailable={s.imageGenerationAvailable}
+          onStageActivity={spies.onStageActivity}
         />
       </ToastProvider>
     );
@@ -442,6 +445,22 @@ describe('SlideViewer: editable only for an editor outside a turn (brief Step 1,
       expect(chip()).toBeNull();
     },
   );
+});
+
+// Final review F5: the stage's activity reports reach the viewer's host (AppLayout's idle clock).
+describe('SlideViewer onStageActivity (final review F5)', () => {
+  it("passes the stage's activity through: each message the stage accepts from its frame calls it", async () => {
+    fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    const win = frameWin();
+    await start(TITLE, win);
+    await post({ type: 'tellr:edit-selection', id: TITLE, rect: null, marks: { bold: false, italic: false, underline: false } }, win);
+    expect(v.spies.onStageActivity).toHaveBeenCalledTimes(2);
+
+    // From another source the stage refuses the message, so nothing is reported.
+    await post({ type: 'tellr:edit-selection', id: TITLE, rect: null, marks: { bold: false, italic: false, underline: false } }, window);
+    expect(v.spies.onStageActivity).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('SlideViewer handleCommitText (brief Step 1, C19, S3, S6)', () => {

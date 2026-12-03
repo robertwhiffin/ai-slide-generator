@@ -41,6 +41,12 @@ interface SlideStageProps {
   onCommitText?: (slideId: string, html: string) => Promise<TextCommitResult>;
   /** True when an accepted edit-start opens a box, false when that session closes (by any path). */
   onEditingChange?: (open: boolean) => void;
+  /**
+   * Called for every message the stage accepts from its own frame (start, selection, key, wheel,
+   * commit, cancel, end). Typing, keys and wheel inside the frame never reach the parent window,
+   * so this is the only sign of the user's activity there (the idle-lock release reads it).
+   */
+  onActivity?: () => void;
 }
 
 /** Slides author against a fixed 1280x720 canvas (same constants as SlideTile). */
@@ -428,6 +434,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   editable = false,
   onCommitText,
   onEditingChange,
+  onActivity,
 }) => {
   const { currentIndex, next, prev, first, last } = useViewer();
   const lastWheelRef = useRef(0);
@@ -448,6 +455,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   // Latest callback, so handlers and timers see the current prop. Only ever called from handlers.
   const onEditingChangeRef = useRef(onEditingChange);
   onEditingChangeRef.current = onEditingChange;
+  const onActivityRef = useRef(onActivity);
+  onActivityRef.current = onActivity;
   const seqRef = useRef(0);
   const [session, setSession] = useState<EditSession | null>(null);
   const [selection, setSelection] = useState<{ rect: SelectionRect; marks: Marks } | null>(null);
@@ -777,6 +786,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       // replaced that frame and even while editing is being switched off (C5).
       const s = sessionRef.current;
       if (!s || e.source !== s.source || msg.id !== s.unitId) return;
+      onActivityRef.current?.();
       if (msg.type === 'tellr:edit-commit') commitBox(s, msg.html);
       else if (msg.type === 'tellr:edit-cancel') s.cancelled = true;
       else endBox(s);
@@ -790,19 +800,23 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     if (!canEdit || frameWin === null || e.source !== frameWin) return;
     switch (msg.type) {
       case 'tellr:edit-start':
+        onActivityRef.current?.();
         openBox(frameWin, msg.id, msg.kind);
         break;
       case 'tellr:edit-selection': {
         const s = sessionRef.current;
         if (!isBoxOpen(s, recordRef.current) || msg.id !== s.unitId) return;
+        onActivityRef.current?.();
         setSelection(msg.rect ? { rect: msg.rect, marks: msg.marks } : null);
         break;
       }
       // While a box is open, keys and wheel never page (spec §6.3.5, S3).
       case 'tellr:edit-key':
+        onActivityRef.current?.();
         if (!isBoxOpen(sessionRef.current, recordRef.current)) pageByKey(msg.key);
         break;
       case 'tellr:edit-wheel':
+        onActivityRef.current?.();
         if (!isBoxOpen(sessionRef.current, recordRef.current)) pageByWheel(msg.deltaY);
         break;
       default:

@@ -62,6 +62,11 @@ interface SlideViewerProps {
   insertDisabled?: boolean;
   /** Offers "Generate image for this slide" on the stage toolbar (AppLayout: the feature is on and the deck is not legacy). */
   imageGenerationAvailable?: boolean;
+  /**
+   * The user did something inside the editable slide frame (typed, selected, pressed a key, used
+   * the wheel). Those events never reach the window, so AppLayout's idle clock reads this too.
+   */
+  onStageActivity?: () => void;
 }
 
 export interface SlideViewerHandle {
@@ -111,6 +116,7 @@ const ViewerBody = forwardRef<
   slideDeck, deckKey, findings, callbacks, onReorder,
   onSlideChange, onSendMessage, readOnly = false, lockedBy = null,
   onVerificationComplete, sessionId, insertDisabled = false, imageGenerationAvailable = false,
+  onStageActivity,
 }, ref) => {
   const { showToast } = useToast();
   const [isImageDialogOpen, setIsImageDialogOpen] = useState(false);
@@ -925,6 +931,7 @@ const ViewerBody = forwardRef<
             editable={!readOnly && !!onSlideChange && !!sessionId && !insertDisabled}
             onCommitText={handleCommitText}
             onEditingChange={handleEditingChange}
+            onActivity={onStageActivity}
           />
         </div>
         <FeedbackDrawer

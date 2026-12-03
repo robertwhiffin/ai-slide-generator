@@ -135,6 +135,8 @@ interface StageProps {
   onCommitText?: CommitFn;
   /** Task 4 (S2): the stage reports a box opening and closing. */
   onEditingChange?: (open: boolean) => void;
+  /** Final review F5: every message the stage accepts from its own frame is user activity. */
+  onActivity?: () => void;
 }
 
 /** The stage, with a textarea outside it standing in for the chat box. */
@@ -1849,5 +1851,83 @@ describe('SlideStage onEditingChange (Task 4, S2, T4-A10)', () => {
     expect(lastReport(h.onEditingChange)).toBe(false);
     expect(screen.getByTestId('editing-open')).toHaveTextContent('false');
     expect(transitions(h.log)).toEqual(['editing:true', 'editing:false', 'editing:true', 'editing:false']);
+  });
+});
+
+// Final review F5: typing, keys and wheel inside the editable frame never reach the parent
+// window, so the idle-lock release would count five minutes of editing as idle. The stage
+// reports every message it accepts from its own frame as activity.
+describe('SlideStage onActivity (final review F5)', () => {
+  it('an accepted tellr:edit-selection calls onActivity; the same message from another source does not', async () => {
+    const onActivity = vi.fn<() => void>();
+    renderStage({ editable: true, onCommitText: saves().fn, onActivity });
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    onActivity.mockClear();
+
+    await select(TITLE, RECT, window);
+    await select(TITLE, RECT, null);
+    expect(onActivity).not.toHaveBeenCalled();
+
+    await select(TITLE, RECT, win);
+    expect(onActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it('start, selection, key, wheel, commit, cancel and end each count once; edit-ready, refused and foreign messages do not', async () => {
+    const onActivity = vi.fn<() => void>();
+    const { update } = renderStage({ editable: true, onCommitText: saves().fn, onActivity });
+    const win = frameWin();
+
+    await post({ type: 'tellr:edit-ready', unitCount: 4 }, win);
+    expect(onActivity).not.toHaveBeenCalled();
+
+    await key('x', win);
+    await wheel(1, win); // under the threshold: no page, still activity
+    expect(onActivity).toHaveBeenCalledTimes(2);
+
+    await start(TITLE, 'text', win);
+    await select(TITLE, RECT, win);
+    await commit(TITLE, 'New title', win);
+    await cancel(TITLE, win);
+    await end(TITLE, win);
+    expect(onActivity).toHaveBeenCalledTimes(7);
+
+    // Not the open box's window or id, another source, or not editable: refused, so no activity.
+    await commit(TITLE, 'Again', win); // no session open any more
+    await key('x', window);
+    await post({ type: 'tellr:edit-key', key: 'x' }, win); // malformed
+    update({ editable: false });
+    await key('x', win);
+    await start(TITLE, 'text', win);
+    expect(onActivity).toHaveBeenCalledTimes(7);
+  });
+
+  it('is never called while the stage renders', async () => {
+    const consoleError = vi.spyOn(console, 'error');
+    function ActivityHost() {
+      const [count, setCount] = useState(0);
+      return (
+        <div>
+          <span data-testid="activity-count">{count}</span>
+          <Harness
+            slides={deck()}
+            css={CSS}
+            externalScripts={EXT}
+            editable
+            onCommitText={saves().fn}
+            onActivity={() => setCount((n) => n + 1)}
+          />
+        </div>
+      );
+    }
+    render(<ActivityHost />);
+    const win = frameWin();
+    await start(TITLE, 'text', win);
+    await select(TITLE, RECT, win);
+    expect(screen.getByTestId('activity-count')).toHaveTextContent('2');
+    const renderPhase = consoleError.mock.calls.filter((args: unknown[]) =>
+      args.some((a) => typeof a === 'string' && a.includes('while rendering a different component')),
+    );
+    expect(renderPhase).toEqual([]);
   });
 });
