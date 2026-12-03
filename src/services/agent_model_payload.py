@@ -88,6 +88,9 @@ MODEL_PAYLOAD_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
                 "design_system_active",
                 "corrective_instruction",
                 "deck_style",
+                "current_html",
+                "current_scripts",
+                "edit_instruction",
             }
         ),
         "build_reviewer": _SLIDE_REVIEW_KEYS | {"deck_brief", "deck_style"},

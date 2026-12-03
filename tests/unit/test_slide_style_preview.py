@@ -730,7 +730,14 @@ class TestBuilderGeneration:
 
         for spec in fixture.PREVIEW_SLIDE_SPECS:
             payload = fixture.builder_payload(spec, "s")
-            assert set(payload) == _BUILDER_MODEL_PAYLOAD_KEYS - {"deck_style"}
+            # The optional keys: a deck style, and Ask Tellr's edit mode (a preview
+            # never edits a stored slide).
+            assert set(payload) == _BUILDER_MODEL_PAYLOAD_KEYS - {
+                "deck_style",
+                "current_html",
+                "current_scripts",
+                "edit_instruction",
+            }
             assert payload["design_system_active"] is False
             assert payload["resolved_style"] == "s"
 

@@ -1016,6 +1016,35 @@ def rereview_committed_slides(
     }
 
 
+#: How a slide the deck-level re-review fails is told what to change (Ask Tellr):
+#: this, then that slide's surfaced messages joined with ``"; "``.
+_REVIEW_EDIT_INSTRUCTION_PREFIX = "Revise this slide so it no longer fails review: "
+
+
+def _review_edit_instructions(
+    verdicts: Dict[str, Any], skipped: Set[int]
+) -> Dict[int, str]:
+    """An edit instruction for each slide the re-review fails, *skipped* aside.
+
+    Spec §2 goal 5: a deck-level rebuild of an existing slide starts from the
+    slide as it stands, told what the review found, so a hand edit it did not
+    fault survives.  Every message the pass surfaced for the position, in the
+    order it surfaced them.  A placeheld position has no slide to edit (and no
+    message), so it gets none (R7); the caller's *skipped* are the uncovered
+    positions, which have no slide either, and the edit's own targets, which keep
+    exactly what their operation gave them (S3).
+    """
+    instructions: Dict[int, str] = {}
+    for position in sorted(verdicts["failing"] - verdicts["placeheld"] - skipped):
+        messages = [
+            item["message"]
+            for item in verdicts["surfaced"]
+            if item["position"] == position
+        ]
+        instructions[position] = _REVIEW_EDIT_INSTRUCTION_PREFIX + "; ".join(messages)
+    return instructions
+
+
 def _design_system_library() -> List[dict]:
     """Every live design system with its templates — §M1, delivered as payload.
 
@@ -2203,6 +2232,13 @@ def build_branch_payload(state: dict, position: int) -> Dict[str, Any]:
         branch_payload["turn_image_sources"] = _image_sources(
             gateway=gateway_turn, generated=True
         )
+    # Ask Tellr: the builder edits this slide from its stored HTML, told what to
+    # change.  Only the instruction travels: builder_node reads the row when its
+    # build runs, so the slide's HTML never rides the payload or the checkpoint.
+    # A position without one has no key, so its payload is exactly what it was.
+    instruction = scoped_vals(state, "edit_instructions").get(position)
+    if instruction:
+        branch_payload["edit_instruction"] = instruction
     return branch_payload
 
 
@@ -2491,7 +2527,9 @@ class _EditPlan:
       ``0..m-1`` after a re-stamp, or the persisted positions when
       ``keeps_positions`` (C10: an identity layout re-stamps nothing, so a gapped
       deck's rows and spec keep agreeing and the next turn is not
-      ``spec_positions_stale``).
+      ``spec_positions_stale``).  ``edit_instructions`` is keyed in the same
+      numbering: the updates that carry an instruction, which the builder edits
+      from the row that lands at that position (Ask Tellr).
     * ``layout`` is ``apply_operations``' own, in PERSISTED positions: entry *i*
       is the persisted position whose row lands at index *i*, ``None`` a new
       slide.  The writer takes row indices, so ``_apply_edit_plan`` maps it (C7).
@@ -2513,6 +2551,7 @@ class _EditPlan:
     references_map: Dict[int, int]
     brand: Dict[str, Any]
     keeps_positions: bool
+    edit_instructions: Dict[int, str]
 
 
 #: The class of every slide's frame (``<div class="slide">``), whatever the
@@ -2655,7 +2694,7 @@ def _plan_operations_edit(
        inserted slide is checked like any other.  A binding error becomes an
        ``invalid_slide_type_binding`` problem, so it degrades (and can be
        retried) exactly like a faulty operation.
-    5. The numbering decision (C10), and the targets in it.
+    5. The numbering decision (C10), and the targets and edit instructions in it.
 
     Every refusal is returned as ``OperationProblems``, never raised.  It is
     called only after the persisted-spec guards, which is what lets it treat the
@@ -2728,6 +2767,11 @@ def _plan_operations_edit(
             }
         )
         rebuild = tuple(result.layout[index] for index in result.rebuild)
+        # Mapped as `rebuild` is: the instruction is the builder's at the
+        # persisted position, where the row it edits stays.
+        edit_instructions = {
+            result.layout[index]: instruction for index, instruction in result.edits
+        }
         references_map = {position: position for position in persisted}
         keeps_positions = True
     else:
@@ -2735,6 +2779,8 @@ def _plan_operations_edit(
         # does today: the composed spec already is that numbering.
         spec = composed
         rebuild = tuple(result.rebuild)
+        # The new index, which is where apply_slide_layout moves the updated row.
+        edit_instructions = dict(result.edits)
         references_map = {
             position: index
             for index, position in enumerate(result.layout)
@@ -2766,6 +2812,7 @@ def _plan_operations_edit(
         references_map=references_map,
         brand=brand,
         keeps_positions=keeps_positions,
+        edit_instructions=edit_instructions,
     )
 
 
@@ -2777,10 +2824,11 @@ def _apply_edit_plan(
 ) -> Optional[Dict[str, str]]:
     """Land *plan*: lay the rows out as it says, then target what it builds.
 
-    Returns ``None`` once the plan has landed, with ``target_positions`` set on
-    *updates*; otherwise the degrade the caller hands to ``_degrade_edit``, with
-    nothing written.  Targets are set only here because they name rows, and a
-    plan whose rows did not move names rows that are not there.
+    Returns ``None`` once the plan has landed, with ``target_positions`` and
+    ``edit_instructions`` set on *updates*; otherwise the degrade the caller hands
+    to ``_degrade_edit``, with nothing written.  Both are set only here because
+    they name rows, and a plan whose rows did not move names rows that are not
+    there.
 
     **The rows** (spec §4 step 4, §6).  An identity layout (``keeps_positions``)
     writes nothing: builders overwrite the updated rows in place, as on today's
@@ -2860,6 +2908,9 @@ def _apply_edit_plan(
     # None, which would cover every position) sends the foreman straight to deck
     # review.
     updates["target_positions"] = list(plan.rebuild)
+    # The updates the builder edits from their (now laid out) rows, as a copy:
+    # the plan is frozen, and its dict must not become state's.
+    updates["edit_instructions"] = scoped(state["turn_id"], dict(plan.edit_instructions))
     return None
 
 
@@ -5567,6 +5618,22 @@ def architect_node(state: dict) -> Dict[str, Any]:
                 untouched_blanks, blank_refs, numbering, blanks_said,
             )
             updates["target_positions"] = rebuild
+            # On an edit, a slide rebuilt only because it fails the new brief is
+            # EDITED from its stored HTML (spec §2 goal 5), so the parts the
+            # review did not fault — hand edits included — survive.  Merged into
+            # the operations plan's instructions in `updates` (created when the
+            # turn has none), never read from state, which holds a previous
+            # turn's.  A build turn rebuilds from the plan, as it always has (R6).
+            if intent == "edit":
+                review_instructions = _review_edit_instructions(
+                    verdicts, uncovered | requested
+                )
+                if review_instructions:
+                    planned = updates.get("edit_instructions") or scoped(turn_id, {})
+                    updates["edit_instructions"] = scoped(
+                        turn_id,
+                        dict(sorted({**planned["vals"], **review_instructions}.items())),
+                    )
 
             # Could the pass judge ANYTHING?  Every position unreviewable means
             # the deck is now stale against a brief nothing checked it against,
@@ -5641,6 +5708,16 @@ def architect_node(state: dict) -> Dict[str, Any]:
             # architect audible on a plain build turn and mute on a deck-level
             # one — the same defect, moved rather than fixed.
             _say(state, message)
+
+    # A restyle — a design-contract change, or an edit that sets a deck style —
+    # rebuilds every slide it touches from the plan (spec §3 non-goal: deck-wide
+    # style switches "keep rebuilding every slide from scratch"): a stored slide
+    # was written against the old style, so none is edited from it (C12).  After
+    # the deck-level step, so this also clears that step's instructions (S4).
+    if spec_change == "design_contract" or (
+        out.deck_changes is not None and out.deck_changes.deck_style is not None
+    ):
+        updates["edit_instructions"] = scoped(turn_id, {})
 
     external_scripts = [SlideDeck.CHART_JS_URL]
     head_meta = json.dumps(_DEFAULT_HEAD_META)
@@ -6667,6 +6744,12 @@ def foreman_node(state: dict) -> Dict[str, Any]:
 # (row IDs resolved from the session's agent config, unusable by the model) —
 # all carried in the ``slides[position]`` record.  ``position`` stays:
 # ``BuilderOutput.position`` echoes it.
+#
+# Ask Tellr's edit mode adds three keys, which builder_node sets itself, never
+# copies from the branch payload: the stored slide (``current_html``,
+# ``current_scripts``) and what to change in it (``edit_instruction``), all three
+# or none, so a position with no slide to edit is handed exactly today's keys.
+_BUILDER_EDIT_MODE_KEYS = frozenset({"current_html", "current_scripts", "edit_instruction"})
 _BUILDER_MODEL_PAYLOAD_KEYS = frozenset(
     {
         "position",
@@ -6680,7 +6763,7 @@ _BUILDER_MODEL_PAYLOAD_KEYS = frozenset(
         "design_system_active",
         "deck_style",
     }
-)
+) | _BUILDER_EDIT_MODE_KEYS
 
 
 def builder_node(payload: dict) -> Dict[str, Any]:
@@ -6726,11 +6809,13 @@ def builder_node(payload: dict) -> Dict[str, Any]:
     # mutation actor above, the trace via ``_assembly_context``, the release
     # pin, turn scoping, the placeholder and the carried record below.
     # Filtered in payload order, so the rendered prompt keeps its key order.
+    # The edit-mode keys are added below, only once the slide has been read.
     skill_payload = {
         key: value
         for key, value in payload.items()
-        if key in _BUILDER_MODEL_PAYLOAD_KEYS
+        if key in _BUILDER_MODEL_PAYLOAD_KEYS and key not in _BUILDER_EDIT_MODE_KEYS
     }
+    edit_instruction = payload.get("edit_instruction")
     # The brand-asset search rides on the context, never in the model-facing
     # payload; ``None`` for an old deck, so its call is today's.  Each run builds
     # its own toolset: one counts its calls, so the retry must not inherit them.
@@ -6748,6 +6833,23 @@ def builder_node(payload: dict) -> Dict[str, Any]:
         ).output
 
     try:
+        if edit_instruction:
+            # Edit mode (Ask Tellr, spec §2 goal 5): the slide as it stands, read
+            # NOW, when the build runs, so a hand edit saved while the request
+            # queued is included (spec §6), and the STORED HTML, its image,
+            # asset and slide-number handles intact.  Unframed, as the fixer's
+            # original_html is (graph_safety's call-site boundary); the output
+            # still passes the gate below.  Inside this `try`, so a failed read
+            # placeholds the position: building from the plan instead could
+            # drop the user's hand edits (R9).  No row, or a placeholder, is no
+            # slide to edit, and the position builds from the plan as today.
+            # Every model call below — the parse retry, the safety regenerate —
+            # reads this same `skill_payload`, so each edits the same slide.
+            row = SlideWriter().get_slide(session_id, position)
+            if row is not None and not _holds_placeholder(row):
+                skill_payload["current_html"] = row["html"]
+                skill_payload["current_scripts"] = row["scripts"] or ""
+                skill_payload["edit_instruction"] = edit_instruction
         try:
             out = _attempt()
         except Exception as exc:
