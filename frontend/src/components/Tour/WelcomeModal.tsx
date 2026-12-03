@@ -129,7 +129,7 @@ export function WelcomeModal() {
                   { label: 'Configurable AI agent', desc: 'Attach tools like Genie agents for live data, vector search for documents, and custom model endpoints.' },
                   { label: 'Slide styles & prompts', desc: 'Define visual themes and system prompts that standardize how decks look and feel.' },
                   { label: 'Agent profiles', desc: 'Save combinations of tools, styles, and prompts as profiles for instant reuse.' },
-                  { label: 'Direct editing', desc: 'Click any slide to edit HTML inline. Drag to reorder. Duplicate, delete, or refine with AI.' },
+                  { label: 'Direct editing', desc: 'Click any text on a slide to edit it in place. Drag to reorder. Duplicate, delete, or refine with AI.' },
                   { label: 'Multi-format export', desc: 'Download PPTX, PDF, or HTML. Export directly to Google Slides.' },
                   { label: 'Collaboration', desc: 'Share decks with teammates. Editing locks prevent conflicts. Copy a view-only link for stakeholders.' },
                   { label: 'Version history', desc: 'Save points snapshot your deck. Preview any version and revert with one click.' },
