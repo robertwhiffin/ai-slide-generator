@@ -135,6 +135,13 @@ const BUSY = (n: number) =>
 const LOCKED = (n: number) =>
   `Your edit to slide ${n} wasn't saved because someone else is editing this deck.`;
 const GONE = "Your edit wasn't saved because the slide was removed.";
+const NO_PERMISSION = (n: number) =>
+  `Your edit to slide ${n} wasn't saved because you don't have permission to edit this deck.`;
+const REFUSED = (n: number) =>
+  `Your edit to slide ${n} wasn't saved because the server could not accept it. Showing the latest version.`;
+const LEFT = (n: number) => `Your edit to slide ${n} wasn't saved because you left the deck.`;
+const NOT_REAPPLIED = (n: number) =>
+  `Your edit to slide ${n} couldn't be reapplied because the slide changed. Retype it if you still want it.`;
 
 // ── the fake server behind api.updateSlide / api.getSlides ──────────────────
 
@@ -518,9 +525,14 @@ describe('SlideViewer handleCommitText (brief Step 1, C19, S3, S6)', () => {
     expect(retry()).toBeNull();
   });
 
+  // Final review F11: a 403 used to be a row here. A Retry cannot fix it, so it is now refused
+  // (the test below); 401, 408 and 429 can pass on a later try and stay `failed`.
   it.each([
     ['500', () => new ApiError(500, 'Failed to update slide')],
-    ['403', () => new ApiError(403, 'Failed to update slide')],
+    ['503', () => new ApiError(503, 'Failed to update slide')],
+    ['401', () => new ApiError(401, 'Failed to update slide')],
+    ['408', () => new ApiError(408, 'Failed to update slide')],
+    ['429', () => new ApiError(429, 'Failed to update slide')],
     ['a network TypeError', () => new TypeError('Failed to fetch')],
   ] as const)('%s returns failed without a toast; Retry re-sends the same save', async (_label, error) => {
     const server = fakeServer({ 'sess-1': DECK() });
@@ -545,6 +557,33 @@ describe('SlideViewer handleCommitText (brief Step 1, C19, S3, S6)', () => {
     ]);
     await server.resolve(1);
     expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  // Final review F11: the route answers 403 (no CAN_EDIT), 400 (bad index or html) and, behind
+  // a proxy, 404 or 413. Re-sending the same html cannot change any of those answers.
+  it.each([
+    ['403', 403, NO_PERMISSION(2)],
+    ['400', 400, REFUSED(2)],
+    ['404', 404, REFUSED(2)],
+    ['413', 413, REFUSED(2)],
+    ['422', 422, REFUSED(2)],
+  ] as const)('%s shows a toast and refreshes, and the stage gets rejected: no Retry', async (_label, status, copy) => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    await editBox(TITLE, 'New title', frameWin());
+    expect(updateCalls()).toEqual([[1, withTitle(H2, 2, 'New title'), 'sess-1']]);
+
+    await server.reject(0, new ApiError(status, 'Failed to update slide'));
+    expect(screen.getByText(copy)).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    // rejected: the stage rebuilt from the refreshed deck, with no chip and no Retry.
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+    expect(srcdoc()).not.toContain('New title');
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
   });
 
   it('slide gone shows its copy', async () => {
@@ -623,6 +662,41 @@ describe('SlideViewer handleCommitText (brief Step 1, C19, S3, S6)', () => {
     expect(srcdoc()).toContain('Deck B');
     expect(srcdoc()).not.toContain('Title in A');
   });
+
+  // Final review F3 (M20): the refused path's refresh is guarded like the saved path's.
+  it.each([409, 423, 403])(
+    'a %s whose refresh lands after a session switch never reaches the new session',
+    async (status) => {
+      const deckB = deckOf(
+        ['s1', '<div class="slide"><h1>Deck B</h1><p>Body B</p></div>'],
+        ['s2', H2],
+        ['s3', H3],
+      );
+      const server = fakeServer({ 'sess-A': DECK(), 'sess-B': deckB });
+      const v = mount({ deckKey: 'sess-A', sessionId: 'sess-A' });
+      await editBox(TITLE, 'Title in A', frameWin());
+
+      // The refusal's refresh is slow (a full-deck GET): it answers only after the switch.
+      let answer: (() => void) | null = null;
+      vi.mocked(api.getSlides).mockImplementationOnce(
+        (sessionId: string) =>
+          new Promise((resolve) => {
+            answer = () => resolve({ session_id: sessionId, slide_deck: DECK() });
+          }),
+      );
+      await server.reject(0, new ApiError(status, 'Refused'));
+      expect(api.getSlides).toHaveBeenCalledWith('sess-A');
+      expect(answer).not.toBeNull();
+
+      v.set({ deckKey: 'sess-B', sessionId: 'sess-B', deck: deckB });
+      await act(async () => {
+        answer!();
+        await flush();
+      });
+      expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+      expect(srcdoc()).toContain('Deck B');
+    },
+  );
 });
 
 describe('S6 / Task 3 addendum: a commit after editing was switched off still saves (T4-A6)', () => {
@@ -765,6 +839,10 @@ describe('S1: text saves are serialised (T4-A1)', () => {
       await flush();
     });
     expect(updateCalls()).toEqual([[0, first, 'sess-A']]);
+    // Final review F21: the dropped save is told. N is s1's position in deck A, where the box
+    // was typed (in deck B it is third).
+    expect(screen.getByText(LEFT(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
   });
 });
 

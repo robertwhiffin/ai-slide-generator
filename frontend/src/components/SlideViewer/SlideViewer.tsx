@@ -502,13 +502,36 @@ const ViewerBody = forwardRef<
     await waitForTextSaves();
   };
 
+  /**
+   * The toast for a PATCH answer that a Retry of the same html cannot change, or null when a later
+   * try can pass (network errors, 5xx, 401 after signing in again, 408, 429). The route answers 409
+   * (busy or version conflict), 423 (another editor holds the lock), 403 (no edit permission) and
+   * 400 (bad index or html); a proxy can add 404, 413 or 422.
+   */
+  const refusalCopy = (status: number | undefined, n: number): string | null => {
+    if (status === 409) {
+      return `Your edit to slide ${n} wasn't saved because the deck was busy or had changed. Showing the latest version.`;
+    }
+    if (status === 423) return `Your edit to slide ${n} wasn't saved because someone else is editing this deck.`;
+    if (status === 403) return `Your edit to slide ${n} wasn't saved because you don't have permission to edit this deck.`;
+    if (status === undefined || status < 400 || status >= 500 || [401, 408, 429].includes(status)) return null;
+    return `Your edit to slide ${n} wasn't saved because the server could not accept it. Showing the latest version.`;
+  };
+
   // One text save: look the slide up by id in the latest deck, PATCH it, refresh.
   const saveText = async (
-    slideId: string, html: string, saveSessionId: string, saveDeckKey: string,
+    slideId: string, html: string, saveSessionId: string, saveDeckKey: string, typedAt: number,
   ): Promise<TextCommitResult> => {
     const { showToast: toast } = latestRef.current;
     // A session switch while this save waited: do not send the old deck's text to the new session.
+    // `typedAt` is the slide's position in the deck the box was typed in.
     if (latestRef.current.deckKey !== saveDeckKey || latestRef.current.sessionId !== saveSessionId) {
+      toast(
+        typedAt >= 0
+          ? `Your edit to slide ${typedAt + 1} wasn't saved because you left the deck.`
+          : "Your edit wasn't saved because you left the deck.",
+        'error',
+      );
       return { status: 'failed' };
     }
     const index = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
@@ -517,38 +540,33 @@ const ViewerBody = forwardRef<
       return { status: 'rejected' };
     }
     const editId = ++deckEditCounterRef.current;
+    // The deck after this save (or its refusal), unless a later deck edit, a session switch or an
+    // unmount superseded it. A failed refetch is logged only: it decides nothing about the save.
+    const refetch = async (what: string) => {
+      const { onSlideChange: change } = latestRef.current;
+      if (!change) return;
+      try {
+        const result = await api.getSlides(saveSessionId);
+        if (result.slide_deck && deckEditCounterRef.current === editId) change(result.slide_deck);
+      } catch (refetchError) {
+        console.error(`Failed to refetch the deck after ${what}:`, refetchError);
+      }
+    };
     try {
       await api.updateSlide(index, html, saveSessionId);
     } catch (error) {
-      const status = error instanceof ApiError ? error.status : undefined;
-      if (status === 409 || status === 423) {
-        toast(
-          status === 409
-            ? `Your edit to slide ${index + 1} wasn't saved because the deck was busy or had changed. Showing the latest version.`
-            : `Your edit to slide ${index + 1} wasn't saved because someone else is editing this deck.`,
-          'error',
-        );
-        try {
-          await refreshDeck();
-        } catch (refreshError) {
-          console.error('Failed to refresh after a refused text save:', refreshError);
-        }
+      const copy = refusalCopy(error instanceof ApiError ? error.status : undefined, index + 1);
+      if (copy !== null) {
+        toast(copy, 'error');
+        await refetch('a refused text save');
         return { status: 'rejected' };
       }
       console.error('Failed to save slide text:', error);
       return { status: 'failed' };
     }
     // The text is stored from here on: a failed refetch must not read as a failed save.
-    const { onSlideChange: change, onVerificationComplete: verified } = latestRef.current;
-    if (change) {
-      try {
-        const result = await api.getSlides(saveSessionId);
-        if (result.slide_deck && deckEditCounterRef.current === editId) change(result.slide_deck);
-      } catch (refetchError) {
-        console.error('Failed to refetch the deck after a text save:', refetchError);
-      }
-    }
-    verified?.();
+    await refetch('a text save');
+    latestRef.current.onVerificationComplete?.();
     return { status: 'saved', html };
   };
 
@@ -557,10 +575,11 @@ const ViewerBody = forwardRef<
   const handleCommitText = (slideId: string, html: string): Promise<TextCommitResult> => {
     const { sessionId: saveSessionId, deckKey: saveDeckKey } = latestRef.current;
     if (!saveSessionId) return Promise.resolve({ status: 'failed' });
+    const typedAt = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
     const previous = pendingTextSaveRef.current;
     const link = (async () => {
       if (previous) await previous.catch(() => undefined);
-      return saveText(slideId, html, saveSessionId, saveDeckKey);
+      return saveText(slideId, html, saveSessionId, saveDeckKey, typedAt);
     })();
     const tail: Promise<void> = link
       .then(() => undefined, () => undefined)
