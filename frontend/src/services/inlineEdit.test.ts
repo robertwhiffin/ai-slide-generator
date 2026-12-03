@@ -785,6 +785,77 @@ describe('mergeUnitEdit: the sanitiser (each case asserts the stripped saved HTM
     );
   });
 
+  // Final review F2 (W1): un-bolding a word in a heading the deck's CSS makes bold makes Chrome
+  // wrap it in <span style="font-weight: normal;">. The allow-list keeps a span whose only
+  // attribute is a style made solely of mark resets (spec §6.6 allows the extension), written
+  // back in one canonical form. Every other span is unwrapped as before.
+  describe('mark-reset spans (final review F2)', () => {
+    const BIG = '<div class="slide"><h1>Big title</h1></div>';
+
+    it('un-bolding a word in a CSS-bold heading is saved: <span style="font-weight: normal;"> is kept', () => {
+      const { saved, result } = saveEdit(BIG, '0', 'Big <span style="font-weight: normal;">title</span>');
+      expect(result.changed).toBe(true);
+      expect(saved).toBe('<div class="slide"><h1>Big <span style="font-weight: normal;">title</span></h1></div>');
+    });
+
+    it('each reset declaration is kept, re-serialised canonically (lower case, fixed order, "name: value;")', () => {
+      const cases: Array<[string, string]> = [
+        ['font-weight:400', 'font-weight: 400;'],
+        ['FONT-WEIGHT : Normal', 'font-weight: normal;'],
+        ['font-style: normal', 'font-style: normal;'],
+        ['text-decoration: none;', 'text-decoration: none;'],
+        ['text-decoration-line:none', 'text-decoration-line: none;'],
+        [
+          'text-decoration-line: none; font-style: normal; font-weight: normal;',
+          'font-weight: normal; font-style: normal; text-decoration-line: none;',
+        ],
+      ];
+      for (const [style, canonical] of cases) {
+        const { saved } = saveEdit(BIG, '0', `Big <span style="${style}">title</span>`);
+        expect(saved, style).toBe(`<div class="slide"><h1>Big <span style="${canonical}">title</span></h1></div>`);
+      }
+    });
+
+    it('a span whose style also sets anything else is still unwrapped: font-weight:400;white-space:pre-wrap', () => {
+      const { saved } = saveEdit(BIG, '0', 'Big <span style="font-weight:400;white-space:pre-wrap">title</span>');
+      expect(saved).toBe('<div class="slide"><h1>Big title</h1></div>');
+    });
+
+    it('a span with style="color:red" is still unwrapped', () => {
+      const { saved } = saveEdit(BIG, '0', 'Big <span style="color:red">title</span>');
+      expect(saved).toBe('<div class="slide"><h1>Big title</h1></div>');
+    });
+
+    it('a reset span with any other attribute, an empty style, a non-reset value or !important is unwrapped', () => {
+      for (const span of [
+        '<span class="x" style="font-weight: normal;">title</span>',
+        '<span style="font-weight: normal;" onclick="steal()">title</span>',
+        '<span style="">title</span>',
+        '<span style=" ; ">title</span>',
+        '<span style="font-weight: bold">title</span>',
+        '<span style="font-weight: 300">title</span>',
+        '<span style="font-weight: normal !important">title</span>',
+        '<span style="font-weight: normal; background: url(https://x.test/a.png)">title</span>',
+        '<b style="font-weight: normal;">title</b>',
+      ]) {
+        const { saved } = saveEdit(BIG, '0', `Big ${span}`);
+        const expected = span.startsWith('<b')
+          ? '<div class="slide"><h1>Big <b>title</b></h1></div>'
+          : '<div class="slide"><h1>Big title</h1></div>';
+        expect(saved, span).toBe(expected);
+      }
+    });
+
+    it('a kept reset span still has its children sanitised', () => {
+      const { saved } = saveEdit(
+        BIG,
+        '0',
+        'Big <span style="font-weight: normal;">ti<span style="color:red">t</span>le<script>x()</script></span>',
+      );
+      expect(saved).toBe('<div class="slide"><h1>Big <span style="font-weight: normal;">title</span></h1></div>');
+    });
+  });
+
   describe('NBSP (brief sanitiser case, S10, C12)', () => {
     const PLAIN = '<div class="slide"><p>x</p></div>';
     const WITH_NBSP = '<div class="slide"><p>x\u00a0y</p></div>';

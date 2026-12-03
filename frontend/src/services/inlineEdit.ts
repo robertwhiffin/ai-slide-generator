@@ -150,10 +150,53 @@ function cloneKept(el: Element, ctx: Ctx): Element {
   return copy;
 }
 
+/**
+ * The declarations a mark-reset span may carry, with their allowed values, in canonical order.
+ * Un-bolding a word in a heading the deck's CSS makes bold gives `<span style="font-weight:
+ * normal;">` (spec §6.6 lets the allow-list grow for this), and the same for italic and underline.
+ */
+const MARK_RESETS: ReadonlyArray<readonly [string, ReadonlySet<string>]> = [
+  ['font-weight', new Set(['normal', '400'])],
+  ['font-style', new Set(['normal'])],
+  ['text-decoration', new Set(['none'])],
+  ['text-decoration-line', new Set(['none'])],
+];
+
+/**
+ * The canonical style of a span whose only attribute is a `style` made solely of mark resets,
+ * or null for any other element. Written from the allow-list's own strings, never copied.
+ */
+function markResetStyle(el: Element): string | null {
+  if (tag(el) !== 'span' || el.attributes.length !== 1) return null;
+  const style = el.getAttribute('style');
+  if (style === null) return null;
+  const found = new Map<string, string>();
+  for (const decl of style.split(';')) {
+    if (!/\S/.test(decl)) continue;
+    const colon = decl.indexOf(':');
+    if (colon < 0) return null;
+    const name = decl.slice(0, colon).trim().toLowerCase();
+    const value = decl.slice(colon + 1).trim().toLowerCase();
+    const allowed = MARK_RESETS.find(([n]) => n === name)?.[1];
+    if (!allowed?.has(value)) return null;
+    found.set(name, value);
+  }
+  if (found.size === 0) return null;
+  return MARK_RESETS.filter(([n]) => found.has(n))
+    .map(([n]) => `${n}: ${found.get(n)};`)
+    .join(' ');
+}
+
 /** The element to emit for `el` when it is kept, or null when it is unwrapped or dropped. */
 function keptCopy(el: Element, ctx: Ctx): Element | null {
   if (ctx.known.has(signature(el))) return cloneKept(el, ctx);
   const name = tag(el);
+  const reset = markResetStyle(el);
+  if (reset !== null) {
+    const span = ctx.doc.createElement('span');
+    span.setAttribute('style', reset);
+    return span;
+  }
   return KEPT_BARE.has(name) ? ctx.doc.createElement(name) : null;
 }
 
