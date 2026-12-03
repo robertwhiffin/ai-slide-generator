@@ -266,7 +266,11 @@ PAYLOAD_KEYS = [
 def test_payload_keys_are_every_production_key():
     from src.services.agent_model_payload import MODEL_PAYLOAD_KEYS
 
-    assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {"rejected_edit"}
+    # The retry's ``rejected_edit`` and Ask Tellr's ``pointed_elements`` (sent only
+    # when the user pointed at the stage slide) are the keys no case carries.
+    assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {
+        "rejected_edit", "pointed_elements",
+    }
     assert len(PAYLOAD_KEYS) == len(set(PAYLOAD_KEYS)) == 14
 
 

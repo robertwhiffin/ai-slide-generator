@@ -551,9 +551,14 @@ def test_case_contract(cid):
 def test_payload_keys_are_every_production_key():
     """An eval payload carries every key the architect model sees in production on
     its first call, no fewer.  ``rejected_edit`` is the retry call's alone (as the
-    builder's ``corrective_instruction`` is), so no case carries it."""
+    builder's ``corrective_instruction`` is), so no case carries it.
+    ``pointed_elements`` (Ask Tellr) is sent only when the user pointed at parts
+    of the stage slide, so no case here carries it either."""
     assert "rejected_edit" in MODEL_PAYLOAD_KEYS[AGENT]
-    assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {"rejected_edit"}
+    assert "pointed_elements" in MODEL_PAYLOAD_KEYS[AGENT]
+    assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {
+        "rejected_edit", "pointed_elements",
+    }
     assert len(PAYLOAD_KEYS) == len(set(PAYLOAD_KEYS)) == 14
 
 

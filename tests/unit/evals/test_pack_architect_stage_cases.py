@@ -385,7 +385,11 @@ def test_the_committed_case_is_the_factory_s(split, cid):
 def test_the_committed_payload_carries_the_stage_in_production_shape(split, cid):
     p = _load(split, cid).payload
     assert list(p) == PAYLOAD_KEYS
-    assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {"rejected_edit"}
+    # No stage case points at elements, so ``pointed_elements`` is absent like the
+    # retry's ``rejected_edit``.
+    assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {
+        "rejected_edit", "pointed_elements",
+    }
     assert p["stage_slide"] == STAGE[split][cid]
     assert p == _expected_payload(split, cid)
 
