@@ -49,13 +49,15 @@ from src.services.graph_definition_manifest import (
 # promoted deck-style prompt (evals/configs/architect/deck-style-b.yaml), then for the
 # promoted brand-footer prompt (evals/configs/architect/brand-footer.yaml, Addendum A),
 # then for main's Genie One ask_data line (evals/configs/architect/genie-questions.yaml)
-# merged into it (evals/configs/architect/brand-footer-genie.yaml, Ruling RA19).
+# merged into it (evals/configs/architect/brand-footer-genie.yaml, Ruling RA19), then for
+# the Ask Tellr schema-contract re-pin (SlideOperation.instruction).
 HEAD_ARCHITECT_CONTENT_HASH = "35eb93b9aa49c1a72d6fd9c160168f19f91b807392ca71aef56a33212f7266f5"
 
 # Architect definition hash with prompt_text blanked: pins every non-prompt field
 # (model, overlay, assembly rules, protected assembly, schema contract).
 # Re-pinned for the architect edit operations schema-contract digest, then for the
-# architect deck-style schema-contract digest.
+# architect deck-style schema-contract digest, then for the Ask Tellr
+# schema-contract digest (SlideOperation.instruction).
 HEAD_ARCHITECT_HASH_WITHOUT_PROMPT = (
     "405700484c2a11ce4eb0bb26592c1ab057ee3292a5f237959317986cf400b4ee"
 )

@@ -255,7 +255,8 @@ TODAY = {
 # re-pinned again by the architect stage context when ``"stage_slide": null`` entered every
 # payload.json (production shape), and only for that key; re-pinned by the merge of the two,
 # whose payloads carry both keys; re-pinned when ``"instruction": null`` entered every
-# update operation in a reference or calibration (Ask Tellr, Task 1), and only for that key.
+# operation (of any kind) in a reference or calibration (Ask Tellr, Task 1), and only for
+# that key.
 EXISTING_CASE_DIGESTS = {
     ("train", "add_slide_anchor"): "2f984cfd6528eec2f8000be789ca33d89e90650139f389745c646bd4528f3e44",
     ("train", "add_slide_and_revise"): "707dcc8f43b1656cc5763c7b33bbf3b19f504b6292a3daaa837c225b66b3b499",
