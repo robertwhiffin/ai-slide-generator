@@ -118,6 +118,7 @@ from src.domain.slide_operations import (
     dropped_class_problem,
     problem_sentence,
 )
+from src.domain.stage_pointers import StagePointer, mark_pointed_elements, strip_pointer_marks
 from src.services import image_service
 from src.services.agent import SAFETY_RETRY_NOTICE, UnsafeContentError
 from src.services.agent_runtime import (
@@ -2239,6 +2240,16 @@ def build_branch_payload(state: dict, position: int) -> Dict[str, Any]:
     instruction = scoped_vals(state, "edit_instructions").get(position)
     if instruction:
         branch_payload["edit_instruction"] = instruction
+        # What the user pointed at on the stage, branch-only like ``one_ground``
+        # (never a model payload key): this turn's elements and the stage slide's
+        # id, so builder_node marks them only on the row they were pointed at.
+        # Both or neither, and only with an instruction, since only an edit reads
+        # the row.  A stage-less turn, or a number-only snapshot, has no id.
+        elements = scoped_vals(state, "stage_elements")
+        stage_slide_id = (scoped_vals(state, "stage_slide") or {}).get("slide_id")
+        if elements and stage_slide_id:
+            branch_payload["stage_elements"] = [dict(element) for element in elements]
+            branch_payload["stage_slide_id"] = stage_slide_id
     return branch_payload
 
 
@@ -6749,6 +6760,9 @@ def foreman_node(state: dict) -> Dict[str, Any]:
 # copies from the branch payload: the stored slide (``current_html``,
 # ``current_scripts``) and what to change in it (``edit_instruction``), all three
 # or none, so a position with no slide to edit is handed exactly today's keys.
+# What the user pointed at (``stage_elements``, ``stage_slide_id``) is branch
+# metadata and not on this list: it reaches the model only as the marks in
+# ``current_html`` (U7).
 _BUILDER_EDIT_MODE_KEYS = frozenset({"current_html", "current_scripts", "edit_instruction"})
 _BUILDER_MODEL_PAYLOAD_KEYS = frozenset(
     {
@@ -6764,6 +6778,45 @@ _BUILDER_MODEL_PAYLOAD_KEYS = frozenset(
         "deck_style",
     }
 ) | _BUILDER_EDIT_MODE_KEYS
+
+#: The ``info`` row for a pointed edit whose pointers the stored slide no longer
+#: matches (plan Global Constraints, "Exact copy"); ``{n}`` is the 1-based slide.
+_STALE_POINTER_NOTICE: Final = (
+    "I couldn't find what you pointed at on slide {n} because the slide had changed, "
+    "so I treated your request as being about the whole slide."
+)
+
+
+def _pointed_current_html(payload: dict, row: dict) -> str:
+    """The stored slide an edit hands the builder, with what the user pointed at marked.
+
+    Ask Tellr (spec §6, U2): the branch payload carries the turn's
+    ``stage_elements`` and the stage slide's id (``build_branch_payload``).  Only
+    when the pointers are about THIS row (the stage's id is the row's
+    ``slide_id``) does each pointed element get ``data-tellr-pointed=""``, the
+    body re-serialised by ``mark_pointed_elements``.  Pointers about another
+    slide, or none, leave the row's HTML exactly as stored.
+
+    A pointer the stored slide no longer matches (its path is gone, or it names
+    another tag) is stale, and one is enough: the builder edits the whole slide
+    from the row's HTML byte for byte, still told what to change, and the user is
+    told once, in an ``info`` row numbered by the slide's position.
+    """
+    html = row["html"]
+    elements = payload.get("stage_elements")
+    stage_slide_id = payload.get("stage_slide_id")
+    if not elements or not stage_slide_id or stage_slide_id != row.get("slide_id"):
+        return html
+    marked = mark_pointed_elements(
+        html, [StagePointer(path=element["path"], tag=element["tag"]) for element in elements]
+    )
+    if marked is None:
+        _surface_notice(
+            payload["session_id"],
+            _STALE_POINTER_NOTICE.format(n=slide_number(payload["position"])),
+        )
+        return html
+    return marked
 
 
 def builder_node(payload: dict) -> Dict[str, Any]:
@@ -6832,6 +6885,8 @@ def builder_node(payload: dict) -> Dict[str, Any]:
             ),
         ).output
 
+    # The row's HTML as stored, once edit mode has read a slide to edit.
+    stored_html: Optional[str] = None
     try:
         if edit_instruction:
             # Edit mode (Ask Tellr, spec §2 goal 5): the slide as it stands, read
@@ -6844,10 +6899,12 @@ def builder_node(payload: dict) -> Dict[str, Any]:
             # drop the user's hand edits (R9).  No row, or a placeholder, is no
             # slide to edit, and the position builds from the plan as today.
             # Every model call below — the parse retry, the safety regenerate —
-            # reads this same `skill_payload`, so each edits the same slide.
+            # reads this same `skill_payload`, so each edits the same slide, with
+            # the same marks, and a stale pointer is reported once.
             row = SlideWriter().get_slide(session_id, position)
             if row is not None and not _holds_placeholder(row):
-                skill_payload["current_html"] = row["html"]
+                stored_html = row["html"]
+                skill_payload["current_html"] = _pointed_current_html(payload, row)
                 skill_payload["current_scripts"] = row["scripts"] or ""
                 skill_payload["edit_instruction"] = edit_instruction
         try:
@@ -6881,7 +6938,7 @@ def builder_node(payload: dict) -> Dict[str, Any]:
                 ),
             ).output.html
             stripped, captured["notes"], captured["talk"] = extract_presenter_text(
-                regenerated
+                strip_pointer_marks(regenerated)
             )
             return stripped
 
@@ -6894,8 +6951,13 @@ def builder_node(payload: dict) -> Dict[str, Any]:
 
         # The owned presenter asides (talk track and notes) leave the HTML BEFORE
         # the gate scans it, so presenter prose never costs a corrective retry
-        # (D4).  A retry's answer wins for BOTH fields.
-        first_html, speaker_notes, talk_track = extract_presenter_text(out.html)
+        # (D4).  A retry's answer wins for BOTH fields.  Before that, every
+        # answer, this one and the regenerate's, in both modes, loses any pointer
+        # mark it kept from ``current_html`` (C18): a mark is the builder's input
+        # only and is never stored.  The scripts are not touched.
+        first_html, speaker_notes, talk_track = extract_presenter_text(
+            strip_pointer_marks(out.html)
+        )
         captured = {"notes": speaker_notes, "talk": talk_track}
         html, _retried = gate_emitted_html(
             first_html, _regenerate, session_id, on_retry=_on_retry
@@ -6912,12 +6974,14 @@ def builder_node(payload: dict) -> Dict[str, Any]:
         # In edit mode the stored slide's own images are allowed too (S7): the
         # list is built from the plan, not the row, so an edit would otherwise
         # strip images the slide already holds (spec §4 anti-goal "hand edits
-        # disappear").  Widened here only: the payload and the carried record
-        # keep the list as built, and a plan-mode build (no ``current_html``) is
-        # reconciled against exactly that list.
+        # disappear").  They are read off the row's HTML as stored, not off
+        # ``current_html``, which may be the marked re-serialisation (U6).
+        # Widened here only: the payload and the carried record keep the list as
+        # built, and a plan-mode build (no row read) is reconciled against
+        # exactly that list.
         known_images = payload.get("gateway_known_images")
         if known_images is not None:
-            allowed = set(known_images) | refs_in(skill_payload.get("current_html"))
+            allowed = set(known_images) | refs_in(stored_html)
             html, removed_images = reconcile_html(html, allowed)
             if removed_images:
                 _surface_notice(
@@ -7427,6 +7491,12 @@ def fixer_node(state: dict) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+#: The ``info`` row for a checker fix that shipped on a slide the user asked to
+#: change (plan Global Constraints, "Exact copy"); ``{n}`` is the 1-based slide and
+#: ``{summary}`` the fixer's stripped ``change_summary``.
+_CHECKER_FIX_NOTICE: Final = "While making your change to slide {n}, I also fixed this: {summary}"
+
+
 def fix_reviewer_node(state: dict) -> Dict[str, Any]:
     """Choose fixed-or-original, write the winner, tombstone the fix.
 
@@ -7447,6 +7517,11 @@ def fix_reviewer_node(state: dict) -> Dict[str, Any]:
     ``turn_scoped_merge`` cannot delete a key, and a truthiness test on the dict
     would route to the fixer forever.  It is tombstoned on **every** path,
     including the two failure paths, for that reason.
+
+    When the candidate wins on a slide whose record carries an
+    ``edit_instruction`` (Ask Tellr), the fixer's ``change_summary`` is reported in
+    one ``info`` row, after the row is written: the user asked for one change and
+    the checker made another.
 
     **Non-fatal throughout, and the guarantee is the row write's, not only the
     model call's.**  A failing re-review keeps the original.  A failure that
@@ -7622,6 +7697,21 @@ def fix_reviewer_node(state: dict) -> Dict[str, Any]:
         ):
             updates["placeheld_positions"] = scoped(turn_id, {position})
         return updates
+
+    # Ask Tellr (U1): the checker's fix shipped on a slide this turn was changing
+    # at the user's request, so the user is told what else changed, in the
+    # fixer's own words.  Only once the row holds the fix (so never on the
+    # delivery-failure path above), and never for a rebuild or a blank summary.
+    # Any truthy ``edit_instruction`` counts, whether an operation's, a deck-level
+    # review's, or one whose missing row made the slide build from the plan: a
+    # change was being made in each.
+    summary = fixed.get("change_summary")
+    summary = summary.strip() if isinstance(summary, str) else ""
+    if verdict == "fixed" and payload.get("edit_instruction") and summary:
+        _surface_notice(
+            session_id,
+            _CHECKER_FIX_NOTICE.format(n=slide_number(position), summary=summary),
+        )
 
     _emit(
         StreamEventType.ASSISTANT,
