@@ -448,6 +448,32 @@ describe('SlideViewer: editable only for an editor outside a turn (brief Step 1,
 });
 
 // Final review F5: the stage's activity reports reach the viewer's host (AppLayout's idle clock).
+describe('SlideViewer paging while a format menu holds a text box', () => {
+  it('arrow, Page and End keys on the page never page while a menu holds the box, and do once it closes', async () => {
+    fakeServer({ 'sess-1': DECK() });
+    mount();
+    const win = frameWin();
+    await start(TITLE, win);
+    await post(
+      { type: 'tellr:edit-selection', id: TITLE, rect: { x: 10, y: 10, width: 50, height: 20 }, marks: { bold: false, italic: false, underline: false } },
+      win,
+    );
+    fireEvent.mouseDown(screen.getByTestId('format-size'));
+    fireEvent.click(screen.getByTestId('format-size'));
+    expect(screen.getByTestId('format-size-menu')).toBeInTheDocument();
+    // Focus is on the page (a menu button), not in the slide frame.
+    for (const key of ['ArrowRight', 'ArrowDown', 'PageDown', 'End']) {
+      fireEvent.keyDown(window, { key });
+      expect(position(), key).toHaveTextContent('1 / ');
+    }
+    fireEvent.keyDown(document.body, { key: 'Escape' }); // closes the menu, ends the hold
+    expect(screen.queryByTestId('format-size-menu')).toBeNull();
+    await post({ type: 'tellr:edit-end', id: TITLE }, win);
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(position()).toHaveTextContent('2 / ');
+  });
+});
+
 describe('SlideViewer onStageActivity (final review F5)', () => {
   it("passes the stage's activity through: each message the stage accepts from its frame calls it", async () => {
     fakeServer({ 'sess-1': DECK() });

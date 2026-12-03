@@ -27,6 +27,8 @@ interface FormatBarProps {
    * they are disabled: focus leaving the frame before the hold lands would close the box.
    */
   holdReady?: boolean;
+  /** Changes to close any open menu (Escape in the slide frame while a menu holds the box). */
+  dismissKey?: number;
 }
 
 const MARK_BUTTONS: ReadonlyArray<{ mark: Mark; label: string; testId: string; Icon: LucideIcon }> = [
@@ -71,6 +73,7 @@ export const FormatBar: React.FC<FormatBarProps> = ({
   onRelease = noop,
   onExit = noop,
   holdReady = true,
+  dismissKey = 0,
 }) => (
   <div
     data-testid="format-bar"
@@ -105,6 +108,7 @@ export const FormatBar: React.FC<FormatBarProps> = ({
           onRelease={onRelease}
           onExit={onExit}
           fieldsEnabled={holdReady}
+          dismissKey={dismissKey}
         />
         <ColorMenu
           color={textStyle?.color ?? null}
@@ -114,6 +118,7 @@ export const FormatBar: React.FC<FormatBarProps> = ({
           onRelease={onRelease}
           onExit={onExit}
           fieldsEnabled={holdReady}
+          dismissKey={dismissKey}
         />
       </>
     )}

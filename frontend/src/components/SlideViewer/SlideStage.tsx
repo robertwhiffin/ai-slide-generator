@@ -45,6 +45,11 @@ interface SlideStageProps {
   /** True when an accepted edit-start opens a box, false when that session closes (by any path). */
   onEditingChange?: (open: boolean) => void;
   /**
+   * True while a format menu holds the open box (focus may be on the page, and the box ignores
+   * the blur), false when the hold ends or the box closes. The viewer must not page meanwhile.
+   */
+  onHoldChange?: (held: boolean) => void;
+  /**
    * Called for every message the stage accepts from its own frame (start, selection, key, wheel,
    * commit, cancel, end). Typing, keys and wheel inside the frame never reach the parent window,
    * so this is the only sign of the user's activity there (the idle-lock release reads it).
@@ -469,6 +474,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   editable = false,
   onCommitText,
   onEditingChange,
+  onHoldChange,
   onActivity,
   onRetryConflict,
 }) => {
@@ -491,6 +497,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   // Latest callback, so handlers and timers see the current prop. Only ever called from handlers.
   const onEditingChangeRef = useRef(onEditingChange);
   onEditingChangeRef.current = onEditingChange;
+  const onHoldChangeRef = useRef(onHoldChange);
+  onHoldChangeRef.current = onHoldChange;
   const onActivityRef = useRef(onActivity);
   onActivityRef.current = onActivity;
   const onRetryConflictRef = useRef(onRetryConflict);
@@ -499,6 +507,10 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   const [session, setSession] = useState<EditSession | null>(null);
   // The bridge has answered tellr:edit-hold for the open box: the menus' fields may take focus.
   const [holdReady, setHoldReady] = useState(false);
+  // The seq of the hold in force; bumped when a hold starts or ends, so only its answer counts.
+  const holdSeqRef = useRef(0);
+  // Bumped to close the format bar's menus (Escape in the frame while one holds the box).
+  const [dismissKey, setDismissKey] = useState(0);
   const [selection, setSelection] = useState<{
     rect: SelectionRect;
     marks: Marks;
@@ -619,6 +631,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     const wasOpen = sessionRef.current !== null;
     sessionRef.current = null;
     if (wasOpen) onEditingChangeRef.current?.(false);
+    onHoldChangeRef.current?.(false);
     setSession(null);
     setSelection(null);
     setHoldReady(false);
@@ -634,7 +647,11 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     if (!lost) return;
     const frameEl = frameRef.current;
     const frameFocused = frameEl !== null && document.activeElement === frameEl;
-    if (isBoxOpen(sessionRef.current, recordRef.current) || frameFocused) {
+    const s = sessionRef.current;
+    const open = isBoxOpen(s, recordRef.current);
+    // A box a menu holds ignores the blur below, so tell it to close (and commit) outright.
+    if (open) s.source.postMessage({ type: 'tellr:edit-exit' } satisfies ParentToBridge, '*');
+    if (open || frameFocused) {
       stageRef.current?.focus();
     }
   }, [canEdit]);
@@ -868,8 +885,18 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         break;
       }
       case 'tellr:edit-held': {
+        // Only the answer to the hold in force: a late answer to a menu already closed must not
+        // enable the next menu's fields before its own hold lands.
         const s = sessionRef.current;
-        if (isBoxOpen(s, recordRef.current) && msg.id === s.unitId) setHoldReady(true);
+        if (isBoxOpen(s, recordRef.current) && msg.id === s.unitId && msg.seq === holdSeqRef.current) {
+          setHoldReady(true);
+        }
+        break;
+      }
+      case 'tellr:edit-dismiss': {
+        // Escape in the frame while a menu holds the box: close the menu, keep the box.
+        const s = sessionRef.current;
+        if (isBoxOpen(s, recordRef.current) && msg.id === s.unitId) setDismissKey((k) => k + 1);
         break;
       }
       // While a box is open, keys and wheel never page (spec §6.3.5, S3).
@@ -925,13 +952,24 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   const sendFormat = (command: FormatCommand) => postToBox({ type: 'tellr:edit-format', command });
   const sendStyle = (property: TextStyleProperty, value: string | null) =>
     postToBox({ type: 'tellr:edit-style', property, value });
-  const hold = () => postToBox({ type: 'tellr:edit-hold' });
-  const release = () => {
+  const hold = () => {
+    if (!isBoxOpen(sessionRef.current, recordRef.current)) return;
+    holdSeqRef.current += 1;
     setHoldReady(false);
+    onHoldChangeRef.current?.(true);
+    postToBox({ type: 'tellr:edit-hold', seq: holdSeqRef.current });
+  };
+  const endHold = () => {
+    holdSeqRef.current += 1; // any answer still in flight is now stale
+    setHoldReady(false);
+    onHoldChangeRef.current?.(false);
+  };
+  const release = () => {
+    endHold();
     postToBox({ type: 'tellr:edit-resume' });
   };
   const exitHeld = () => {
-    setHoldReady(false);
+    endHold();
     postToBox({ type: 'tellr:edit-exit' });
   };
 
@@ -1041,6 +1079,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
           onRelease={release}
           onExit={exitHeld}
           holdReady={holdReady}
+          dismissKey={dismissKey}
         />
       )}
 

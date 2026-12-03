@@ -21,7 +21,8 @@ const VALID = {
   commitEmpty: { type: 'tellr:edit-commit', id: '1', html: '' },
   cancel: { type: 'tellr:edit-cancel', id: '0' },
   end: { type: 'tellr:edit-end', id: '0' },
-  held: { type: 'tellr:edit-held', id: '0' },
+  held: { type: 'tellr:edit-held', id: '0', seq: 4 },
+  dismiss: { type: 'tellr:edit-dismiss', id: '0' },
   selection: {
     type: 'tellr:edit-selection',
     id: '1',
@@ -70,7 +71,7 @@ describe('parseBridgeMessage accepts each BridgeToParent variant (brief Step 1)'
     expect(parseBridgeMessage(input)).toEqual(sample);
   });
 
-  it('covers all nine message types', () => {
+  it('covers all ten message types', () => {
     const types = new Set(Object.values(VALID).map((m) => m.type));
     expect([...types].sort()).toEqual(
       [
@@ -78,6 +79,7 @@ describe('parseBridgeMessage accepts each BridgeToParent variant (brief Step 1)'
         'tellr:edit-commit',
         'tellr:edit-end',
         'tellr:edit-held',
+        'tellr:edit-dismiss',
         'tellr:edit-key',
         'tellr:edit-ready',
         'tellr:edit-selection',
@@ -151,6 +153,10 @@ describe('parseBridgeMessage rejects anything else (brief Step 1)', () => {
     ['end with id: null', VALID.end, ['id'], null],
     ['held with id: 3', VALID.held, ['id'], 3],
     ['held with no id', VALID.held, ['id'], REMOVE],
+    ['held with no seq', VALID.held, ['seq'], REMOVE],
+    ['held with seq: "4"', VALID.held, ['seq'], '4'],
+    ['held with seq: 1.5', VALID.held, ['seq'], 1.5],
+    ['dismiss with id: 3', VALID.dismiss, ['id'], 3],
     // missing fields
     ['ready with no unitCount', VALID.ready, ['unitCount'], REMOVE],
     ['start with no id', VALID.startText, ['id'], REMOVE],

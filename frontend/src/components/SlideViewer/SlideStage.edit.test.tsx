@@ -1761,33 +1761,74 @@ describe('SlideStage format bar', () => {
     press(screen.getByTestId('format-size'));
     press(screen.getByTestId('format-size-option-40'));
     expect(postSpy.mock.calls).toEqual([
-      [{ type: 'tellr:edit-hold' }, '*'],
+      [{ type: 'tellr:edit-hold', seq: expect.any(Number) }, '*'],
       [{ type: 'tellr:edit-style', property: 'font-size', value: '40px' }, '*'],
       [{ type: 'tellr:edit-resume' }, '*'],
     ]);
   });
 
-  it("a menu's text fields stay disabled until the frame answers the hold (tellr:edit-held)", async () => {
+  it("a menu's text fields stay disabled until the frame answers this hold (tellr:edit-held, same seq)", async () => {
     renderStage({ editable: true, onCommitText: saves().fn });
     const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    const lastHoldSeq = () =>
+      (postSpy.mock.calls.map((c) => c[0] as { type: string; seq?: number }).filter((m) => m.type === 'tellr:edit-hold').at(-1)!
+        .seq as number);
     await start(TITLE, 'text', win);
     await select(TITLE, RECT, win);
     press(screen.getByTestId('format-color'));
+    const first = lastHoldSeq();
     expect(screen.getByTestId('color-hex-input')).toBeDisabled();
     expect(screen.getByTestId('color-alpha-input')).toBeDisabled();
-    await post({ type: 'tellr:edit-held', id: TITLE }, window); // not from the frame
-    await post({ type: 'tellr:edit-held', id: 'nope' }, win); // not the open box
+    await post({ type: 'tellr:edit-held', id: TITLE, seq: first }, window); // not from the frame
+    await post({ type: 'tellr:edit-held', id: 'nope', seq: first }, win); // not the open box
+    await post({ type: 'tellr:edit-held', id: TITLE, seq: first + 7 }, win); // not this hold
     expect(screen.getByTestId('color-hex-input')).toBeDisabled();
-    await post({ type: 'tellr:edit-held', id: TITLE }, win);
+    await post({ type: 'tellr:edit-held', id: TITLE, seq: first }, win);
     expect(screen.getByTestId('color-hex-input')).toBeEnabled();
     expect(screen.getByTestId('color-alpha-input')).toBeEnabled();
 
-    // Closing the menu ends the hold: a reopened menu waits for a fresh answer.
+    // Closing the menu ends the hold: a reopened menu waits for its own answer, and a late
+    // answer to the first hold does not count.
     fireEvent.keyDown(screen.getByTestId('color-hex-input'), { key: 'Escape' });
     press(screen.getByTestId('format-size'));
+    const second = lastHoldSeq();
+    expect(second).not.toBe(first);
     expect(screen.getByTestId('format-size-input')).toBeDisabled();
-    await post({ type: 'tellr:edit-held', id: TITLE }, win);
+    await post({ type: 'tellr:edit-held', id: TITLE, seq: first }, win);
+    expect(screen.getByTestId('format-size-input')).toBeDisabled();
+    await post({ type: 'tellr:edit-held', id: TITLE, seq: second }, win);
     expect(screen.getByTestId('format-size-input')).toBeEnabled();
+  });
+
+  it('tellr:edit-dismiss from the frame closes an open menu and resumes the box', async () => {
+    renderStage({ editable: true, onCommitText: saves().fn });
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await start(TITLE, 'text', win);
+    await select(TITLE, RECT, win);
+    press(screen.getByTestId('format-color'));
+    await post({ type: 'tellr:edit-dismiss', id: 'nope' }, win);
+    await post({ type: 'tellr:edit-dismiss', id: TITLE }, window);
+    expect(screen.getByTestId('format-color-menu')).toBeInTheDocument();
+    await post({ type: 'tellr:edit-dismiss', id: TITLE }, win);
+    expect(screen.queryByTestId('format-color-menu')).toBeNull();
+    expect(postSpy.mock.calls.map((c) => (c[0] as { type: string }).type)).toEqual([
+      'tellr:edit-hold',
+      'tellr:edit-resume',
+    ]);
+  });
+
+  it('switching editing off with a box open tells the box to close and commit', async () => {
+    const { update } = renderStage({ editable: true, onCommitText: saves().fn });
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await start(TITLE, 'text', win);
+    await act(async () => {
+      update({ editable: false });
+      await flush();
+    });
+    expect(postSpy.mock.calls).toContainEqual([{ type: 'tellr:edit-exit' }, '*']);
   });
 
   it('pressing outside the bar with a colour menu open posts tellr:edit-exit before the resume', async () => {
@@ -1802,7 +1843,7 @@ describe('SlideStage format bar', () => {
       fireEvent.pointerDown(screen.getByTestId('stage-position'));
     });
     expect(postSpy.mock.calls).toEqual([
-      [{ type: 'tellr:edit-hold' }, '*'],
+      [{ type: 'tellr:edit-hold', seq: expect.any(Number) }, '*'],
       [{ type: 'tellr:edit-style', property: 'color', value: '#010203' }, '*'],
       [{ type: 'tellr:edit-exit' }, '*'],
       [{ type: 'tellr:edit-resume' }, '*'],

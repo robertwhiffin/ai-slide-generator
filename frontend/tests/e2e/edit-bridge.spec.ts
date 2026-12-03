@@ -1113,7 +1113,7 @@ test.describe('edit bridge contract', () => {
 //
 // The format bar's colour and size menus send tellr:edit-style; the bridge wraps the selection
 // in spans carrying only that property (execCommand marks the selection, the bridge swaps each
-// mark for a span). A menu with a text field sends tellr:edit-hold first: focus may then leave
+// own span around each selected run of text). A menu with a text field sends tellr:edit-hold first: focus may then leave
 // the frame without closing the box, and the next style applies to the remembered selection.
 // tellr:edit-resume gives focus back to the box; tellr:edit-exit closes it with a commit.
 
@@ -1207,9 +1207,9 @@ test.describe('edit bridge: text colour, size and the hold', () => {
     await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
     await selectContents(frame, 'h1');
     await waitForMsg(page, 'edit-selection', (m) => isType('selection', '0')(m) && m.rect != null);
-    await postFromParent(page, { type: 'tellr:edit-hold' });
+    await postFromParent(page, { type: 'tellr:edit-hold', seq: 1 });
     const held = await waitForMsg(page, 'edit-held for the h1', isType('held', '0'));
-    expect(held.msg).toEqual({ type: 'tellr:edit-held', id: '0' });
+    expect(held.msg).toEqual({ type: 'tellr:edit-held', id: '0', seq: 1 });
     await page.locator('#parent-focus-target').click(); // focus leaves the frame (a hex field)
     await expect(page.locator('#parent-focus-target')).toBeFocused();
     await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
@@ -1230,7 +1230,7 @@ test.describe('edit bridge: text colour, size and the hold', () => {
     await frame.locator('h1').click();
     await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
     await page.keyboard.type('X');
-    await postFromParent(page, { type: 'tellr:edit-hold' });
+    await postFromParent(page, { type: 'tellr:edit-hold', seq: 1 });
     await page.locator('#parent-focus-target').click();
     await postFromParent(page, { type: 'tellr:edit-exit' });
     await waitForMsg(page, 'edit-end for the h1', isType('end', '0'));
@@ -1249,5 +1249,197 @@ test.describe('edit bridge: text colour, size and the hold', () => {
     await page.locator('#parent-focus-target').click();
     await waitForMsg(page, 'edit-end for the h1', isType('end', '0'));
     expect(lifecycle(await msgs(page))).toEqual(['start:0', 'commit:0', 'end:0']);
+  });
+});
+
+// ── review fixes: styling the deck wrote, partial clears, focus, Escape, undo ─────────────────
+
+/** Units: h1 = '0', #p = '1', #p2 = '2'. #deck and #face carry the deck's own inline styles. */
+const DECK_STYLED_FIXTURE =
+  '<div class="slide"><style>.accent { color: rgb(0, 0, 255); font-size: 20px; }</style>' +
+  '<h1>Old title</h1>' +
+  '<p id="p">Revenue <span id="deck" style="color:#00a972;font-weight:700">23%</span> growth ' +
+  '<span id="face" style="font-family: Georgia">serif</span></p>' +
+  '<p id="p2">See <span class="accent">accent</span> here</p></div>';
+
+/** Selects `word` (the first text node holding it) inside the first element `selector` finds. */
+async function selectWord(frame: FrameLocator, selector: string, word: string): Promise<void> {
+  await frame
+    .locator(selector)
+    .first()
+    .evaluate((el, w) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const at = (n.nodeValue ?? '').indexOf(w);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(n, at);
+        range.setEnd(n, at + w.length);
+        const sel = getSelection()!;
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return;
+      }
+      throw new Error(`no "${w}"`);
+    }, word);
+}
+
+/** Every non-blank text run in the element, with its computed colour, size, weight and face. */
+async function runs(frame: FrameLocator, selector: string) {
+  return frame
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const out: Array<{ text: string; color: string; size: string; weight: string; face: string }> = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const text = (n.nodeValue ?? '').trim();
+        if (!text) continue;
+        const cs = getComputedStyle(n.parentElement!);
+        out.push({ text, color: cs.color, size: cs.fontSize, weight: cs.fontWeight, face: cs.fontFamily });
+      }
+      return out;
+    });
+}
+
+test.describe('edit bridge: styling keeps what the deck wrote', () => {
+  test("colouring a paragraph leaves the deck's own styled words intact, and colours every word", async ({ page }) => {
+    const frame = await mountBridge(page, DECK_STYLED_FIXTURE);
+    await frame.locator('#p').click();
+    await waitForMsg(page, 'edit-start for #p', isType('start', '1'));
+    await selectContents(frame, '#p');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    await selectionAfter(page, '1', hasStyle('color', 'rgb(255, 54, 33)'));
+
+    expect(await frame.locator('#deck').getAttribute('style')).toBe('color:#00a972;font-weight:700');
+    expect(await frame.locator('#face').getAttribute('style')).toBe('font-family: Georgia');
+    const all = await runs(frame, '#p');
+    expect(all.map((r) => r.color)).toEqual(all.map(() => 'rgb(255, 54, 33)'));
+    expect(all.find((r) => r.text === '23%')!.weight).toBe('700');
+    expect(all.find((r) => r.text === 'serif')!.face).toContain('Georgia');
+    expect(await innerHtml(frame, '#p')).not.toContain('<font');
+  });
+
+  test('colouring just a deck-styled word keeps its bold', async ({ page }) => {
+    const frame = await mountBridge(page, DECK_STYLED_FIXTURE);
+    await frame.locator('#p').click();
+    await waitForMsg(page, 'edit-start for #p', isType('start', '1'));
+    await selectWord(frame, '#deck', '23%');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    await selectionAfter(page, '1', hasStyle('color', 'rgb(255, 54, 33)'));
+    expect(await frame.locator('#deck').getAttribute('style')).toBe('color:#00a972;font-weight:700');
+    const word = (await runs(frame, '#p')).find((r) => r.text === '23%')!;
+    expect(word).toMatchObject({ color: 'rgb(255, 54, 33)', weight: '700' });
+  });
+
+  test('words coloured and sized by a class take the new colour and size too', async ({ page }) => {
+    const frame = await mountBridge(page, DECK_STYLED_FIXTURE);
+    await frame.locator('#p2').click();
+    await waitForMsg(page, 'edit-start for #p2', isType('start', '2'));
+    await selectContents(frame, '#p2');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'font-size', value: '40px' });
+    await selectionAfter(page, '2', (m) => hasStyle('fontSize', 40)(m) && hasStyle('color', 'rgb(255, 54, 33)')(m));
+    const all = await runs(frame, '#p2');
+    expect(all.map((r) => [r.text, r.color, r.size])).toEqual([
+      ['See', 'rgb(255, 54, 33)', '40px'],
+      ['accent', 'rgb(255, 54, 33)', '40px'],
+      ['here', 'rgb(255, 54, 33)', '40px'],
+    ]);
+    expect(await frame.locator('#p2 .accent').count()).toBe(1);
+  });
+
+  test('Default clears the colour only from the selected words', async ({ page }) => {
+    const frame = await mountBridge(page);
+    const plain = await frame.locator('p').evaluate((p) => getComputedStyle(p).color);
+    await frame.locator('p').click();
+    await waitForMsg(page, 'edit-start for the p', isType('start', '1'));
+    await selectContents(frame, 'p');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    const red = await waitForMsg(page, 'red', (m) => isType('selection', '1')(m) && hasStyle('color', 'rgb(255, 54, 33)')(m));
+    await selectWord(frame, 'p', 'Body');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: null });
+    await selectionAfter(page, '1', hasStyle('color', plain), red.index + 1);
+    expect((await runs(frame, 'p')).map((r) => [r.text, r.color])).toEqual([
+      ['Body', plain],
+      ['text', 'rgb(255, 54, 33)'],
+    ]);
+  });
+
+  test('Default leaves a colour the deck wrote alone', async ({ page }) => {
+    const frame = await mountBridge(page, DECK_STYLED_FIXTURE);
+    await frame.locator('#p').click();
+    await waitForMsg(page, 'edit-start for #p', isType('start', '1'));
+    await selectContents(frame, '#p');
+    const before = (await msgs(page)).length;
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: null });
+    await selectionAfter(page, '1', () => true, before);
+    expect(await frame.locator('#deck').getAttribute('style')).toBe('color:#00a972;font-weight:700');
+  });
+});
+
+test.describe('edit bridge: focus, Escape and undo with styles', () => {
+  test('a style applied while held leaves focus in the parent field and the text selected', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await selectContents(frame, 'h1');
+    await postFromParent(page, { type: 'tellr:edit-hold', seq: 2 });
+    await waitForMsg(page, 'edit-held', isType('held', '0'));
+    await page.locator('#parent-focus-target').click();
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#00a972' });
+    await selectionAfter(page, '0', hasStyle('color', 'rgb(0, 169, 114)'));
+    await expect(page.locator('#parent-focus-target')).toBeFocused();
+    expect(await frame.locator('body').evaluate(() => getSelection()!.toString())).toBe('Old title');
+    // Typing goes to the parent field, not the slide.
+    await page.keyboard.type('FF');
+    expect(await frame.locator('h1').textContent()).toBe('Old title');
+    await expect(page.locator('#parent-focus-target')).toHaveValue('FF');
+  });
+
+  test('Escape in the frame while held asks the parent to close its menu, and keeps the box', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await page.keyboard.type('X');
+    await postFromParent(page, { type: 'tellr:edit-hold', seq: 3 });
+    await waitForMsg(page, 'edit-held', isType('held', '0'));
+    await page.keyboard.press('Escape');
+    const { msg } = await waitForMsg(page, 'edit-dismiss', isType('dismiss', '0'));
+    expect(msg).toEqual({ type: 'tellr:edit-dismiss', id: '0' });
+    expect(lifecycle(await msgs(page))).toEqual(['start:0']);
+    expect(await frame.locator('h1').textContent()).toContain('X');
+    expect(await editables(frame)).toEqual(['h1=true']);
+  });
+
+  test('undo and redo step back and forward through a style, and leave no stray markup', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await selectContents(frame, 'h1');
+    await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
+    await selectionAfter(page, '0', hasStyle('color', 'rgb(255, 54, 33)'));
+    const styled = await innerHtml(frame, 'h1');
+    expect(styled).toBe('<span style="color: rgb(255, 54, 33);">Old title</span>');
+
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => innerHtml(frame, 'h1')).toBe('Old title');
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect.poll(() => innerHtml(frame, 'h1')).toBe(styled);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => innerHtml(frame, 'h1')).toBe('Old title');
+    expect(await innerHtml(frame, 'h1')).not.toContain('<font');
+    expect(await editables(frame)).toEqual(['h1=true']);
+  });
+
+  test('undo takes back typing too, a burst at a time', async ({ page }) => {
+    const frame = await mountBridge(page);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await page.keyboard.press('End');
+    await page.keyboard.type(' new');
+    await expect.poll(() => innerHtml(frame, 'h1')).toBe('Old title new');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => innerHtml(frame, 'h1')).toBe('Old title');
   });
 });

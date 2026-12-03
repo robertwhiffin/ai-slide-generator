@@ -193,6 +193,8 @@ const ViewerBody = forwardRef<
   // stage, who is waiting for it to close, and the re-entry guards of the actions that wait.
   const pendingTextSaveRef = useRef<Promise<void> | null>(null);
   const boxOpenRef = useRef(false);
+  // A format menu (size or colour) is holding the open box: no paging (see the key handler).
+  const boxHeldRef = useRef(false);
   const boxCloseWaitersRef = useRef(new Set<() => void>());
   const isOptimizingRef = useRef(false);
   const optimizeWaitingRef = useRef(false);
@@ -295,6 +297,10 @@ const ViewerBody = forwardRef<
       if (isTypingTarget(document.activeElement)) return;
       // Finding 4: suppress paging while the delete confirm dialog is open.
       if (showDeleteConfirm) return;
+      // Never page while a format menu holds a text box open: focus is on the page (a menu
+      // button), the held box ignores the blur, and paging would unmount its frame before it
+      // commits.
+      if (boxHeldRef.current) return;
       switch (e.key) {
         case 'ArrowRight': case 'ArrowDown': case 'PageDown': e.preventDefault(); next(); break;
         case 'ArrowLeft':  case 'ArrowUp':   case 'PageUp':   e.preventDefault(); prev(); break;
@@ -943,6 +949,9 @@ const ViewerBody = forwardRef<
             editable={!readOnly && !!onSlideChange && !!sessionId && !insertDisabled}
             onCommitText={handleCommitText}
             onEditingChange={handleEditingChange}
+            onHoldChange={(held) => {
+              boxHeldRef.current = held;
+            }}
             onActivity={onStageActivity}
             onRetryConflict={handleRetryConflict}
           />

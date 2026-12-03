@@ -286,6 +286,12 @@ test.describe('in-place text editing in the viewer', () => {
     await page.getByTestId('color-hex-input').press('Enter');
     await expect(p.locator('span[style]')).toHaveCSS('color', 'rgb(0, 169, 114)');
     await expect(p).toHaveAttribute('contenteditable', 'true');
+    // Enter applies the colour and leaves focus in the field: Tab reaches the opacity field,
+    // and nothing typed lands in the slide.
+    await expect(page.getByTestId('color-hex-input')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('color-alpha-input')).toBeFocused();
+    await expect(p).toHaveText(/^Body\s?text here$/);
     expect(state.patches).toHaveLength(0);
 
     await clickAwayOnPage(page);

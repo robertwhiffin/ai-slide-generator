@@ -62,18 +62,29 @@ export const KEY_BRIDGE_SCRIPT = `
  * A `tellr:edit-format` message is obeyed only from window.parent and only while a unit is
  * open. Clicks on links are always cancelled, so a slide link never navigates the frame.
  *
- * Text colour and size (`tellr:edit-style`, also parent-only and open-unit-only): fontName with
- * a marker face makes the browser wrap exactly the selected text in <font> marks, split across
- * bullets and inline marks; each mark becomes a <span> carrying only the one property, the same
- * property is dropped from styled elements inside it (so a re-colour replaces, never nests), and
- * the selection is put back over the new spans. A null value drops the property from every
- * styled element the selection touches.
+ * Text colour and size (`tellr:edit-style`, also parent-only and open-unit-only) are DOM work,
+ * not execCommand: each selected run of text (text nodes split at the selection's ends) gets the
+ * property. Only "editor spans" are ever changed: a span whose one attribute is a style made only
+ * of the properties the editor writes. A run whose nearest such wrapper holds exactly that run
+ * gets the property set on the wrapper (a re-colour replaces, never nests); any other run is
+ * wrapped in a new editor span, inside whatever the deck wrote, so a class or deck style keeps
+ * every other declaration and the new value wins. A null value removes the property from editor
+ * spans around the selected runs only, splitting a span that reaches beyond them. Styling the
+ * deck wrote is never touched.
+ *
+ * Undo: the bridge keeps its own history of the unit's innerHTML (a step per format or style
+ * command, per paste, and per burst of typing) and answers Mod+Z / Mod+Shift+Z / Ctrl+Y and the
+ * browser's historyUndo / historyRedo itself. The browser's own stack does not know about the
+ * DOM work above, and replaying it over that work corrupts the text.
  *
  * The hold (`tellr:edit-hold` / `-resume` / `-exit`): a colour or size menu with a text field
  * takes focus from the frame. While held, focusout does not close the unit; the selection is
- * remembered (and kept up to date while the frame has focus), and a format or style command
- * first restores it. resume ends the hold and gives the unit focus and its selection back; exit
- * ends the hold and closes the unit with a commit.
+ * remembered (and kept up to date while the frame has focus), and the bridge answers
+ * `tellr:edit-held` with the hold's seq. A style command works on the remembered selection
+ * without taking focus, so the field the user is typing in keeps it; a format command (execCommand
+ * needs focus) restores it first. Escape in the frame while held posts `tellr:edit-dismiss` (the
+ * parent closes its menu) instead of reverting the unit. resume ends the hold and gives the unit
+ * focus and its selection back; exit ends the hold and closes the unit with a commit.
  */
 export const EDIT_BRIDGE_SCRIPT = `
 <script id="tellr-edit-bridge">
@@ -86,10 +97,18 @@ export const EDIT_BRIDGE_SCRIPT = `
   var FORMAT_COMMANDS = ['bold', 'italic', 'underline', 'addBullet'];
   var STYLE_PROPERTIES = ['color', 'font-size'];
   var MAX_STYLE_VALUE = 64;
-  var MARK_FACE = 'tellr-style-mark';
+  var MAX_HISTORY = 100;
+  var TYPING_BURST_MS = 1000;
+  // What an editor span's style may hold: the editor's own properties (and the longhands the
+  // browser expands text-decoration into), the same set the sanitiser keeps.
+  var EDITOR_PROPERTIES = [
+    'color', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'text-decoration-line',
+    'text-decoration-style', 'text-decoration-color', 'text-decoration-thickness'
+  ];
   var SHORTCUTS = { b: 'bold', i: 'italic', u: 'underline' };
 
-  // The open unit: { el, id, kind, original, held, saved } while one is being edited, else null.
+  // The open unit while one is being edited, else null:
+  //   { el, id, kind, original, held, saved, past, future, lastStep, lastAt }
   var session = null;
 
   function post(msg) {
@@ -113,7 +132,11 @@ export const EDIT_BRIDGE_SCRIPT = `
       kind: unit.getAttribute(KIND_ATTR) === 'list' ? 'list' : 'text',
       original: unit.innerHTML,
       held: false,
-      saved: null
+      saved: null,
+      past: [],
+      future: [],
+      lastStep: null,
+      lastAt: 0
     };
     session = s;
     unit.setAttribute('contenteditable', 'true');
@@ -174,11 +197,56 @@ export const EDIT_BRIDGE_SCRIPT = `
     }
   }
 
-  // The computed colour and size where the selection starts.
-  function textStyleAt(s, sel) {
+  // ── history ──
+
+  function remember(before, step) {
+    var s = session;
+    s.past.push(before);
+    if (s.past.length > MAX_HISTORY) s.past.shift();
+    s.future = [];
+    s.lastStep = step;
+    s.lastAt = Date.now();
+  }
+
+  // Records the unit's HTML before a change. Typing within a burst is one step.
+  function record(step) {
+    var s = session;
+    if (step === 'typing' && s.lastStep === 'typing' && Date.now() - s.lastAt < TYPING_BURST_MS) {
+      s.lastAt = Date.now();
+      return;
+    }
+    remember(s.el.innerHTML, step);
+  }
+
+  function caretToEnd(el) {
+    var range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    var sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  // Moves one step back (undo) or forward (redo) through the unit's history.
+  function travel(from, to) {
+    var s = session;
+    if (from.length === 0) return;
+    to.push(s.el.innerHTML);
+    s.el.innerHTML = from.pop();
+    s.saved = null;
+    s.lastStep = null;
+    caretToEnd(s.el);
+    postSelection();
+  }
+  function undo() { travel(session.past, session.future); }
+  function redo() { travel(session.future, session.past); }
+
+  // ── text style ──
+
+  // The computed colour and size where the range starts.
+  function textStyleAt(s, range) {
     var el = s.el;
-    if (sel.rangeCount > 0) {
-      var range = sel.getRangeAt(0);
+    if (range) {
       var node = range.startContainer;
       if (node.nodeType === 1 && node.childNodes[range.startOffset]) node = node.childNodes[range.startOffset];
       var at = node.nodeType === 3 ? node.parentNode : node;
@@ -193,13 +261,11 @@ export const EDIT_BRIDGE_SCRIPT = `
     if (!s) return;
     var sel = getSelection();
     if (s.held && document.hasFocus()) saveRange();
+    var range = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
     var rect = null;
-    if (sel.rangeCount > 0 && !sel.isCollapsed) {
-      var range = sel.getRangeAt(0);
-      if (s.el.contains(range.commonAncestorContainer)) {
-        var r = range.getBoundingClientRect();
-        rect = { x: r.x, y: r.y, width: r.width, height: r.height };
-      }
+    if (range && !sel.isCollapsed && s.el.contains(range.commonAncestorContainer)) {
+      var r = range.getBoundingClientRect();
+      rect = { x: r.x, y: r.y, width: r.width, height: r.height };
     }
     post({
       type: 'tellr:edit-selection',
@@ -210,71 +276,133 @@ export const EDIT_BRIDGE_SCRIPT = `
         italic: document.queryCommandState('italic'),
         underline: document.queryCommandState('underline')
       },
-      style: textStyleAt(s, sel)
+      style: textStyleAt(s, range)
     });
   }
 
-  function dropProperty(el, property) {
-    el.style.removeProperty(property);
-    if (!el.getAttribute('style')) el.removeAttribute('style');
+  // A span the editor may change: one attribute, a style of editor properties only.
+  function isEditorSpan(el) {
+    if (!el || el.nodeType !== 1 || el.localName !== 'span') return false;
+    if (el.attributes.length !== 1 || !el.hasAttribute('style')) return false;
+    for (var i = 0; i < el.style.length; i++) {
+      if (EDITOR_PROPERTIES.indexOf(el.style[i]) === -1) return false;
+    }
+    return true;
   }
 
-  // Sets (value) or clears (null) one text style on the open unit's selection.
+  // Removes one property from an editor span; a span left with no style is unwrapped.
+  function dropFromEditorSpan(span, property) {
+    span.style.removeProperty(property);
+    if (span.style.length > 0) return;
+    var parent = span.parentNode;
+    while (span.firstChild) parent.insertBefore(span.firstChild, span);
+    parent.removeChild(span);
+  }
+
+  // The text nodes the range covers, split so each lies wholly inside it.
+  function selectedRuns(unit, range) {
+    var cuts = [];
+    var walker = document.createTreeWalker(unit, NodeFilter.SHOW_TEXT);
+    for (var n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.nodeValue || !range.intersectsNode(n)) continue;
+      var from = n === range.startContainer ? range.startOffset : 0;
+      var to = n === range.endContainer ? range.endOffset : n.nodeValue.length;
+      if (from < to) cuts.push([n, from, to]);
+    }
+    var out = [];
+    for (var i = 0; i < cuts.length; i++) {
+      var t = cuts[i][0];
+      if (cuts[i][2] < t.nodeValue.length) t.splitText(cuts[i][2]);
+      if (cuts[i][1] > 0) t = t.splitText(cuts[i][1]);
+      out.push(t);
+    }
+    return out;
+  }
+
+  // The outermost editor span holding exactly this run (and nothing else), or null.
+  function wrapperOf(run, unit) {
+    var found = null;
+    for (var a = run.parentNode; a && a !== unit && a.textContent === run.nodeValue; a = a.parentNode) {
+      if (isEditorSpan(a)) found = a;
+    }
+    return found;
+  }
+
+  function setOnRun(run, unit, property, value) {
+    var wrapper = wrapperOf(run, unit);
+    if (wrapper) {
+      wrapper.style.setProperty(property, value);
+      // An editor span inside it would override the new value.
+      var inner = wrapper.querySelectorAll('span');
+      for (var i = inner.length - 1; i >= 0; i--) {
+        if (isEditorSpan(inner[i]) && inner[i].style.getPropertyValue(property)) {
+          dropFromEditorSpan(inner[i], property);
+        }
+      }
+      return;
+    }
+    var span = document.createElement('span');
+    span.style.setProperty(property, value);
+    run.parentNode.insertBefore(span, run);
+    span.appendChild(run);
+  }
+
+  // Splits el so it holds only run: what came before and after it go to copies of el.
+  function isolate(el, run) {
+    var before = document.createRange();
+    before.setStart(el, 0);
+    before.setEndBefore(run);
+    var head = before.extractContents();
+    var after = document.createRange();
+    after.setStartAfter(run);
+    after.setEnd(el, el.childNodes.length);
+    var tail = after.extractContents();
+    if (head.textContent) {
+      var a = el.cloneNode(false);
+      a.appendChild(head);
+      el.parentNode.insertBefore(a, el);
+    }
+    if (tail.textContent) {
+      var b = el.cloneNode(false);
+      b.appendChild(tail);
+      el.parentNode.insertBefore(b, el.nextSibling);
+    }
+  }
+
+  function clearOnRun(run, unit, property) {
+    var a = run.parentNode;
+    while (a && a !== unit) {
+      var up = a.parentNode;
+      if (isEditorSpan(a) && a.style.getPropertyValue(property)) {
+        if (a.textContent !== run.nodeValue) isolate(a, run);
+        dropFromEditorSpan(a, property);
+      }
+      a = up;
+    }
+  }
+
+  // Sets (value) or clears (null) one text style on the open unit's selection. While held it
+  // works on the remembered selection and leaves focus where it is (the menu's field).
   function applyStyle(property, value) {
     var s = session;
-    if (s.held) restoreRange();
     var sel = getSelection();
-    if (sel.rangeCount === 0 || sel.isCollapsed) return;
-    var range = sel.getRangeAt(0);
-    if (!s.el.contains(range.commonAncestorContainer)) return;
-    var i;
-    if (value === null) {
-      var styled = s.el.querySelectorAll('[style]');
-      for (i = 0; i < styled.length; i++) {
-        if (range.intersectsNode(styled[i]) && styled[i].style.getPropertyValue(property)) {
-          dropProperty(styled[i], property);
-        }
-      }
-    } else {
-      document.execCommand('fontName', false, MARK_FACE);
-      var marks = s.el.querySelectorAll('font[face="' + MARK_FACE + '"]');
-      var first = null;
-      var last = null;
-      for (i = 0; i < marks.length; i++) {
-        var mark = marks[i];
-        var span = document.createElement('span');
-        span.style.setProperty(property, value);
-        var inner = mark.querySelectorAll('[style]');
-        for (var j = 0; j < inner.length; j++) dropProperty(inner[j], property);
-        while (mark.firstChild) span.appendChild(mark.firstChild);
-        mark.parentNode.replaceChild(span, mark);
-        // The browser puts the mark inside a styled wrapper the selection covers exactly (a
-        // re-colour of the same words). Drop the property from every such wrapper, and unwrap
-        // one left bare, so the new span replaces the old style rather than nesting under it.
-        var up = span.parentNode;
-        while (up && up !== s.el && up.nodeType === 1) {
-          var above = up.parentNode;
-          if (up.textContent === span.textContent && up.style.getPropertyValue(property)) {
-            dropProperty(up, property);
-            if (up.localName === 'span' && up.attributes.length === 0) {
-              while (up.firstChild) above.insertBefore(up.firstChild, up);
-              above.removeChild(up);
-            }
-          }
-          up = above;
-        }
-        if (!first) first = span;
-        last = span;
-      }
-      if (first) {
-        var r = document.createRange();
-        r.setStartBefore(first);
-        r.setEndAfter(last);
-        sel.removeAllRanges();
-        sel.addRange(r);
-      }
+    var range = s.held && s.saved ? s.saved : sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+    if (!range || range.collapsed || !s.el.contains(range.commonAncestorContainer)) return;
+    var before = s.el.innerHTML;
+    var runs = selectedRuns(s.el, range);
+    if (runs.length === 0) return;
+    for (var i = 0; i < runs.length; i++) {
+      if (value === null) clearOnRun(runs[i], s.el, property);
+      else setOnRun(runs[i], s.el, property, value);
     }
-    if (s.held) saveRange();
+    if (s.el.innerHTML !== before) remember(before, 'style');
+    var last = runs[runs.length - 1];
+    var r = document.createRange();
+    r.setStart(runs[0], 0);
+    r.setEnd(last, last.nodeValue.length);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    if (s.held) s.saved = r.cloneRange();
     postSelection();
   }
 
@@ -297,12 +425,15 @@ export const EDIT_BRIDGE_SCRIPT = `
   // Runs a format command on the open unit's selection, then reports the new marks (with a
   // bare caret, bold changes only the typing style and no selectionchange fires).
   function format(command) {
-    if (session.held) restoreRange();
+    var s = session;
+    if (s.held) restoreRange();
+    var before = s.el.innerHTML;
     if (command === 'addBullet') {
-      if (session.kind === 'list') addBullet(session.el);
+      if (s.kind === 'list') addBullet(s.el);
     } else {
       document.execCommand(command);
     }
+    if (s.el.innerHTML !== before) remember(before, 'format');
     postSelection();
   }
 
@@ -334,9 +465,20 @@ export const EDIT_BRIDGE_SCRIPT = `
       return;
     }
     if (e.isComposing) return; // an input method owns Enter and Escape while it composes
+    var mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+    var lower = e.key.toLowerCase();
     if (e.key === 'Escape') {
       e.preventDefault();
-      exit('cancel');
+      // While a menu holds the box, Escape closes the menu, not the box.
+      if (session.held) post({ type: 'tellr:edit-dismiss', id: session.id });
+      else exit('cancel');
+    } else if (mod && lower === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+    } else if (mod && lower === 'y' && !e.shiftKey) {
+      e.preventDefault();
+      redo();
     } else if (e.key === 'Tab') {
       e.preventDefault();
       exit('commit');
@@ -344,15 +486,29 @@ export const EDIT_BRIDGE_SCRIPT = `
       // Enter in a list is left to the browser: it adds an li.
       if (session.kind === 'text' || e.shiftKey) {
         e.preventDefault();
+        record('typing');
         document.execCommand('insertLineBreak');
       }
-    } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.length === 1) {
+    } else if (mod && e.key.length === 1) {
       var command = SHORTCUTS[e.key.toLowerCase()];
       if (command) {
         e.preventDefault(); // or the browser toggles the mark a second time
         format(command);
       }
     }
+  }, true);
+
+  // Typing, deleting and the browser's own undo (Edit menu), inside the open unit.
+  document.addEventListener('beforeinput', function (e) {
+    var s = session;
+    if (!s || !s.el.contains(e.target)) return;
+    if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+      e.preventDefault();
+      if (e.inputType === 'historyUndo') undo();
+      else redo();
+      return;
+    }
+    if (e.inputType.indexOf('insert') === 0 || e.inputType.indexOf('delete') === 0) record('typing');
   }, true);
 
   document.addEventListener('wheel', function (e) {
@@ -364,6 +520,7 @@ export const EDIT_BRIDGE_SCRIPT = `
     var s = session;
     if (!s) return;
     e.preventDefault();
+    record('paste');
     var text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
     var lines = text.split(/\\r\\n?|\\n/);
     for (var i = 0; i < lines.length; i++) {
@@ -399,9 +556,10 @@ export const EDIT_BRIDGE_SCRIPT = `
       if (v !== null && (typeof v !== 'string' || v.length > MAX_STYLE_VALUE)) return;
       applyStyle(data.property, v);
     } else if (data.type === 'tellr:edit-hold') {
+      if (typeof data.seq !== 'number') return;
       session.held = true;
       saveRange();
-      post({ type: 'tellr:edit-held', id: session.id });
+      post({ type: 'tellr:edit-held', id: session.id, seq: data.seq });
     } else if (data.type === 'tellr:edit-resume') {
       if (!session.held) return;
       session.held = false;

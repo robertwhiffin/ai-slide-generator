@@ -139,6 +139,11 @@ describe('deckSwatches', () => {
     expect(swatches).not.toContain('#00000000');
   });
 
+  it('does not read HTML character references as colours', () => {
+    const swatches = deckSwatches('.a{color:#ff3621}', '<p>It&#8217;s &#169; 2026 &#x2014; done</p>');
+    expect(swatches).toEqual(['#ff3621', '#000000', '#ffffff']);
+  });
+
   it('always offers black and white, and stops at max', () => {
     const swatches = deckSwatches('', '');
     expect(swatches).toEqual(['#000000', '#ffffff']);

@@ -125,7 +125,8 @@ export function hsvaToHex({ h, s, v, a }: Hsva): string {
   return toHex({ r: f(5) * 255, g: f(3) * 255, b: f(1) * 255, a });
 }
 
-const COLOR_LITERAL_RE = /#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi;
+// A `#` right after `&` is a numeric character reference (&#8217;), not a colour.
+const COLOR_LITERAL_RE = /(?<!&)#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi;
 
 /**
  * Swatches for the colour picker: the colours the deck's CSS and the slide already use, most

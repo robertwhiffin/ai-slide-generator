@@ -9,6 +9,8 @@ import { ColorPicker } from './ColorPicker';
 
 /** How a menu tells the stage about the box being edited (see editBridgeProtocol.ts). */
 export interface HoldCallbacks {
+  /** Changes to close the menu (Escape in the slide frame while it holds the box). */
+  dismissKey?: number;
   /** Before the menu opens: its fields may take focus from the slide frame. */
   onHold: () => void;
   /** After it closes, for any reason (including the bar going away). */
@@ -28,7 +30,11 @@ interface HeldMenuProps extends HoldCallbacks {
   label: string;
   trigger: (props: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'dialog' }) => React.ReactNode;
   children: React.ReactNode;
+  /** Changes to close the menu (Escape in the slide frame while it holds the box). */
+  dismissKey?: number;
 }
+
+const NAV_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End']);
 
 /**
  * A menu under a format-bar button that holds the box being edited while it is open.
@@ -37,7 +43,8 @@ interface HeldMenuProps extends HoldCallbacks {
  * stage's overflow never clips it. Focus never moves on open or close: the slide frame keeps
  * it until the user clicks one of the menu's fields. A press outside the menu closes it; a
  * press outside the format bar too closes the box (onExit, before onRelease). Escape closes
- * the menu and leaves the box open.
+ * the menu and leaves the box open. Navigation keys pressed in the menu stay in the menu: the
+ * viewer must never page a slide away from a box a menu holds.
  */
 const HeldMenu: React.FC<HeldMenuProps> = ({
   open,
@@ -49,6 +56,7 @@ const HeldMenu: React.FC<HeldMenuProps> = ({
   onHold,
   onRelease,
   onExit,
+  dismissKey = 0,
 }) => {
   const cb = useRef({ onHold, onRelease, onExit });
   cb.current = { onHold, onRelease, onExit };
@@ -56,6 +64,13 @@ const HeldMenu: React.FC<HeldMenuProps> = ({
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  const lastDismiss = useRef(dismissKey);
+  useEffect(() => {
+    if (dismissKey === lastDismiss.current) return;
+    lastDismiss.current = dismissKey;
+    setOpen(false);
+  }, [dismissKey, setOpen]);
 
   const toggle = () => {
     if (!open && !held.current) {
@@ -134,6 +149,9 @@ const HeldMenu: React.FC<HeldMenuProps> = ({
             data-testid={testId}
             className="fixed z-50 rounded-md border bg-popover p-2 text-popover-foreground shadow-md"
             style={{ top: pos?.top ?? 0, left: pos?.left ?? 0, visibility: pos ? 'visible' : 'hidden' }}
+            onKeyDown={(e) => {
+              if (NAV_KEYS.has(e.key)) e.stopPropagation();
+            }}
           >
             {children}
           </div>,
@@ -214,7 +232,20 @@ export const FontSizeMenu: React.FC<FontSizeMenuProps> = ({ fontSize, onStyle, f
           }}
           className={`h-7 px-1.5 text-xs ${bad ? 'border-destructive' : ''}`}
         />
-        <div className="max-h-56 overflow-y-auto" role="listbox" aria-label="Sizes">
+        <div
+          className="max-h-56 overflow-y-auto"
+          role="listbox"
+          aria-label="Sizes"
+          onKeyDown={(e) => {
+            // Up and Down move between sizes once one has focus (Tab from the field).
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            const options = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+            const at = options.indexOf(document.activeElement as HTMLButtonElement);
+            if (at < 0) return;
+            e.preventDefault();
+            options[Math.max(0, Math.min(options.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))].focus();
+          }}
+        >
           {FONT_SIZE_PRESETS.map((n) => (
             <button
               key={n}

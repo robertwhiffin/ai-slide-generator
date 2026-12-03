@@ -8,7 +8,7 @@
  *
  * The slide's own scripts share the frame and can post too, so the stage reads every
  * message through parseBridgeMessage: a strict shape check that returns null for anything
- * that is not exactly one of the eight BridgeToParent variants.
+ * that is not exactly one of the ten BridgeToParent variants.
  */
 
 export type FormatCommand = 'bold' | 'italic' | 'underline' | 'addBullet';
@@ -42,8 +42,13 @@ export type BridgeToParent =
   | { type: 'tellr:edit-commit'; id: string; html: string }
   | { type: 'tellr:edit-cancel'; id: string }
   | { type: 'tellr:edit-end'; id: string }
-  /** The bridge is holding the box (an answer to tellr:edit-hold): focus may now leave the frame. */
-  | { type: 'tellr:edit-held'; id: string }
+  /**
+   * The bridge is holding the box (the answer to the tellr:edit-hold with this seq): focus may
+   * now leave the frame.
+   */
+  | { type: 'tellr:edit-held'; id: string; seq: number }
+  /** Escape in the frame while a menu holds the box: the parent should close its menu. */
+  | { type: 'tellr:edit-dismiss'; id: string }
   | {
       type: 'tellr:edit-selection';
       id: string;
@@ -77,7 +82,7 @@ export type BridgeToParent =
 export type ParentToBridge =
   | { type: 'tellr:edit-format'; command: FormatCommand }
   | { type: 'tellr:edit-style'; property: TextStyleProperty; value: string | null }
-  | { type: 'tellr:edit-hold' }
+  | { type: 'tellr:edit-hold'; seq: number }
   | { type: 'tellr:edit-resume' }
   | { type: 'tellr:edit-exit' };
 
@@ -142,8 +147,13 @@ export function parseBridgeMessage(data: unknown): BridgeToParent | null {
       return isString(id) ? { type: 'tellr:edit-cancel', id } : null;
     case 'tellr:edit-end':
       return isString(id) ? { type: 'tellr:edit-end', id } : null;
-    case 'tellr:edit-held':
-      return isString(id) ? { type: 'tellr:edit-held', id } : null;
+    case 'tellr:edit-held': {
+      const { seq } = data;
+      if (!isString(id) || !isNumber(seq) || !Number.isInteger(seq)) return null;
+      return { type: 'tellr:edit-held', id, seq };
+    }
+    case 'tellr:edit-dismiss':
+      return isString(id) ? { type: 'tellr:edit-dismiss', id } : null;
     case 'tellr:edit-selection': {
       const rect = parseRect(data.rect);
       const { marks } = data;
