@@ -137,6 +137,8 @@ interface StageProps {
   onEditingChange?: (open: boolean) => void;
   /** Final review F5: every message the stage accepts from its own frame is user activity. */
   onActivity?: () => void;
+  /** Final review F6: Retry could not put a failed edit back because its box changed. */
+  onRetryConflict?: (slideId: string) => void;
 }
 
 /** The stage, with a textarea outside it standing in for the chat box. */
@@ -1229,6 +1231,190 @@ describe('SlideStage status chip', () => {
     fireEvent.click(screen.getByTestId('stage-edit-retry'));
     expect(s.fn).toHaveBeenCalledTimes(3);
     expect(s.fn.mock.calls[2]).toEqual(['slide-0', H_TITLE]);
+  });
+
+  // Final review F6: unit edits are keyed by element path, and an AI turn can rework the slide
+  // while "Not saved" shows. A rebase writes a failed edit only into a box that still holds what
+  // it held when the edit was typed, or already holds the edit. Any other edit is written
+  // nowhere, and the stage reports it (onRetryConflict) so the viewer can tell the user.
+  describe('F6: Retry rebases a failed edit only onto its unchanged box', () => {
+    const OTHER_P = HTML_0.replace('<p>Body zero</p>', '<p>Agent paragraph</p>');
+    const NO_P = HTML_0.replace('<p>Body zero</p>', '');
+    const AGENT_TITLE = HTML_0.replace('Title zero', 'Agent title');
+
+    function renderWithConflicts() {
+      const s = saves();
+      const onRetryConflict = vi.fn<(slideId: string) => void>();
+      const { update } = renderStage({ editable: true, onCommitText: s.fn, onRetryConflict });
+      return { s, onRetryConflict, update };
+    }
+
+    async function failBody(s: ReturnType<typeof saves>) {
+      await saveBody(frameWin());
+      expect(s.fn.mock.calls[0]).toEqual(['slide-0', H_BODY]);
+      await s.settle(0, { status: 'failed' });
+      expect(chip()).toHaveTextContent(/^Not saved/);
+    }
+
+    const sentBody = (s: ReturnType<typeof saves>) =>
+      s.fn.mock.calls.slice(1).some(([, html]) => html.includes('New body'));
+
+    it('the <p> at that path now holds other text: Retry writes nothing into it and reports the slide', async () => {
+      const { s, onRetryConflict, update } = renderWithConflicts();
+      await failBody(s);
+      update({ slides: deck({ 'slide-0': OTHER_P }) });
+      expect(srcdoc()).toBe(editableDoc(OTHER_P, SCRIPTS_0));
+
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(1);
+      expect(sentBody(s)).toBe(false);
+      expect(onRetryConflict).toHaveBeenCalledTimes(1);
+      expect(onRetryConflict).toHaveBeenCalledWith('slide-0');
+      // Told through the viewer, so no stale Retry stays behind.
+      expect(chip()).toBeNull();
+      expect(retry()).toBeNull();
+    });
+
+    it('the <p> is gone: Retry writes nothing and reports the slide', async () => {
+      const { s, onRetryConflict, update } = renderWithConflicts();
+      await failBody(s);
+      update({ slides: deck({ 'slide-0': NO_P }) });
+
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(1);
+      expect(onRetryConflict).toHaveBeenCalledWith('slide-0');
+      expect(chip()).toBeNull();
+    });
+
+    it('the box is unchanged (only another box changed): Retry still rebases and saves, and reports nothing', async () => {
+      const { s, onRetryConflict, update } = renderWithConflicts();
+      await failBody(s);
+      update({ slides: deck({ 'slide-0': AGENT_TITLE }) });
+
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(2);
+      expect(s.fn.mock.calls[1]).toEqual(['slide-0', AGENT_TITLE.replace('Body zero', 'New body')]);
+      expect(onRetryConflict).not.toHaveBeenCalled();
+      expect(chip()).toHaveTextContent(/^Saving…$/);
+    });
+
+    it('a box that already holds the failed edit counts as applied: nothing to send, nothing to report', async () => {
+      const { s, onRetryConflict, update } = renderWithConflicts();
+      await failBody(s);
+      // The save did land after all (the answer was lost), and someone retitled the slide since.
+      update({ slides: deck({ 'slide-0': AGENT_TITLE.replace('Body zero', 'New body') }) });
+
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(1);
+      expect(onRetryConflict).not.toHaveBeenCalled();
+      expect(chip()).toBeNull();
+    });
+
+    it('one box changed and one did not: Retry sends the unchanged box\'s edit and reports the slide once', async () => {
+      const { s, onRetryConflict, update } = renderWithConflicts();
+      const win = frameWin();
+      await saveTitle(win);
+      await saveBody(win);
+      expect(s.fn.mock.calls[1]).toEqual(['slide-0', H_BOTH]);
+      await s.settle(0, { status: 'failed' });
+      await s.settle(1, { status: 'failed' });
+      const agentBody = HTML_0.replace('Body zero', 'Agent body');
+      update({ slides: deck({ 'slide-0': agentBody }) });
+
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(3);
+      expect(s.fn.mock.calls[2]).toEqual(['slide-0', agentBody.replace('Title zero', 'New title')]);
+      expect(onRetryConflict).toHaveBeenCalledTimes(1);
+      expect(onRetryConflict).toHaveBeenCalledWith('slide-0');
+    });
+
+    it('rebased onto the deck html (no record left): a changed box is not written and is reported', async () => {
+      const { s, onRetryConflict, update } = renderWithConflicts();
+      await saveTitle(frameWin());
+      await s.settle(0, { status: 'failed' });
+      await saveBody(frameWin());
+      next();
+      await s.settle(1, { status: 'rejected' });
+      update({ slides: deck({ 'slide-0': AGENT_TITLE }) });
+
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(2);
+      expect(onRetryConflict).toHaveBeenCalledWith('slide-0');
+      expect(chip()).toBeNull();
+    });
+
+    it('a box retyped twice before Retry: the deck may hold either the original or the first retype', async () => {
+      const { s, onRetryConflict, update } = renderWithConflicts();
+      const win = frameWin();
+      await saveBody(win); // 'New body', fails
+      await s.settle(0, { status: 'failed' });
+      await start(BODY, 'text', win);
+      await commit(BODY, 'Newest body', win); // fails too, from the same record
+      await end(BODY, win);
+      await s.settle(1, { status: 'failed' });
+      // The record is rebuilt from the deck, which never got either save.
+      update({ css: CSS_2 });
+
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(3);
+      expect(s.fn.mock.calls[2]).toEqual(['slide-0', HTML_0.replace('Body zero', 'Newest body')]);
+      expect(onRetryConflict).not.toHaveBeenCalled();
+    });
+  });
+
+  // Final review F13: whatever shape Retry takes, what it sends carries no edit annotations.
+  describe('F13: no Retry shape sends data-tellr-edit', () => {
+    const annotationFree = (s: ReturnType<typeof saves>) => {
+      for (const [, html] of s.fn.mock.calls) {
+        expect(html).not.toContain('data-tellr-edit');
+        expect(html).not.toContain(EDIT_KIND_ATTR);
+      }
+    };
+
+    it('same record', async () => {
+      const s = saves();
+      renderStage({ editable: true, onCommitText: s.fn });
+      await saveTitle(frameWin());
+      await s.settle(0, { status: 'failed' });
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(2);
+      annotationFree(s);
+    });
+
+    it("rebased onto the slide's current record", async () => {
+      const s = saves();
+      const { update } = renderStage({ editable: true, onCommitText: s.fn });
+      await failTitleThenRebuildRecord(s, update);
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(2);
+      annotationFree(s);
+    });
+
+    it("rebased onto the deck's html", async () => {
+      const s = saves();
+      const { update } = renderStage({ editable: true, onCommitText: s.fn });
+      await saveTitle(frameWin());
+      await s.settle(0, { status: 'failed' });
+      await saveBody(frameWin());
+      next();
+      await s.settle(1, { status: 'rejected' });
+      update({ slides: deck({ 'slide-0': HTML_0.replace('Body zero', 'Agent body') }) });
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(3);
+      annotationFree(s);
+    });
+
+    it('slide gone', async () => {
+      const s = saves();
+      const { update } = renderStage({ editable: true, onCommitText: s.fn });
+      await saveTitle(frameWin());
+      await s.settle(0, { status: 'failed' });
+      next();
+      update({ slides: deck().filter((sl) => sl.slide_id !== 'slide-0') });
+      fireEvent.click(screen.getByTestId('stage-edit-retry'));
+      expect(s.fn).toHaveBeenCalledTimes(2);
+      annotationFree(s);
+    });
   });
 
   // Re-review 2 (S13.2, S13.7): the read-only document shows the deck's html, but once editing

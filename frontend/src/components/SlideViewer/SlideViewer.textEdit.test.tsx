@@ -605,6 +605,31 @@ describe('SlideViewer handleCommitText (brief Step 1, C19, S3, S6)', () => {
     expect(api.updateSlide).toHaveBeenCalledTimes(1);
   });
 
+  // Final review F6: Retry writes a failed edit only into a box that still holds what it held;
+  // when the AI reworked that box meanwhile, the viewer says the edit could not be put back.
+  it('Retry after the failed box changed: nothing is sent, and a toast says the edit could not be reapplied', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    await editBox(BODY, 'New body', frameWin());
+    await server.reject(0, new ApiError(500, 'Failed to update slide'));
+    expect(chip()).toHaveTextContent(/^Not saved/);
+
+    const agent = deckOf(['s1', '<div class="slide"><h1>Title 1</h1><p>Agent body</p></div>'], ['s2', H2], ['s3', H3]);
+    server.set('sess-1', agent);
+    v.set({ deck: agent });
+
+    await act(async () => {
+      fireEvent.click(retry()!);
+      await flush();
+    });
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(NOT_REAPPLIED(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(chip()).toBeNull();
+    expect(srcdoc()).toContain('Agent body');
+    expect(srcdoc()).not.toContain('New body');
+  });
+
   it('slide gone shows its copy', async () => {
     fakeServer({ 'sess-1': DECK() });
     const v = mount();

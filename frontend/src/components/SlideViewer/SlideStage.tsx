@@ -47,6 +47,11 @@ interface SlideStageProps {
    * so this is the only sign of the user's activity there (the idle-lock release reads it).
    */
   onActivity?: () => void;
+  /**
+   * Retry could not put a failed edit back, because the box it was typed in changed since (an AI
+   * turn reworked the slide) or is gone. That edit is written nowhere; the viewer tells the user.
+   */
+  onRetryConflict?: (slideId: string) => void;
 }
 
 /** Slides author against a fixed 1280x720 canvas (same constants as SlideTile). */
@@ -119,8 +124,8 @@ interface LiveRecord {
   slideId: string;
   /** The slide with unit annotations and every box committed on it, saved or not. */
   annotatedHtml: string;
-  /** Unit key (see `unitKeyOf`) → the raw html of that unit's latest commit on this record (S11). */
-  unitEdits: Map<string, string>;
+  /** Unit key (see `unitAt`) → that unit's latest commit on this record (S11, F6). */
+  unitEdits: Map<string, UnitEdit>;
   /** What the stage believes the server holds: the build input, then the newest saved send. */
   storedHtml: string;
   storedSeq: number;
@@ -133,6 +138,21 @@ interface LiveRecord {
   css: string;
   scripts: string;
   externalScripts: string[];
+}
+
+/**
+ * One box's edit on a record (S11), with what the box held before it (final review F6). A Retry
+ * rebase writes `raw` only into a box that still holds one of `before`, or already holds the edit.
+ */
+interface UnitEdit {
+  /** The raw innerHTML of the box's latest commit on this record. */
+  raw: string;
+  /**
+   * The box's content (its innerHTML in the annotated slide) before each of its commits on this
+   * record: first what the record was built with, then each earlier commit of the box. The server
+   * holds one of them while this edit is unsaved.
+   */
+  before: readonly string[];
 }
 
 function buildRecord(inputs: DocInputs): LiveRecord {
@@ -215,10 +235,10 @@ interface SaveTicket {
   /** The live record it was sent from (its html is an own-save key there), else null. */
   record: LiveRecord | null;
   /**
-   * The unit edits its html carries: unit key → raw html. A save from a record carries that
-   * record's whole map, since its base came from the record (S11).
+   * The unit edits its html carries, by unit key. A save from a record carries that record's whole
+   * map, since its base came from the record (S11).
    */
-  unitEdits: ReadonlyMap<string, string>;
+  unitEdits: ReadonlyMap<string, UnitEdit>;
 }
 
 /** Enough of a save to tell which units of which slide it wrote, and when it was sent. */
@@ -233,7 +253,7 @@ function coverOf(save: SaveTicket): SaveCover {
  * A later save that carries a unit holds either this edit (it came from the same record) or a
  * newer edit of that box, so the failed edit of that unit is not the one to restore.
  */
-function uncovered(failure: SaveTicket, saves: Iterable<SaveCover>): Map<string, string> {
+function uncovered(failure: SaveTicket, saves: Iterable<SaveCover>): Map<string, UnitEdit> {
   const left = new Map(failure.unitEdits);
   for (const save of saves) {
     if (save.slideId !== failure.slideId || save.seq <= failure.seq) continue;
@@ -247,12 +267,14 @@ function slideBody(html: string): HTMLElement {
 }
 
 /**
- * A unit's key across records: the child-index path from the body to its element, and its tag.
- * Unit ids count only the boxes that hold text, so a box emptied and saved shifts every later id
- * once the slide is annotated again; a path does not move, since an edit only replaces a unit's
- * own children. Covers and Retry rebases compare keys, never ids.
+ * Unit `id` of `annotatedHtml`: its key across records and its content (innerHTML), or null.
+ *
+ * The key is the child-index path from the body to its element, and its tag. Unit ids count only
+ * the boxes that hold text, so a box emptied and saved shifts every later id once the slide is
+ * annotated again; a path does not move, since an edit only replaces a unit's own children.
+ * Covers and Retry rebases compare keys, never ids.
  */
-function unitKeyOf(annotatedHtml: string, id: string): string | null {
+function unitAt(annotatedHtml: string, id: string): { key: string; content: string } | null {
   const body = slideBody(annotatedHtml);
   const unit = Array.from(body.querySelectorAll(`[${EDIT_ID_ATTR}]`)).find(
     (el) => el.getAttribute(EDIT_ID_ATTR) === id,
@@ -262,34 +284,44 @@ function unitKeyOf(annotatedHtml: string, id: string): string | null {
   for (let el: Element = unit; el !== body && el.parentElement; el = el.parentElement) {
     path.unshift(Array.prototype.indexOf.call(el.parentElement.children, el));
   }
-  return `${path.join('/')}:${unit.localName}`;
+  return { key: `${path.join('/')}:${unit.localName}`, content: unit.innerHTML };
 }
 
-/** The unit id the element at `key` has in `annotatedHtml`, or null when it is no unit there. */
-function unitIdAt(annotatedHtml: string, key: string): string | null {
+/** The unit at `key` in `annotatedHtml` (its id and content), or null when it is no unit there. */
+function unitAtKey(annotatedHtml: string, key: string): { id: string; content: string } | null {
   const [path, tagName] = key.split(':');
   let el: Element | undefined = slideBody(annotatedHtml);
   for (const i of path.split('/')) el = el?.children[Number(i)];
-  return el && el.localName === tagName ? el.getAttribute(EDIT_ID_ATTR) : null;
+  const id = el && el.localName === tagName ? el.getAttribute(EDIT_ID_ATTR) : null;
+  return el && id !== null ? { id, content: el.innerHTML } : null;
 }
 
-/** Merges each unit edit into `base`, skipping a unit that is not there (S11). */
+/**
+ * Merges each unit edit into `base` (S11), but only into a box that still holds what it held
+ * before the edit, or already holds the edit (final review F6). An edit whose box is gone, is no
+ * unit any more, or holds something else (an AI turn reworked the slide) is written nowhere: its
+ * key goes into `conflicts`.
+ */
 function applyUnitEdits(
   base: string,
-  edits: ReadonlyMap<string, string>,
-): { html: string; changed: boolean; applied: Map<string, string> } {
+  edits: ReadonlyMap<string, UnitEdit>,
+): { html: string; changed: boolean; applied: Map<string, UnitEdit>; conflicts: string[] } {
   let html = base;
   let changed = false;
-  const applied = new Map<string, string>();
-  for (const [key, raw] of edits) {
-    const id = unitIdAt(html, key);
-    const merged = id === null ? null : mergeUnitEdit(html, id, raw);
-    if (!merged) continue;
-    applied.set(key, raw);
+  const applied = new Map<string, UnitEdit>();
+  const conflicts: string[] = [];
+  for (const [key, edit] of edits) {
+    const unit = unitAtKey(html, key);
+    const merged = unit === null ? null : mergeUnitEdit(html, unit.id, edit.raw);
+    if (!unit || !merged || (merged.changed && !edit.before.includes(unit.content))) {
+      conflicts.push(key);
+      continue;
+    }
+    applied.set(key, edit);
     html = merged.html;
     changed = changed || merged.changed;
   }
-  return { html, changed, applied };
+  return { html, changed, applied, conflicts };
 }
 
 type ChipStatus = 'saving' | 'saved' | 'failed';
@@ -390,7 +422,7 @@ function useSaveStatus() {
    * The failure's unit edits minus those a later save still in flight carries, counting only
    * saves sent from `base`: the rebase base then already holds that newer edit (S11, S13.6).
    */
-  const notInFlightFrom = (f: SaveTicket, base: LiveRecord): Map<string, string> =>
+  const notInFlightFrom = (f: SaveTicket, base: LiveRecord): Map<string, UnitEdit> =>
     uncovered(
       f,
       Array.from(inFlightRef.current)
@@ -435,6 +467,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   onCommitText,
   onEditingChange,
   onActivity,
+  onRetryConflict,
 }) => {
   const { currentIndex, next, prev, first, last } = useViewer();
   const lastWheelRef = useRef(0);
@@ -457,6 +490,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   onEditingChangeRef.current = onEditingChange;
   const onActivityRef = useRef(onActivity);
   onActivityRef.current = onActivity;
+  const onRetryConflictRef = useRef(onRetryConflict);
+  onRetryConflictRef.current = onRetryConflict;
   const seqRef = useRef(0);
   const [session, setSession] = useState<EditSession | null>(null);
   const [selection, setSelection] = useState<{ rect: SelectionRect; marks: Marks } | null>(null);
@@ -674,9 +709,11 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       // The slide's record, on screen or not, holds the deck's html plus every box since. A unit
       // that a later save from it still carries has a newer edit there: leave it to that save.
       const rebased = applyUnitEdits(cached.annotatedHtml, chip.notInFlightFrom(failed, cached));
-      if (!rebased.changed) return; // already there: nothing to send
+      // F6: an edit whose box changed is written nowhere; the viewer tells the user.
+      if (rebased.conflicts.length > 0) onRetryConflictRef.current?.(failed.slideId);
+      if (!rebased.changed) return; // already there (or nothing could be put back): nothing to send
       cached.annotatedHtml = rebased.html;
-      for (const [key, raw] of rebased.applied) cached.unitEdits.set(key, raw);
+      for (const [key, edit] of rebased.applied) cached.unitEdits.set(key, edit);
       // A box on that record whose commit is still on its way builds on the rebased edits too,
       // so its save does not undo them.
       const s = sessionRef.current;
@@ -699,7 +736,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     }
     // No record for the slide (a rejected save dropped it): rebase onto the deck's html.
     const rebased = applyUnitEdits(annotateEditableUnits(deckSlide.html).html, failed.unitEdits);
-    if (!rebased.changed) return; // already stored: nothing to send
+    if (rebased.conflicts.length > 0) onRetryConflictRef.current?.(failed.slideId);
+    if (!rebased.changed) return; // already stored (or nothing could be put back): nothing to send
     submit({
       slideId: failed.slideId,
       html: stripEditAnnotations(rebased.html),
@@ -733,15 +771,23 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     // The bridge posts the box's raw innerHTML; mergeUnitEdit sanitises it (spec §7).
     const merged = mergeUnitEdit(s.baseAnnotatedHtml, s.unitId, editedHtml);
     if (!merged || !merged.changed) return;
+    // The merge found the unit, so it has a key; read it, and what the box held, before the merge.
+    const unit = unitAt(s.baseAnnotatedHtml, s.unitId);
     s.baseAnnotatedHtml = merged.html;
     // S13.3: the record takes the commit while it is still its slide's cached record, on screen
     // or not, so a late commit from a replaced frame shows when the slide comes back.
     const cachedRecord = recordsRef.current.get(s.slideId) === s.record;
     if (cachedRecord) s.record.annotatedHtml = merged.html;
     // S11: set before the save goes, and the save carries the record's whole map, since the
-    // session's base came from that record. The merge found the unit, so it has a key.
-    const key = unitKeyOf(merged.html, s.unitId);
-    if (key !== null) s.record.unitEdits.set(key, editedHtml);
+    // session's base came from that record. F6: `before` keeps every content the box held on
+    // this record, since the server holds one of them until this edit is saved.
+    if (unit !== null) {
+      const before = s.record.unitEdits.get(unit.key)?.before ?? [];
+      s.record.unitEdits.set(unit.key, {
+        raw: editedHtml,
+        before: before.includes(unit.content) ? before : [...before, unit.content],
+      });
+    }
     submit({
       slideId: s.slideId,
       html: stripEditAnnotations(merged.html),

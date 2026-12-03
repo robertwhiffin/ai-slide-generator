@@ -596,6 +596,17 @@ const ViewerBody = forwardRef<
     return link;
   };
 
+  /** The stage's Retry could not put a failed edit back: the box it was typed in has changed. */
+  const handleRetryConflict = (slideId: string) => {
+    const index = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
+    latestRef.current.showToast(
+      index >= 0
+        ? `Your edit to slide ${index + 1} couldn't be reapplied because the slide changed. Retype it if you still want it.`
+        : "Your edit couldn't be reapplied because the slide changed. Retype it if you still want it.",
+      'error',
+    );
+  };
+
   // Notes-only save (D8): never touches the slide HTML. Refreshes like the other slide
   // writes (guarded by the edit counter), and rethrows so the drawer shows its error.
   const handleSaveNotes = async (index: number, slideId: string, fields: { speaker_notes?: string; talk_track?: string }) => {
@@ -932,6 +943,7 @@ const ViewerBody = forwardRef<
             onCommitText={handleCommitText}
             onEditingChange={handleEditingChange}
             onActivity={onStageActivity}
+            onRetryConflict={handleRetryConflict}
           />
         </div>
         <FeedbackDrawer
