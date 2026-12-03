@@ -245,7 +245,7 @@ export const TOUR_STEPS: Step[] = [
     target: '[data-tour="slide-viewer"]',
     title: 'Hands-On Changes',
     placement: 'left',
-    content: 'For direct changes, the toolbar above the slide lets you edit its HTML, delete it, or use Optimize layout to tidy spacing and text flow without changing the content.',
+    content: 'For direct changes, click any text on the slide to retype it. The toolbar above the slide lets you delete the slide, or use Optimize layout to tidy spacing and text flow without changing the content.',
     skipBeacon: true,
   },
   {

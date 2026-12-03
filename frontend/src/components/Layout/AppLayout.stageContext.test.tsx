@@ -22,6 +22,10 @@
  *   - getter not gated by previewVersion (would answer the preview deck)      -> "a save-point preview".
  *   - a gate that sticks after leaving Spec/preview                           -> the positive halves.
  *   - stage cached in AppLayout (state/ref set on navigation) and not reset   -> "a session switch".
+ *
+ * The last block (final review F5) uses the same harness for the editing lock's idle release: keys
+ * the stage accepts from its own frame must count as activity (AppLayout passes SlideViewer
+ * onStageActivity). Mutation: drop that prop -> "a key forwarded from the slide frame ...".
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -292,5 +296,75 @@ describe('AppLayout hands ChatPanel the stage of the real SlideViewer', () => {
     await settle();
     expect(screen.getByTestId('slide-viewer-empty')).toBeInTheDocument();
     expect(stage()).toBeUndefined();
+  });
+});
+
+// Final review F5: typing and keys inside the editable slide frame never reach AppLayout's window
+// listeners. The stage reports each message it accepts from its frame, and that keeps the idle
+// clock of a shared deck's editing lock fresh. Only setInterval and Date are faked, so the
+// harness's real-timer `settle` still works; the lock poll runs every 10 s and releases after
+// 5 minutes idle.
+describe('AppLayout: activity inside the slide frame keeps the editing lock (final review F5)', () => {
+  const TICK_MS = 10_000;
+  const SIX_MINUTES = 36;
+
+  async function mountShared() {
+    const { api } = await import('../../services/api');
+    for (const fn of [api.acquireEditingLock, api.releaseEditingLock, api.heartbeatEditingLock]) {
+      vi.mocked(fn).mockClear();
+    }
+    const { configApi } = await import('../../api/config');
+    vi.mocked(configApi.listDeckContributors).mockResolvedValue({
+      contributors: [{ id: 1, identity_name: 'peer@example.com' }],
+    } as unknown as Awaited<ReturnType<typeof configApi.listDeckContributors>>);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(new Date('2026-12-03T09:00:00Z'));
+    await mountAt('/sessions/sess-a/edit');
+    expect(api.acquireEditingLock).toHaveBeenCalledWith('sess-a');
+    // Mounting re-runs the lock effect once (the session id settles), and its cleanup releases the
+    // first run's lock. Only releases from here on are idle releases.
+    vi.mocked(api.releaseEditingLock).mockClear();
+    return api;
+  }
+
+  const frameWindow = () => {
+    const w = (screen.getByTestId('slide-stage-frame') as HTMLIFrameElement).contentWindow;
+    if (!w) throw new Error('stage frame has no contentWindow');
+    return w;
+  };
+
+  const pressInFrame = () =>
+    act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'tellr:edit-key', key: 'x', shiftKey: false, ctrlKey: false, metaKey: false, altKey: false },
+          source: frameWindow(),
+        }),
+      );
+    });
+
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(TICK_MS); });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    const { configApi } = await import('../../api/config');
+    vi.mocked(configApi.listDeckContributors).mockResolvedValue({ contributors: [] } as never);
+  });
+
+  it('with no activity at all the lock is released after five minutes (the control)', async () => {
+    const api = await mountShared();
+    expect(screen.getByTestId('slide-stage-frame').style.pointerEvents).toBe('auto');
+    for (let i = 0; i < SIX_MINUTES; i++) await tick();
+    expect(api.releaseEditingLock).toHaveBeenCalledWith('sess-a');
+  });
+
+  it('a key forwarded from the slide frame every 10 s keeps it: no release after six minutes', async () => {
+    const api = await mountShared();
+    for (let i = 0; i < SIX_MINUTES; i++) {
+      await pressInFrame();
+      await tick();
+    }
+    expect(api.releaseEditingLock).not.toHaveBeenCalled();
+    expect(api.heartbeatEditingLock).toHaveBeenCalledWith('sess-a');
   });
 });

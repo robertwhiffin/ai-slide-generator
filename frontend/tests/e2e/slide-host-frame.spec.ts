@@ -293,7 +293,7 @@ const STAGE_BODY = `<deck-stage width="1280" height="720">${bareSlide('a')}</dec
 // Each mirrors the real call site, so the spec fails if a surface stops using
 // the shared contract.
 const surfaces = {
-  // SlideTile.tsx / VisualEditorPanel.tsx
+  // SlideStage.tsx
   SlideTile: (slideHtml: string) =>
     buildSlideDocument(slideHtml, {
       css: TEMPLATE_CSS,
@@ -716,7 +716,7 @@ test.describe('slide-host frame contract', () => {
     // pin it at the source: one mechanism, no per-surface reimplementation.
     const here = fileURLToPath(new URL('.', import.meta.url));
     const surfaceSources = {
-      'SlideTile / VisualEditorPanel (via SLIDE_PREVIEW_RESET_STYLE)':
+      'SlideStage (via SLIDE_PREVIEW_RESET_STYLE)':
         '../../src/services/slideDocument.ts',
       SlideSelection: '../../src/components/SlidePanel/SlideSelection.tsx',
       PresentationMode: '../../src/components/PresentationMode/PresentationMode.tsx',

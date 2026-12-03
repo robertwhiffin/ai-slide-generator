@@ -243,6 +243,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     }).catch(() => {});
   }, []);
 
+  // Typing, keys and wheel inside the editable slide frame never reach the window listeners below;
+  // the stage reports them instead (SlideViewer onStageActivity).
+  const markStageActivity = useCallback(() => { lastActivityRef.current = Date.now(); }, []);
+
   // Track user activity (mouse, keyboard, scroll) to detect idle
   useEffect(() => {
     const markActive = () => { lastActivityRef.current = Date.now(); };
@@ -1390,6 +1394,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                       sessionId={sessionId}
                       insertDisabled={isGenerating}
                       imageGenerationAvailable={imageGenerationAvailable}
+                      onStageActivity={markStageActivity}
                     />
                   </div>
 

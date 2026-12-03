@@ -6,7 +6,7 @@
 
 ## 1. Overview
 
-A slide is authored once and rendered in seven places: four preview surfaces, a pop-out viewer, presentation mode, and the export builders. The surfaces **share some document-building and reset utilities** — `buildSlideDocument`, `SLIDE_ROOT_RESET_STYLE` and `slideHostFrameStyle` from `frontend/src/services/slideDocument.ts`, consumed by `SlideTile.tsx`, `SlideSelection.tsx`, `PresentationMode.tsx` and `config/templatePreviewDoc.ts` — but each still has its own wrapper, and the export builders are separate code in Python. Parity therefore depends on an explicit **contract** as well as on the shared helpers.
+A slide is authored once and rendered in several places: the viewer's stage, the thumbnail ribbon, the slide-style preview, the template pop-out viewer, presentation mode and the presenter view, and the export builders. The surfaces **share some document-building and reset utilities** — `buildSlideDocument`, `SLIDE_ROOT_RESET_STYLE` and `slideHostFrameStyle` from `frontend/src/services/slideDocument.ts`, consumed by `SlideViewer/SlideStage.tsx`, `SlideViewer/ThumbnailRibbon.tsx`, `config/SlideStylePreviewFrame.tsx`, `config/templatePreviewDoc.ts`, `PresentationMode.tsx` and `Presenter/PresenterPage.tsx` (the old `SlideTile.tsx` and `SlideSelection.tsx` were removed) — but each still has its own wrapper, and the export builders are separate code in Python. Parity therefore depends on an explicit **contract** as well as on the shared helpers.
 
 The contract has three rules, each documented with the failure mode it produces when violated — because in every case the failure is silent rather than an error.
 

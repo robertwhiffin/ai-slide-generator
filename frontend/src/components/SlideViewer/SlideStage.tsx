@@ -1,17 +1,68 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/ui/button';
 import type { Slide } from '../../types/slide';
 import { useViewer } from '../../contexts/ViewerContext';
 import { buildSlideDocument, SLIDE_PREVIEW_RESET_STYLE } from '../../services/slideDocument';
+import {
+  annotateEditableUnits,
+  EDIT_ID_ATTR,
+  mergeUnitEdit,
+  stripEditAnnotations,
+  type UnitKind,
+} from '../../services/inlineEdit';
+import {
+  parseBridgeMessage,
+  type FormatCommand,
+  type ParentToBridge,
+  type SelectionRect,
+  type SelectionTextStyle,
+  type TextStyleProperty,
+} from '../../services/editBridgeProtocol';
+import { deckSwatches, normaliseColor } from '../../services/textStyle';
+import { FormatBar } from './FormatBar';
+
+/**
+ * The viewer's answer to one text commit (`onCommitText`).
+ *
+ * `saved.html` is what the viewer reports (it passes back the html it was given). The stage never
+ * keys on it: it keys its own-save check on the html it SENT. The server's stored form is
+ * retokenised (page-number spans become `{{slide:number}}`), so it never equals the next deck's
+ * `slide.html` (C3).
+ */
+export type TextCommitResult =
+  | { status: 'saved'; html: string }
+  | { status: 'rejected' } // 409/423/slide gone: the viewer already told the user and refreshed
+  | { status: 'failed' }; // network/5xx: the stage offers Retry
 
 interface SlideStageProps {
   slides: Slide[];
   css: string;
   externalScripts: string[];
+  /** In-place text editing. It also needs `onCommitText`; without both the stage is read-only. */
+  editable?: boolean;
+  onCommitText?: (slideId: string, html: string) => Promise<TextCommitResult>;
+  /** True when an accepted edit-start opens a box, false when that session closes (by any path). */
+  onEditingChange?: (open: boolean) => void;
+  /**
+   * True while a format menu holds the open box (focus may be on the page, and the box ignores
+   * the blur), false when the hold ends or the box closes. The viewer must not page meanwhile.
+   */
+  onHoldChange?: (held: boolean) => void;
+  /**
+   * Called for every message the stage accepts from its own frame (start, selection, key, wheel,
+   * commit, cancel, end). Typing, keys and wheel inside the frame never reach the parent window,
+   * so this is the only sign of the user's activity there (the idle-lock release reads it).
+   */
+  onActivity?: () => void;
+  /**
+   * Retry could not put a failed edit back, because the box it was typed in changed since (an AI
+   * turn reworked the slide) or is gone. That edit is written nowhere; the viewer tells the user.
+   */
+  onRetryConflict?: (slideId: string) => void;
 }
 
-/** Slides author against a fixed 1280x720 canvas (same constants as SlideTile). */
+/** Slides author against a fixed 1280x720 canvas (the size ThumbnailRibbon and PresentationMode also assume). */
 const SLIDE_WIDTH = 1280;
 const SLIDE_HEIGHT = 720;
 /** Never enlarge past 1:1 — upscaling a 720p slide just blurs it. */
@@ -30,17 +81,451 @@ const MAX_SCALE = 1;
 const WHEEL_THRESHOLD = 2;
 const WHEEL_COOLDOWN_MS = 350;
 
-export const SlideStage: React.FC<SlideStageProps> = ({ slides, css, externalScripts }) => {
-  const { currentIndex, next, prev } = useViewer();
+/** How long the "Saved" chip stays up. */
+const SAVED_CHIP_MS = 1500;
+/** C5: after editing is switched off mid-edit, how long to wait for the open box to end. */
+const EDIT_GRACE_MS = 1000;
+/** Gap between the format bar and the selection, in app px. */
+const BAR_GAP = 8;
+
+const FAILED: TextCommitResult = { status: 'failed' };
+
+// ── documents ────────────────────────────────────────────────────────────────
+
+/** What a stage document is built from. */
+interface DocInputs {
+  slideId: string;
+  html: string;
+  scripts: string;
+  css: string;
+  externalScripts: string[];
+}
+
+function stageDocument(
+  html: string,
+  inputs: Pick<DocInputs, 'css' | 'scripts' | 'externalScripts'>,
+  includeEditBridge: boolean,
+): string {
+  return buildSlideDocument(html, {
+    css: inputs.css,
+    externalScripts: inputs.externalScripts,
+    scripts: inputs.scripts,
+    // The stage is the fixed 1280x720 clipping surface SlideTile used to be,
+    // so it takes the same shared reset: no UA body margin, a slide root
+    // pinned to the frame origin and flattened (dsv2 F3 / cross-review F2),
+    // and the shared frame contract. Without it an authored
+    // `.slide { margin: 32px auto }` silently truncated the slide's bottom.
+    extraHeadStyle: SLIDE_PREVIEW_RESET_STYLE,
+    // false adds nothing, so the read-only document stays byte-identical to the
+    // pre-editing stage.
+    includeEditBridge,
+  });
+}
+
+/**
+ * What the stage knows about one slide's editable document. The stage keeps one per slide for its
+ * lifetime (S13), so paging away and back loses nothing. Commits and save results update it in
+ * place, synchronously, so the next box's base already carries the last commit even while that
+ * save is in flight (T3-A1).
+ */
+interface LiveRecord {
+  slideId: string;
+  /** The slide with unit annotations and every box committed on it, saved or not. */
+  annotatedHtml: string;
+  /** Unit key (see `unitAt`) → that unit's latest commit on this record (S11, F6). */
+  unitEdits: Map<string, UnitEdit>;
+  /** What the stage believes the server holds: the build input, then the newest saved send. */
+  storedHtml: string;
+  storedSeq: number;
+  /** Sent html still awaiting a result. A deck that carries one is the stage's own save (C3). */
+  pendingKeys: string[];
+  /** The slide.html this record was last shown for: a re-render of the same deck reuses it. */
+  seenHtml: string;
+  /** The document its frame was last mounted with. Rebuilt from annotatedHtml on each return. */
+  srcDoc: string;
+  css: string;
+  scripts: string;
+  externalScripts: string[];
+}
+
+/**
+ * One box's edit on a record (S11), with what the box held before it (final review F6). A Retry
+ * rebase writes `raw` only into a box that still holds one of `before`, or already holds the edit.
+ */
+interface UnitEdit {
+  /** The raw innerHTML of the box's latest commit on this record. */
+  raw: string;
+  /**
+   * The box's content (its innerHTML in the annotated slide) before each of its commits on this
+   * record: first what the record was built with, then each earlier commit of the box. The server
+   * holds one of them while this edit is unsaved.
+   */
+  before: readonly string[];
+}
+
+function buildRecord(inputs: DocInputs): LiveRecord {
+  const annotatedHtml = annotateEditableUnits(inputs.html).html;
+  return {
+    slideId: inputs.slideId,
+    annotatedHtml,
+    unitEdits: new Map(),
+    storedHtml: inputs.html,
+    storedSeq: 0,
+    pendingKeys: [],
+    seenHtml: inputs.html,
+    srcDoc: stageDocument(annotatedHtml, inputs, true),
+    css: inputs.css,
+    scripts: inputs.scripts,
+    externalScripts: [...inputs.externalScripts],
+  };
+}
+
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/**
+ * Whether the deck now shown can keep the record's document, so the frame does not reload under
+ * the user. The css, scripts and external scripts are compared by value: every refresh brings
+ * new arrays. The html must be the one last shown, the one stored, or one the stage sent.
+ */
+function canReuse(record: LiveRecord, inputs: DocInputs): boolean {
+  return (
+    record.slideId === inputs.slideId &&
+    record.css === inputs.css &&
+    record.scripts === inputs.scripts &&
+    sameStrings(record.externalScripts, inputs.externalScripts) &&
+    (inputs.html === record.seenHtml ||
+      inputs.html === record.storedHtml ||
+      record.pendingKeys.includes(inputs.html))
+  );
+}
+
+function removeOne(list: string[], value: string): void {
+  const i = list.indexOf(value);
+  if (i >= 0) list.splice(i, 1);
+}
+
+// ── editing sessions and saves ───────────────────────────────────────────────
+
+type Marks = { bold: boolean; italic: boolean; underline: boolean };
+
+/** One box being edited. */
+interface EditSession {
+  /** The frame window the box lives in. Its commit and end count even after paging replaced it. */
+  source: Window;
+  slideId: string;
+  unitId: string;
+  kind: UnitKind;
+  baseAnnotatedHtml: string;
+  /** The record it was opened on (its slide's cached record when it opened). */
+  record: LiveRecord;
+  /** Saw edit-cancel (Escape). */
+  cancelled: boolean;
+  /**
+   * Its document left the screen (paging, a rebuild, editing switched off). Its late commit and
+   * end still count, but it never counts as an open box again, even when its record comes back
+   * on screen in a new frame (S13).
+   */
+  detached: boolean;
+}
+
+/** A box is open when its session belongs to the document on screen. */
+function isBoxOpen(session: EditSession | null, live: LiveRecord | null): session is EditSession {
+  return session !== null && !session.detached && session.record === live;
+}
+
+interface SaveTicket {
+  /** Send order. */
+  seq: number;
+  slideId: string;
+  html: string;
+  /** The live record it was sent from (its html is an own-save key there), else null. */
+  record: LiveRecord | null;
+  /**
+   * The unit edits its html carries, by unit key. A save from a record carries that record's whole
+   * map, since its base came from the record (S11).
+   */
+  unitEdits: ReadonlyMap<string, UnitEdit>;
+}
+
+/** Enough of a save to tell which units of which slide it wrote, and when it was sent. */
+type SaveCover = Pick<SaveTicket, 'seq' | 'slideId'> & { units: readonly string[] };
+
+function coverOf(save: SaveTicket): SaveCover {
+  return { seq: save.seq, slideId: save.slideId, units: [...save.unitEdits.keys()] };
+}
+
+/**
+ * S11: the failed save's unit edits that no later save of the same slide among `saves` carries.
+ * A later save that carries a unit holds either this edit (it came from the same record) or a
+ * newer edit of that box, so the failed edit of that unit is not the one to restore.
+ */
+function uncovered(failure: SaveTicket, saves: Iterable<SaveCover>): Map<string, UnitEdit> {
+  const left = new Map(failure.unitEdits);
+  for (const save of saves) {
+    if (save.slideId !== failure.slideId || save.seq <= failure.seq) continue;
+    for (const key of save.units) left.delete(key);
+  }
+  return left;
+}
+
+function slideBody(html: string): HTMLElement {
+  return new DOMParser().parseFromString('<!DOCTYPE html><body>' + html, 'text/html').body;
+}
+
+/**
+ * Unit `id` of `annotatedHtml`: its key across records and its content (innerHTML), or null.
+ *
+ * The key is the child-index path from the body to its element, and its tag. Unit ids count only
+ * the boxes that hold text, so a box emptied and saved shifts every later id once the slide is
+ * annotated again; a path does not move, since an edit only replaces a unit's own children.
+ * Covers and Retry rebases compare keys, never ids.
+ */
+function unitAt(annotatedHtml: string, id: string): { key: string; content: string } | null {
+  const body = slideBody(annotatedHtml);
+  const unit = Array.from(body.querySelectorAll(`[${EDIT_ID_ATTR}]`)).find(
+    (el) => el.getAttribute(EDIT_ID_ATTR) === id,
+  );
+  if (!unit) return null;
+  const path: number[] = [];
+  for (let el: Element = unit; el !== body && el.parentElement; el = el.parentElement) {
+    path.unshift(Array.prototype.indexOf.call(el.parentElement.children, el));
+  }
+  return { key: `${path.join('/')}:${unit.localName}`, content: unit.innerHTML };
+}
+
+/** The unit at `key` in `annotatedHtml` (its id and content), or null when it is no unit there. */
+function unitAtKey(annotatedHtml: string, key: string): { id: string; content: string } | null {
+  const [path, tagName] = key.split(':');
+  let el: Element | undefined = slideBody(annotatedHtml);
+  for (const i of path.split('/')) el = el?.children[Number(i)];
+  const id = el && el.localName === tagName ? el.getAttribute(EDIT_ID_ATTR) : null;
+  return el && id !== null ? { id, content: el.innerHTML } : null;
+}
+
+/**
+ * Merges each unit edit into `base` (S11), but only into a box that still holds what it held
+ * before the edit, or already holds the edit (final review F6). An edit whose box is gone, is no
+ * unit any more, or holds something else (an AI turn reworked the slide) is written nowhere: its
+ * key goes into `conflicts`.
+ */
+function applyUnitEdits(
+  base: string,
+  edits: ReadonlyMap<string, UnitEdit>,
+): { html: string; changed: boolean; applied: Map<string, UnitEdit>; conflicts: string[] } {
+  let html = base;
+  let changed = false;
+  const applied = new Map<string, UnitEdit>();
+  const conflicts: string[] = [];
+  for (const [key, edit] of edits) {
+    const unit = unitAtKey(html, key);
+    const merged = unit === null ? null : mergeUnitEdit(html, unit.id, edit.raw);
+    if (!unit || !merged || (merged.changed && !edit.before.includes(unit.content))) {
+      conflicts.push(key);
+      continue;
+    }
+    applied.set(key, edit);
+    html = merged.html;
+    changed = changed || merged.changed;
+  }
+  return { html, changed, applied, conflicts };
+}
+
+type ChipStatus = 'saving' | 'saved' | 'failed';
+
+/**
+ * The status chip (spec §6.3.5, rulings S4, S11 and S13). It shows the newest save's state, except
+ * that "Not saved" with Retry stays while any slide has a failure outstanding. A slide's failure
+ * stays until Retry is sent or later successful saves of that slide cover every unit it edited.
+ * Each slide holds one failure, its newest. "Saved" hides after SAVED_CHIP_MS; any new save
+ * cancels that.
+ */
+function useSaveStatus() {
+  const latestSeqRef = useRef(0);
+  /** slide_id → that slide's outstanding failure. */
+  const failuresRef = useRef(new Map<string, SaveTicket>());
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Saves not answered yet. */
+  const inFlightRef = useRef(new Set<SaveTicket>());
+  /** Saves that succeeded and could still cover a failure an older in-flight save reports. */
+  const succeededRef = useRef<SaveCover[]>([]);
+  const [latest, setLatest] = useState<'saving' | 'saved' | null>(null);
+  const [failureCount, setFailureCount] = useState(0);
+
+  useEffect(() => {
+    const timer = hideTimerRef;
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
+
+  const setFailure = (slideId: string, f: SaveTicket | null) => {
+    if (f) failuresRef.current.set(slideId, f);
+    else failuresRef.current.delete(slideId);
+    setFailureCount(failuresRef.current.size);
+  };
+
+  const cancelHide = () => {
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = null;
+  };
+
+  const begin = (save: SaveTicket) => {
+    cancelHide();
+    inFlightRef.current.add(save);
+    latestSeqRef.current = save.seq;
+    setLatest('saving');
+  };
+
+  const settle = (save: SaveTicket, status: TextCommitResult['status']) => {
+    const inFlight = inFlightRef.current;
+    inFlight.delete(save);
+    if (status === 'saved') succeededRef.current.push(coverOf(save));
+
+    const current = failuresRef.current.get(save.slideId);
+    if (status === 'failed') {
+      if (!current || save.seq > current.seq) {
+        // Answers can come back out of order: later saves that already succeeded may have
+        // stored every unit this one edited, and then there is nothing to retry.
+        const left = uncovered(save, succeededRef.current);
+        if (left.size > 0) setFailure(save.slideId, { ...save, unitEdits: left });
+      }
+    } else if (status === 'saved' && current) {
+      // A partial cover drops those units from the failure; a full cover clears it.
+      const left = uncovered(current, [coverOf(save)]);
+      if (left.size === 0) setFailure(save.slideId, null);
+      else if (left.size < current.unitEdits.size) {
+        setFailure(save.slideId, { ...current, unitEdits: left });
+      }
+    }
+
+    // Only a save still in flight can fail later, and only a save sent after it can cover it.
+    const oldest = Math.min(...Array.from(inFlight, (t) => t.seq));
+    succeededRef.current = succeededRef.current.filter((c) => c.seq > oldest);
+
+    // An older save settling never replaces the newer one's state.
+    if (save.seq !== latestSeqRef.current) return;
+    if (status === 'saved') {
+      setLatest('saved');
+      cancelHide();
+      hideTimerRef.current = setTimeout(() => {
+        hideTimerRef.current = null;
+        setLatest(null);
+      }, SAVED_CHIP_MS);
+    } else {
+      setLatest(null);
+    }
+  };
+
+  /** Hands every outstanding failure to Retry, oldest first, and clears them. */
+  const takeFailures = (): SaveTicket[] => {
+    const all = Array.from(failuresRef.current.values()).sort((a, b) => a.seq - b.seq);
+    failuresRef.current.clear();
+    setFailureCount(0);
+    return all;
+  };
+
+  /**
+   * The failure's unit edits minus those a later save still in flight carries, counting only
+   * saves sent from `base`: the rebase base then already holds that newer edit (S11, S13.6).
+   */
+  const notInFlightFrom = (f: SaveTicket, base: LiveRecord): Map<string, UnitEdit> =>
+    uncovered(
+      f,
+      Array.from(inFlightRef.current)
+        .filter((t) => t.record === base)
+        .map(coverOf),
+    );
+
+  const status: ChipStatus | null = failureCount > 0 ? 'failed' : latest;
+  return { status, begin, settle, takeFailures, notInFlightFrom };
+}
+
+/**
+ * Where the format bar goes, in px relative to the stage root: above the selection, or below it
+ * when above would leave the stage, and always inside the stage. The selection rect is in slide
+ * px (the frame's own viewport), so it is scaled into app px first.
+ */
+function placeBar(
+  rect: SelectionRect,
+  scale: number,
+  stage: DOMRect,
+  frame: DOMRect,
+  bar: DOMRect,
+): { top: number; left: number } {
+  const frameLeft = frame.left - stage.left;
+  const frameTop = frame.top - stage.top;
+  let top = frameTop + rect.y * scale - bar.height - BAR_GAP;
+  if (top < 0) top = frameTop + (rect.y + rect.height) * scale + BAR_GAP;
+  const within = (v: number, max: number) => Math.max(0, Math.min(v, max));
+  return {
+    top: within(top, stage.height - bar.height),
+    left: within(frameLeft + rect.x * scale, stage.width - bar.width),
+  };
+}
+
+// ── the stage ────────────────────────────────────────────────────────────────
+
+export const SlideStage: React.FC<SlideStageProps> = ({
+  slides,
+  css,
+  externalScripts,
+  editable = false,
+  onCommitText,
+  onEditingChange,
+  onHoldChange,
+  onActivity,
+  onRetryConflict,
+}) => {
+  const { currentIndex, next, prev, first, last } = useViewer();
   const lastWheelRef = useRef(0);
   const fitRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [scale, setScale] = useState(1);
+
+  const canEdit = editable && !!onCommitText;
+
+  // Editing state. The refs are what message handlers read and write synchronously (several
+  // bridge messages can arrive before React renders); the state mirrors drive the render.
+  /** S13: one record per slide (slide_id → record), kept for the stage's lifetime. */
+  const recordsRef = useRef(new Map<string, LiveRecord>());
+  /** The record whose editable document is on screen (null while the read-only one is). */
+  const recordRef = useRef<LiveRecord | null>(null);
+  const sessionRef = useRef<EditSession | null>(null);
+  // Latest callback, so handlers and timers see the current prop. Only ever called from handlers.
+  const onEditingChangeRef = useRef(onEditingChange);
+  onEditingChangeRef.current = onEditingChange;
+  const onHoldChangeRef = useRef(onHoldChange);
+  onHoldChangeRef.current = onHoldChange;
+  const onActivityRef = useRef(onActivity);
+  onActivityRef.current = onActivity;
+  const onRetryConflictRef = useRef(onRetryConflict);
+  onRetryConflictRef.current = onRetryConflict;
+  const seqRef = useRef(0);
+  const [session, setSession] = useState<EditSession | null>(null);
+  // The bridge has answered tellr:edit-hold for the open box: the menus' fields may take focus.
+  const [holdReady, setHoldReady] = useState(false);
+  // The seq of the hold in force; bumped when a hold starts or ends, so only its answer counts.
+  const holdSeqRef = useRef(0);
+  // Bumped to close the format bar's menus (Escape in the frame while one holds the box).
+  const [dismissKey, setDismissKey] = useState(0);
+  const [selection, setSelection] = useState<{
+    rect: SelectionRect;
+    marks: Marks;
+    style?: SelectionTextStyle;
+  } | null>(null);
+  const [barPos, setBarPos] = useState<{ top: number; left: number } | null>(null);
+  /** Bumped when a rejected save drops the record, so the frame reloads even on equal srcDoc (C6). */
+  const [rebuilds, setRebuilds] = useState(0);
+  const chip = useSaveStatus();
 
   // Fit the 1280x720 slide inside the stage, preserving aspect ratio. The iframe
   // must lay out at its intrinsic size and be transform-scaled (the approach
-  // SlideTile and ThumbnailRibbon already use): sizing the iframe element itself
+  // ThumbnailRibbon uses, as the removed SlideTile did): sizing the iframe element itself
   // does NOT scale its content, it just crops it — which is what shipped, and the
-  // slide overflowed the viewport on both sides. Unlike SlideTile (width-only fit,
+  // slide overflowed the viewport on both sides. Unlike the old SlideTile (width-only fit,
   // scrolls vertically) the stage is a fixed pane, so fit on BOTH axes.
   useEffect(() => {
     const el = fitRef.current;
@@ -58,34 +543,441 @@ export const SlideStage: React.FC<SlideStageProps> = ({ slides, css, externalScr
     return () => ro.disconnect();
   }, []);
 
-  const handleWheel = useCallback(
-    (e: React.WheelEvent) => {
-      if (Math.abs(e.deltaY) < WHEEL_THRESHOLD) return;
+  // The stage's own wheel and the bridge's forwarded wheel share one threshold and one cooldown:
+  // a trackpad gesture that crosses the frame edge still moves one slide.
+  const pageByWheel = useCallback(
+    (deltaY: number) => {
+      if (Math.abs(deltaY) < WHEEL_THRESHOLD) return;
       const now = Date.now();
       if (now - lastWheelRef.current < WHEEL_COOLDOWN_MS) return;
       lastWheelRef.current = now;
-      if (e.deltaY > 0) next();
+      if (deltaY > 0) next();
       else prev();
     },
     [next, prev],
   );
 
-  const slide = slides[currentIndex];
+  const handleWheel = useCallback(
+    (e: React.WheelEvent) => {
+      // While a box is being edited the wheel never pages (spec §6.3.5).
+      if (isBoxOpen(sessionRef.current, recordRef.current)) return;
+      pageByWheel(e.deltaY);
+    },
+    [pageByWheel],
+  );
 
-  const srcDoc = useMemo(() => {
+  const slide = slides[currentIndex];
+  const inputs: DocInputs | null = slide
+    ? {
+        slideId: slide.slide_id,
+        html: slide.html,
+        scripts: slide.scripts || '',
+        css,
+        externalScripts,
+      }
+    : null;
+
+  // The live record: the shown slide's cached record when the deck still lets it be reused (S13).
+  // Reuse keeps the frame (and the caret in the next box) through the stage's own saves, and keeps
+  // every box typed on the slide across paging; anything else re-annotates and replaces it.
+  let record: LiveRecord | null = null;
+  const onScreen = recordRef.current;
+  const cached = inputs ? (recordsRef.current.get(inputs.slideId) ?? null) : null;
+  if (inputs) {
+    const reusable = cached !== null && canReuse(cached, inputs);
+    if (canEdit) {
+      record = reusable ? cached : buildRecord(inputs);
+    } else if (reusable && cached === onScreen && isBoxOpen(session, cached)) {
+      // C5: editing was switched off with a box open. Keep its document until that box ends
+      // (it saves first) or EDIT_GRACE_MS pass. No new box can open meanwhile (S2).
+      record = cached;
+    }
+  }
+  const inGrace = !canEdit && record !== null;
+
+  // S13.2: a cached record coming back on screen mounts a new frame anyway, so rebuild its
+  // document from every box committed on it, saved or not. While its frame stays mounted the
+  // document never changes for the stage's own saves (C3).
+  const recordSrcDoc =
+    record === null
+      ? null
+      : record === onScreen || record !== cached
+        ? record.srcDoc
+        : stageDocument(record.annotatedHtml, record, true);
+
+  const readOnlyDoc = useMemo(() => {
     if (!slide) return '';
-    return buildSlideDocument(slide.html, {
-      css,
-      externalScripts,
-      scripts: slide.scripts || '',
-      // The stage is the fixed 1280x720 clipping surface SlideTile used to be,
-      // so it takes the same shared reset: no UA body margin, a slide root
-      // pinned to the frame origin and flattened (dsv2 F3 / cross-review F2),
-      // and the shared frame contract. Without it an authored
-      // `.slide { margin: 32px auto }` silently truncated the slide's bottom.
-      extraHeadStyle: SLIDE_PREVIEW_RESET_STYLE,
-    });
+    return stageDocument(slide.html, { css, externalScripts, scripts: slide.scripts || '' }, false);
   }, [slide, css, externalScripts]);
+  const srcDoc = recordSrcDoc ?? readOnlyDoc;
+
+  // Commit the record this render shows. Handlers read it from the refs.
+  useLayoutEffect(() => {
+    const records = recordsRef.current;
+    if (record && inputs && recordSrcDoc !== null) {
+      record.srcDoc = recordSrcDoc;
+      record.seenHtml = inputs.html;
+      records.set(record.slideId, record);
+    }
+    // The document a session was opened in has left the screen: it is no open box any more.
+    if (record !== recordRef.current && sessionRef.current) sessionRef.current.detached = true;
+    recordRef.current = record;
+    // S13.1: forget slides that left the deck.
+    const ids = new Set(slides.map((s) => s.slide_id));
+    for (const id of Array.from(records.keys())) if (!ids.has(id)) records.delete(id);
+  });
+
+  const closeSession = useCallback(() => {
+    const wasOpen = sessionRef.current !== null;
+    sessionRef.current = null;
+    if (wasOpen) onEditingChangeRef.current?.(false);
+    onHoldChangeRef.current?.(false);
+    setSession(null);
+    setSelection(null);
+    setHoldReady(false);
+  }, []);
+
+  // C5: losing editability moves focus to the stage root when the frame holds it (a box open,
+  // or just focus): the frame's blur makes the bridge commit and end the box, and a read-only
+  // document has no bridge to forward keys. Focus elsewhere (the chat box) is left alone.
+  const prevCanEditRef = useRef(canEdit);
+  useLayoutEffect(() => {
+    const lost = prevCanEditRef.current && !canEdit;
+    prevCanEditRef.current = canEdit;
+    if (!lost) return;
+    const frameEl = frameRef.current;
+    const frameFocused = frameEl !== null && document.activeElement === frameEl;
+    const s = sessionRef.current;
+    const open = isBoxOpen(s, recordRef.current);
+    // A box a menu holds ignores the blur below, so tell it to close (and commit) outright.
+    if (open) s.source.postMessage({ type: 'tellr:edit-exit' } satisfies ParentToBridge, '*');
+    if (open || frameFocused) {
+      stageRef.current?.focus();
+    }
+  }, [canEdit]);
+
+  // C5 cap: if the open box never ends, close it and show today's document.
+  useEffect(() => {
+    if (!inGrace) return;
+    const timer = setTimeout(closeSession, EDIT_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [inGrace, closeSession]);
+
+  // ── saves ──
+
+  const settleSave = (save: SaveTicket, result: TextCommitResult) => {
+    const rec = save.record;
+    if (rec) {
+      removeOne(rec.pendingKeys, save.html);
+      // S5: the stored html is the html the stage sent, whatever saved.html says.
+      if (result.status === 'saved' && save.seq > rec.storedSeq) {
+        rec.storedHtml = save.html;
+        rec.storedSeq = save.seq;
+      }
+      if (result.status === 'rejected') {
+        // C6, S13.4: drop the local edit. The slide's next showing rebuilds from the deck's
+        // slide.html, which the viewer has refreshed. A box still on this record would build on
+        // the refused text, so it closes too.
+        const records = recordsRef.current;
+        if (records.get(rec.slideId) === rec) records.delete(rec.slideId);
+        if (sessionRef.current?.record === rec) closeSession();
+        if (rec === recordRef.current) {
+          // On screen: rebuild now, and reload the frame even if that html is unchanged.
+          recordRef.current = null;
+          setRebuilds((n) => n + 1);
+        }
+      }
+    }
+    chip.settle(save, result.status);
+  };
+
+  const submit = (draft: Omit<SaveTicket, 'seq'>) => {
+    if (!onCommitText) return;
+    const save: SaveTicket = { ...draft, seq: ++seqRef.current };
+    // C3: registered before the await, so a refresh that lands first keeps the frame.
+    save.record?.pendingKeys.push(save.html);
+    chip.begin(save);
+    let pending: Promise<TextCommitResult>;
+    try {
+      pending = onCommitText(save.slideId, save.html);
+    } catch {
+      pending = Promise.resolve(FAILED);
+    }
+    pending.then(
+      (result) => settleSave(save, result),
+      () => settleSave(save, FAILED),
+    );
+  };
+
+  /** S13.5: one Retry re-sends every slide's outstanding failure. */
+  const retrySave = () => {
+    // Nothing can send them: keep the failures (and Retry) rather than drop the edits.
+    if (!onCommitText) return;
+    for (const failed of chip.takeFailures()) retryFailure(failed);
+  };
+
+  const retryFailure = (failed: SaveTicket) => {
+    const cached = recordsRef.current.get(failed.slideId) ?? null;
+    if (cached !== null && failed.record === cached) {
+      // S4: the slide's record still holds the failed edit and every later one on that slide,
+      // so re-send all of it; the failed payload alone would revert the later edits.
+      submit({
+        slideId: cached.slideId,
+        html: stripEditAnnotations(cached.annotatedHtml),
+        record: cached,
+        unitEdits: new Map(cached.unitEdits),
+      });
+      return;
+    }
+
+    // S11: the failed save's record was rebuilt since, so its snapshot may predate later edits of
+    // the slide. Rebase the failed unit edits onto the slide's latest html instead.
+    if (cached !== null) {
+      // The slide's record, on screen or not, holds the deck's html plus every box since. A unit
+      // that a later save from it still carries has a newer edit there: leave it to that save.
+      const rebased = applyUnitEdits(cached.annotatedHtml, chip.notInFlightFrom(failed, cached));
+      // F6: an edit whose box changed is written nowhere; the viewer tells the user.
+      if (rebased.conflicts.length > 0) onRetryConflictRef.current?.(failed.slideId);
+      if (!rebased.changed) return; // already there (or nothing could be put back): nothing to send
+      cached.annotatedHtml = rebased.html;
+      for (const [key, edit] of rebased.applied) cached.unitEdits.set(key, edit);
+      // A box on that record whose commit is still on its way builds on the rebased edits too,
+      // so its save does not undo them.
+      const s = sessionRef.current;
+      if (s !== null && s.record === cached) {
+        s.baseAnnotatedHtml = applyUnitEdits(s.baseAnnotatedHtml, rebased.applied).html;
+      }
+      submit({
+        slideId: cached.slideId,
+        html: stripEditAnnotations(rebased.html),
+        record: cached,
+        unitEdits: new Map(cached.unitEdits),
+      });
+      return;
+    }
+    const deckSlide = slides.find((sl) => sl.slide_id === failed.slideId);
+    if (!deckSlide) {
+      // The slide is gone: send what failed unchanged, and the viewer reports the removal.
+      submit({ slideId: failed.slideId, html: failed.html, record: null, unitEdits: failed.unitEdits });
+      return;
+    }
+    // No record for the slide (a rejected save dropped it): rebase onto the deck's html.
+    const rebased = applyUnitEdits(annotateEditableUnits(deckSlide.html).html, failed.unitEdits);
+    if (rebased.conflicts.length > 0) onRetryConflictRef.current?.(failed.slideId);
+    if (!rebased.changed) return; // already stored (or nothing could be put back): nothing to send
+    submit({
+      slideId: failed.slideId,
+      html: stripEditAnnotations(rebased.html),
+      record: null,
+      unitEdits: rebased.applied,
+    });
+  };
+
+  // ── bridge messages ──
+
+  const openBox = (source: Window, unitId: string, kind: UnitKind) => {
+    const live = recordRef.current;
+    if (!live) return;
+    const s: EditSession = {
+      source,
+      slideId: live.slideId,
+      unitId,
+      kind,
+      baseAnnotatedHtml: live.annotatedHtml,
+      record: live,
+      cancelled: false,
+      detached: false,
+    };
+    sessionRef.current = s;
+    setSession(s);
+    setSelection(null);
+    setHoldReady(false);
+    onEditingChangeRef.current?.(true);
+  };
+
+  const commitBox = (s: EditSession, editedHtml: string) => {
+    // The bridge posts the box's raw innerHTML; mergeUnitEdit sanitises it (spec §7).
+    const merged = mergeUnitEdit(s.baseAnnotatedHtml, s.unitId, editedHtml);
+    if (!merged || !merged.changed) return;
+    // The merge found the unit, so it has a key; read it, and what the box held, before the merge.
+    const unit = unitAt(s.baseAnnotatedHtml, s.unitId);
+    s.baseAnnotatedHtml = merged.html;
+    // S13.3: the record takes the commit while it is still its slide's cached record, on screen
+    // or not, so a late commit from a replaced frame shows when the slide comes back.
+    const cachedRecord = recordsRef.current.get(s.slideId) === s.record;
+    if (cachedRecord) s.record.annotatedHtml = merged.html;
+    // S11: set before the save goes, and the save carries the record's whole map, since the
+    // session's base came from that record. F6: `before` keeps every content the box held on
+    // this record, since the server holds one of them until this edit is saved.
+    if (unit !== null) {
+      const before = s.record.unitEdits.get(unit.key)?.before ?? [];
+      s.record.unitEdits.set(unit.key, {
+        raw: editedHtml,
+        before: before.includes(unit.content) ? before : [...before, unit.content],
+      });
+    }
+    submit({
+      slideId: s.slideId,
+      html: stripEditAnnotations(merged.html),
+      record: cachedRecord ? s.record : null,
+      unitEdits: new Map(s.record.unitEdits),
+    });
+  };
+
+  const endBox = (s: EditSession) => {
+    closeSession();
+    // C4: only Escape hands focus back to the stage, and only if it is still in the frame.
+    // After a click into another box or out of the slide, focus is already where the user put it.
+    const frameEl = frameRef.current;
+    if (s.cancelled && frameEl !== null && document.activeElement === frameEl) {
+      stageRef.current?.focus();
+    }
+  };
+
+  /** The same key map as SlideViewer's window handler. */
+  const pageByKey = (key: string) => {
+    switch (key) {
+      case 'ArrowRight': case 'ArrowDown': case 'PageDown': next(); break;
+      case 'ArrowLeft': case 'ArrowUp': case 'PageUp': prev(); break;
+      case 'Home': first(); break;
+      case 'End': last(); break;
+      default: break;
+    }
+  };
+
+  // Reassigned every render so the listener below always sees the current props.
+  const onMessageRef = useRef<(e: MessageEvent) => void>(() => {});
+  onMessageRef.current = (e: MessageEvent) => {
+    const msg = parseBridgeMessage(e.data);
+    if (!msg) return;
+
+    if (
+      msg.type === 'tellr:edit-commit' ||
+      msg.type === 'tellr:edit-cancel' ||
+      msg.type === 'tellr:edit-end'
+    ) {
+      // Only for the open session, from the window it was opened in, even if paging has since
+      // replaced that frame and even while editing is being switched off (C5).
+      const s = sessionRef.current;
+      if (!s || e.source !== s.source || msg.id !== s.unitId) return;
+      onActivityRef.current?.();
+      if (msg.type === 'tellr:edit-commit') commitBox(s, msg.html);
+      else if (msg.type === 'tellr:edit-cancel') s.cancelled = true;
+      else endBox(s);
+      return;
+    }
+
+    // The rest open or steer a box, so they need an editable stage and come only from the
+    // frame on screen. The slide's own scripts share that frame; they can at worst do what the
+    // user could (spec §7).
+    const frameWin = frameRef.current?.contentWindow ?? null;
+    if (!canEdit || frameWin === null || e.source !== frameWin) return;
+    switch (msg.type) {
+      case 'tellr:edit-start':
+        onActivityRef.current?.();
+        openBox(frameWin, msg.id, msg.kind);
+        break;
+      case 'tellr:edit-selection': {
+        const s = sessionRef.current;
+        if (!isBoxOpen(s, recordRef.current) || msg.id !== s.unitId) return;
+        onActivityRef.current?.();
+        setSelection(msg.rect ? { rect: msg.rect, marks: msg.marks, style: msg.style } : null);
+        break;
+      }
+      case 'tellr:edit-held': {
+        // Only the answer to the hold in force: a late answer to a menu already closed must not
+        // enable the next menu's fields before its own hold lands.
+        const s = sessionRef.current;
+        if (isBoxOpen(s, recordRef.current) && msg.id === s.unitId && msg.seq === holdSeqRef.current) {
+          setHoldReady(true);
+        }
+        break;
+      }
+      case 'tellr:edit-dismiss': {
+        // Escape in the frame while a menu holds the box: close the menu, keep the box.
+        const s = sessionRef.current;
+        if (isBoxOpen(s, recordRef.current) && msg.id === s.unitId) setDismissKey((k) => k + 1);
+        break;
+      }
+      // While a box is open, keys and wheel never page (spec §6.3.5, S3).
+      case 'tellr:edit-key':
+        onActivityRef.current?.();
+        if (!isBoxOpen(sessionRef.current, recordRef.current)) pageByKey(msg.key);
+        break;
+      case 'tellr:edit-wheel':
+        onActivityRef.current?.();
+        if (!isBoxOpen(sessionRef.current, recordRef.current)) pageByWheel(msg.deltaY);
+        break;
+      default:
+        // edit-ready: nothing depends on it (S1).
+        break;
+    }
+  };
+
+  // A layout effect, so the listener is in place before the frame's document can load and post.
+  useLayoutEffect(() => {
+    const onMessage = (e: MessageEvent) => onMessageRef.current(e);
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  // ── format bar ──
+
+  const barOpen = canEdit && isBoxOpen(session, record) && selection !== null;
+
+  // Measured after render: the bar's own size decides where it fits.
+  useLayoutEffect(() => {
+    if (!barOpen || !selection) return;
+    const stageEl = stageRef.current;
+    const frameEl = frameRef.current;
+    const barEl = stageEl?.querySelector<HTMLElement>('[data-testid="format-bar"]');
+    if (!stageEl || !frameEl || !barEl) return;
+    const pos = placeBar(
+      selection.rect,
+      scale,
+      stageEl.getBoundingClientRect(),
+      frameEl.getBoundingClientRect(),
+      barEl.getBoundingClientRect(),
+    );
+    setBarPos((p) => (p && p.top === pos.top && p.left === pos.left ? p : pos));
+  }, [barOpen, selection, scale]);
+
+  /** Posts to the frame the open box lives in (if one is open). */
+  const postToBox = (msg: ParentToBridge) => {
+    const s = sessionRef.current;
+    if (!isBoxOpen(s, recordRef.current)) return;
+    // '*': the sandboxed frame has an opaque origin, so no named target origin would match.
+    s.source.postMessage(msg, '*');
+  };
+  const sendFormat = (command: FormatCommand) => postToBox({ type: 'tellr:edit-format', command });
+  const sendStyle = (property: TextStyleProperty, value: string | null) =>
+    postToBox({ type: 'tellr:edit-style', property, value });
+  const hold = () => {
+    if (!isBoxOpen(sessionRef.current, recordRef.current)) return;
+    holdSeqRef.current += 1;
+    setHoldReady(false);
+    onHoldChangeRef.current?.(true);
+    postToBox({ type: 'tellr:edit-hold', seq: holdSeqRef.current });
+  };
+  const endHold = () => {
+    holdSeqRef.current += 1; // any answer still in flight is now stale
+    setHoldReady(false);
+    onHoldChangeRef.current?.(false);
+  };
+  const release = () => {
+    endHold();
+    postToBox({ type: 'tellr:edit-resume' });
+  };
+  const exitHeld = () => {
+    endHold();
+    postToBox({ type: 'tellr:edit-exit' });
+  };
+
+  // The deck's colours as picker swatches: its CSS plus the slide on stage.
+  const swatches = useMemo(() => deckSwatches(css, slide?.html ?? ''), [css, slide?.html]);
+  const textStyle = selection?.style
+    ? { color: normaliseColor(selection.style.color), fontSize: selection.style.fontSize || null }
+    : undefined;
 
   if (!slide) {
     return (
@@ -105,8 +997,12 @@ export const SlideStage: React.FC<SlideStageProps> = ({ slides, css, externalScr
 
   return (
     <div
+      ref={stageRef}
       data-testid="slide-stage"
-      className="relative flex flex-1 items-center justify-center overflow-hidden bg-muted/30 p-4"
+      // A focus target: Escape out of a box, or losing editability, hands focus back here so
+      // the viewer's window key handler pages again at once.
+      tabIndex={-1}
+      className="relative flex flex-1 items-center justify-center overflow-hidden bg-muted/30 p-4 outline-none"
       onWheel={handleWheel}
     >
       <Button
@@ -131,22 +1027,25 @@ export const SlideStage: React.FC<SlideStageProps> = ({ slides, css, externalScr
           className="relative bg-white shadow-lg"
           style={{ width: SLIDE_WIDTH * scale, height: SLIDE_HEIGHT * scale }}
         >
-          {/* pointer-events: none so wheel and click land on the stage container,
-              not inside the sandboxed iframe. Without this the iframe covers the
-              stage and wheel events over the slide are dispatched in the iframe's
-              own browsing context — never reaching the onWheel handler above, so
-              scroll-to-page (spec §4.1) only worked in a margin no user aims at.
-              ThumbnailRibbon does the same for its preview iframes. Slides are
-              non-interactive today; the inline editor (workstream 8) will need
-              its own hit target layered on top. */}
+          {/* Read-only: pointer-events none, so wheel and click land on the stage
+              container, not inside the sandboxed iframe. Without this the iframe
+              covers the stage and wheel events over the slide are dispatched in the
+              iframe's own browsing context — never reaching the onWheel handler
+              above, so scroll-to-page (spec §4.1) only worked in a margin no user
+              aims at. ThumbnailRibbon does the same for its preview iframes.
+              Editable: pointer-events auto, so a click can open a box. The edit
+              bridge inside the frame then forwards wheel and non-typing keys
+              (tellr:edit-wheel / tellr:edit-key), which page through the same
+              logic as the stage's own wheel and the viewer's key map. */}
           <iframe
-            key={slide.slide_id}
+            ref={frameRef}
+            // The slide id plus the rejected-save counter (C6).
+            key={`${slide.slide_id}:${rebuilds}`}
             title={`Slide ${currentIndex + 1}`}
             data-testid="slide-stage-frame"
-            /* Keyboard focus must not enter the iframe either: pointer-events:none
-               only blocks the mouse. A Tab into it silently kills keyboard paging
-               (events fire in the iframe context) with no Escape recovery, since
-               the iframe is inside stageRef. PresentationMode does the same. */
+            /* Keyboard focus must not enter the iframe by Tab either. A Tab into the
+               read-only frame silently kills keyboard paging (events fire in the
+               iframe context and it has no bridge). PresentationMode does the same. */
             tabIndex={-1}
             sandbox="allow-scripts"
             srcDoc={srcDoc}
@@ -158,11 +1057,31 @@ export const SlideStage: React.FC<SlideStageProps> = ({ slides, css, externalScr
               height: SLIDE_HEIGHT,
               transform: `scale(${scale})`,
               transformOrigin: 'top left',
-              pointerEvents: 'none',
+              // S10: clicks do nothing the moment editing is switched off, C5's
+              // grace window included.
+              pointerEvents: canEdit ? 'auto' : 'none',
             }}
           />
         </div>
       </div>
+
+      {barOpen && session && selection && (
+        <FormatBar
+          top={barPos?.top ?? 0}
+          left={barPos?.left ?? 0}
+          marks={selection.marks}
+          showAddBullet={session.kind === 'list'}
+          onCommand={sendFormat}
+          textStyle={textStyle}
+          swatches={swatches}
+          onStyle={sendStyle}
+          onHold={hold}
+          onRelease={release}
+          onExit={exitHeld}
+          holdReady={holdReady}
+          dismissKey={dismissKey}
+        />
+      )}
 
       <Button
         variant="outline"
@@ -175,6 +1094,32 @@ export const SlideStage: React.FC<SlideStageProps> = ({ slides, css, externalScr
       >
         <ChevronRight className="size-4" />
       </Button>
+
+      <div role="status" className="absolute right-2 top-2 z-10">
+        {chip.status && (
+          <div
+            data-testid="stage-edit-status"
+            className="flex items-center gap-2 rounded bg-background/90 px-2 py-1 text-xs text-muted-foreground shadow-sm"
+          >
+            {chip.status === 'saving' && 'Saving…'}
+            {chip.status === 'saved' && 'Saved'}
+            {chip.status === 'failed' && (
+              <>
+                <span className="text-destructive">Not saved</span>
+                <Button
+                  variant="link"
+                  size="sm"
+                  data-testid="stage-edit-retry"
+                  className="h-auto p-0 text-xs"
+                  onClick={retrySave}
+                >
+                  Retry
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
       <div
         data-testid="stage-position"

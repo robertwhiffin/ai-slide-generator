@@ -67,10 +67,15 @@ from src.utils.html_utils import (
     split_script_by_canvas,
 )
 from src.utils.ds_asset_utils import (
+    DS_ASSET_PLACEHOLDER_PATTERN,
     substitute_deck_dict_ds_assets,
     substitute_ds_asset_placeholders,
 )
-from src.utils.image_utils import substitute_deck_dict_images, substitute_image_placeholders
+from src.utils.image_utils import (
+    IMAGE_PLACEHOLDER_PATTERN,
+    substitute_deck_dict_images,
+    substitute_image_placeholders,
+)
 from src.utils.slide_hash import compute_slide_hash
 from src.utils.slide_number_tokens import (
     retokenise_slide_numbers,
@@ -126,6 +131,47 @@ def resolve_active_design_system_id(session_id: Optional[str]) -> Optional[int]:
     except Exception:
         return None
     return resolve_agent_config(session.get("agent_config")).design_system_id
+
+
+def _restore_asset_handles(html: str, original_html: str, session_id: str) -> str:
+    """Turn the data URIs a slide's own image handles resolve to back into those handles.
+
+    ``GET .../slides`` resolves each ``{{image:ID}}`` and ``{{ds-asset:ID}}`` handle to a
+    ``data:<mime>;base64,<b64>`` URI, and a hand edit sends that html back. The stored form
+    must keep the handles (base64 stays out of LLM prompts and save points). Only the handles
+    in ``original_html`` are restored, each resolved exactly as the GET resolves it (images
+    for the request's user, ds-assets scoped to the session's active design system), so a
+    data URI that no handle of this slide produced is stored as it is. A handle that did not
+    resolve reached the browser as the handle itself, so there is nothing to undo for it.
+
+    Base64 has no character the browser's serialiser escapes, in an attribute or in text, so
+    the URI comes back byte for byte and an exact replace finds it.
+    """
+    image_tokens = sorted(set(IMAGE_PLACEHOLDER_PATTERN.findall(original_html or "")))
+    asset_ids = sorted({int(i) for i in DS_ASSET_PLACEHOLDER_PATTERN.findall(original_html or "")})
+    if not (image_tokens or asset_ids) or "data:" not in html:
+        return html
+
+    from src.core.database import get_db_session
+
+    handles = [f"{{{{image:{t}}}}}" for t in image_tokens]
+    asset_handles = [f"{{{{ds-asset:{i}}}}}" for i in asset_ids]
+    uri_to_handle: Dict[str, str] = {}
+    with get_db_session() as db:
+        for handle in handles:
+            uri = substitute_image_placeholders(handle, db)
+            if uri != handle:
+                uri_to_handle.setdefault(uri, handle)
+        if asset_handles:
+            ds_id = resolve_active_design_system_id(session_id)
+            for handle in asset_handles:
+                uri = substitute_ds_asset_placeholders(handle, db, design_system_id=ds_id)
+                if uri != handle:
+                    uri_to_handle.setdefault(uri, handle)
+    # Longest first, so a URI that is a prefix of another never splits the longer one.
+    for uri in sorted(uri_to_handle, key=len, reverse=True):
+        html = html.replace(uri, uri_to_handle[uri])
+    return html
 
 
 def _sanitize_replacement_info(replacement_info: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -3893,6 +3939,9 @@ class ChatService:
         # Preserve original slide's metadata and scripts before updating
         original_slide = current_deck.slides[index]
         original_scripts = original_slide.scripts
+        # The browser edits the slide as GET served it, with every image handle resolved to
+        # base64; the stored form keeps the handles.
+        html = _restore_asset_handles(html, original_slide.html, session_id)
 
         # Update slide with preserved scripts, original creation metadata AND ITS
         # OWN IDENTITY.  An edit is the same slide with new HTML, so it must keep its
@@ -3934,31 +3983,36 @@ class ChatService:
             new_slide.stamp_modified(_user)
         current_deck.slides[index] = new_slide
 
-        # Persist to database
-        deck_dict = current_deck.to_dict()
+        # Persist to database. A failed save puts the original slide back in this worker's
+        # cache, as update_slide_notes does: the cache must never serve (nor a later write
+        # through this worker persist) html that was not stored.
         session_manager = get_session_manager()
-        save_result = session_manager.save_slide_deck(
-            session_id=session_id,
-            title=current_deck.title,
-            html_content=current_deck.knit(),
-            scripts_content=current_deck.scripts,
-            slide_count=len(current_deck.slides),
-            deck_dict=deck_dict,
-            expected_version=expected_version,
-            mutation=session_manager.deck_mutation_context(
-                session_id,
-                operation="update_slide",
-                object_type="deck",
-                object_id=new_slide.slide_id,
-            ),
-        )
+        try:
+            save_result = session_manager.save_slide_deck(
+                session_id=session_id,
+                title=current_deck.title,
+                html_content=current_deck.knit(),
+                scripts_content=current_deck.scripts,
+                slide_count=len(current_deck.slides),
+                deck_dict=current_deck.to_dict(),
+                expected_version=expected_version,
+                mutation=session_manager.deck_mutation_context(
+                    session_id,
+                    operation="update_slide",
+                    object_type="deck",
+                    object_id=new_slide.slide_id,
+                ),
+            )
+        except Exception:
+            current_deck.slides[index] = original_slide
+            raise
         self._record_deck_version(session_id, save_result)
 
         # Create save point immediately after persisting
         try:
             self.create_save_point(
                 session_id=session_id,
-                description=f"Edited slide {index + 1} (HTML)",
+                description=f"Edited text on slide {index + 1}",
                 deck=current_deck,
             )
         except Exception as e:

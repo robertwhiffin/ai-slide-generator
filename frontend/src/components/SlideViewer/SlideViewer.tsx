@@ -7,24 +7,23 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Edit3, LayoutGrid, Loader2, Plus, Trash2, WandSparkles } from 'lucide-react';
+import { LayoutGrid, Loader2, Plus, Trash2, WandSparkles } from 'lucide-react';
 import { Button } from '@/ui/button';
 import { Tooltip } from '../common/Tooltip';
 import type { SlideDeck, StageSlideContext } from '../../types/slide';
 import type { VerificationResult } from '../../types/verification';
 import { DECK_LEVEL_CRITERIA, type DrawerCallbacks, type SlideFinding } from '../../types/finding';
 import { ViewerProvider, useViewer, type DrawerTab } from '../../contexts/ViewerContext';
-import { SlideStage } from './SlideStage';
+import { SlideStage, type TextCommitResult } from './SlideStage';
 import { ThumbnailRibbon } from './ThumbnailRibbon';
 import { FeedbackDrawer } from './FeedbackDrawer';
 import { loadSeen, markSeen } from './seenState';
 import { diffNewSlides, NEW_SLIDE_INDICATOR_MS } from './newSlides';
-import { HTMLEditorModal } from '../SlidePanel/HTMLEditorModal';
 import { VerificationBadge } from '../SlidePanel/VerificationBadge';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { GenerateImageRequestDialog } from '../ChatPanel/GenerateImageRequestDialog';
 import { PresentationMode } from '../PresentationMode';
-import { api } from '../../services/api';
+import { api, ApiError } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
 import { useAutoVerification } from '../../hooks/useAutoVerification';
 
@@ -35,6 +34,9 @@ interface SlideContext {
 
 /** Stable empty set: clearing the chips with it is a no-op render when nothing was flagged. */
 const NO_FRESH_IDS: ReadonlySet<string> = new Set();
+
+/** How long Optimize / Generate image wait for an open text box to close (the stage's C5 grace). */
+const EDIT_BOX_WAIT_MS = 1000;
 
 function stopTimer(timer: { current: ReturnType<typeof setTimeout> | null }) {
   if (timer.current !== null) {
@@ -60,6 +62,11 @@ interface SlideViewerProps {
   insertDisabled?: boolean;
   /** Offers "Generate image for this slide" on the stage toolbar (AppLayout: the feature is on and the deck is not legacy). */
   imageGenerationAvailable?: boolean;
+  /**
+   * The user did something inside the editable slide frame (typed, selected, pressed a key, used
+   * the wheel). Those events never reach the window, so AppLayout's idle clock reads this too.
+   */
+  onStageActivity?: () => void;
 }
 
 export interface SlideViewerHandle {
@@ -70,8 +77,8 @@ export interface SlideViewerHandle {
 
 /**
  * True when focus is somewhere that consumes arrow keys, so paging must not fire.
- * Checked on the active element rather than relying on stopPropagation, so future
- * editable regions on the stage (workstream 8) are covered automatically.
+ * Checked on the active element rather than relying on stopPropagation, so any
+ * typing target in the parent document is covered automatically.
  *
  * Shadow roots: if a shadow host is focused, document.activeElement is the host
  * element, not the inner shadow element. For this app there are no shadow-DOM inputs
@@ -79,19 +86,20 @@ export interface SlideViewerHandle {
  *
  * Iframes: keydown inside the slide iframe fires in the iframe's own browsing
  * context and never reaches this parent window listener, and in the parent
- * document.activeElement would become the <iframe> element itself. That used to
- * break paging permanently — one click on the slide moved focus into the iframe
- * and every subsequent arrow key was lost (Escape could not recover it either,
- * because the iframe is inside stageRef, so the containment check below skipped
- * the refocus). The stage iframe therefore sets BOTH pointer-events: none and
- * tabIndex={-1} (SlideStage.tsx). Both are needed: pointer-events only blocks the
- * mouse, so without tabIndex={-1} a Tab could still move focus into the iframe and
- * reintroduce the same trap. The ribbon's preview iframes do the same.
- *
- * Workstream 8 (inline WYSIWYG editing) MUST keep this in mind: making the slide
- * interactive means focus can enter the iframe again. Its editable regions need
- * to live in the parent document, or the focus/keyboard model needs revisiting —
- * isTypingTarget alone will not save you, because the events never arrive.
+ * document.activeElement is then the <iframe> element itself, so this check never
+ * sees typing in the slide. The stage handles the frame itself (SlideStage.tsx, and
+ * docs/technical/slide-viewer.md "In-place text editing"):
+ *   - The read-only stage's iframe has pointer-events: none, and every stage iframe
+ *     has tabIndex={-1}, so neither a click nor a Tab can put focus in a frame with
+ *     no bridge. The ribbon's preview iframes do the same.
+ *   - The editable stage's iframe takes pointer input, so a click can open a text
+ *     box and focus moves into the frame. Its edit bridge forwards keys
+ *     (tellr:edit-key) and wheel (tellr:edit-wheel) while no box is open, and the
+ *     stage pages from them with this handler's key map; while a box is open nothing
+ *     is forwarded, so typing never pages.
+ *   - The stage root (tabIndex={-1}) takes focus after Escape closes a box and when
+ *     editing is switched off while the frame holds focus, so this handler pages
+ *     again at once.
  */
 function isTypingTarget(el: Element | null): boolean {
   if (!el) return false;
@@ -109,6 +117,7 @@ const ViewerBody = forwardRef<
   slideDeck, deckKey, findings, callbacks, onReorder,
   onSlideChange, onSendMessage, readOnly = false, lockedBy = null,
   onVerificationComplete, sessionId, insertDisabled = false, imageGenerationAvailable = false,
+  onStageActivity,
 }, ref) => {
   const { showToast } = useToast();
   const [isImageDialogOpen, setIsImageDialogOpen] = useState(false);
@@ -137,9 +146,8 @@ const ViewerBody = forwardRef<
 
   // Stage CRUD state
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
-  // Capture the slide index at the moment the modal is opened so that concurrent
-  // paging (Finding 4) cannot redirect the edit/delete onto a different slide.
+  // Capture the slide index at the moment the dialog is opened so that concurrent
+  // paging (Finding 4) cannot redirect the delete onto a different slide.
   const [indexWhenOpened, setIndexWhenOpened] = useState<number>(0);
 
   // Verification results keyed by slide_id (not array index) so deck mutations
@@ -173,6 +181,25 @@ const ViewerBody = forwardRef<
   const slideDeckRef = useRef(slideDeck);
   slideDeckRef.current = slideDeck;
 
+  // Latest props for the async text-save and wait paths, which outlive the render that made them.
+  const latestRef = useRef({ sessionId, onSlideChange, onVerificationComplete, onSendMessage, insertDisabled, deckKey, showToast });
+  latestRef.current = { sessionId, onSlideChange, onVerificationComplete, onSendMessage, insertDisabled, deckKey, showToast };
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  // Inline text editing: the tail of the serialised save chain, whether a text box is open on the
+  // stage, who is waiting for it to close, and the re-entry guards of the actions that wait.
+  const pendingTextSaveRef = useRef<Promise<void> | null>(null);
+  const boxOpenRef = useRef(false);
+  // A format menu (size or colour) is holding the open box: no paging (see the key handler).
+  const boxHeldRef = useRef(false);
+  const boxCloseWaitersRef = useRef(new Set<() => void>());
+  const isOptimizingRef = useRef(false);
+  const optimizeWaitingRef = useRef(false);
+  const imageWaitingRef = useRef(false);
+
   const isVersionConflict = (error: unknown): boolean =>
     error instanceof Error && 'status' in error && (error as { status: unknown }).status === 409;
 
@@ -195,6 +222,7 @@ const ViewerBody = forwardRef<
     // Release the optimize guard: the agent's edit has landed. Keyed to the deck
     // rather than a timer so the control stays disabled for the whole run.
     setIsOptimizing(false);
+    isOptimizingRef.current = false;
   }, [slideDeck]);
 
   // The new-slide indicator and the selection that goes with it, in ONE effect so the order is fixed.
@@ -214,6 +242,8 @@ const ViewerBody = forwardRef<
     if (deckKey !== lastDeckKeyRef.current) {
       lastDeckKeyRef.current = deckKey;
       deckEditCounterRef.current += 1;
+      // The old stage is gone with its open box; nothing will report it closed.
+      boxOpenRef.current = false;
       baselineRef.current = null;
       pendingSelectionRef.current = null;
       stopTimer(freshTimerRef);
@@ -265,8 +295,12 @@ const ViewerBody = forwardRef<
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(document.activeElement)) return;
-      // Finding 4: suppress paging while the HTML editor or delete confirm dialog is open.
-      if (isEditing || showDeleteConfirm) return;
+      // Finding 4: suppress paging while the delete confirm dialog is open.
+      if (showDeleteConfirm) return;
+      // Never page while a format menu holds a text box open: focus is on the page (a menu
+      // button), the held box ignores the blur, and paging would unmount its frame before it
+      // commits.
+      if (boxHeldRef.current) return;
       switch (e.key) {
         case 'ArrowRight': case 'ArrowDown': case 'PageDown': e.preventDefault(); next(); break;
         case 'ArrowLeft':  case 'ArrowUp':   case 'PageUp':   e.preventDefault(); prev(); break;
@@ -289,7 +323,7 @@ const ViewerBody = forwardRef<
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [next, prev, first, last, isEditing, showDeleteConfirm]);
+  }, [next, prev, first, last, showDeleteConfirm]);
 
   const visible = useMemo(
     // Grain-routing guard: findings with deck-level criteria are routed to chat,
@@ -430,37 +464,158 @@ const ViewerBody = forwardRef<
     }
   };
 
-  const handleUpdateSlide = async (html: string) => {
-    if (!sessionId || !onSlideChange) return;
-    const editId = ++deckEditCounterRef.current;
-    try {
-      await api.updateSlide(indexWhenOpened, html, sessionId);
-      // No explicit verification-clear call is needed, and adding one is harmful:
-      // the server keys verifications by content_hash, so editing the HTML means
-      // the old result simply stops matching and get_slide_deck returns no
-      // verification for this slide. (The backend's clear endpoint is an explicit
-      // no-op for exactly this reason — src/api/routes/slides.py.) An extra
-      // round-trip here would only add failure surface: a non-2xx would throw
-      // past the modal's success path, so a slide edit that ALREADY persisted
-      // would be reported to the user as a failure with their buffer still open.
-      // The refreshed deck below is what clears the stale badge.
-      const result = await api.getSlides(sessionId);
-      if (result.slide_deck && deckEditCounterRef.current === editId) {
-        onSlideChange(result.slide_deck);
-      }
-      onVerificationComplete?.();
-    } catch (error) {
-      console.error('Failed to update:', error);
-      if (isVersionConflict(error)) {
-        alert('This deck was modified by another user. Refreshing to latest version.');
-        await refreshDeck();
-      }
-      throw error;
+  // ── Inline text editing ──
+
+  /** The stage reports a text box opening or closing. */
+  const handleEditingChange = useCallback((open: boolean) => {
+    boxOpenRef.current = open;
+    if (!open) {
+      const waiters = Array.from(boxCloseWaitersRef.current);
+      boxCloseWaitersRef.current.clear();
+      waiters.forEach((w) => w());
+    }
+  }, []);
+
+  /** Resolves when no text box is open, or after EDIT_BOX_WAIT_MS at the latest. */
+  const waitForBoxClosed = (): Promise<void> => {
+    if (!boxOpenRef.current) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        boxCloseWaitersRef.current.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        // The stage caps an open box at the same grace; do not let a lost "closed" report stick.
+        boxOpenRef.current = false;
+        done();
+      }, EDIT_BOX_WAIT_MS);
+      boxCloseWaitersRef.current.add(done);
+    });
+  };
+
+  /**
+   * Resolves once the text-save chain is empty. Stops as soon as the tail it awaited is still the
+   * tail, so a leftover ref can never make this spin.
+   */
+  const waitForTextSaves = async (): Promise<void> => {
+    for (;;) {
+      const tail = pendingTextSaveRef.current;
+      if (!tail) return;
+      await tail.catch(() => undefined);
+      if (pendingTextSaveRef.current === tail) return;
     }
   };
 
-  // Notes-only save (D8): never touches the slide HTML. Mirrors handleUpdateSlide's
-  // refresh and conflict handling, and rethrows so the drawer shows its error.
+  /** Nothing to wait for: no text box open and no text save pending. */
+  const textEditIdle = () => !boxOpenRef.current && pendingTextSaveRef.current === null;
+
+  const waitForTextEdits = async (): Promise<void> => {
+    await waitForBoxClosed();
+    await waitForTextSaves();
+  };
+
+  /**
+   * The toast for a PATCH answer that a Retry of the same html cannot change, or null when a later
+   * try can pass (network errors, 5xx, 401 after signing in again, 408, 429). The route answers 409
+   * (busy or version conflict), 423 (another editor holds the lock), 403 (no edit permission) and
+   * 400 (bad index or html); a proxy can add 404, 413 or 422.
+   */
+  const refusalCopy = (status: number | undefined, n: number): string | null => {
+    if (status === 409) {
+      return `Your edit to slide ${n} wasn't saved because the deck was busy or had changed. Showing the latest version.`;
+    }
+    if (status === 423) return `Your edit to slide ${n} wasn't saved because someone else is editing this deck.`;
+    if (status === 403) return `Your edit to slide ${n} wasn't saved because you don't have permission to edit this deck.`;
+    if (status === undefined || status < 400 || status >= 500 || [401, 408, 429].includes(status)) return null;
+    return `Your edit to slide ${n} wasn't saved because the server could not accept it. Showing the latest version.`;
+  };
+
+  // One text save: look the slide up by id in the latest deck, PATCH it, refresh.
+  const saveText = async (
+    slideId: string, html: string, saveSessionId: string, saveDeckKey: string, typedAt: number,
+  ): Promise<TextCommitResult> => {
+    const { showToast: toast } = latestRef.current;
+    // A session switch while this save waited: do not send the old deck's text to the new session.
+    // `typedAt` is the slide's position in the deck the box was typed in.
+    if (latestRef.current.deckKey !== saveDeckKey || latestRef.current.sessionId !== saveSessionId) {
+      toast(
+        typedAt >= 0
+          ? `Your edit to slide ${typedAt + 1} wasn't saved because you left the deck.`
+          : "Your edit wasn't saved because you left the deck.",
+        'error',
+      );
+      return { status: 'failed' };
+    }
+    const index = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
+    if (index === -1) {
+      toast("Your edit wasn't saved because the slide was removed.", 'error');
+      return { status: 'rejected' };
+    }
+    const editId = ++deckEditCounterRef.current;
+    // The deck after this save (or its refusal), unless a later deck edit, a session switch or an
+    // unmount superseded it. A failed refetch is logged only: it decides nothing about the save.
+    const refetch = async (what: string) => {
+      const { onSlideChange: change } = latestRef.current;
+      if (!change) return;
+      try {
+        const result = await api.getSlides(saveSessionId);
+        if (result.slide_deck && deckEditCounterRef.current === editId) change(result.slide_deck);
+      } catch (refetchError) {
+        console.error(`Failed to refetch the deck after ${what}:`, refetchError);
+      }
+    };
+    try {
+      await api.updateSlide(index, html, saveSessionId);
+    } catch (error) {
+      const copy = refusalCopy(error instanceof ApiError ? error.status : undefined, index + 1);
+      if (copy !== null) {
+        toast(copy, 'error');
+        await refetch('a refused text save');
+        return { status: 'rejected' };
+      }
+      console.error('Failed to save slide text:', error);
+      return { status: 'failed' };
+    }
+    // The text is stored from here on: a failed refetch must not read as a failed save.
+    await refetch('a text save');
+    latestRef.current.onVerificationComplete?.();
+    return { status: 'saved', html };
+  };
+
+  // Saves run one at a time, in commit order: the server's session lock does not wait, so a second
+  // PATCH in flight would 409. The ref holds the tail and is cleared only by that tail.
+  const handleCommitText = (slideId: string, html: string): Promise<TextCommitResult> => {
+    const { sessionId: saveSessionId, deckKey: saveDeckKey } = latestRef.current;
+    if (!saveSessionId) return Promise.resolve({ status: 'failed' });
+    const typedAt = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
+    const previous = pendingTextSaveRef.current;
+    const link = (async () => {
+      if (previous) await previous.catch(() => undefined);
+      return saveText(slideId, html, saveSessionId, saveDeckKey, typedAt);
+    })();
+    const tail: Promise<void> = link
+      .then(() => undefined, () => undefined)
+      .then(() => {
+        if (pendingTextSaveRef.current === tail) pendingTextSaveRef.current = null;
+      });
+    pendingTextSaveRef.current = tail;
+    return link;
+  };
+
+  /** The stage's Retry could not put a failed edit back: the box it was typed in has changed. */
+  const handleRetryConflict = (slideId: string) => {
+    const index = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
+    latestRef.current.showToast(
+      index >= 0
+        ? `Your edit to slide ${index + 1} couldn't be reapplied because the slide changed. Retype it if you still want it.`
+        : "Your edit couldn't be reapplied because the slide changed. Retype it if you still want it.",
+      'error',
+    );
+  };
+
+  // Notes-only save (D8): never touches the slide HTML. Refreshes like the other slide
+  // writes (guarded by the edit counter), and rethrows so the drawer shows its error.
   const handleSaveNotes = async (index: number, slideId: string, fields: { speaker_notes?: string; talk_track?: string }) => {
     if (!sessionId || !onSlideChange) return;
     const editId = ++deckEditCounterRef.current;
@@ -527,25 +682,23 @@ const ViewerBody = forwardRef<
     }
   };
 
-  // Finding 3: "Optimize layout" for the current slide via the chat agent.
-  // Guarded against re-entry: this triggers a full LLM slide regeneration, the
-  // most expensive operation in the app, and without a guard N clicks queue N
-  // agent runs. The pre-viewer SlidePanel guarded on optimizingSlideIndex and
-  // disabled its button while in flight; keep that behaviour.
-  const handleOptimizeLayout = useCallback(() => {
+  const sendOptimize = (slideId: string) => {
+    const { onSendMessage: send, insertDisabled: busy } = latestRef.current;
     // insertDisabled: a turn is running, and a second send would leave it unstoppable.
-    if (!onSendMessage || isOptimizing || insertDisabled) return;
-    const slide = slideDeck.slides[currentIndex];
-    if (!slide) return;
-    // Held until the deck actually changes (see the release effect below), NOT
+    if (!send || isOptimizingRef.current || busy) return;
+    const latest = slideDeckRef.current.slides;
+    const index = latest.findIndex((s) => s.slide_id === slideId);
+    if (index === -1) return;
+    // Held until the deck actually changes (see the release effect above), NOT
     // on a timer: an agent run takes 20-30s, so a short timer would reopen the
     // double-spend window for most of the run. This matches what the pre-viewer
     // SlidePanel did — it held optimizingSlideIndex until the deck arrived and
     // disabled the control meanwhile.
+    isOptimizingRef.current = true;
     setIsOptimizing(true);
     const slideContext: SlideContext = {
-      indices: [currentIndex],
-      slide_htmls: [slide.html],
+      indices: [index],
+      slide_htmls: [latest[index].html],
     };
     const message = `Optimize the layout of this slide to make good use of the slide real estate whilst preventing content overflow. Return only the HTML for this slide, no other text.
 
@@ -558,8 +711,50 @@ const ViewerBody = forwardRef<
       6. Do NOT add, remove, or modify any <script> tags - chart scripts are handled separately
 
       Focus on optimizing text layout, container sizing, and spacing while keeping all chart elements completely unchanged.`;
-    onSendMessage(message, slideContext);
-  }, [onSendMessage, isOptimizing, insertDisabled, currentIndex, slideDeck.slides]);
+    send(message, slideContext);
+  };
+
+  // Finding 3: "Optimize layout" for the current slide via the chat agent.
+  // Guarded against re-entry: this triggers a full LLM slide regeneration, the
+  // most expensive operation in the app, and without a guard N clicks queue N
+  // agent runs. The pre-viewer SlidePanel guarded on optimizingSlideIndex and
+  // disabled its button while in flight; keep that behaviour.
+  // With an open text box or a text save pending it waits for them first (the turn would otherwise
+  // take the session lock and the save would 409). `isOptimizing` is set only when the message goes.
+  const handleOptimizeLayout = () => {
+    if (!onSendMessage || isOptimizing || insertDisabled || optimizeWaitingRef.current) return;
+    const slide = slideDeck.slides[currentIndex];
+    if (!slide) return;
+    const slideId = slide.slide_id;
+    if (textEditIdle()) {
+      sendOptimize(slideId);
+      return;
+    }
+    optimizeWaitingRef.current = true;
+    const startedKey = deckKey;
+    void waitForTextEdits().then(() => {
+      optimizeWaitingRef.current = false;
+      if (!mountedRef.current || latestRef.current.deckKey !== startedKey) return;
+      sendOptimize(slideId);
+    });
+  };
+
+  const handleOpenImageDialog = () => {
+    if (imageWaitingRef.current) return;
+    if (textEditIdle()) {
+      setIsImageDialogOpen(true);
+      return;
+    }
+    imageWaitingRef.current = true;
+    const startedKey = deckKey;
+    void waitForTextEdits().then(() => {
+      imageWaitingRef.current = false;
+      if (!mountedRef.current || latestRef.current.deckKey !== startedKey) return;
+      const { onSendMessage: send, insertDisabled: busy } = latestRef.current;
+      if (!send || busy) return;
+      setIsImageDialogOpen(true);
+    });
+  };
 
   // Finding 2: auto-verify newly-generated slides on the viewer path.
   useAutoVerification({
@@ -606,20 +801,6 @@ const ViewerBody = forwardRef<
         onConfirm={handleDeleteConfirm}
         onCancel={() => setShowDeleteConfirm(false)}
       />
-
-      {/* HTML editor modal */}
-      {isEditing && currentSlide && (
-        <HTMLEditorModal
-          html={slideDeck.slides[indexWhenOpened]?.html ?? currentSlide.html}
-          slideDeck={slideDeck}
-          slide={slideDeck.slides[indexWhenOpened] ?? currentSlide}
-          onSave={async (html) => {
-            await handleUpdateSlide(html);
-            setIsEditing(false);
-          }}
-          onCancel={() => setIsEditing(false)}
-        />
-      )}
 
       {isImageDialogOpen && onSendMessage && (
         <GenerateImageRequestDialog
@@ -709,7 +890,7 @@ const ViewerBody = forwardRef<
                     data-testid="stage-generate-image"
                     variant="ghost"
                     size="icon"
-                    onClick={() => setIsImageDialogOpen(true)}
+                    onClick={handleOpenImageDialog}
                     // Sends a chat message, so it waits for a running turn like the other stage actions.
                     disabled={insertDisabled}
                     className="h-7 w-7"
@@ -737,21 +918,6 @@ const ViewerBody = forwardRef<
                       </Button>
                     </Tooltip>
                   )}
-                  <Tooltip text="Edit slide HTML">
-                    <Button
-                      data-testid="stage-edit-slide"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        setIndexWhenOpened(currentIndex);
-                        setIsEditing(true);
-                      }}
-                      className="h-7 w-7"
-                      aria-label="Edit slide HTML"
-                    >
-                      <Edit3 className="size-3.5" />
-                    </Button>
-                  </Tooltip>
                   <Tooltip text="Delete slide" align="end">
                     <Button
                       data-testid="stage-delete-slide"
@@ -776,9 +942,18 @@ const ViewerBody = forwardRef<
         {/* tabIndex makes the stage a focus target so Escape can return focus here. */}
         <div ref={stageRef} tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
           <SlideStage
+            key={deckKey}
             slides={slideDeck.slides}
             css={slideDeck.css}
             externalScripts={slideDeck.external_scripts}
+            editable={!readOnly && !!onSlideChange && !!sessionId && !insertDisabled}
+            onCommitText={handleCommitText}
+            onEditingChange={handleEditingChange}
+            onHoldChange={(held) => {
+              boxHeldRef.current = held;
+            }}
+            onActivity={onStageActivity}
+            onRetryConflict={handleRetryConflict}
           />
         </div>
         <FeedbackDrawer
