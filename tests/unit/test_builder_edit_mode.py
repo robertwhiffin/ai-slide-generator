@@ -1,6 +1,6 @@
 # ruff: noqa: F811 — the conftest_graph fixtures are imported, then requested by name.
 """The builder edits the slide as it stands (Ask Tellr, plan Task 3; spec §2 goal 5,
-§3 non-goals, §6; PLAN-CORRECTIONS C10-C15, R6-R9; supervisor rulings S1-S5).
+§3 non-goals, §6; PLAN-CORRECTIONS C10-C15, R6-R9; supervisor rulings S1-S5, S7).
 
 An Agent-mode AI ``update`` of an existing slide that carries an ``instruction`` no
 longer rebuilds the slide from its plan entry: the builder starts from the slide's
@@ -25,6 +25,11 @@ STORED HTML.  The contract this file pins:
   keep exactly what their operation gave them (S3).
 * A design-contract change or a ``deck_changes.deck_style`` change rebuilds from the
   plan: ``edit_instructions`` is ``{}``, deck-level instructions included (C12, S4).
+* On a turn whose branch payload carries ``gateway_known_images`` (a Gateway or a
+  ``generate_image`` turn), an edit may keep the images its stored slide already
+  holds: in edit mode the builder reconciles against that list plus the row's own
+  references (S7).  The branch payload's list is not widened, a plan-mode build
+  still removes a row-only image, and an image neither holds is still removed.
 
 How this file asserts (the repo's "gaming the test must equal solving it" rule):
 the REAL ``architect_node`` runs over real SQLite rows (``graph_env``), then the real
@@ -1148,3 +1153,253 @@ def test_a_position_without_an_instruction_has_no_edit_instruction_key(graph_env
     assert build_branch_payload(t.merged, 2)["edit_instruction"] == INSTRUCTION
     for position in (0, 1):
         assert "edit_instruction" not in build_branch_payload(t.merged, position), position
+
+
+# ===========================================================================
+# 10. The slide's own images on a tool turn (S7)
+# ===========================================================================
+
+#: Image tokens shaped like real ones (43 characters).  Their first 12 characters
+#: all differ, so ``reconcile_html`` cannot keep one through its typo fix (a unique
+#: 12-character prefix match): a reference that survives was on the allow-list.
+ROW_IMAGE = "rowPhoto" + "R" * 35
+ROW_BACKDROP = "rowBackdrop" + "B" * 32
+TOOL_IMAGE = "toolMade" + "T" * 35
+STRAY_IMAGE = "strayRef" + "S" * 35
+
+
+def _img(token: str, alt: str) -> str:
+    return '<img src="{{image:' + token + '}}" alt="' + alt + '">'
+
+
+ROW_IMG = _img(ROW_IMAGE, "Team photo")
+ROW_BACKDROP_DECL = "background-image: url('{{image:" + ROW_BACKDROP + "}}');"
+TOOL_IMG = _img(TOOL_IMAGE, "Generated chart")
+STRAY_IMG = _img(STRAY_IMAGE, "Borrowed photo")
+
+#: The stored slide 2 (position 1): its own photo (an ``<img>``, so a strip takes the
+#: element) and backdrop (a ``background-image`` declaration).  No plan entry,
+#: section, style or tool image of the turn names either.
+IMAGED_HTML = (
+    '<div class="slide"><h1>Quarterly revenue</h1>'
+    + ROW_IMG
+    + '<div class="hero" style="'
+    + ROW_BACKDROP_DECL
+    + ' color: #fff">Backdrop</div>'
+    + "<p>Revenue grew 12%.</p></div>"
+)
+
+#: What the stubbed builder returns: the slide as it stands, its title changed and
+#: the turn's tool image added.  Every image it holds is the slide's or the turn's.
+EDITED_HTML = (
+    '<div class="slide"><h1>Quarterly revenue, for the CFO</h1>'
+    + ROW_IMG
+    + '<div class="hero" style="'
+    + ROW_BACKDROP_DECL
+    + ' color: #fff">Backdrop</div>'
+    + TOOL_IMG
+    + "<p>Revenue grew 12%.</p></div>"
+)
+
+#: The same edit plus one image neither the slide nor the allow-list holds.  It is
+#: slide 1's (position 0): another slide's image is not this slide's.
+WITH_STRAY_HTML = EDITED_HTML.replace(TOOL_IMG, TOOL_IMG + STRAY_IMG)
+OPENER_HTML = '<div class="slide"><h1>Opener</h1>' + STRAY_IMG + "</div>"
+
+#: The one notice for slide 2, in the wording of the turn's image source (R10).
+NOT_PLACED = {
+    "gateway": "An image from a connected tool couldn't be placed on slide 2.",
+    "generated": "A generated image couldn't be placed on slide 2.",
+}
+
+_TOOL_TURNS = pytest.mark.parametrize("tool", ["gateway", "generated"])
+
+
+def _tool_turn(state: dict, tool: str) -> dict:
+    """*state* as this turn's tool left it: an earlier Gateway pass (its
+    ``gateway_usage`` and the image it saved) or a ``generate_image`` call (the ref it
+    made).  Either one makes ``build_branch_payload`` carry ``gateway_known_images``.
+
+    Seeded, not driven: this file's runtime is the ``SkillStub``, which runs no tool
+    loop, and the tool paths that write these keys are pinned in
+    test_graph_gateway_mcp.py and test_graph_image_tool.py.  The builder sees only
+    its branch payload, built from this state, so the state is the boundary."""
+    if tool == "gateway":
+        keys = {
+            "gateway_usage": scoped(
+                TURN, [{"agent": "architect", "calls": 1, "seconds": 2.0, "notified": []}]
+            ),
+            "gateway_images": scoped(TURN, [TOOL_IMAGE]),
+        }
+    else:
+        keys = {
+            "generated_images": scoped(
+                TURN,
+                [
+                    {
+                        "token": TOOL_IMAGE,
+                        "kind": "illustration",
+                        "option": 1,
+                        "prompt": "a revenue chart",
+                        "for_slide": 2,
+                    }
+                ],
+            )
+        }
+    return {**state, **keys}
+
+
+def _imaged_deck(env) -> None:
+    """Slide 1 holds the stray image, slide 2 its own photo and backdrop."""
+    _seed_deck(env, {0: OPENER_HTML, 1: (IMAGED_HTML, OLD_SCRIPTS), 2: _slide_html(2)})
+
+
+def _build_noting(env, state: dict, position: int, html: str) -> SimpleNamespace:
+    """:func:`_build` with a builder model that answers *html*; adds the carried
+    record's HTML and the ``info`` notices the build surfaced (``_surface_notice``
+    rows, the channel the user sees)."""
+    before = len(env.messages())
+    built = _build(env, state, position, handler=lambda payload: builder_out(payload, html=html))
+    added = env.messages()[before:]
+    built.notices = [m.get("content") for m in added if m.get("message_type") == "info"]
+    built.html = built.updates["slides"]["vals"][position]["html"]
+    return built
+
+
+@_TOOL_TURNS
+@pytest.mark.parametrize("stray", [False, True], ids=["alone", "beside-a-stray"])
+def test_an_edit_on_a_tool_turn_keeps_the_slides_own_images(graph_env, tool, stray):
+    """S7: an instructed update of slide 2 on a tool turn.  The builder edits the
+    stored slide and keeps its own photo and backdrop, which no plan entry, section,
+    style or tool image names.  The carried record's HTML is the model's answer,
+    byte for byte.  No notice is surfaced, or, beside a stray image, exactly one for
+    the stray, which alone is removed.
+
+    S2: the branch payload's list is exactly ``build_branch_payload``'s (the turn's
+    tool image), still so after ``builder_node`` ran.  The allow-list is widened
+    inside the node, not in the payload or the carried record.
+
+    Sabotage (today's code, red): reconcile edit mode against the payload's list
+    alone.  The photo's ``<img>`` and the backdrop go, with a notice.  Widening by
+    every committed slide's images keeps the stray (``beside-a-stray`` red).
+    Widening the payload turns the S2 asserts red."""
+    _imaged_deck(graph_env)
+    t = _turn(graph_env, _ops_out([_update(1, INSTRUCTION)], message="Retitling slide 2."))
+    assert t.updates["error_state"] is None
+    assert t.updates["target_positions"] == [1]
+    assert _instructions(t.merged) == {1: INSTRUCTION}
+
+    built = _build_noting(
+        graph_env, _tool_turn(t.merged, tool), 1, WITH_STRAY_HTML if stray else EDITED_HTML
+    )
+
+    _assert_edit_mode(
+        built.calls[0], html=IMAGED_HTML, scripts=OLD_SCRIPTS, instruction=INSTRUCTION
+    )
+    assert built.branch["gateway_known_images"] == [TOOL_IMAGE]
+    assert built.updates["slides"]["vals"][1]["gateway_known_images"] == [TOOL_IMAGE]
+    assert ROW_IMG in built.html, "the slide's own photo was stripped"
+    assert ROW_BACKDROP_DECL in built.html, "the slide's own backdrop was stripped"
+    assert built.html == EDITED_HTML
+    assert built.notices == ([NOT_PLACED[tool]] if stray else [])
+
+
+def test_a_review_edit_on_a_tool_turn_keeps_the_slides_own_images(graph_env):
+    """S7 on the deck-level path: the audience changes on a ``generate_image`` turn
+    and the re-review fails slide 2.  It is edited with the review's instruction and
+    keeps its own photo and backdrop, with no notice.
+
+    Sabotage: as above.  The widening must key on edit mode, not on an
+    operation's instruction."""
+    _imaged_deck(graph_env)
+    graph_env.skills.set("build_reviewer", _reviewer(FAILS_ONE))
+    t = _turn(graph_env, _ops_out(deck_changes=DeckChanges(audience=NEW_AUDIENCE)))
+    assert t.updates["error_state"] is None
+    assert t.updates["target_positions"] == [1]
+    assert _instructions(t.merged) == {1: REVIEW_INSTRUCTION}
+
+    built = _build_noting(graph_env, _tool_turn(t.merged, "generated"), 1, EDITED_HTML)
+
+    _assert_edit_mode(
+        built.calls[0], html=IMAGED_HTML, scripts=OLD_SCRIPTS, instruction=REVIEW_INSTRUCTION
+    )
+    assert built.branch["gateway_known_images"] == [TOOL_IMAGE]
+    assert built.html == EDITED_HTML
+    assert built.notices == []
+
+
+# -- Controls: these pass today, and must still pass after the fix ------------
+
+
+@_TOOL_TURNS
+def test_an_edit_on_a_tool_turn_still_removes_an_image_it_may_not_place(graph_env, tool):
+    """Control (S7: "an image neither the row nor the list holds is still
+    removed").  In the same edit-mode build, the stray image (slide 1's, on neither
+    list) is removed with its ``<img>``, with exactly one notice for slide 2.  The
+    turn's tool image, which is on the list, is kept.
+
+    Sabotage: skip reconciling in edit mode, or widen by every committed slide's
+    images.  The stray stays and no notice is surfaced."""
+    _imaged_deck(graph_env)
+    t = _turn(graph_env, _ops_out([_update(1, INSTRUCTION)]))
+
+    built = _build_noting(graph_env, _tool_turn(t.merged, tool), 1, WITH_STRAY_HTML)
+
+    _assert_edit_mode(
+        built.calls[0], html=IMAGED_HTML, scripts=OLD_SCRIPTS, instruction=INSTRUCTION
+    )
+    assert built.branch["gateway_known_images"] == [TOOL_IMAGE]
+    assert STRAY_IMAGE not in built.html
+    assert 'alt="Borrowed photo"' not in built.html, "the stray's <img> goes whole"
+    assert TOOL_IMG in built.html, "an image on the list is kept"
+    assert "<h1>Quarterly revenue, for the CFO</h1>" in built.html
+    assert built.notices == [NOT_PLACED[tool]]
+
+
+@_TOOL_TURNS
+def test_a_plan_build_on_a_tool_turn_still_removes_a_row_only_image(graph_env, tool):
+    """Control (S7: "a plan-mode build ... reconciles against exactly today's
+    list").  The same deck, the same tool turn and the same model answer, but the
+    update has no instruction.  The builder builds from the plan and the row is not
+    an allowed source.  The photo goes with its ``<img>``, the backdrop declaration
+    goes (its element stays), and exactly one notice is surfaced.  The tool image,
+    on the list, is kept.
+
+    Sabotage: read the row and widen on every build that has the list, not only in
+    edit mode.  The photo and the backdrop stay and no notice is surfaced."""
+    _imaged_deck(graph_env)
+    t = _turn(graph_env, _ops_out([_update(1, None)]))
+    assert t.updates["target_positions"] == [1]
+    assert _instructions(t.merged) == {}
+
+    built = _build_noting(graph_env, _tool_turn(t.merged, tool), 1, EDITED_HTML)
+
+    assert "edit_instruction" not in built.branch
+    _assert_plan_mode(built.calls[0])
+    assert built.branch["gateway_known_images"] == [TOOL_IMAGE]
+    assert ROW_IMAGE not in built.html and 'alt="Team photo"' not in built.html
+    assert ROW_BACKDROP not in built.html and "background-image" not in built.html
+    assert "Backdrop</div>" in built.html, "only the declaration goes, not its element"
+    assert TOOL_IMG in built.html, "an image on the list is kept"
+    assert built.notices == [NOT_PLACED[tool]]
+
+
+def test_an_edit_on_a_turn_without_tool_images_reconciles_nothing(graph_env):
+    """Control (S7: "a turn with no ``gateway_known_images`` reconciles nothing, as
+    today").  The same edit on a turn no tool made images in has no list.  The
+    model's answer is carried exactly as written, stray image and all, with no
+    notice.
+
+    Sabotage: in edit mode, reconcile against the row's images even when the
+    payload has no list.  The stray and the tool image go."""
+    _imaged_deck(graph_env)
+    t = _turn(graph_env, _ops_out([_update(1, INSTRUCTION)]))
+
+    built = _build_noting(graph_env, t.merged, 1, WITH_STRAY_HTML)
+
+    assert "gateway_known_images" not in built.branch
+    _assert_edit_mode(
+        built.calls[0], html=IMAGED_HTML, scripts=OLD_SCRIPTS, instruction=INSTRUCTION
+    )
+    assert built.html == WITH_STRAY_HTML
+    assert built.notices == []

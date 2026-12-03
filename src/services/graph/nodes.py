@@ -6909,9 +6909,16 @@ def builder_node(payload: dict) -> Dict[str, Any]:
         # removed with its <img> or background declaration, and the user is told
         # once for the slide, in the wording of the turn's image sources (R10).
         # A fanned node, so the notice is an ungated info row, never error_state.
+        # In edit mode the stored slide's own images are allowed too (S7): the
+        # list is built from the plan, not the row, so an edit would otherwise
+        # strip images the slide already holds (spec §4 anti-goal "hand edits
+        # disappear").  Widened here only: the payload and the carried record
+        # keep the list as built, and a plan-mode build (no ``current_html``) is
+        # reconciled against exactly that list.
         known_images = payload.get("gateway_known_images")
         if known_images is not None:
-            html, removed_images = reconcile_html(html, known_images)
+            allowed = set(known_images) | refs_in(skill_payload.get("current_html"))
+            html, removed_images = reconcile_html(html, allowed)
             if removed_images:
                 _surface_notice(
                     session_id,
