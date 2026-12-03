@@ -21,7 +21,7 @@ from tests.fixtures.packaged_release_loader import (
 # test_graph_definition_manifest.py:744.  Do NOT import; a copy that cannot
 # drift is the oracle (epic correction C-24).
 PACKAGED_V1_CONTENT_HASHES = {
-    "architect": "872e9a8a0376c5a4904c74c72f8e026c60c8d0b78e437c0f225ca62ea19a5938",
+    "architect": "35eb93b9aa49c1a72d6fd9c160168f19f91b807392ca71aef56a33212f7266f5",
     "data_analyst": "26ca3192ebf6da1ac6f9482d0579ec183a1e353e356cbf064e576f73f07a026e",
     "builder": "d2aea387aa38044b2ee13b30f04a4ee259d00a9c47b5338047c89168657c6e51",
     "build_reviewer": "0a8f6a7c6ef13c1acd89960f44a0eaa57ea2e7b1074a1ec191654229d268461f",

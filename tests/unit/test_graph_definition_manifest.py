@@ -734,7 +734,7 @@ def test_assembly_rules_for_rejects_unknown_roles():
 # The seven packaged v1 content hashes, recomputed from landed source and used
 # here as the byte-identity oracle for the grammar change.
 PACKAGED_V1_CONTENT_HASHES = {
-    "architect": "872e9a8a0376c5a4904c74c72f8e026c60c8d0b78e437c0f225ca62ea19a5938",
+    "architect": "35eb93b9aa49c1a72d6fd9c160168f19f91b807392ca71aef56a33212f7266f5",
     "data_analyst": "26ca3192ebf6da1ac6f9482d0579ec183a1e353e356cbf064e576f73f07a026e",
     "builder": "d2aea387aa38044b2ee13b30f04a4ee259d00a9c47b5338047c89168657c6e51",
     "build_reviewer": "0a8f6a7c6ef13c1acd89960f44a0eaa57ea2e7b1074a1ec191654229d268461f",
@@ -744,7 +744,7 @@ PACKAGED_V1_CONTENT_HASHES = {
 }
 
 V1_SCHEMA_CONTRACT_DIGESTS = {
-    "architect": "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+    "architect": "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
     "data_analyst": "610545fe1d094f2544a5c602c2ebb45f542b813bf47e347e96ba7e22a6bfc281",
     "builder": "fc4bd6a9020b228a79cc0d933066478225947605916e05bd6f44ba7eccc82387",
     "build_reviewer": "50963d37738f8c97b12caa7688d282d3174a1e0c5e3606c8ec7a73c5ae50c70d",
@@ -754,7 +754,7 @@ V1_SCHEMA_CONTRACT_DIGESTS = {
 }
 
 V2_SCHEMA_CONTRACT_DIGESTS = {
-    "architect": "0db6fdaf0cec0c6dd2d1b0442c76eb3e41ff54834dd9975e7553a33d37480725",
+    "architect": "2154fe15616ac5923b3e1f3b663f068f2bcdd1e6bdd7518382d135d1bd3fd3b4",
     "data_analyst": "0543006dd98d1d84dc72c1f9b918a97daa93a3020d31e3557b2af8a91715b6c5",
     "builder": "65f29cb9774f96f131dba7dfe48ff04b8775dc0960f95a3c6efc19f326ba6aad",
     "build_reviewer": "20f69d5e65e0b94d4401b0645d16f8b238acd8b4571f9ce184b9d7d9956fc6b1",
@@ -965,7 +965,7 @@ def test_assembly_upgrade_leaves_the_schema_contract_untouched() -> None:
     }
     assert upgraded.schema_contract.model_dump() == {
         "version": 1,
-        "digest": "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+        "digest": "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
     }
     assert upgraded.schema_overlay == original.schema_overlay
 
@@ -1009,13 +1009,13 @@ def test_stored_identity_resolves_the_exact_role_and_version_bundle(
         (
             "not_a_role",
             1,
-            "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+            "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
             "unknown role",
         ),
         (
             "architect",
             3,
-            "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+            "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
             "unknown version",
         ),
         (
@@ -1027,19 +1027,19 @@ def test_stored_identity_resolves_the_exact_role_and_version_bundle(
         (
             "builder",
             1,
-            "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+            "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
             "another role's digest",
         ),
         (
             "architect",
             2,
-            "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+            "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
             "v1 digest under v2",
         ),
         (
             "architect",
             1,
-            "0db6fdaf0cec0c6dd2d1b0442c76eb3e41ff54834dd9975e7553a33d37480725",
+            "2154fe15616ac5923b3e1f3b663f068f2bcdd1e6bdd7518382d135d1bd3fd3b4",
             "v2 digest under v1",
         ),
         (
@@ -1201,7 +1201,7 @@ def test_hashing_rejects_non_string_object_keys_inside_guidance() -> None:
     # kind-of-element vs one-slide's-content clarification (whole-branch review I2), then
     # for the merge of the two (data-sources-stage).
     assert definition_content_hash(built({"1": "a"})) == (
-        "73456e5400375ffbfcad4588a1867724be89023ba69e099fdb6f2873714bff72"
+        "7f390723666f9cd0ec676dbd14f25227ede502049b3b34865674e2282cfc32aa"
     )
 
 

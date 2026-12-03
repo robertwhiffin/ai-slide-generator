@@ -10,7 +10,8 @@
       "op": "move",
       "position": 4,
       "after_position": 2,
-      "slides": null
+      "slides": null,
+      "instruction": null
     }
   ],
   "deck_changes": null
