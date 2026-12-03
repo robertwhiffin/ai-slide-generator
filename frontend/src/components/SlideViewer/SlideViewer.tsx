@@ -77,8 +77,8 @@ export interface SlideViewerHandle {
 
 /**
  * True when focus is somewhere that consumes arrow keys, so paging must not fire.
- * Checked on the active element rather than relying on stopPropagation, so future
- * editable regions on the stage (workstream 8) are covered automatically.
+ * Checked on the active element rather than relying on stopPropagation, so any
+ * typing target in the parent document is covered automatically.
  *
  * Shadow roots: if a shadow host is focused, document.activeElement is the host
  * element, not the inner shadow element. For this app there are no shadow-DOM inputs
@@ -86,19 +86,20 @@ export interface SlideViewerHandle {
  *
  * Iframes: keydown inside the slide iframe fires in the iframe's own browsing
  * context and never reaches this parent window listener, and in the parent
- * document.activeElement would become the <iframe> element itself. That used to
- * break paging permanently — one click on the slide moved focus into the iframe
- * and every subsequent arrow key was lost (Escape could not recover it either,
- * because the iframe is inside stageRef, so the containment check below skipped
- * the refocus). The stage iframe therefore sets BOTH pointer-events: none and
- * tabIndex={-1} (SlideStage.tsx). Both are needed: pointer-events only blocks the
- * mouse, so without tabIndex={-1} a Tab could still move focus into the iframe and
- * reintroduce the same trap. The ribbon's preview iframes do the same.
- *
- * Workstream 8 (inline WYSIWYG editing) MUST keep this in mind: making the slide
- * interactive means focus can enter the iframe again. Its editable regions need
- * to live in the parent document, or the focus/keyboard model needs revisiting —
- * isTypingTarget alone will not save you, because the events never arrive.
+ * document.activeElement is then the <iframe> element itself, so this check never
+ * sees typing in the slide. The stage handles the frame itself (SlideStage.tsx, and
+ * docs/technical/slide-viewer.md "In-place text editing"):
+ *   - The read-only stage's iframe has pointer-events: none, and every stage iframe
+ *     has tabIndex={-1}, so neither a click nor a Tab can put focus in a frame with
+ *     no bridge. The ribbon's preview iframes do the same.
+ *   - The editable stage's iframe takes pointer input, so a click can open a text
+ *     box and focus moves into the frame. Its edit bridge forwards keys
+ *     (tellr:edit-key) and wheel (tellr:edit-wheel) while no box is open, and the
+ *     stage pages from them with this handler's key map; while a box is open nothing
+ *     is forwarded, so typing never pages.
+ *   - The stage root (tabIndex={-1}) takes focus after Escape closes a box and when
+ *     editing is switched off while the frame holds focus, so this handler pages
+ *     again at once.
  */
 function isTypingTarget(el: Element | null): boolean {
   if (!el) return false;

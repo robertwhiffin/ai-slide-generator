@@ -186,7 +186,7 @@ All modules are in `src/services/tools/`:
 - Hidden when no Genie tools in session
 - Single Genie: click opens conversation in new tab
 - Multiple Genies: dropdown listing all conversations
-- Replaced the per-slide Database icon that was on each `SlideTile`
+- Replaced the per-slide Database icon that was on each slide tile (`SlideTile`, since removed)
 
 ---
 

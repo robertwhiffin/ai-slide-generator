@@ -290,8 +290,8 @@ export const EDIT_BRIDGE_STYLE = `
   [${EDIT_ID_ATTR}][contenteditable="true"] { outline: 2px solid #2563eb; outline-offset: 2px; }
 `;
 
-// Uniform root-slide reset shared by EVERY render/export surface (tile and
-// visual-editor previews, filmstrip, presentation, screenshot capture, PDF,
+// Uniform root-slide reset shared by EVERY render/export surface (the slide
+// stage and slide-style previews, filmstrip, presentation, screenshot capture, PDF,
 // PPTX chart capture, records-walker composite, standalone HTML export; the
 // Python huashu / Google-Slides builder carries a byte-identical mirror,
 // parity-pinned by tests/unit/test_export_csp.py). The slide ROOT — the
@@ -448,7 +448,8 @@ export function findSlideRoot(doc: Document): HTMLElement {
   return (el.parentElement === doc.body ? el : doc.body) as HTMLElement;
 }
 
-// Layout reset for fixed-frame preview surfaces (slide tiles, visual editor).
+// Layout reset for fixed-frame preview surfaces (the viewer's slide stage, the
+// slide-style preview frame).
 // The UA's default 8px body margin alone pushes 1280x720 content past the
 // frame and draws scrollbars inside the preview; these surfaces clip instead
 // (the filmstrip and presentation mode carry their own frame sizing). The
@@ -457,8 +458,9 @@ export function findSlideRoot(doc: Document): HTMLElement {
 // background-carrying slide wrapper the area it needs to paint at all.
 //
 // NO UNIVERSAL `* { box-sizing: border-box }`, DELIBERATELY — and this is the
-// canonical statement of it for all four preview surfaces (the pop-out's
-// PREVIEW_RESET_STYLE, SlideSelection and PresentationMode point here).
+// canonical statement of it for all four preview surfaces: this reset (the
+// slide stage), the template pop-out's PREVIEW_RESET_STYLE, PresentationMode
+// and the ThumbnailRibbon filmstrip, whose resets point here.
 //
 // Slide content is CONTENT-box in Claude Design. The templates' own index.html
 // declares no `box-sizing` whatsoever, and their deck-stage.js (73,974 B,

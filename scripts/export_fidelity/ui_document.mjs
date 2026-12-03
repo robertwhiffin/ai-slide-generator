@@ -4,12 +4,15 @@
 // Each slide's document is built by the UI's own code, not a copy of it:
 // frontend/src/services/slideDocument.ts, bundled unchanged with the
 // frontend's esbuild (frontend/node_modules, `npm ci` in frontend/) and
-// imported from memory. The options are the ones the slide viewer's stage
-// passes (frontend/src/components/SlideViewer/SlideStage.tsx):
+// imported from memory. The options are the ones the slide viewer's READ-ONLY
+// stage passes (frontend/src/components/SlideViewer/SlideStage.tsx):
 //   buildSlideDocument(slide.html, {css, externalScripts, scripts: slide.scripts,
 //                                   extraHeadStyle: SLIDE_PREVIEW_RESET_STYLE})
 // so the document is the one the user sees, its frame contract and root reset
-// included, and a change to slideDocument.ts reaches the truth at once.
+// included, and a change to slideDocument.ts reaches the truth at once. The
+// editable stage builds the same document from the unit-annotated html with
+// `includeEditBridge: true` (outline styles and the edit bridge script); the
+// truth does not render that variant.
 //
 // usage: node ui_document.mjs <out_dir> < payload.json
 //   payload: {"css": str, "externalScripts": [str], "slides": [{"name", "html", "scripts"}]}

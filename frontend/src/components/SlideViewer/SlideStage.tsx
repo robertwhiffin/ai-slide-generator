@@ -54,7 +54,7 @@ interface SlideStageProps {
   onRetryConflict?: (slideId: string) => void;
 }
 
-/** Slides author against a fixed 1280x720 canvas (same constants as SlideTile). */
+/** Slides author against a fixed 1280x720 canvas (the size ThumbnailRibbon and PresentationMode also assume). */
 const SLIDE_WIDTH = 1280;
 const SLIDE_HEIGHT = 720;
 /** Never enlarge past 1:1 — upscaling a 720p slide just blurs it. */
@@ -502,9 +502,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
 
   // Fit the 1280x720 slide inside the stage, preserving aspect ratio. The iframe
   // must lay out at its intrinsic size and be transform-scaled (the approach
-  // SlideTile and ThumbnailRibbon already use): sizing the iframe element itself
+  // ThumbnailRibbon uses, as the removed SlideTile did): sizing the iframe element itself
   // does NOT scale its content, it just crops it — which is what shipped, and the
-  // slide overflowed the viewport on both sides. Unlike SlideTile (width-only fit,
+  // slide overflowed the viewport on both sides. Unlike the old SlideTile (width-only fit,
   // scrolls vertically) the stage is a fixed pane, so fit on BOTH axes.
   useEffect(() => {
     const el = fitRef.current;

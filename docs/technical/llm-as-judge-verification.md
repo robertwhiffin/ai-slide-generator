@@ -7,7 +7,7 @@ Automatic numerical accuracy verification for generated slides using MLflow's cu
 ## Stack / Entry Points
 
 - **Backend:** MLflow 3.11+ (`make_judge` API, optional UC trace location), litellm 1.80+ (Databricks model routing), FastAPI verification routes
-- **Frontend:** React auto-verification in `SlidePanel`, verification badge component, feedback UI
+- **Frontend:** React auto-verification in `SlideViewer` (the `useAutoVerification` hook), verification badge component, feedback UI
 - **Storage:** PostgreSQL `verification_map` column (JSON keyed by content hash)
 - **MLflow:** Traces logged to Databricks (default control plane or [Unity Catalog tables](mlflow-uc-tracing.md) when configured)
 - **Boot files:** `src/services/evaluation/llm_judge.py` (core evaluator), `src/api/routes/verification.py` (API endpoints), `src/utils/slide_hash.py` (content hashing)
@@ -35,7 +35,7 @@ Session creation may still ensure an MLflow **experiment** exists for the user; 
 ## Architecture Snapshot
 
 ```
-Slides generated/modified → Frontend (SlidePanel.tsx)
+Slides generated/modified → Frontend (SlideViewer.tsx, useAutoVerification)
                                    ↓
                     Auto-verify slides without verification
                     (parallel API calls for each unverified slide)
@@ -171,9 +171,9 @@ Prompt text lives in `llm_judge.py` as **`JUDGE_INSTRUCTIONS`** (MLflow `make_ju
 
 | Path | Responsibility | Backend Touchpoints |
 |------|----------------|---------------------|
-| `frontend/src/components/SlidePanel/SlidePanel.tsx` | Auto-verification trigger, parallel verify calls, state management | `api.verifySlide`, `api.getSlides` |
-| `frontend/src/components/SlidePanel/VerificationBadge.tsx` | Renders rating badge, details popup, feedback UI | `api.submitVerificationFeedback` |
-| `frontend/src/components/SlidePanel/SlideTile.tsx` | Hosts badge, edit detection | — |
+| `frontend/src/hooks/useAutoVerification.ts` | Auto-verification trigger, parallel verify calls, content-hash dedupe, discards a batch a later deck edit superseded | `api.verifySlide`, `api.getSlides` |
+| `frontend/src/components/SlideViewer/SlideViewer.tsx` | Calls the hook; hosts the badge on the stage toolbar; manual verify; tracks slides edited since their last verification | `api.verifySlide`, `api.updateSlideVerification` |
+| `frontend/src/components/SlidePanel/VerificationBadge.tsx` | Renders rating badge, details popup, feedback UI (the only file left in `SlidePanel/`; `SlidePanel.tsx` and `SlideTile.tsx` were removed) | `api.submitVerificationFeedback` |
 | `frontend/src/services/api.ts` | API client methods for verification flow | `/api/verification/*` endpoints |
 | `frontend/src/types/verification.ts` | TypeScript types and utility functions (badge colors, icons) | None (types only) |
 | `frontend/src/components/Admin/AdminJudgeSettings.tsx` | Admin UI: MLflow vs Direct judge backend | `GET`/`PUT /api/admin/judge-backend` |
@@ -189,7 +189,7 @@ Prompt text lives in `llm_judge.py` as **`JUDGE_INSTRUCTIONS`** (MLflow `make_ju
    - Backend returns slides with `content_hash` computed for each
 
 2. **Frontend triggers auto-verification**
-   - `SlidePanel` effect detects slides without verification
+   - `useAutoVerification` (called by `SlideViewer`) detects slides without verification
    - Filters out already-attempted hashes (prevents re-triggering)
    - Calls `runAutoVerification()` for unverified slides in parallel
 
