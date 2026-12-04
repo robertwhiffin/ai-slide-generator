@@ -40,7 +40,7 @@ Tellr serves the three built files sandboxed from one folder route.
 **Tech Stack:** Python 3.11, FastAPI, SQLAlchemy, LangGraph, jsonschema, pytest (`uv run`); React,
 TypeScript, Vitest, Vite; Playwright attached over the Chrome DevTools Protocol (CDP) for browser tests.
 
-**Spec:** `docs/superpowers/specs/2026-12-04-htmlit-default-deck-design.md` (commit `483ba3a4`; its last technical change was `7bf5dd91`). Read it in
+**Spec:** `docs/superpowers/specs/2026-12-04-htmlit-default-deck-design.md` (commit `7fdc0604`, which is also its last technical change). Read it in
 full before any task. Its line anchors were checked by three review rounds on `origin/main` `f642f592`;
 the corrections pre-pass re-checks them against this branch.
 
