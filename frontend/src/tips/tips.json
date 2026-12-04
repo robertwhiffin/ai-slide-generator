@@ -1,0 +1,38 @@
+[
+  {
+    "id": "external-tools",
+    "title": "You can connect your own tools",
+    "body": "Add a Genie Agent or an MCP server from the Tools row in Agent Config, and Tellr can use it.",
+    "screenshot": true
+  },
+  {
+    "id": "paste-image",
+    "title": "You can paste an image into the chat",
+    "body": "Copy any picture, press ⌘V or Ctrl+V in the chat box, and ask Tellr to put it on a slide.",
+    "screenshot": false
+  },
+  {
+    "id": "agent-profiles",
+    "title": "You can save your setup",
+    "body": "Save as Profile keeps your tools and style, so a new deck can start the same way.",
+    "screenshot": true
+  },
+  {
+    "id": "image-library",
+    "title": "You can keep your logos in one place",
+    "body": "Upload logos to Images once, then add them to a slide style so every deck with that style can use them.",
+    "screenshot": true
+  },
+  {
+    "id": "save-points",
+    "title": "You can go back to an earlier version",
+    "body": "Click the version number next to the deck title to preview an earlier Save Point, then revert to it.",
+    "screenshot": true
+  },
+  {
+    "id": "presenter-view",
+    "title": "You can see your talk track while presenting",
+    "body": "Press P while presenting to open a private window with your talk track and the next slide.",
+    "screenshot": false
+  }
+]
