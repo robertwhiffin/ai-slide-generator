@@ -5194,8 +5194,8 @@ def architect_node(state: dict) -> Dict[str, Any]:
             metadata=_generated_images_reply_metadata(turn_generated, None),
         )
         if intent == "ask_data":
-            # GraphState declares no analyst channel and undeclared keys are
-            # silently dropped (§11), so the request travels in architect_message —
+            # GraphState declares no key for the analyst's request and undeclared
+            # keys are silently dropped (§11), so it travels in architect_message —
             # the same key the analyst answers through.
             updates["architect_message"] = "\n\n".join(
                 [message, "DATA REQUEST: " + out.data_request.model_dump_json()]
@@ -6474,8 +6474,8 @@ def data_analyst_node(state: dict) -> Dict[str, Any]:
     # ``llm_response`` here would come back to the architect next turn as the
     # ARCHITECT's own words — and it would arrive twice on THIS turn, because the
     # analyst also hands the same text to the architect on ``architect_message``
-    # (GraphState declares no analyst channel, Ruling C-7), which is the field the
-    # architect answers from.  ``info`` is the shipped type for exactly this:
+    # (Ruling C-7; ``analyst_synthesis`` keeps a per-turn copy of the same text
+    # for html-it decks), which is the field the architect answers from.  ``info`` is the shipped type for exactly this:
     # durable and visible, deliberately outside ``_AI_TYPES``.
     _say(state, message, message_type="info", metadata={"agent": "data_analyst"})
     if genie is not None:
