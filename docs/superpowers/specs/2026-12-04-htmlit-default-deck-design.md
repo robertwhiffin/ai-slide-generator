@@ -1,7 +1,9 @@
 # html-it decks as Tellr's default deck: design
 
-Status: draft for review, 2026-12-04. Decisions made without Morgan are marked **[call]**. The last
-round of review fixes is unreviewed (see "Review history" at the end).
+Status: draft for review, 2026-12-04. Decisions made without Morgan are marked **[call]**. Two sets of
+fixes are unreviewed: the EGM round-3 code fixes (listed in "Review history" at the end), and the
+round-3 prose fix that moves the 503 from `create_version` to the `POST /versions/create` route, and
+the follow-on fix that has that route save an html-it story without a slide deck.
 
 ## Intent
 
@@ -170,14 +172,15 @@ A deck's kind is fixed once its first deck is built. Because html-it turns never
 
 - **A chat or MCP turn fails.** `invoke_graph` raises, and the turn ends with Tellr's usual failure
   message.
-- **Every other reader answers 503.** The refused routes, the `/htmlit/{file}` route, `create_version`,
-  and duplicate answer 503 with "Tellr couldn't check this deck right now. Try again in a minute.", so a
-  slide write never slips through. The MCP reply (`get_deck`, `get_deck_status`) returns the same text as
-  its tool error.
+- **Every other reader answers 503.** The refused routes, the `/htmlit/{file}` route, `POST
+  /versions/create`, and duplicate answer 503 with "Tellr couldn't check this deck right now. Try again
+  in a minute.", so a slide write never slips through. The MCP reply (`get_deck`, `get_deck_status`)
+  returns the same text as its tool error.
 - **Two readers fall back quietly,** logging the error: `GET /slides` (it answers "no html-it deck") and,
   through it, the dropdown.
-- **Two readers need no lookup.** The save point after a turn and MCP's `deck_changed` read the turn's
-  own state.
+- **Three readers need no lookup.** The save point after a turn and MCP's `deck_changed` read the turn's
+  own state. `SessionManager.create_version` reads only the owner's story row, for every caller, so a
+  failed kind lookup never costs a turn its save point.
 
 ### Legacy decks never keep the html-it design system
 
@@ -568,8 +571,12 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
   - **When.** On an html-it deck, it is minted only when `htmlit_saved` is true, and described as
     "html-it deck: wrote the story" or "html-it deck: revised the story".
   - **The story goes in.** `SessionManager.create_version` (`src/api/services/session_manager.py:3529`)
-    adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story. So
-    `POST /versions/create` (`src/api/routes/slides.py:742`) on an html-it deck saves the story too.
+    adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story. It does no kind
+    lookup: it reads the owner's story row for every caller.
+  - **The manual save point.** `POST /versions/create` (`src/api/routes/slides.py:742`) checks the kind
+    first and answers 503 when the lookup fails. Today it saves through `create_save_point`, which needs
+    slides, so on an html-it deck it calls `create_version` with the story instead, as the turn's save
+    point does.
   - **The count.** `create_version` also sets that `deck_json`'s `slide_count` to the topic count. It
     reports that count (`session_manager.py:3647`), and the save-point list shows it
     (`SavePointDropdown.tsx:153`), so an html-it save point reads "10 slides", not "0 slides".
@@ -974,4 +981,7 @@ fields passed to the story writer, `prompt_owner`, and the nits) were applied af
 **unreviewed**. A prose review followed, and its fixes changed wording only. A second prose review
 (round 2) and a plan-readiness review followed. Their fixes state each trade-off once, name the one
 exception to the never-`str(e)` rule, make every reader but `GET /slides` and the dropdown fail closed,
-and correct three anchors.
+and correct three anchors. A third prose review (round 3) returned Ready, 4/5. Its one fix moved the 503
+from `create_version`, which every save point calls, to the `POST /versions/create` route. Tracing that
+route showed it saves through `create_save_point`, which needs slides, so the route now saves an html-it
+story through `create_version` directly. Both fixes are **unreviewed**.
