@@ -2266,10 +2266,10 @@ const ASK_0_REWORKED =
   '<div class="slide"><h1>Quarterly review</h1><div class="kpi"><div>12%</div></div>' +
   '<ul><li>One</li><li>Two, revised</li><li>Three</li></ul></div>';
 
-const D_H1: PointedElement = { path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly review' };
-const D_P: PointedElement = { path: '0.1', tag: 'p', label: 'Text', text: 'Revenue grew 12%' };
-const D_THREE: PointedElement = { path: '0.2.2', tag: 'li', label: 'Text', text: 'Three' };
-const D_TITLE_1: PointedElement = { path: '0.0', tag: 'h1', label: 'Title', text: 'Title one' };
+const D_H1: PointedElement = { path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly review', name: 'Quarterly review' };
+const D_P: PointedElement = { path: '0.1', tag: 'p', label: 'Text', text: 'Revenue grew 12%', name: 'Revenue grew 12%' };
+const D_THREE: PointedElement = { path: '0.2.2', tag: 'li', label: 'Text', text: 'Three', name: 'Three' };
+const D_TITLE_1: PointedElement = { path: '0.0', tag: 'h1', label: 'Title', text: 'Title one', name: 'Title one' };
 
 const ASK_TITLE = unitId(ASK_0, 'h1');
 const ASK_LIST = unitId(ASK_0, 'ul');
@@ -2434,6 +2434,7 @@ describe('Ask Tellr', () => {
       tag: 'li',
       label: 'Text',
       text: 'Two, revised',
+      name: 'Two, revised',
     });
     expect(describePoint(annotatePointables(annotateEditableUnits(HTML_1).html).html, '0')).toStrictEqual(
       D_TITLE_1,
@@ -2551,12 +2552,12 @@ describe('Ask Tellr', () => {
     expect(onActivity).not.toHaveBeenCalled();
 
     const input = openAsk();
-    expect(askChip()!.textContent).toBe('Slide 1 · Text');
-    expect(input.placeholder).toBe('Ask Tellr about this text…');
+    expect(askChip()!.textContent).toBe('Slide 1 · “Two, revised”');
+    expect(input.placeholder).toBe('Ask Tellr about “Two, revised”…');
     typeAsk('Say it with a number');
     enter();
     expect(onAsk.mock.calls).toStrictEqual([
-      ['Say it with a number', [{ path: '0.2.1', tag: 'li', label: 'Text', text: 'Two, revised' }]],
+      ['Say it with a number', [{ path: '0.2.1', tag: 'li', label: 'Text', text: 'Two, revised', name: 'Two, revised' }]],
     ]);
   });
 
@@ -2666,7 +2667,7 @@ describe('Ask Tellr', () => {
     await point(frameId('li:nth-child(4)'), frameWin());
     ask('Is this one needed?');
     expect(onAsk.mock.calls).toStrictEqual([
-      ['Is this one needed?', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Four' }]],
+      ['Is this one needed?', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Four', name: 'Four' }]],
     ]);
   });
 
@@ -2689,7 +2690,7 @@ describe('Ask Tellr', () => {
 
     ask('Shorten it');
     expect(onAsk.mock.calls).toStrictEqual([
-      ['Shorten it', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Three, revised' }]],
+      ['Shorten it', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Three, revised', name: 'Three, revised' }]],
     ]);
   });
 
@@ -2731,7 +2732,7 @@ describe('Ask Tellr', () => {
     expect(askButton()).not.toBeNull();
     ask('Expand this');
     expect(onAsk.mock.calls).toStrictEqual([
-      ['Expand this', [{ path: '0.2.2', tag: 'li', label: 'Text', text: 'Two, edited' }]],
+      ['Expand this', [{ path: '0.2.2', tag: 'li', label: 'Text', text: 'Two, edited', name: 'Two, edited' }]],
     ]);
   });
 
@@ -2744,7 +2745,7 @@ describe('Ask Tellr', () => {
     await end(ASK_TITLE, win);
     ask('Make it bolder');
     expect(onAsk.mock.calls).toStrictEqual([
-      ['Make it bolder', [{ path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly results' }]],
+      ['Make it bolder', [{ path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly results', name: 'Quarterly results' }]],
     ]);
   });
 
@@ -2764,7 +2765,7 @@ describe('Ask Tellr', () => {
     // Slide 2 has its own set.
     await point(frameId('h1'), frameWin());
     openAsk();
-    expect(askChip()!.textContent).toBe('Slide 2 · Title');
+    expect(askChip()!.textContent).toBe('Slide 2 · “Title one”');
     fireEvent.keyDown(openInput(), { key: 'Escape' });
 
     prevSlide();
@@ -2774,7 +2775,7 @@ describe('Ask Tellr', () => {
     await ready(win0);
     expect(pointedSets(postSpy)).toEqual([[frameId('h1')]]);
     openAsk();
-    expect(askChip()!.textContent).toBe('Slide 1 · Title');
+    expect(askChip()!.textContent).toBe('Slide 1 · “Quarterly review”');
     typeAsk('Shorter title');
     enter();
     expect(onAsk.mock.calls).toStrictEqual([['Shorter title', [D_H1]]]);
@@ -2783,7 +2784,7 @@ describe('Ask Tellr', () => {
     next();
     await ready(frameWin());
     openAsk();
-    expect(askChip()!.textContent).toBe('Slide 2 · Title');
+    expect(askChip()!.textContent).toBe('Slide 2 · “Title one”');
     typeAsk('And this one');
     enter();
     expect(onAsk.mock.calls[1]).toStrictEqual(['And this one', [D_TITLE_1]]);
@@ -2844,8 +2845,8 @@ describe('Ask Tellr', () => {
     await point(ul, win);
     expect(onActivity).toHaveBeenCalledTimes(3);
     openAsk();
-    expect(askChip()!.textContent).toBe('Slide 1 · List');
-    expect(openInput().placeholder).toBe('Ask Tellr about this list…');
+    expect(askChip()!.textContent).toBe('Slide 1 · “One”');
+    expect(openInput().placeholder).toBe('Ask Tellr about “One”…');
     onActivity.mockClear();
     await point(null, win);
     expect(onActivity).toHaveBeenCalledTimes(1);
@@ -2902,7 +2903,7 @@ describe('Ask Tellr', () => {
     expect(onAsk).toHaveBeenCalledTimes(1);
     const [, elements] = onAsk.mock.calls[0];
     expect(elements.map((e) => e.text)).toEqual(Array.from({ length: 20 }, (_, i) => `Item ${i + 2}`));
-    expect(elements[19]).toStrictEqual({ path: '0.0.20', tag: 'li', label: 'Text', text: 'Item 21' });
+    expect(elements[19]).toStrictEqual({ path: '0.0.20', tag: 'li', label: 'Text', text: 'Item 21', name: 'Item 21' });
   });
 
   it('Y7: nothing renders, and points are refused, once editing is switched off (C5 grace included)', async () => {
@@ -2957,8 +2958,8 @@ describe('Ask Tellr', () => {
     expect(input.tagName).toBe('INPUT');
     expect(input.getAttribute('aria-label')).toBe('Ask Tellr');
     expect(document.activeElement).toBe(input);
-    expect(input.placeholder).toBe('Ask Tellr about this title…');
-    expect(askChip()!.textContent).toBe('Slide 1 · Title');
+    expect(input.placeholder).toBe('Ask Tellr about “Quarterly review”…');
+    expect(askChip()!.textContent).toBe('Slide 1 · “Quarterly review”');
     expect(askSend()!.textContent).toBe('Send');
     expect(askButton()).toBeNull();
   });
@@ -2974,8 +2975,8 @@ describe('Ask Tellr', () => {
     expect(openInput().placeholder).toBe('Ask Tellr about these 2 items…');
     expect(openInput().value).toBe('draft');
     await additive(frameId('h1'), win);
-    expect(askChip()!.textContent).toBe('Slide 1 · Text');
-    expect(openInput().placeholder).toBe('Ask Tellr about this text…');
+    expect(askChip()!.textContent).toBe('Slide 1 · “Revenue grew 12%”');
+    expect(openInput().placeholder).toBe('Ask Tellr about “Revenue grew 12%”…');
 
     await additive(frameId('p'), win); // the set is empty now
     expect(askInput()).toBeNull();
@@ -3263,7 +3264,7 @@ describe('Ask Tellr: a point id two elements share (I4)', () => {
     expect(onActivity).toHaveBeenCalledTimes(1);
     ask('Shorten it');
     expect(onAsk.mock.calls).toStrictEqual([
-      ['Shorten it', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Three' }]],
+      ['Shorten it', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Three', name: 'Three' }]],
     ]);
   });
 
@@ -3281,7 +3282,7 @@ describe('Ask Tellr: a point id two elements share (I4)', () => {
     await point(ids[2], win);
     await additive(ids[1], win);
     ask('And this');
-    const three = { path: '0.2.3', tag: 'li', label: 'Text', text: 'Three' };
+    const three = { path: '0.2.3', tag: 'li', label: 'Text', text: 'Three', name: 'Three' };
     expect(onAsk.mock.calls).toStrictEqual([
       ['Expand this', [three]],
       ['And this', [three]],

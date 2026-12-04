@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronRight, ChevronDown } from 'lucide-react';
 import type { Message as MessageType } from '../../types/message';
 import { splitDeckAdvisory, splitFindingRequest } from '../../utils/findingText';
+import { chipLabel, chipTooltip } from '../../services/pointing';
 import { GeneratedImagesCard } from './GeneratedImagesCard';
 import type { GeneratedImageRef } from '../../types/message';
 
@@ -239,12 +240,12 @@ export const Message: React.FC<MessageProps> = ({ message, imageActions }) => {
 
   // Ask Tellr: what the user pointed at, in the form the stage's chip uses.
   const pointed = message.pointed;
-  const pointedChip =
+  const pointedItems =
     pointed && pointed.labels.length > 0
-      ? `Slide ${pointed.slide_number} · ${
-          pointed.labels.length === 1 ? pointed.labels[0] : `${pointed.labels.length} items`
-        }`
+      ? pointed.labels.map((label, i) => ({ label, name: pointed.names?.[i] }))
       : null;
+  const pointedChip = pointed && pointedItems ? chipLabel(pointed.slide_number, pointedItems) : null;
+  const pointedTitle = pointedItems ? chipTooltip(pointedItems) : undefined;
 
   const showImages = message.role === 'assistant' && (message.generated_images?.length ?? 0) > 0;
 
@@ -260,6 +261,7 @@ export const Message: React.FC<MessageProps> = ({ message, imageActions }) => {
         {isUser && pointedChip && (
           <span
             data-testid="message-pointed-chip"
+            title={pointedTitle}
             className="mb-1.5 inline-block rounded bg-primary-foreground/20 px-1.5 py-0.5 text-xs"
           >
             {pointedChip}

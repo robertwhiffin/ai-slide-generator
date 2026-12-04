@@ -78,13 +78,16 @@ class StageElement(BaseModel):
     """One part of the slide on stage that the user pointed at (Agent mode only).
 
     ``path`` and ``tag`` locate the element for the server; only ``label`` and
-    ``text`` ever reach the model.
+    ``text`` ever reach the model.  ``name`` (the element's first line of words)
+    is for the chat chip alone: it is stored on the user's row and never seeds
+    the graph.
     """
 
     path: str = Field(..., pattern=r"^\d{1,4}(\.\d{1,4}){0,63}$")
     tag: str = Field(..., pattern=r"^[a-z][a-z0-9-]{0,31}$")
     label: PointLabel
     text: str = Field(default="", max_length=120)
+    name: str = Field(default="", max_length=60)
 
 
 class ChatRequest(BaseModel):

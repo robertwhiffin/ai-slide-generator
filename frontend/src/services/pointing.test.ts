@@ -30,7 +30,9 @@ import {
   POINTED_ON_ATTR,
   POINT_ID_ATTR,
   annotatePointables,
+  askPlaceholder,
   chipLabel,
+  chipTooltip,
   describePoint,
   pointIdAt,
   type PointLabel,
@@ -452,12 +454,12 @@ describe('describePoint labels: one test per label, the first match wins (brief 
 // ── describePoint: shape and text ─────────────────────────────────────────────
 
 describe('describePoint: the description and its text (brief, X5, X6)', () => {
-  it('returns exactly { path, tag, label, text } for a pointable id, and null for an unknown one', () => {
+  it('returns exactly { path, tag, label, text, name } for a pointable id, and null for an unknown one', () => {
     const slide = '<div class="slide"><h1>Old title</h1><div class="card"><p>Card <b>note</b></p></div></div>';
     const { html } = annotate(slide);
-    expect(describePoint(html, '0')).toEqual({ path: '0.0', tag: 'h1', label: 'Title', text: 'Old title' });
-    expect(describePoint(html, '1')).toEqual({ path: '0.1', tag: 'div', label: 'Box', text: 'Card note' });
-    expect(describePoint(html, '2')).toEqual({ path: '0.1.0', tag: 'p', label: 'Text', text: 'Card note' });
+    expect(describePoint(html, '0')).toEqual({ path: '0.0', tag: 'h1', label: 'Title', text: 'Old title', name: 'Old title' });
+    expect(describePoint(html, '1')).toEqual({ path: '0.1', tag: 'div', label: 'Box', text: 'Card note', name: 'Card note' });
+    expect(describePoint(html, '2')).toEqual({ path: '0.1.0', tag: 'p', label: 'Text', text: 'Card note', name: 'Card note' });
     for (const id of ['3', '99', '-1', '', 'x"]']) expect(describePoint(html, id), JSON.stringify(id)).toBeNull();
   });
 
@@ -501,6 +503,51 @@ describe('describePoint: the description and its text (brief, X5, X6)', () => {
   });
 });
 
+// ── describePoint: the name (what the chip shows) ─────────────────────────────
+
+describe('describePoint name: the first line of the element\'s own words, for the chip', () => {
+  const nameOf = (slide: string, selector: string) => described(slide, selector).name;
+
+  it('a card names itself by its first block of text, not its whole text', () => {
+    const card =
+      '<div class="slide"><div id="card" class="card"><div class="row"><div class="name">Drukhari</div>' +
+      '<span class="tag">PARTIAL</span></div><p>The Webway, ruled from Commorragh.</p></div></div>';
+    expect(nameOf(card, '#card')).toBe('Drukhari');
+    expect(described(card, '#card').text).toBe('Drukhari PARTIAL The Webway, ruled from Commorragh.');
+  });
+
+  it('a list names itself by its first item, and a column by its heading', () => {
+    const column =
+      '<div class="slide"><div id="col"><p class="head">IMPERIUM: A NECESSARY DANGER</p>' +
+      '<ul id="l"><li>Astropaths carry messages</li><li>Second</li></ul></div></div>';
+    expect(nameOf(column, '#l')).toBe('Astropaths carry messages');
+    expect(nameOf(column, '#col')).toBe('IMPERIUM: A NECESSARY DANGER');
+  });
+
+  it('inline runs inside the first block stay together, and blank blocks are skipped', () => {
+    const slide = '<div class="slide"><div id="b"><p>   </p><p>Profitable <b>growth</b> ahead</p></div></div>';
+    expect(nameOf(slide, '#b')).toBe('Profitable growth ahead');
+  });
+
+  it('more than 32 code points are cut at the last space and end with "…"', () => {
+    const slide =
+      '<div class="slide"><h1 id="t">The Imperium endures the warp; Chaos lives in it</h1>' +
+      '<p id="p">Navigators guide every warp drive through the Immaterium</p>' +
+      `<p id="long">${'x'.repeat(40)}</p></div>`;
+    expect(nameOf(slide, '#t')).toBe('The Imperium endures the warp;…');
+    expect(nameOf(slide, '#p')).toBe('Navigators guide every warp…');
+    expect(nameOf(slide, '#long')).toBe('x'.repeat(32) + '…'); // no space to cut at: a hard cut
+    expect(nameOf('<div class="slide"><p id="e">' + 'y'.repeat(32) + '</p></div>', '#e')).toBe('y'.repeat(32));
+  });
+
+  it('charts, images, shapes and boxes with no words have no name', () => {
+    const slide =
+      '<div class="slide"><canvas id="c"></canvas><img id="i" src="data:," alt="Logo">' +
+      '<svg id="s"><text>Arrow label</text></svg><div id="e" class="logo"></div></div>';
+    for (const sel of ['#c', '#i', '#s', '#e']) expect(nameOf(slide, sel), sel).toBe('');
+  });
+});
+
 // ── pointIdAt ─────────────────────────────────────────────────────────────────
 
 describe('pointIdAt (brief)', () => {
@@ -529,13 +576,22 @@ describe('pointIdAt (brief)', () => {
 // ── chipLabel ─────────────────────────────────────────────────────────────────
 
 describe('chipLabel: the exact chip copy (brief, Global Constraints, X10)', () => {
-  const el = (label: PointLabel, text = 'x'): PointedElement => ({ path: '0.1', tag: 'div', label, text });
+  const el = (label: PointLabel, name = ''): PointedElement => ({ path: '0.1', tag: 'div', label, text: name, name });
   const DOT = '·'; // the middle dot of "Slide 3 · Title"
 
-  it('one element: "Slide n · <label>"', () => {
-    expect(chipLabel(3, [el('Title', 'Profitable growth')])).toBe(`Slide 3 ${DOT} Title`);
+  it('one element with a name: "Slide n · “<name>”"', () => {
+    expect(chipLabel(4, [el('Box', 'Drukhari')])).toBe(`Slide 4 ${DOT} “Drukhari”`);
+    expect(chipLabel(3, [el('Title', 'Profitable growth')])).toBe(`Slide 3 ${DOT} “Profitable growth”`);
+  });
+
+  it('one element with no name: "Slide n · <label>"', () => {
     expect(chipLabel(12, [el('Chart')])).toBe(`Slide 12 ${DOT} Chart`);
     expect(chipLabel(1, [el('Box')])).toBe(`Slide 1 ${DOT} Box`);
+  });
+
+  it('accepts the stored chat shape, where an old message has no name', () => {
+    expect(chipLabel(2, [{ label: 'Title' }])).toBe(`Slide 2 ${DOT} Title`);
+    expect(chipLabel(2, [{ label: 'Text', name: 'Hello' }])).toBe(`Slide 2 ${DOT} “Hello”`);
   });
 
   it('three elements: "Slide n · 3 items" (and two: "2 items")', () => {
@@ -545,6 +601,20 @@ describe('chipLabel: the exact chip copy (brief, Global Constraints, X10)', () =
 
   it('no elements: "Slide n", never "0 items" (X10)', () => {
     expect(chipLabel(4, [])).toBe('Slide 4');
+  });
+});
+
+describe('chipTooltip and askPlaceholder: the same words in the hover text and the input', () => {
+  it('the tooltip lists each element by its name, or its label when it has none', () => {
+    expect(chipTooltip([{ label: 'Box', name: 'Drukhari' }, { label: 'Chart' }, { label: 'Box', name: 'Necrons' }]))
+      .toBe('“Drukhari”, Chart, “Necrons”');
+    expect(chipTooltip([])).toBe('');
+  });
+
+  it('the placeholder names one element, or says "this <label>" when it has no name', () => {
+    expect(askPlaceholder([{ label: 'Box', name: 'Drukhari' }])).toBe('Ask Tellr about “Drukhari”…');
+    expect(askPlaceholder([{ label: 'Chart' }])).toBe('Ask Tellr about this chart…');
+    expect(askPlaceholder([{ label: 'Box' }, { label: 'Box', name: 'x' }])).toBe('Ask Tellr about these 2 items…');
   });
 });
 

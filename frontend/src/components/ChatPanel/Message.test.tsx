@@ -250,6 +250,23 @@ describe('Message pointed chip (Ask Tellr)', () => {
     expect(chip.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it.each<[string, { slide_number: number; labels: string[]; names?: string[] }, string, string]>([
+    ['one name', { slide_number: 4, labels: ['Box'], names: ['Drukhari'] }, 'Slide 4 · “Drukhari”', '“Drukhari”'],
+    ['a nameless chart', { slide_number: 3, labels: ['Chart'], names: [''] }, 'Slide 3 · Chart', 'Chart'],
+    [
+      'several, a name or a label each',
+      { slide_number: 4, labels: ['Box', 'Chart', 'Box'], names: ['Drukhari', '', 'Necrons'] },
+      'Slide 4 · 3 items',
+      '“Drukhari”, Chart, “Necrons”',
+    ],
+    ['an older row with labels only', { slide_number: 2, labels: ['Title'] }, 'Slide 2 · Title', 'Title'],
+  ])('the chip names what was pointed at, with every element in its hover text (%s)', (_l, pointed, copy, title) => {
+    render(<Message message={user(pointed)} />);
+    const chip = screen.getByTestId('message-pointed-chip');
+    expect(chip.textContent).toBe(copy);
+    expect(chip.getAttribute('title')).toBe(title);
+  });
+
   it('no chip for empty labels or no pointed; the user bubble is as before', () => {
     const { unmount } = render(<Message message={user({ slide_number: 2, labels: [] })} />);
     expect(screen.queryByTestId('message-pointed-chip')).toBeNull();

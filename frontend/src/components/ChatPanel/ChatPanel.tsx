@@ -118,7 +118,11 @@ const readSignInUrl = (value: unknown): string | undefined =>
 /** Ask Tellr's chip data (metadata.pointed): only a well-formed shape is shown, else nothing. */
 const readPointed = (value: unknown): Message['pointed'] => {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { slide_number: slideNumber, labels } = value as { slide_number?: unknown; labels?: unknown };
+  const { slide_number: slideNumber, labels, names } = value as {
+    slide_number?: unknown;
+    labels?: unknown;
+    names?: unknown;
+  };
   if (
     typeof slideNumber !== 'number' ||
     !Number.isInteger(slideNumber) ||
@@ -129,7 +133,12 @@ const readPointed = (value: unknown): Message['pointed'] => {
   ) {
     return undefined;
   }
-  return { slide_number: slideNumber, labels: [...(labels as string[])] };
+  const pointed: NonNullable<Message['pointed']> = { slide_number: slideNumber, labels: [...(labels as string[])] };
+  // Names are kept only when there is one string per label; otherwise the labels still show.
+  if (Array.isArray(names) && names.length === labels.length && names.every((n) => typeof n === 'string')) {
+    pointed.names = [...(names as string[])];
+  }
+  return pointed;
 };
 
 /** A stored row as the chat shows it. */
@@ -647,7 +656,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
     const sentElements = deckMode === 'agent' ? stageElements : undefined;
     const pointed =
       sentElements && sentElements.length > 0 && stageSlide?.slide_id
-        ? { slide_number: stageSlide.slide_number, labels: sentElements.map((e) => e.label) }
+        ? {
+            slide_number: stageSlide.slide_number,
+            labels: sentElements.map((e) => e.label),
+            // As the server stores it: names only when at least one element has one.
+            ...(sentElements.some((e) => e.name) ? { names: sentElements.map((e) => e.name ?? '') } : {}),
+          }
         : undefined;
 
     // Add user message immediately

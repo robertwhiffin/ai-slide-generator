@@ -67,7 +67,7 @@ _Avoid_: Selection, slide context
 See [stage-context exposure trade-off](docs/technical/architect-stage-context.md) for the current default and the future on-demand-tool alternative.
 
 **Ask Tellr**:
-The way a user points at parts of the slide on the stage and asks Tellr to change them: click an element (⌘/Ctrl-click for several), press `✦ Ask Tellr` and type. It sends an ordinary Agent-mode chat turn that also carries the Pointed Elements, and shows a chip (`Slide 3 · Title`) on the user's message. It is offered only on an editable stage of an Agent-mode deck. The change is made by the builder editing the slide's stored HTML, and the architect never sees that HTML. See [AI slide edits](docs/technical/ai-slide-edits.md).
+The way a user points at parts of the slide on the stage and asks Tellr to change them: click an element (⌘/Ctrl-click for several), press `✦ Ask Tellr` and type. It sends an ordinary Agent-mode chat turn that also carries the Pointed Elements, and shows a chip naming what was pointed at (`Slide 4 · “Drukhari”`) on the user's message. It is offered only on an editable stage of an Agent-mode deck. The change is made by the builder editing the slide's stored HTML, and the architect never sees that HTML. See [AI slide edits](docs/technical/ai-slide-edits.md).
 _Avoid_: Slide selection, slide context (the monolith's UI selection)
 
 **Pointed element**:

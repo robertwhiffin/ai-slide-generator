@@ -334,9 +334,10 @@ describe('the stage is captured before ensureGraphCapableRoot resolves', () => {
 //     non-empty array of strings; anything else gives no `pointed`.
 // The rows the panel shows are read through the pass-through MessageList spy (`shown`).
 
-const TITLE_EL: PointedElement = { path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly review' };
-const TEXT_EL: PointedElement = { path: '0.1', tag: 'p', label: 'Text', text: 'Revenue grew 12%' };
-const BULLET_EL: PointedElement = { path: '0.2.1', tag: 'li', label: 'Text', text: 'Two' };
+const TITLE_EL: PointedElement = { path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly review', name: 'Quarterly review' };
+const TEXT_EL: PointedElement = { path: '0.1', tag: 'p', label: 'Text', text: 'Revenue grew 12%', name: 'Revenue grew 12%' };
+const BULLET_EL: PointedElement = { path: '0.2.1', tag: 'li', label: 'Text', text: 'Two', name: 'Two' };
+const CHART_EL: PointedElement = { path: '0.3', tag: 'canvas', label: 'Chart', text: '', name: '' };
 
 /** The stage elements of the one sendChatMessage call so far: the argument after the stage. */
 function sentElements(): unknown {
@@ -421,8 +422,8 @@ describe('Ask Tellr: the live user row carries the chip data (Y10)', () => {
 
     const row = lastUserRow();
     expect(row?.content).toBe('Make it punchier');
-    expect(row?.pointed).toStrictEqual({ slide_number: 2, labels: ['Title'] });
-    expect(screen.getByTestId('message-pointed-chip').textContent).toBe('Slide 2 · Title');
+    expect(row?.pointed).toStrictEqual({ slide_number: 2, labels: ['Title'], names: ['Quarterly review'] });
+    expect(screen.getByTestId('message-pointed-chip').textContent).toBe('Slide 2 · “Quarterly review”');
   });
 
   it('several elements: one label per element, in order, duplicates kept', async () => {
@@ -431,8 +432,33 @@ describe('Ask Tellr: the live user row carries the chip data (Y10)', () => {
 
     await askSend(ref, 'Make these consistent', [TEXT_EL, TITLE_EL, BULLET_EL]);
 
-    expect(lastUserRow()?.pointed).toStrictEqual({ slide_number: 4, labels: ['Text', 'Title', 'Text'] });
+    expect(lastUserRow()?.pointed).toStrictEqual({
+      slide_number: 4,
+      labels: ['Text', 'Title', 'Text'],
+      names: ['Revenue grew 12%', 'Quarterly review', 'Two'],
+    });
     expect(screen.getByTestId('message-pointed-chip').textContent).toBe('Slide 4 · 3 items');
+  });
+
+  it('a nameless element keeps its place with an empty name', async () => {
+    const ref = await mount(withGetter(() => ({ slide_number: 4, slide_id: 's-four' })));
+    await restore('sess-1', 'agent');
+
+    await askSend(ref, 'Line these up', [CHART_EL, TITLE_EL]);
+    expect(lastUserRow()?.pointed).toStrictEqual({
+      slide_number: 4,
+      labels: ['Chart', 'Title'],
+      names: ['', 'Quarterly review'],
+    });
+  });
+
+  it('nothing named at all carries no names, and the chip shows the label', async () => {
+    const ref = await mount(withGetter(() => ({ slide_number: 4, slide_id: 's-four' })));
+    await restore('sess-1', 'agent');
+
+    await askSend(ref, 'Explain the chart', [CHART_EL]);
+    expect(lastUserRow()?.pointed).toStrictEqual({ slide_number: 4, labels: ['Chart'] });
+    expect(screen.getByTestId('message-pointed-chip').textContent).toBe('Slide 4 · Chart');
   });
 
   it.each<{ label: string; stage: () => StageSlide | undefined; mode: DeckMode; elements: PointedElement[] }>([
@@ -466,7 +492,7 @@ describe('Ask Tellr: the live user row carries the chip data (Y10)', () => {
           role: 'user',
           content: 'Make it punchier',
           created_at: '2026-12-03T10:00:00Z',
-          metadata: { pointed: { slide_number: 2, labels: ['Title'] } },
+          metadata: { pointed: { slide_number: 2, labels: ['Title'], names: ['Quarterly review'] } },
         },
       ],
       count: 1,
@@ -480,8 +506,8 @@ describe('Ask Tellr: the live user row carries the chip data (Y10)', () => {
 
     const row = lastUserRow();
     expect(row?.id).toBe(41);
-    expect(row?.pointed).toStrictEqual({ slide_number: 2, labels: ['Title'] });
-    expect(screen.getByTestId('message-pointed-chip').textContent).toBe('Slide 2 · Title');
+    expect(row?.pointed).toStrictEqual({ slide_number: 2, labels: ['Title'], names: ['Quarterly review'] });
+    expect(screen.getByTestId('message-pointed-chip').textContent).toBe('Slide 2 · “Quarterly review”');
   });
 });
 
@@ -501,9 +527,10 @@ describe('Ask Tellr: a session load maps metadata.pointed (Y10, toUiMessage)', (
     }));
   }
 
-  it.each<{ label: string; pointed: { slide_number: number; labels: string[] }; chip: string }>([
+  it.each<{ label: string; pointed: { slide_number: number; labels: string[]; names?: string[] }; chip: string }>([
     { label: 'one label', pointed: { slide_number: 3, labels: ['List'] }, chip: 'Slide 3 · List' },
     { label: 'several labels', pointed: { slide_number: 3, labels: ['List', 'Title', 'List'] }, chip: 'Slide 3 · 3 items' },
+    { label: 'a name', pointed: { slide_number: 4, labels: ['Box'], names: ['Drukhari'] }, chip: 'Slide 4 · “Drukhari”' },
   ])('a stored row with well-formed pointed ($label) shows it', async ({ pointed, chip }) => {
     sessionWith([storedRow({ pointed })]);
     await mount();
@@ -538,5 +565,18 @@ describe('Ask Tellr: a session load maps metadata.pointed (Y10, toUiMessage)', (
     expect(users[0].pointed).toStrictEqual({ slide_number: 1, labels: ['Title'] });
     expect(users[1].pointed).toBeUndefined();
     expect(screen.getAllByTestId('message-pointed-chip').map((c) => c.textContent)).toEqual(['Slide 1 · Title']);
+  });
+
+  it.each<[string, unknown]>([
+    ['names of another length', ['Drukhari', 'Necrons']],
+    ['a non-string name', [7]],
+    ['names as a string', 'Drukhari'],
+  ])('malformed names (%s) are dropped and the labels still show', async (_label, names) => {
+    sessionWith([storedRow({ pointed: { slide_number: 4, labels: ['Box'], names } })]);
+    await mount();
+    await restore('sess-1', 'agent');
+
+    expect(lastUserRow()?.pointed).toStrictEqual({ slide_number: 4, labels: ['Box'] });
+    expect(screen.getByTestId('message-pointed-chip').textContent).toBe('Slide 4 · Box');
   });
 });

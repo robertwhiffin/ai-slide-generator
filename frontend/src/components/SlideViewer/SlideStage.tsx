@@ -22,7 +22,9 @@ import {
 import { deckSwatches, normaliseColor } from '../../services/textStyle';
 import {
   annotatePointables,
+  askPlaceholder,
   chipLabel,
+  chipTooltip,
   describePoint,
   describeUniquePoint,
   pointIdAt,
@@ -237,8 +239,14 @@ interface PointItem extends PointedElement {
   rect: SelectionRect;
 }
 
-/** The description a request carries: exactly these four keys. */
-const described = ({ path, tag, label, text }: PointItem): PointedElement => ({ path, tag, label, text });
+/** The description a request carries: exactly these five keys (no frame id or rect). */
+const described = ({ path, tag, label, text, name }: PointItem): PointedElement => ({
+  path,
+  tag,
+  label,
+  text,
+  name,
+});
 
 function removeOne(list: string[], value: string): void {
   const i = list.indexOf(value);
@@ -1213,10 +1221,6 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     setAskPos((p) => (p && p.top === pos.top && p.left === pos.left ? p : pos));
   }, [askRect, askOpen, scale]);
 
-  const askPlaceholder =
-    askItems?.length === 1
-      ? `Ask Tellr about this ${askItems[0].label.toLowerCase()}…`
-      : `Ask Tellr about these ${askItems?.length ?? 0} items…`;
 
   // The deck's colours as picker swatches: its CSS plus the slide on stage.
   const swatches = useMemo(() => deckSwatches(css, slide?.html ?? ''), [css, slide?.html]);
@@ -1339,7 +1343,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
           left={askPos?.left ?? 0}
           open={askOpen}
           chip={chipLabel(currentIndex + 1, askItems)}
-          placeholder={askPlaceholder}
+          chipTitle={chipTooltip(askItems)}
+          placeholder={askPlaceholder(askItems)}
           onOpen={() => setAskOpenFor(record?.slideId ?? null)}
           onClose={() => setAskOpenFor(null)}
           onEscape={() => {

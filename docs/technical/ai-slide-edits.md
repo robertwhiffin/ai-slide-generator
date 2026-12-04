@@ -59,7 +59,7 @@ Both are `info` rows in the chat, surfaced while the turn runs.
 
 ## The chip
 
-The server stores `{"pointed": {"slide_number": n, "labels": [...]}}` in the user row's metadata, one label per element, in request order. The chat shows it as `Slide n · Label` or `Slide n · k items`. `/chat/poll` events do not carry it, so the browser builds the live row itself and reads the stored metadata after a reload.
+The server stores `{"pointed": {"slide_number": n, "labels": [...], "names": [...]}}` in the user row's metadata, one label and one name per element, in request order; `names` is left out when no element has one (and older rows have none). An element's `name` is its first line of words (a card's heading, a list's first item), cut at 32 characters. It is for the chip alone: the route drops it before the elements seed the graph, so the architect still reads `label` and `text` only, and both are scanned for injection patterns. The chat shows the chip as `Slide n · “name”` (the label for a nameless chart, image or shape) or `Slide n · k items`, with every element by name in its hover text. `/chat/poll` events do not carry it, so the browser builds the live row itself and reads the stored metadata after a reload.
 
 ---
 

@@ -7,8 +7,10 @@ interface AskTellrProps {
   left: number;
   /** True shows the input (with the chip and Send) in place of the button. */
   open: boolean;
-  /** The chip copy ("Slide 3 · Title"). */
+  /** The chip copy ("Slide 4 · “Drukhari”"). */
   chip: string;
+  /** The chip's hover text: every pointed element by its name or label. */
+  chipTitle?: string;
   placeholder: string;
   onOpen: () => void;
   /** The input lost focus to somewhere outside this control: drop the draft. */
@@ -29,6 +31,7 @@ export const AskTellr: React.FC<AskTellrProps> = ({
   left,
   open,
   chip,
+  chipTitle,
   placeholder,
   onOpen,
   onClose,
@@ -65,7 +68,8 @@ export const AskTellr: React.FC<AskTellrProps> = ({
         <div className="flex items-center gap-2 rounded-md border bg-background p-1 shadow-md">
           <span
             data-testid="ask-tellr-chip"
-            className="whitespace-nowrap rounded bg-muted px-2 py-1 text-xs text-muted-foreground"
+            title={chipTitle || chip}
+            className="max-w-[16rem] truncate rounded bg-muted px-2 py-1 text-xs text-muted-foreground"
           >
             {chip}
           </span>

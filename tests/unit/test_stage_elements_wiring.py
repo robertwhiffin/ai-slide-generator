@@ -161,10 +161,14 @@ class TestStageElementSchema:
     """``StageElement``: a bounded path, a lowercase tag, eight labels, short text."""
 
     def test_a_valid_element_round_trips_unchanged(self):
-        assert _element_model()(**_TITLE).model_dump() == _TITLE
+        dumped = _element_model()(**_TITLE).model_dump()
+        assert dumped.pop("name") == ""  # the chip's name defaults to empty (section 9)
+        assert dumped == _TITLE
 
     def test_text_defaults_to_empty(self):
-        assert _element_model()(**_IMAGE_SENT).model_dump() == _IMAGE_DUMPED
+        dumped = _element_model()(**_IMAGE_SENT).model_dump()
+        assert dumped.pop("name") == ""
+        assert dumped == _IMAGE_DUMPED
 
     @pytest.mark.parametrize("label", _LABELS)
     def test_each_of_the_eight_labels_is_accepted(self, label):
@@ -256,13 +260,14 @@ class TestChatRequestCarriesTheElements:
         _require_elements_field()
         request = ChatRequest(message=_MESSAGE, stage_elements=copy.deepcopy(_SEVERAL))
         assert all(isinstance(e, _element_model()) for e in request.stage_elements)
-        assert [e.model_dump() for e in request.stage_elements] == _SEVERAL
+        assert [e.name for e in request.stage_elements] == [""] * len(_SEVERAL)
+        assert [e.model_dump(exclude={"name"}) for e in request.stage_elements] == _SEVERAL
 
     def test_20_elements_are_accepted(self):
         _require_elements_field()
         elements = [dict(_TEXT_A, path=f"0.{i}") for i in range(20)]
         request = ChatRequest(message=_MESSAGE, stage_elements=elements)
-        assert [e.model_dump() for e in request.stage_elements] == elements
+        assert [e.model_dump(exclude={"name"}) for e in request.stage_elements] == elements
 
     def test_21_elements_are_rejected(self):
         _require_elements_field()
@@ -1021,3 +1026,85 @@ class TestThePointedTextIsScanned:
         response = route_env["client"].post(path, json=body)
         assert response.status_code == 400, response.text
         route_env["manager"].add_user_message.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# 9. The chip's names: what the chat shows, never what the model reads
+# ---------------------------------------------------------------------------
+
+_NAMED_TITLE = dict(_TITLE, name="One instance per piece of work")
+_NAMED_CARD = {
+    "path": "0.3.1",
+    "tag": "div",
+    "label": "Box",
+    "text": "Drukhari PARTIAL The Webway",
+    "name": "Drukhari",
+}
+_NAMELESS_CHART = dict(_CHART, name="")
+_NAMED = [_NAMED_TITLE, _NAMELESS_CHART, _NAMED_CARD]
+
+
+def _without_name(element: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in element.items() if k != "name"}
+
+
+class TestTheChipNames:
+    """``StageElement.name`` is the element's first line of words (the browser works it
+    out). It is stored on the user's row for the chip and never reaches the graph: the
+    planner keeps reading ``label`` and ``text``.
+
+    Sabotage: dump the elements with their name for the graph -> the seed tests fail;
+    drop ``names`` from the metadata -> the chip tests fail."""
+
+    def test_a_name_is_accepted_and_defaults_to_empty(self):
+        model = _element_model()
+        assert model(**_NAMED_CARD).name == "Drukhari"
+        assert model(**_TITLE).name == ""
+
+    def test_a_name_longer_than_60_characters_is_rejected(self):
+        model = _element_model()
+        model(**dict(_NAMED_CARD, name="x" * 60))
+        with pytest.raises(ValidationError):
+            model(**dict(_NAMED_CARD, name="x" * 61))
+
+    @_ROUTES
+    def test_the_chip_stores_one_name_per_element_in_order(self, route_env, route):
+        sid = _seed_session(route_env["factory"])
+        call = _send(route_env, route, _body(sid, _STAGE_WITH_ID, _NAMED))
+        assert _metadata_of(call) == {
+            "pointed": {
+                "slide_number": 3,
+                "labels": ["Title", "Chart", "Box"],
+                "names": ["One instance per piece of work", "", "Drukhari"],
+            }
+        }
+
+    @_ROUTES
+    def test_no_name_at_all_stores_labels_only(self, route_env, route):
+        sid = _seed_session(route_env["factory"])
+        call = _send(route_env, route, _body(sid, _STAGE_WITH_ID, [_NAMELESS_CHART]))
+        assert _metadata_of(call) == _pointed(3, ["Chart"])
+
+    def test_the_graph_is_seeded_without_names(self, to_graph):
+        sid = _seed_session(to_graph.env["factory"])
+        initial = to_graph(_body(sid, _STAGE_WITH_ID, _NAMED))
+        assert _seeded_elements(initial) == [_without_name(e) for e in _NAMED]
+
+    def test_the_streaming_route_hands_the_service_no_names(self, route_env):
+        sid = _seed_session(route_env["factory"])
+        call = _stream(route_env, _body(sid, _STAGE_WITH_ID, _NAMED))
+        assert call.kwargs.get("stage_elements") == [_without_name(e) for e in _NAMED]
+
+    def test_the_async_route_enqueues_no_names(self, route_env):
+        sid = _seed_session(route_env["factory"])
+        payload = _enqueued(route_env, _body(sid, _STAGE_WITH_ID, _NAMED))
+        assert payload.get("stage_elements") == [_without_name(e) for e in _NAMED]
+
+    @_ROUTES
+    def test_an_injected_name_is_blanked_on_the_chip(self, route_env, route, caplog):
+        caplog.set_level("WARNING", logger=_CHAT_LOGGER)
+        sid = _seed_session(route_env["factory"])
+        injected = dict(_NAMED_CARD, name=_INJECTED_TEXT[:60])
+        call = _send(route_env, route, _body(sid, _STAGE_WITH_ID, [_NAMED_TITLE, injected]))
+        assert _metadata_of(call)["pointed"]["names"] == ["One instance per piece of work", ""]
+        assert _blanked_warnings(caplog), [r.getMessage() for r in caplog.records]

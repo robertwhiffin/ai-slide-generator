@@ -121,8 +121,8 @@ test.describe('Ask Tellr', () => {
 
     await askButton(page).click();
     await expect(askInput(page)).toBeFocused();
-    await expect(askInput(page)).toHaveAttribute('placeholder', 'Ask Tellr about this title…');
-    await expect(askChip(page)).toHaveText('Slide 1 · Title');
+    await expect(askInput(page)).toHaveAttribute('placeholder', 'Ask Tellr about “Old title”…');
+    await expect(askChip(page)).toHaveText('Slide 1 · “Old title”');
     await askInput(page).pressSequentially('Make it punchier');
     await askInput(page).press('Enter');
 
@@ -130,7 +130,8 @@ test.describe('Ask Tellr', () => {
     const body = state.chats[0];
     const elements = body.stage_elements as Array<Record<string, unknown>>;
     expect(elements[0].label).toBe('Title');
-    expect(elements).toEqual([{ path: '0.0', tag: 'h1', label: 'Title', text: 'Old title' }]);
+    expect(elements[0].name).toBe('Old title');
+    expect(elements).toEqual([{ path: '0.0', tag: 'h1', label: 'Title', text: 'Old title', name: 'Old title' }]);
     expect(body).toMatchObject({
       message: 'Make it punchier',
       deck_mode: 'agent',
@@ -140,7 +141,7 @@ test.describe('Ask Tellr', () => {
 
     // The user's bubble shows the chip, beside the message.
     const chip = page.getByTestId('message-pointed-chip');
-    await expect(chip).toHaveText('Slide 1 · Title');
+    await expect(chip).toHaveText('Slide 1 · “Old title”');
     await expect(page.getByTestId('chat-panel').getByText('Make it punchier')).toBeVisible();
     // The send closed the input and cleared the set.
     await expect(askInput(page)).toHaveCount(0);

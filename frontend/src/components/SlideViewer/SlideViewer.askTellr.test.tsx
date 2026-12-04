@@ -157,7 +157,7 @@ describe('SlideViewer onAskTellr (Y9)', () => {
     fireEvent.change(input, { target: { value: 'Make it punchier' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onAskTellr.mock.calls).toStrictEqual([
-      ['Make it punchier', [{ path: '0.0', tag: 'h1', label: 'Title', text: 'Title 1' }]],
+      ['Make it punchier', [{ path: '0.0', tag: 'h1', label: 'Title', text: 'Title 1', name: 'Title 1' }]],
     ]);
   });
 
@@ -287,7 +287,7 @@ describe('SlideViewer holds an Ask Tellr send until a pending text save settles 
       settles[0]();
       await flush();
     });
-    const title = { path: '0.0', tag: 'h1', label: 'Title', text: 'New title' };
+    const title = { path: '0.0', tag: 'h1', label: 'Title', text: 'New title', name: 'New title' };
     expect(onAskTellr.mock.calls).toStrictEqual([['Make it punchier', [title]]]);
 
     // Control: nothing is pending now, so the next ask is handed on at once.

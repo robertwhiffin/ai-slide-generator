@@ -217,25 +217,26 @@ def _reject_if_injection(message: str) -> None:
 
 
 def _blank_injected_stage_text(request: ChatRequest) -> None:
-    """AISEC-248 for what the user pointed at: scan each element's ``text``.
+    """AISEC-248 for what the user pointed at: scan each element's ``text`` and ``name``.
 
-    The text is the slide's own words, not something the user typed, so a match
+    Both are the slide's own words, not something the user typed, so a match
     does not reject the turn (a block would make pointing at such a slide
-    impossible): that element's ``text`` becomes ``""`` and its path, tag and
-    label stay.  Runs once, before the elements are used, so the chip, the graph
-    seed and the job payload all see the cleaned list.
+    impossible): the matching field becomes ``""`` and its path, tag and label
+    stay.  Runs once, before the elements are used, so the chip, the graph seed
+    and the job payload all see the cleaned list.
     """
     if not request.stage_elements:
         return
     cleaned = []
     for element in request.stage_elements:
-        matches = scan_for_injection(element.text)
-        if matches:
-            logger.warning(
-                "Blanked a pointed element's text (injection patterns)",
-                extra={"patterns": matches},
-            )
-            element = element.model_copy(update={"text": ""})
+        for field in ("text", "name"):
+            matches = scan_for_injection(getattr(element, field))
+            if matches:
+                logger.warning(
+                    f"Blanked a pointed element's {field} (injection patterns)",
+                    extra={"patterns": matches},
+                )
+                element = element.model_copy(update={field: ""})
         cleaned.append(element)
     request.stage_elements = cleaned
 
@@ -436,20 +437,35 @@ def _pointed_elements(stage_slide: Optional[dict], elements) -> Optional[list]:
     """
     if not elements or not stage_slide or not stage_slide.get("slide_id"):
         return None
-    return [e if isinstance(e, dict) else e.model_dump() for e in elements]
+    # ``name`` is the chat chip's alone (``_pointed_metadata``): the graph never sees it.
+    return [
+        {k: v for k, v in e.items() if k != "name"}
+        if isinstance(e, dict)
+        else e.model_dump(exclude={"name"})
+        for e in elements
+    ]
 
 
 def _pointed_metadata(stage_slide: Optional[dict], elements) -> Optional[dict]:
-    """The chat chip's metadata for the user's row, or None when nothing was pointed."""
+    """The chat chip's metadata for the user's row, or None when nothing was pointed.
+
+    ``names`` (one per label, ``""`` for a nameless element) is stored only when at
+    least one element has a name, so a row from a client that sends none is as before.
+    """
     pointed = _pointed_elements(stage_slide, elements)
     if pointed is None:
         return None
-    return {
-        "pointed": {
-            "slide_number": stage_slide["slide_number"],
-            "labels": [e["label"] for e in pointed],
-        }
+    chip: dict = {
+        "slide_number": stage_slide["slide_number"],
+        "labels": [e["label"] for e in pointed],
     }
+    names = [
+        (e.get("name") if isinstance(e, dict) else getattr(e, "name", "")) or ""
+        for e in elements
+    ]
+    if any(names):
+        chip["names"] = names
+    return {"pointed": chip}
 
 
 def _maybe_create_session(request: ChatRequest, session_manager) -> bool:
