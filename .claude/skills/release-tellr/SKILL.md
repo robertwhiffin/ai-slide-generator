@@ -166,8 +166,9 @@ Apply these rules to each PR (and direct commit):
    the owner asks for a tip about any feature, old or new, accept it.
    - Each proposal gives the id, title and body, and says whether it needs a screenshot and what
      the screenshot shows (the control it outlines).
-   - The copy rules are those in `frontend/src/tips/README.md`: the body is one sentence of about
-     20 words, never over 25, in the labels the app shows, about what an Agent deck offers.
+   - The copy rules are those in `frontend/src/tips/README.md`: write for users, with no internal
+     terms and no PR numbers (rule 4). The body is one sentence of about 20 words, never over 25,
+     ending in a period, in the labels the app shows, about what an Agent deck offers.
    - Titles start "You can …", like the starter set in `frontend/src/tips/tips.json`, with no
      trailing period. The id is lowercase words joined by hyphens.
 
@@ -403,8 +404,12 @@ The capture is byte-repeatable, so an existing picture that `git status` lists a
 changed. Look at it too. Keep it if the UI moved (the owner sees it in Step 6), or undo it with
 `git restore frontend/src/tips/images/<id>.png`.
 
-If a recipe can't be made to work, ship that tip with `"screenshot": false`, and delete its recipe
-and any PNG it wrote. That changes what the owner approved, so ask the owner again before the push.
+The capture stops at the first recipe that fails and skips the rest. If an existing tip's recipe
+fails because the UI moved, fix that recipe too. If you can't, stop and ask the owner.
+
+If a new tip's recipe can't be made to work, ship that tip with `"screenshot": false`, and delete
+its recipe and any PNG it wrote. That changes what the owner approved, so ask the owner again
+before the push.
 
 Then run the tips test, even when there was no capture. It validates `tips.json`, and it catches a
 PNG that breaks the size or width bounds, which the capture lets through:
@@ -431,6 +436,7 @@ Commit these files by name. End the message with any attribution trailer your se
 git add frontend/src/whatsNew/releases/<version>.json packages/databricks-tellr/pyproject.toml packages/databricks-tellr-app/pyproject.toml
 git add frontend/src/tips/tips.json frontend/tips-capture/capture-tips.spec.ts frontend/src/tips/images/<id>.png   # with tips: the paths git status lists
 git commit -m "chore(release): bump to <version>"
+git status --short                             # must print nothing; a tip file left over means a git add failed
 ```
 
 Write the PR body to a file outside the repo, e.g. `/tmp/tellr-release-v<version>-pr.md`. Keep
@@ -531,8 +537,9 @@ tagging.
 If the owner rejects a picture, nothing merges or tags. In the release worktree, do what the
 owner prefers: fix the recipe and recapture as in Step 5, or set that tip's `"screenshot": false`
 and delete its image and its recipe. For an updated existing picture,
-`git restore --source=<main sha> <its path>` puts the old one back. Run the tips test, commit,
-push, wait for CI to go green again, then run the checks above and ask again.
+`git restore --source=<main sha> <its path>` puts the old one back. Run the tips test, commit the
+changed files by name, push, wait for CI to go green again, then run the checks above and ask
+again.
 
 Merge, typing the full head SHA from `headRefOid` literally:
 
