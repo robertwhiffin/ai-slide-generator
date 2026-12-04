@@ -400,9 +400,12 @@ Look at each new PNG yourself (the Read tool shows it): the outlined control is 
 is legible, and no popup or stray control is in the picture. If one is wrong, fix its recipe and
 capture again. Then set `"screenshot": true` by hand on exactly the tips it captured.
 
-The capture is byte-repeatable, so an existing picture that `git status` lists as modified really
-changed. Look at it too. Keep it if the UI moved (the owner sees it in Step 6), or undo it with
-`git restore frontend/src/tips/images/<id>.png`.
+On the machine and Chromium version that took the pictures, the capture is byte-repeatable, so an
+existing picture that `git status` lists as modified really changed. Look at it too. Keep it if
+the UI moved (the owner sees it in Step 6), or undo it with
+`git restore frontend/src/tips/images/<id>.png`. Another machine or Chromium version can render
+fonts slightly differently and mark every existing PNG modified with no UI change. If every
+existing PNG changed and none looks different, `git restore` them all.
 
 The capture stops at the first recipe that fails and skips the rest. If an existing tip's recipe
 fails because the UI moved, fix that recipe too. If you can't, stop and ask the owner.
@@ -625,4 +628,4 @@ you're done.
 | The bump PR now runs the frontend suites and E2E, which bump PRs used to skip. | Wait for green. The What's new E2E spec runs for real for the first time on it. |
 | Old tags include `ds-v1-checkpoint`. | Only `vX.Y.Z` tags are releases. Filter them as in Step 1. |
 | Notes files are only written by this skill, after approval. | Never write or edit one by hand, or outside Step 5. The publish guard refuses a tag without one. |
-| Tips are optional, and most releases add none. `publish.yml` doesn't check them. | Their only checks are the tips test in Step 5 and the owner's look at the pictures in Step 6. Don't skip either when a release adds tips. |
+| Tips are optional, and most releases add none. `publish.yml` doesn't check them. | The capture's first test, in Step 5, checks every `screenshot: true` tip has a recipe and every recipe a tip. The tips test validates `tips.json` and the PNGs: you run it in Step 5, and CI runs it again on the bump PR with the rest of the frontend unit tests. None of these checks what a picture shows; only the owner's look in Step 6 does. Don't skip the Step 5 runs or the Step 6 look when a release adds tips. |
