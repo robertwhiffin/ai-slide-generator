@@ -298,6 +298,9 @@ class TestScopedVals:
             "analyst_figures", "analyst_rounds",
             "gateway_usage", "gateway_images",
             "generated_images", "image_tool_usage",
+            # html-it decks (Task 4).
+            "htmlit_deck", "user_request", "htmlit_saved",
+            "analyst_synthesis", "htmlit_changes",
         }
         assert set(_EMPTY_FOR.keys()) == expected
         assert _EMPTY_FOR["generated_images"] == []

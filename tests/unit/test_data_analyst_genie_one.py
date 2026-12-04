@@ -811,7 +811,9 @@ def test_analyst_with_genie_one_passes_a_toolset_and_writes_figures(graph_env, m
     )
     assert "trip_count (pickup_zip=10001): 1227" in t.updates["architect_message"]
     assert f"Explore in Databricks: {DEEP_LINK}" in t.updates["architect_message"]
-    assert set(t.updates) <= {"architect_message", "analyst_figures", "analyst_rounds"}
+    assert set(t.updates) <= {
+        "architect_message", "analyst_figures", "analyst_rounds", "analyst_synthesis",
+    }
 
     # The user sees the answer as text (no wrapper), durably (polling) and on SSE.
     info = [r for r in t.rows if r["message_type"] == "info"]

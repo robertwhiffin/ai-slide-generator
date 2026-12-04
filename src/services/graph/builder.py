@@ -112,6 +112,7 @@ from src.services.graph.routers import (
     foreman_router,
 )
 from src.services.graph.state import GraphState, scoped
+from src.services.htmlit_deck import load_deck_kind
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +263,7 @@ def invoke_graph(
     request_id: Optional[str] = None,
     pin_loader: Callable[[sessionmaker, str], int] = load_conversation_pin,
     root_loader: Callable[[sessionmaker, str], str] = load_collaboration_root,
+    kind_loader: Optional[Callable[[sessionmaker, str], str]] = None,
 ) -> Dict[str, Any]:
     """Run one turn of the graph for *session_id*.
 
@@ -344,6 +346,9 @@ def invoke_graph(
     # the owner first would spend a query on a turn that cannot legally run.
     graph_release_id = pin_loader(get_session_local(), session_id)
     root_session_id = root_loader(get_session_local(), session_id)
+    # The deck's kind, read after the pin and the root and fail closed: a lookup
+    # that cannot run raises HtmlitKindUnavailableError and the turn fails.
+    deck_kind = (kind_loader or load_deck_kind)(get_session_local(), session_id)
     turn_id = uuid.uuid4().hex
     initiated_by = principal or get_current_user()
 
@@ -367,6 +372,9 @@ def invoke_graph(
             "root_session_id": root_session_id,
             "actor_session_id": session_id,
             "describe_only": scoped(turn_id, bool(describe_only)),
+            "htmlit_deck": scoped(turn_id, deck_kind == "htmlit"),
+            "user_request": scoped(turn_id, (initial or {}).get("architect_message") or ""),
+            "htmlit_saved": scoped(turn_id, None),
             # The Stage Slide, re-stamped with THIS turn on every invocation —
             # omission included, as None — so a checkpointed stage from an
             # earlier turn is overwritten, never inherited.  A caller-seeded

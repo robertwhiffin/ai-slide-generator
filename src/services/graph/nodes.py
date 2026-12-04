@@ -6310,6 +6310,7 @@ def data_analyst_node(state: dict) -> Dict[str, Any]:
             "architect_message": _ANALYST_ROUNDS_COMPLETE,
             "analyst_figures": scoped(turn_id, []),
             "analyst_rounds": scoped(turn_id, [{"answers": 0}]),
+            "analyst_synthesis": scoped(turn_id, []),
         }
 
     request = state.get("architect_message") or ""
@@ -6488,6 +6489,7 @@ def data_analyst_node(state: dict) -> Dict[str, Any]:
         "analyst_figures": scoped(turn_id, [figure.model_dump() for figure in figures]),
         # The answer count numbers a later round's questions turn-wide.
         "analyst_rounds": scoped(turn_id, [{"answers": len(answers)}]),
+        "analyst_synthesis": scoped(turn_id, [architect_message]),
     }
     if gateway is not None:
         # Figures stay code-built from Genie rows alone; the Gateway tools' saved

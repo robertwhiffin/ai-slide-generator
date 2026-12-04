@@ -585,6 +585,7 @@ def test_turn_started_at_written_by_invoke_graph(monkeypatch):
     fake = _FakeCompiled()
     monkeypatch.setattr(graph_builder, "_compiled_graph", fake)
     monkeypatch.setattr(graph_builder, "get_session_local", lambda: None)
+    monkeypatch.setattr(graph_builder, "load_deck_kind", lambda factory, sid: "slides")
     try:
         before = time.time()
         graph_builder.invoke_graph(
@@ -1563,7 +1564,9 @@ def test_analyst_with_genie_only_unchanged_budget(graph_env, monkeypatch):
     (call,) = runtime.calls_for("data_analyst")
     assert call.at_start == (3, 300.0, 0)
     assert call.tool_names == [GENIE_TOOL_NAME]
-    assert set(t.updates) <= {"architect_message", "analyst_figures", "analyst_rounds"}
+    assert set(t.updates) <= {
+        "architect_message", "analyst_figures", "analyst_rounds", "analyst_synthesis",
+    }
     assert gateway.built == []
     assert _registry_reads(statements) == []
 
@@ -1680,6 +1683,7 @@ def test_analyst_with_gateway_tools_uses_6_calls(graph_env, monkeypatch):
         "architect_message",
         "analyst_figures",
         "analyst_rounds",
+        "analyst_synthesis",
         "gateway_usage",
         "gateway_images",
     }
