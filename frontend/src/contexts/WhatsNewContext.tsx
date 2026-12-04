@@ -18,6 +18,8 @@ interface WhatsNewContextValue {
   /** Versions with items newer than the last one dismissed. */
   unseen: Set<string>;
   hasNotes: boolean;
+  /** Decided once at mount: the tour was completed and something is unseen. Never changes afterwards. */
+  autoOpensThisLoad: boolean;
   open: () => void;
   /** Records the newest release (empty ones included) as seen, then closes. */
   close: () => void;
@@ -42,6 +44,9 @@ export function WhatsNewProvider({
   const tourRef = useRef({ isTourActive, showWelcome });
   tourRef.current = { isTourActive, showWelcome };
   const mountRef = useRef({ hasCompletedTour, lastSeen, allReleases, autoOpenDelayMs });
+  const [autoOpensThisLoad] = useState(
+    () => hasCompletedTour && unseenVersions(allReleases, lastSeen).size > 0,
+  );
 
   // The pending auto-open timer, so a manual open() or a close() can cancel it.
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -103,7 +108,7 @@ export function WhatsNewProvider({
   }, [allReleases, record, cancelAutoOpen]);
 
   return (
-    <WhatsNewContext.Provider value={{ isOpen, releases, unseen, hasNotes: releases.length > 0, open, close }}>
+    <WhatsNewContext.Provider value={{ isOpen, releases, unseen, hasNotes: releases.length > 0, autoOpensThisLoad, open, close }}>
       {children}
     </WhatsNewContext.Provider>
   );

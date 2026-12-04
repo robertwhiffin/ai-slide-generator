@@ -15,6 +15,7 @@ import { TourProvider } from './contexts/TourContext';
 import { AppTour } from './components/Tour/AppTour';
 import { WelcomeModal } from './components/Tour/WelcomeModal';
 import { WhatsNewModal } from './components/WhatsNew/WhatsNewModal';
+import { DidYouKnow } from './components/DidYouKnow/DidYouKnow';
 import { WhatsNewProvider } from './contexts/WhatsNewContext';
 
 /**
@@ -57,6 +58,7 @@ function EditorOverlays() {
       <AppTour />
       <WelcomeModal />
       <WhatsNewModal />
+      <DidYouKnow />
     </>
   );
 }

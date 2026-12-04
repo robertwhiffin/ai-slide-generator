@@ -9,6 +9,9 @@
  *   open()     shows the popup; marks nothing as seen (the New badges must survive a reopen)
  *   close()    lastSeen := newestVersion(all releases, empty ones included), in state and storage;
  *              with no releases at all it writes nothing
+ *   autoOpensThisLoad  (Did you know? Task 4) decided once at mount: the tour was completed at mount
+ *              and something is unseen. It never changes afterwards, not even when close() records
+ *              the release as seen, so the tip hook can read it at mount.
  *
  * Rules pinned here (task brief + spec "When it opens by itself"):
  *   - Auto-open is decided once, at mount: only if the tour was already completed at mount and
@@ -77,6 +80,7 @@ function Probe() {
       <output data-testid="unseen">{JSON.stringify([...w.unseen].sort(compareVersions))}</output>
       <output data-testid="has-notes">{String(w.hasNotes)}</output>
       <output data-testid="releases">{JSON.stringify(w.releases.map((r) => r.version))}</output>
+      <output data-testid="auto-opens">{String(w.autoOpensThisLoad)}</output>
       <output data-testid="welcome">{String(t.showWelcome)}</output>
       <output data-testid="tour-active">{String(t.isTourActive)}</output>
       <button onClick={() => w.open()}>open</button>
@@ -94,6 +98,7 @@ const isOpen = () => text('is-open');
 const unseen = () => JSON.parse(text('unseen') ?? 'null') as string[];
 const shownReleases = () => JSON.parse(text('releases') ?? 'null') as string[];
 const hasNotes = () => text('has-notes');
+const autoOpens = () => text('auto-opens');
 const welcome = () => text('welcome');
 const tourActive = () => text('tour-active');
 const stored = () => localStorage.getItem(WHATS_NEW_STORAGE_KEY);
@@ -474,6 +479,54 @@ describe('final review fixes', () => {
     click('endTour');
     click('open');
     expect(isOpen()).toBe('true');
+  });
+});
+
+describe('autoOpensThisLoad (Did you know? Task 4)', () => {
+  it('is true at mount for an existing user with an unseen release, and stays true after close() records it', () => {
+    existingUser();
+    mount([R('0.5.7', 1)]);
+
+    expect(autoOpens()).toBe('true'); // decided at mount, before the auto-open timer fires
+    advance(800);
+    expect(isOpen()).toBe('true');
+    expect(autoOpens()).toBe('true');
+
+    click('close');
+    expect(stored()).toBe('0.5.7');
+    expect(unseen()).toEqual([]);
+    expect(autoOpens()).toBe('true');
+
+    advance(5000);
+    expect(autoOpens()).toBe('true');
+  });
+
+  it('is false for an up-to-date user', () => {
+    existingUser();
+    localStorage.setItem(WHATS_NEW_STORAGE_KEY, '0.5.7');
+    mount([R('0.5.7', 2)]);
+
+    expect(autoOpens()).toBe('false');
+    advance(5000);
+    expect(isOpen()).toBe('false');
+    expect(autoOpens()).toBe('false');
+  });
+
+  it('is false for a brand-new user, and stays false after the welcome guide is dismissed', () => {
+    mount([R('0.5.7', 1)]);
+
+    expect(autoOpens()).toBe('false');
+    advance(800);
+    expect(welcome()).toBe('true'); // harness check
+    expect(autoOpens()).toBe('false');
+
+    click('dismissWelcome');
+    expect(localStorage.getItem(TOUR_KEY)).toBe('true'); // harness check
+    expect(autoOpens()).toBe('false');
+
+    advance(5000);
+    expect(isOpen()).toBe('false');
+    expect(autoOpens()).toBe('false');
   });
 });
 
