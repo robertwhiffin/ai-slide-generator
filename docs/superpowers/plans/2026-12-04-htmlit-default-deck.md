@@ -21,10 +21,11 @@ so writing and committing them needs no browser. Task 18 then runs them against 
 **Ruling on fail-closed readers.** `htmlit_deck.session_kind` raises `HtmlitKindUnavailableError` on a lookup
 error. Only `GET /api/sessions/{id}/slides` (and through it the dropdown) uses the quiet fallback,
 `session_kind_quietly`. Every other new reader (the refused routes, the `/htmlit/{file}` route,
-`create_version`, `duplicate_session`, and the MCP reply) lets the error propagate, and the app answers
-503 with `Tellr couldn't check this deck right now. Try again in a minute.` A chat or MCP turn fails as
-any failed turn does. The save-point minting and `deck_changed` read the turn's own state, so they do no
-lookup.
+the `POST /versions/create` route, `duplicate_session`, and the MCP reply) lets the error propagate, and the
+app answers 503 with `Tellr couldn't check this deck right now. Try again in a minute.` A chat or MCP turn
+fails as any failed turn does. The save-point minting and `deck_changed` read the turn's own state, so they
+do no lookup. `SessionManager.create_version` does no kind lookup either: it reads the owner's story row for
+every caller, so a failed lookup never costs a turn its save point.
 
 **Goal:** New Tellr decks become html-it decks (one whole HTML deck with builds, html-it 0.5.3's
 presenter, and a talk-track runbook, built by html-it's own builder from one JSON story), while
@@ -2605,7 +2606,7 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 - Modify: `src/api/services/chat_service.py` (the post-seal save point, `:2198`-`:2241`; the `COMPLETE` metadata,
   `:2243`-`:2252`), `src/api/services/session_manager.py` (`create_version` `:3529`, its returned count `:3647`;
   `restore_version` `:3816`; `duplicate_session` `:1693`, the deck dict at `:1746`), `src/api/mcp_server.py`
-  (`deck_changed`, `:941`-`:944`)
+  (`deck_changed`, `:941`-`:944`), `src/api/routes/slides.py` (the `POST /versions/create` handler, `:742`-`:783`)
 - Test: `tests/unit/test_htmlit_versions.py`; one case in `tests/unit/test_mcp_server.py`
 
 **Interfaces:**
@@ -2614,8 +2615,9 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 - Produces:
   - a save point's `deck_json` carries `htmlit_story` and `slide_count` whenever the owner has a story;
   - the `COMPLETE` metadata gains `"htmlit_deck": bool` and `"htmlit_saved": bool`;
-  - `create_version` and `duplicate_session` read the kind with `session_kind` (fail closed: the routes answer
-    503 through Task 3's handler).
+  - the `POST /versions/create` route and `duplicate_session` read the kind with `session_kind` (fail closed:
+    they answer 503 through Task 3's handler);
+  - `create_version` does no kind lookup; it adds the story whenever `htmlit_deck.load` returns one.
 
 The routes are mounted at `/api/slides` (`slides.py:66`) and take `session_id` in the body or the query:
 `POST /api/slides/versions/create` with `{"session_id", "description"}` (`:728`-`:732`),
@@ -2680,6 +2682,14 @@ def test_create_version_and_duplicate_answer_503_when_the_kind_cannot_be_read(tu
     r = turn_env.client.post("/api/slides/versions/create", json={"session_id": turn_env.sid, "description": "v"})
     assert r.status_code == 503 and r.json()["detail"] == htmlit_deck.KIND_UNAVAILABLE_DETAIL
     assert turn_env.client.post(f"/api/sessions/{turn_env.sid}/duplicate", json={}).status_code == 503
+
+def test_the_post_seal_save_point_survives_a_failed_kind_lookup(turn_env, monkeypatch):
+    def boom(*a, **k):
+        raise htmlit_deck.HtmlitKindUnavailableError("db down")
+    monkeypatch.setattr(htmlit_deck, "session_kind", boom)
+    turn_env.complete_turn(intent="build", htmlit_saved=True, story=POV)
+    [sp] = turn_env.save_points()
+    assert json.loads(sp["deck_json"])["htmlit_story"] == POV
 ```
 
 `turn_env` is a fixture in this file: the `env` of `tests/unit/test_generation_rollback.py` (it routes every
@@ -2736,9 +2746,32 @@ Expected: FAIL.
 - The `COMPLETE` metadata (`:2246`-`:2251`): add
   `"htmlit_deck": bool(scoped_vals(final, "htmlit_deck"))` and `"htmlit_saved": bool(scoped_vals(final, "htmlit_saved"))`.
 - `create_version`: after `deck_dict` is final and before the row is written, when
-  `htmlit_deck.session_kind(session_id) == "htmlit"` and `htmlit_deck.load(session_id)` returns a story, set
+  `htmlit_deck.load(session_id)` returns a story, set
   `deck_dict = {**deck_dict, htmlit_deck.STORY_KEY: story, "slide_count": htmlit_deck.topic_count(story)}`.
-  The returned `slide_count` (`:3647`) then reads it.
+  The returned `slide_count` (`:3647`) then reads it. It calls no `session_kind`, so the post-seal save point
+  never loses its version to a failed kind lookup.
+- `slides.py`, the `POST /versions/create` handler (`:742`-`:783`): after the permission check and BEFORE its
+  `try` (whose `except Exception` would turn the error into a 500), call
+  `kind = htmlit_deck.session_kind(request.session_id)`, so a failed lookup raises `HtmlitKindUnavailableError`
+  and Task 3's handler answers 503. Today the handler calls `chat_service.create_save_point`, which raises
+  `ValueError` (a 400) when the deck has no slides, and an html-it deck has none. So inside the `try`, when
+  `kind == "htmlit"`, mint the version the way the post-seal save point does, then return its info:
+
+```python
+        if kind == "htmlit":
+            loaded = htmlit_deck.load(request.session_id)
+            if loaded is None:
+                raise ValueError("No html-it story available to save")
+            version_info = await asyncio.to_thread(
+                get_session_manager().create_version,
+                session_id=request.session_id,
+                description=request.description,
+                deck_dict=htmlit_deck.save_point_snapshot(loaded["story"]),
+                verification_map={},
+            )
+        else:
+            ...  # the existing create_save_point call, unchanged
+```
 - `restore_version`: inside its transaction, after the owner is resolved,
   `htmlit_deck.restore_from_save_point(db, owner.id, deck_dict)` (a no-op without the key).
 - `duplicate_session`: after the new session and its deck row exist, when the source's kind is `htmlit`, copy the
