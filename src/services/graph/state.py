@@ -63,6 +63,10 @@ _EMPTY_FOR: dict[str, Any] = {
     "describe_only":        False,
     # None, not {}: "no slide on stage" — the raw viewer snapshot or nothing.
     "stage_slide":          None,
+    # None, not []: "nothing pointed at" — the element dicts or nothing.
+    "stage_elements":       None,
+    # {}: no slide is edited from its stored HTML; every target builds from the plan.
+    "edit_instructions":    {},
     "landed_positions":     set(),
     "placeheld_positions":  set(),
     "reviewed_positions":   set(),
@@ -306,6 +310,26 @@ class GraphState(TypedDict, total=False):
     # architect retry and the analyst loop run inside the same turn and so keep
     # it.  Single-writer, no reducer; JSON-native ({"turn": str, "vals": dict|None}).
     stage_slide: Optional[dict]
+
+    # The elements the user pointed at on the stage slide (``[{path, tag, label,
+    # text}]`` or ``None``).  Written by invoke_graph on EVERY invocation as
+    # ``scoped(turn_id, ...)`` and read only through scoped_vals, for the same
+    # reason stage_slide is: a pointer from an earlier turn must never read on
+    # this one.  Single-writer, no reducer; JSON-native.
+    stage_elements: Optional[list]
+
+    # The slides this turn EDITS from their stored HTML rather than rebuilding
+    # from the plan (Ask Tellr): ``{position: instruction}``, with ``int`` keys
+    # in the numbering of target_positions (the checkpointer keeps int keys, as
+    # it does for ``slides``).  Written by architect_node only, as
+    # ``scoped(turn_id, ...)``: an operations edit's instructed updates, plus,
+    # on an edit turn, the deck-level re-review's failing slides; ``{}`` when the
+    # turn restyles the deck.  A target without an entry builds from the plan
+    # exactly as before.  Read only through scoped_vals, by build_branch_payload,
+    # which copies a position's entry as ``edit_instruction``; turn-scoped so a
+    # slide edited on turn 1 is not edited again on turn 2.  Single-writer, no
+    # reducer (the architect never runs beside itself).
+    edit_instructions: Optional[dict]
 
     # When this turn started, in epoch seconds: ``time.time()``, never a
     # monotonic clock, because it crosses the checkpointer and the nodes compare

@@ -49,15 +49,17 @@ from src.services.graph_definition_manifest import (
 # promoted deck-style prompt (evals/configs/architect/deck-style-b.yaml), then for the
 # promoted brand-footer prompt (evals/configs/architect/brand-footer.yaml, Addendum A),
 # then for main's Genie One ask_data line (evals/configs/architect/genie-questions.yaml)
-# merged into it (evals/configs/architect/brand-footer-genie.yaml, Ruling RA19).
-HEAD_ARCHITECT_CONTENT_HASH = "4d86a425a9f5b9d389ec39699a5a033654393b9b51c18d85afc84b81b644556d"
+# merged into it (evals/configs/architect/brand-footer-genie.yaml, Ruling RA19), then for
+# the Ask Tellr schema-contract re-pin (SlideOperation.instruction).
+HEAD_ARCHITECT_CONTENT_HASH = "35eb93b9aa49c1a72d6fd9c160168f19f91b807392ca71aef56a33212f7266f5"
 
 # Architect definition hash with prompt_text blanked: pins every non-prompt field
 # (model, overlay, assembly rules, protected assembly, schema contract).
 # Re-pinned for the architect edit operations schema-contract digest, then for the
-# architect deck-style schema-contract digest.
+# architect deck-style schema-contract digest, then for the Ask Tellr
+# schema-contract digest (SlideOperation.instruction).
 HEAD_ARCHITECT_HASH_WITHOUT_PROMPT = (
-    "de59d43a7ff03e4a6e303de0505f35733548af8eafec1d2a6f6b8cd1c0dc9d13"
+    "405700484c2a11ce4eb0bb26592c1ab057ee3292a5f237959317986cf400b4ee"
 )
 
 # builder, fixer and fix_reviewer re-pinned for their promoted deck-style prompts
@@ -71,7 +73,8 @@ HEAD_ARCHITECT_HASH_WITHOUT_PROMPT = (
 # except the cover (evals/configs/{builder,fixer}/one-footer.yaml, Ruling RA15), then the
 # builder for main's SOURCE LINE block merged beside its DECK STYLE block
 # (evals/configs/builder/one-footer-source.yaml, Ruling RA19), then the builder for the
-# PRESENTER TEXT block (evals/configs/builder/presenter-text.yaml, 2026-11-18).
+# PRESENTER TEXT block (evals/configs/builder/presenter-text.yaml, 2026-11-18), then the
+# builder for its EDIT MODE block (evals/configs/builder/ask-tellr.yaml, Ask Tellr Task 5).
 # build_reviewer is unchanged (Ruling R10).
 HEAD_OTHER_ROLE_CONTENT_HASHES = {
     # Re-pinned: the data analyst was upgraded to protected assembly v2 with a Genie One prompt,
@@ -79,8 +82,9 @@ HEAD_OTHER_ROLE_CONTENT_HASHES = {
     # (evals/configs/data_analyst/multi-source.yaml, Task 8b), then for its read-only rule
     # worded as the spec words it (evals/configs/data_analyst/multi-source-b.yaml, final review).
     "data_analyst": "26ca3192ebf6da1ac6f9482d0579ec183a1e353e356cbf064e576f73f07a026e",
-    # Re-pinned for the PRESENTER TEXT block (evals/configs/builder/presenter-text.yaml).
-    "builder": "d2aea387aa38044b2ee13b30f04a4ee259d00a9c47b5338047c89168657c6e51",
+    # Re-pinned for the PRESENTER TEXT block (evals/configs/builder/presenter-text.yaml), then
+    # for the EDIT MODE block (evals/configs/builder/ask-tellr.yaml, Ask Tellr Task 5).
+    "builder": "6acada96d042925478daaad00d68690a2411caa07e177679c397b7c8f42547cc",
     "build_reviewer": "0a8f6a7c6ef13c1acd89960f44a0eaa57ea2e7b1074a1ec191654229d268461f",
     "fixer": "5b0186f54e576b885efad0cd33aa67870ca90db300aae9a3314fa7f713610f8f",
     "fix_reviewer": "1050287f9dfcba60e4b827d7d9c3f93f51e494108e5c0cff764f51f73e6381a2",
@@ -88,7 +92,7 @@ HEAD_OTHER_ROLE_CONTENT_HASHES = {
 }
 
 HEAD_V1_SCHEMA_DIGESTS = {
-    "architect": "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+    "architect": "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
     "data_analyst": "610545fe1d094f2544a5c602c2ebb45f542b813bf47e347e96ba7e22a6bfc281",
     "builder": "fc4bd6a9020b228a79cc0d933066478225947605916e05bd6f44ba7eccc82387",
     "build_reviewer": "50963d37738f8c97b12caa7688d282d3174a1e0c5e3606c8ec7a73c5ae50c70d",
@@ -98,7 +102,7 @@ HEAD_V1_SCHEMA_DIGESTS = {
 }
 
 HEAD_V2_SCHEMA_DIGESTS = {
-    "architect": "0db6fdaf0cec0c6dd2d1b0442c76eb3e41ff54834dd9975e7553a33d37480725",
+    "architect": "2154fe15616ac5923b3e1f3b663f068f2bcdd1e6bdd7518382d135d1bd3fd3b4",
     "data_analyst": "0543006dd98d1d84dc72c1f9b918a97daa93a3020d31e3557b2af8a91715b6c5",
     "builder": "65f29cb9774f96f131dba7dfe48ff04b8775dc0960f95a3c6efc19f326ba6aad",
     "build_reviewer": "20f69d5e65e0b94d4401b0645d16f8b238acd8b4571f9ce184b9d7d9956fc6b1",

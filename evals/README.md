@@ -9,15 +9,19 @@ Real-model runs; results are logged to MLflow.
 - **Configs** (`evals/configs/`). A config is a named variant of one agent's v1 definition.
   `v1-baseline` is the frozen manifest unchanged. YAML configs override the prompt and/or model
   settings. Each config carries a `content_hash`, logged with every run.
-- **Cases** (`evals/packs/<agent>/cases/<case_id>/`). Five per agent (eight for the builder, seven
-  for the build_reviewer, twenty-eight for the architect), 63 in total across the seven
+- **Cases** (`evals/packs/<agent>/cases/<case_id>/`). Five per agent (sixteen for the builder, seven
+  for the build_reviewer, thirty-two for the architect), 75 in total across the seven
   roles (`architect`, `data_analyst`, `builder`, `build_reviewer`, `fixer`, `fix_reviewer`,
   `deck_reviewer`). Each case holds `case.yaml` (`kind` positive or mutation, `fault`, `expect`,
   `design_system_active`), `payload.json` (the agent input), `reference.json` (a known-good output)
-  and `calibration.json` (a `should_fail` output). The architect's six `stage_*` cases per split
+  and `calibration.json` (a `should_fail` output). The architect's ten `stage_*` cases per split
   (`evals/packs/architect/stage_cases.py`) are the only payloads with a non-null `stage_slide`, the
   slide on screen when the message was sent; every other architect payload carries
-  `"stage_slide": null`, as production does with no slide on stage.
+  `"stage_slide": null`, as production does with no slide on stage. Four of them (Ask Tellr,
+  below) also carry `pointed_elements`, the parts of the stage slide the user pointed at, as the
+  payload's last key. The builder's `edit_*` cases (eight train, four held-out) are edits of an
+  existing slide: their payload adds `current_html` (the stored slide, the pointed elements marked
+  `data-tellr-pointed`), `current_scripts` and `edit_instruction`; see "Ask Tellr" below.
   - *Targeted validation 2026-11-12*, on architect content `d6e077d5…`: train 6/6
     (run `f2eef0c9aa8e4447b83d1e4de5107384`), held-out 6/6 production contract and
     intent/operation/layout checks (run `5b63d42f469448f4a63dd886038155e0`), with all
@@ -74,7 +78,10 @@ Real-model runs; results are logged to MLflow.
       `current_deck_spec`. The row passes only if production would not refuse it; the rebuilt
       indices equal `expect.positions`; the new slides equal `expect.inserted` (default none);
       the layout equals `expect.layout` when the case gives one (what tells a delete or a move
-      apart); every slide not rebuilt equals, field for field, the current deck's slide whose row it
+      apart); when the case gives `expect.instructed` (a list of positions, Ask Tellr), those
+      updates carry a non-blank `instruction` and every other update carries none, read from
+      production's `OperationsResult.edits`; every slide not rebuilt equals, field for field, the
+      current deck's slide whose row it
       keeps; and the deck-level fields and design contract equal the (composed) reference's. The
       model's own `target_positions` are noted, not failed. The judge sees an operations answer in its
       composed form (`compose_operations_answer`): the composed `deck_spec`, with `target_positions`
@@ -132,9 +139,25 @@ Real-model runs; results are logged to MLflow.
     (the index's icon-kind handles), the slide must place one of those: a logo alone is not an
     icon (Ruling RA10). Like the deck-style use, it is ANDed into `render_measures` and so skips
     with `--no-render`.
+  - `edit_scope`, for the builder on a case whose payload has `current_html` (Ask Tellr): the
+    edit kept everything outside the elements the user pointed at (`scorers.edit_scope_score`).
+    The input's `current_html` and the output's `html`, as the model returned it, are parsed with
+    production's `parse_slide_body` (html5lib). Each element marked `data-tellr-pointed` in the
+    input, and the element at the same path in the output, stand in as one placeholder; a case's
+    `expect.edit_scope_paths` widens the scope the same way, for an instruction that names the
+    pointed text's box. Everything else must be equal: the same tags, attributes in any order, the
+    same text with whitespace collapsed, comments dropped. So a mark left on a pointed element is
+    fine, and a mark anywhere else fails as a changed attribute. A pointed element missing from the
+    output fails. `current_scripts` is not compared. The fail rationale names the first differing
+    path. It skips a row with no `current_html`. A slide returned unchanged passes it, so the judge
+    is what checks that the change was made.
   - `judge`: an LLM judge (`mlflow.genai.make_judge`) using the pack's `judge_prompt.md`. It compares
     the candidate with the reference and the brief and returns pass or fail. For the builder and the
-    build_reviewer, the brief also carries the payload's `deck_style` when it has one.
+    build_reviewer, the brief also carries the payload's `deck_style` when it has one. The
+    builder's brief also carries `edit_instruction` when the payload has one, and its judge prompt
+    fails a candidate that does not make the change the instruction asks for (the `reference` is
+    the slide with the change made). The stored slide itself is not shown. The architect's brief
+    carries `pointed_elements` when the payload has it.
 - **Row outcome.** A row fails if any scorer fails. It is skipped if the judge is skipped, or if
   every scorer is skipped. Skips cover infra errors (after 3 retries with backoff) and judge errors;
   both are excluded from pass rate.
@@ -145,7 +168,8 @@ Real-model runs; results are logged to MLflow.
     call errored).
   - Metrics: `pass_rate`, `pass_rate/<case_id>`, `repeat_stddev`, `infra_error_count`,
     `judge_error_count`, `mean_latency_ms`, `p95_latency_ms`, `mean_input_tokens`,
-    `mean_output_tokens`, `est_cost_usd`. Cost uses `evals/configs/prices.yaml`, in USD per 1k tokens.
+    `mean_output_tokens`, `est_cost_usd`, and `edit_scope_pass_rate` when the builder's
+    `edit_scope` scored at least one row. Cost uses `evals/configs/prices.yaml`, in USD per 1k tokens.
     An endpoint missing from that file is left unpriced.
 - **Intent report** (`evals/intent_report.py`). Read-only; recomputes two architect numbers from one
   run's MLflow traces, because the `expected_category` scorer fails a row on a wrong intent *or* wrong
@@ -197,8 +221,8 @@ tools; see "Data analyst tools and architect data sources" below).
 
 ## Held-out set
 
-Each agent has a second, separate set of cases (five per agent, eight for the builder, seven for
-the build_reviewer, twenty-eight for the architect; 63 in total) in `evals/packs/<agent>/cases_heldout/`,
+Each agent has a second, separate set of cases (five per agent, twelve for the builder, seven for
+the build_reviewer, thirty-two for the architect; 71 in total) in `evals/packs/<agent>/cases_heldout/`,
 built from a different source deck than the train cases. It has the same four files per case and
 shares each agent's `judge_prompt.md`. Its purpose is to check that a configuration tuned on the train
 cases generalises, rather than having been fitted to them.
@@ -209,7 +233,8 @@ cases generalises, rather than having been fitted to them.
   train sweeps stay in `tellr-agent-eval`. Held-out runs also carry `split=heldout` and their own
   `cases_digest`.
 - **Aggregate-only CLI output.** A held-out sweep prints one line per agent: run id, pass rate, infra
-  error count and judge error count. It prints no case ids, rationales, payloads or references.
+  error count and judge error count, plus `edit_scope_pass_rate` when the run logged it. It prints
+  no case ids, rationales, payloads or references.
   This limits what an operator or an optimiser sees by accident. It is not an access control: the
   case files are in the repository, and the MLflow run still stores per-case metrics and judge
   rationales. `--calibrate --split heldout` also prints its per-case trust table.
@@ -2308,4 +2333,132 @@ What it showed:
   - `HEAD_OTHER_ROLE_CONTENT_HASHES["builder"]` → `d2aea387`;
   - `OUTSIDE_DECK_STYLE_DIGESTS["builder"]` → `f414c40b`. The block applies to every slide, so
     it sits outside the DECK STYLE block;
+  - the contract re-record (`frontend/tests/fixtures/graphLifecycleContract.json`).
+
+## Ask Tellr: the architect writes edit instructions, the builder edits the slide as it stands, 2026-12-04
+
+The user can point at parts of the slide on stage and ask for a change. Two prompts change, both as
+`ask-tellr` configs:
+
+- **Architect** (`evals/configs/architect/ask-tellr.yaml`, `7701c886`). The prompt is the shipped
+  `data-sources-stage` with two blocks changed:
+  - EDITING. An `update` carries `instruction`: one or two plain sentences on what to change on
+    that slide, naming the pointed parts where there are any. It is left out only when the user
+    asks to start the slide over. A layout change to an existing slide is an instructed update, not
+    a replace.
+  - STAGE SLIDE. When the payload carries `pointed_elements`, the message is about those parts of
+    the stage slide. The change is an instructed update of that slide, and nothing else on it
+    changes.
+- **Builder** (`evals/configs/builder/ask-tellr.yaml`, `6acada96`). The prompt is the shipped
+  `presenter-text` plus one EDIT MODE block before IMAGE RULES. When the payload carries
+  `current_html`, the builder returns that slide with only the instructed change. It changes only
+  the elements marked `data-tellr-pointed`, or their container when the instruction names it. It
+  keeps every other element, attribute, class, inline style and handle. It writes no asides and
+  never returns the mark. One revision (R1) added: "When the instruction asks you to shorten text,
+  keep every point it makes and cut words, not points". The first draft (`b7d37474`) shortened a
+  subtitle by dropping one of its two points.
+
+**The cases.**
+- Builder: eight train `edit_*` cases on the Meridian gold slides, plus four held-out. The table
+  case uses `mutations.TABLE_SLIDE`, since no gold slide holds a table. Each case's
+  `current_html` marks the pointed element, and each one gives an instruction:
+  - reword a title;
+  - shorten a subtitle to at most eight words;
+  - colour a pointed box's left border amber;
+  - make three boxes 200px tall;
+  - add a fifth bullet;
+  - change a bar chart to lines;
+  - reword one table cell;
+  - raise the padding of the box that holds a pointed caption (`expect.edit_scope_paths`).
+
+  Each reference makes the change and passes `edit_scope`. Each should_fail is the slide returned
+  unchanged.
+- Architect: four `stage_*` cases per split, scored with `expect.instructed`:
+  - `stage_point_shorter`: "Make this shorter" on pointed text. One instructed update of the stage
+    slide.
+  - `stage_point_redo`: "Redo this slide completely". An update with no instruction.
+  - `stage_titles_shorter`: "Make all the titles shorter", with nothing pointed. One instructed
+    update per slide.
+  - `stage_point_columns`: "Split the bullets into two columns". An instructed update, not a
+    replace.
+
+**`evals.edit_sequence`** (`python -m evals.edit_sequence [--config …] [--profile tellr-dev]`)
+makes five pointed builder edits of one gold slide in a row, through the harness's own `Runner`,
+with no MLflow run, judge or render. The edits are: the title, the subtitle, a bullet added to the
+list, the callout's border, the eyebrow. Each step's input is the previous output, its marks
+stripped and re-marked at the step's own pointer, and each step is scored with `edit_scope`. It
+prints `edit_sequence: k/5` and exits 0 only at 5/5. A step that returns the slide unchanged also
+passes `edit_scope`, so a 5/5 alone does not show that the edits were made: read each step's
+output for that, as this pass did.
+
+**Setup.**
+- Architect `system.ai.claude-opus-5-5`, builder `system.ai.claude-sonnet-5-5`, judge
+  `databricks-claude-sonnet-5`, profile `tellr-dev`.
+- The builder judge prompt gained one fail bullet: with `edit_instruction` in the brief, the
+  reference is the slide with the change made, and a candidate that does not make the change fails.
+- Calibration after that change:
+  - all 16 builder train cases, then the two reworded below: 15/16 trusted. The one miss is
+    `deck_style_icons`, untrusted since 2026-10-30 (decided by `contract` and `render_measures`);
+  - the 4 new architect train cases: trusted.
+- Before any sweep, two train cases were fixed: `edit_chart_type`'s reference (a real line-chart
+  config) and `stage_point_redo`'s should_fail (one the judge can see). Two train instructions
+  were reworded to name their part (the owner's ruling): `edit_colour_box` ("in place of the red"
+  while the label is red too) and `edit_text_in_box` ("this caption", which the judge pinned to the
+  wrong card). No held-out case was changed.
+- Held-out calibration:
+  - builder 8/12 trusted. `deck_style_code` and `deck_style_table` (the judge failed the
+    reference) and `deck_style_icons` (it passed the should_fail) are as on 2026-11-18, and
+    `edit_text_in_box` is new (the judge failed the reference);
+  - the 4 new architect stage cases 3/4: the judge passed `stage_point_redo`'s should_fail.
+
+| Run | Config | Split / cases | Repeats | Rows | Result | Mean in/out tokens |
+|---|---|---|---|---|---|---|
+| acd5b66c | builder ask-tellr draft `b7d37474` | train, 8 `edit_*` | 3 | 24 | `pass_rate=0.875 edit_scope_pass_rate=1.000`; `edit_shorten_paragraph` 0/3 on the judge | 12.31k / 1.38k |
+| 1dad5f79 | builder ask-tellr R1 | train, `edit_shorten_paragraph` | 3 | 3 | `pass_rate=0.000 edit_scope_pass_rate=1.000` (the judge, below) | 11.99k / 1.30k |
+| **4dc92fe4** | builder ask-tellr R1 `6acada96` | train, 8 `edit_*` | 3 | 24 | `pass_rate=0.875 edit_scope_pass_rate=1.000`; 7 cases 3/3, `edit_shorten_paragraph` 0/3 on the judge | 12.35k / 1.43k |
+| a5b3412c | builder v1-baseline `d2aea387` | train, 8 existing | 1 | 8 | 1.000 | 12.79k / 2.20k |
+| 29bc5b77 | builder ask-tellr R1 | train, 8 existing | 1 | 8 | 1.000 | 13.56k / 2.15k |
+| **66842b39** | architect ask-tellr `7701c886` | train, 4 new `stage_*` | 3 | 12 | 1.000 (12/12) | 22.20k / 1.41k |
+| cd1f890e | architect v1-baseline `35eb93b9` | train, 28 existing | 1 | 28 | 1.000 | 21.52k / 1.47k |
+| 75a917e6 | architect ask-tellr | train, 28 existing | 1 | 28 | 1.000 | 21.96k / 1.40k |
+| f53eab48 | builder ask-tellr R1 | held-out (12) | 1 | 12 | `pass_rate=0.917 infra_error_count=0 judge_error_count=0 edit_scope_pass_rate=1.000` (aggregate only) | 12.40k / 1.42k |
+| 1026d19d | architect ask-tellr | held-out (32) | 1 | 32 | `pass_rate=1.000 infra_error_count=0 judge_error_count=2` (aggregate only) | 20.25k / 1.27k |
+
+`edit_sequence` gave 5/5 on the draft and 5/5 on R1, and the recorded outputs show every step made
+its change.
+
+What it showed:
+
+- **Edits stay in scope.** `edit_scope` passed every scored row: 51/51 builder train rows, the 10
+  sequence steps, and 1.000 on held-out.
+- **The architect** passed all 4 new stage cases 3/3 and all 28 existing cases on both configs.
+  No case dropped.
+- **The builder's existing cases** pass 8/8 on both configs.
+- **`edit_shorten_paragraph` and the judge.** All six R1 rows and all three draft rows changed
+  the 17-word subtitle to one line of 7 or 8 words, within the limit of 8. R1's rows keep both of
+  its points ("HTML, CSS, JavaScript slides rendered in any browser"). The judge failed all of
+  them:
+  - in some rows its rationale concludes that the candidate "meets the bar" or "should actually
+    pass", after a FAIL verdict (the prompt asks for the verdict first);
+  - in others it counts 8 words as nine.
+
+  For this case only, the case was read from the traces (supervisor ruling W29): the subtitle
+  changed, it is one line, it has at most eight words by `str.split()`, and `edit_scope` passed.
+  On those checks it passes 3/3 in run 4dc92fe4. Its judge verdict is reported, not counted. The
+  harness's `pass_rate` above is as logged. A reason-first builder judge prompt is a follow-up.
+- **Held-out** (aggregate only). The builder scored 0.917 (11/12) with `edit_scope` 1.000,
+  against a bar of ≥ 11/12 and 1.000. The architect scored 1.000 with 2 judge errors, against a
+  bar of ≥ 30/32, which holds even if both skipped rows had failed.
+- **Token change.** On the existing train cases the builder's mean input grows from 12.79k to
+  13.56k tokens (+0.77k, +6%) for the longer prompt. On the new edit cases, where the payload
+  carries the slide's HTML, `ask-tellr`'s mean input is 12.35k.
+- **Spend: about USD 29.1 of the USD 30 cap for the whole task**, estimated from measured tokens
+  at USD 4 / 20 (architect) and USD 2 / 10 (builder) per million, plus USD 0.05 a judge call.
+- **Promotion.** `python -m evals.harness.promote --config builder=evals/configs/builder/ask-tellr.yaml --config architect=evals/configs/architect/ask-tellr.yaml --run-id builder=4dc92fe4e4074a3eb5cf3951805d2677 --run-id architect=66842b39c12342ce95314990f8f66d4a`
+  (dry run first) moved the architect from `35eb93b9` to `7701c886` and the builder from
+  `d2aea387` to `6acada96`. The by-hand pins that followed:
+  - `HEAD_OTHER_ROLE_CONTENT_HASHES["builder"]` → `6acada96`;
+  - `OUTSIDE_DECK_STYLE_DIGESTS["builder"]` → `7c23a98b`. EDIT MODE applies to every edit, so it
+    sits outside the DECK STYLE block;
+  - the hashing literal → `837accc7`;
   - the contract re-record (`frontend/tests/fixtures/graphLifecycleContract.json`).

@@ -288,20 +288,24 @@ class TestScopedVals:
         AI Gateway MCP connections added ``gateway_usage`` and ``gateway_images``;
         the architect's ``generate_image`` tool added ``generated_images`` and
         ``image_tool_usage`` (both ``[]``); the architect stage context added
-        ``stage_slide`` (``None``).
+        ``stage_slide`` (``None``); Ask Tellr added ``stage_elements`` (``None``)
+        and the builder's ``edit_instructions`` (``{}``).
         """
         expected = {
-            "describe_only", "stage_slide",
+            "describe_only", "stage_slide", "stage_elements",
             "landed_positions", "placeheld_positions", "reviewed_positions",
             "slides", "dispatched_at", "fix_map", "fixed",
             "emitted_style_blocks", "foreman_wakes",
             "analyst_figures", "analyst_rounds",
             "gateway_usage", "gateway_images",
             "generated_images", "image_tool_usage",
+            "edit_instructions",
         }
         assert set(_EMPTY_FOR.keys()) == expected
+        assert _EMPTY_FOR["edit_instructions"] == {}
         assert _EMPTY_FOR["generated_images"] == []
         assert _EMPTY_FOR["image_tool_usage"] == []
+        assert _EMPTY_FOR["stage_elements"] is None
 
     def test_describe_only_defaults_to_the_SAFE_value(self):
         """It gates a destructive branch, so "no flag" must mean "may build".

@@ -8,7 +8,7 @@
  *
  * The slide's own scripts share the frame and can post too, so the stage reads every
  * message through parseBridgeMessage: a strict shape check that returns null for anything
- * that is not exactly one of the ten BridgeToParent variants.
+ * that is not exactly one of the eleven BridgeToParent variants.
  */
 
 export type FormatCommand = 'bold' | 'italic' | 'underline' | 'addBullet';
@@ -65,7 +65,13 @@ export type BridgeToParent =
       metaKey: boolean;
       altKey: boolean;
     }
-  | { type: 'tellr:edit-wheel'; deltaY: number };
+  | { type: 'tellr:edit-wheel'; deltaY: number }
+  /**
+   * Ask Tellr: posted on every mousedown, before any edit-start. pointId is the nearest pointable
+   * element's data-tellr-point (null for the slide background), rect its box (null with a null
+   * pointId), and additive whether Cmd/Ctrl was held (that mousedown opens no box).
+   */
+  | { type: 'tellr:edit-point'; pointId: string | null; rect: SelectionRect | null; additive: boolean };
 
 /**
  * Parent to bridge.
@@ -78,13 +84,17 @@ export type BridgeToParent =
  *     would close the box.
  *   - edit-resume: the menu closed; focus goes back to the box with its selection.
  *   - edit-exit: the user clicked away while the menu held the box; close it and commit.
+ *   - edit-pointed: outline exactly the elements with these point ids (Ask Tellr), with or
+ *     without a box open. The bridge sets data-tellr-pointed-on on them only, and keeps it off
+ *     every commit.
  */
 export type ParentToBridge =
   | { type: 'tellr:edit-format'; command: FormatCommand }
   | { type: 'tellr:edit-style'; property: TextStyleProperty; value: string | null }
   | { type: 'tellr:edit-hold'; seq: number }
   | { type: 'tellr:edit-resume' }
-  | { type: 'tellr:edit-exit' };
+  | { type: 'tellr:edit-exit' }
+  | { type: 'tellr:edit-pointed'; ids: string[] };
 
 type Fields = Record<string, unknown>;
 
@@ -181,6 +191,14 @@ export function parseBridgeMessage(data: unknown): BridgeToParent | null {
     case 'tellr:edit-wheel': {
       const { deltaY } = data;
       return isNumber(deltaY) ? { type: 'tellr:edit-wheel', deltaY } : null;
+    }
+    case 'tellr:edit-point': {
+      const { pointId, additive } = data;
+      const rect = parseRect(data.rect);
+      if ((pointId !== null && !isString(pointId)) || rect === undefined || !isBoolean(additive)) {
+        return null;
+      }
+      return { type: 'tellr:edit-point', pointId, rect, additive };
     }
     default:
       return null;

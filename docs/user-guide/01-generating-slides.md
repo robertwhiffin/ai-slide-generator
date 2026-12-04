@@ -168,6 +168,18 @@ You can change text on a slide directly, without asking the assistant. Click the
 - **When you cannot edit:** text cannot be edited while the assistant is working on the deck, or if you can only view the deck.
 - **Not editable:** charts, images and icons.
 
+## Asking Tellr about part of a slide
+
+To change one part of a slide, point at it and say what you want. Click the title, a bullet list, a chart or any other part of the slide. It gets an outline, and a **✦ Ask Tellr** button appears next to it. Press the button, type what you want (for example "Make this shorter") and press Enter or **Send**. Tellr changes the slide with those parts in mind.
+
+- **Several parts:** hold ⌘ (Mac) or Ctrl (Windows) while you click to add a part to your choice, or take it out again. You can point at up to 20 parts.
+- **Starting again:** click the slide's background, or press Escape, to clear what you pointed at.
+- **In the chat:** your message shows what you pointed at in its own words, such as **Slide 4 · “Drukhari”**, or **Slide 4 · 2 items** for several (hover over it to see each one).
+- **If the slide changed:** if the slide changed before Tellr got to your request, Tellr tells you it could not find what you pointed at and treats your request as being about the whole slide.
+- **Other changes:** if Tellr fixes something else on the slide while making your change, it tells you what.
+- **When you cannot ask:** the button is not shown while the assistant is working on the deck, if you can only view the deck, or in a deck started in Legacy mode.
+- **Older versions:** Ask Tellr appears only on decks that use the latest version.
+
 ## Review Feedback
 
 Each slide is checked as it lands. Anything the review finds appears in the feedback drawer under the slide, and the slide's thumbnail shows an amber dot until you have seen it.

@@ -3,12 +3,14 @@
  *
  * The bridge runs inside the sandboxed slide frame. The slide's own scripts run in the same
  * frame and can post too (spec section 7), so the parent reads every message through
- * parseBridgeMessage. That is a strict shape check over the eight BridgeToParent variants.
- * A valid message comes back equal to its input. Anything else comes back as null: the
- * presentation-mode `tellr:slide-key` type, the parent-to-bridge `tellr:edit-format` type, and
- * any missing or ill-typed field.
+ * parseBridgeMessage. That is a strict shape check over the eleven BridgeToParent variants.
+ * A valid message comes back equal to its input, and an extra key is dropped (the result holds
+ * only the variant's declared fields). Anything else comes back as null: the presentation-mode
+ * `tellr:slide-key` type, the parent-to-bridge types, and any missing or ill-typed field.
  *
  * Sources: the task-2 brief (Interfaces and Step 1), PLAN-CORRECTIONS C2, supervisor rulings.
+ * Ask Tellr (Task 6) adds `tellr:edit-point`: the task-6 brief (Interfaces, Step 1),
+ * PLAN-CORRECTIONS C31, supervisor ruling X14.
  */
 import { describe, expect, it } from 'vitest';
 import { parseBridgeMessage } from './editBridgeProtocol';
@@ -51,6 +53,28 @@ const VALID = {
     altKey: false,
   },
   wheel: { type: 'tellr:edit-wheel', deltaY: -120 },
+  // Task 6: a point at an element (its id and box), or at the slide background (null, null).
+  point: {
+    type: 'tellr:edit-point',
+    pointId: '3',
+    rect: { x: 88, y: 170.5, width: 640, height: 76.25 },
+    additive: false,
+  },
+  pointAdditive: {
+    type: 'tellr:edit-point',
+    pointId: '0',
+    rect: { x: 0, y: 0, width: 1280, height: 48 },
+    additive: true,
+  },
+  pointBackground: { type: 'tellr:edit-point', pointId: null, rect: null, additive: false },
+  // X14: the fields are checked independently; there is no rule across them.
+  pointIdNoRect: { type: 'tellr:edit-point', pointId: '7', rect: null, additive: true },
+  pointRectNoId: {
+    type: 'tellr:edit-point',
+    pointId: null,
+    rect: { x: 1, y: 2, width: 3, height: 4 },
+    additive: false,
+  },
 } as const;
 
 /** A deep copy with one field replaced (or removed when value is REMOVE). */
@@ -71,7 +95,7 @@ describe('parseBridgeMessage accepts each BridgeToParent variant (brief Step 1)'
     expect(parseBridgeMessage(input)).toEqual(sample);
   });
 
-  it('covers all ten message types', () => {
+  it('covers all eleven message types', () => {
     const types = new Set(Object.values(VALID).map((m) => m.type));
     expect([...types].sort()).toEqual(
       [
@@ -81,6 +105,7 @@ describe('parseBridgeMessage accepts each BridgeToParent variant (brief Step 1)'
         'tellr:edit-held',
         'tellr:edit-dismiss',
         'tellr:edit-key',
+        'tellr:edit-point',
         'tellr:edit-ready',
         'tellr:edit-selection',
         'tellr:edit-start',
@@ -90,6 +115,14 @@ describe('parseBridgeMessage accepts each BridgeToParent variant (brief Step 1)'
     for (const sample of Object.values(VALID)) {
       expect(parseBridgeMessage(JSON.parse(JSON.stringify(sample)))).not.toBeNull();
     }
+  });
+
+  it.each(Object.entries(VALID))('drops an extra key from %s: the result holds only the declared fields (C31)', (_name, sample) => {
+    const input = { ...JSON.parse(JSON.stringify(sample)), extra: 'smuggled', id2: 5 };
+    const parsed = parseBridgeMessage(input);
+    expect(parsed).toEqual(sample);
+    expect(parsed).not.toHaveProperty('extra');
+    expect(parsed).not.toHaveProperty('id2');
   });
 });
 
@@ -138,6 +171,11 @@ describe('parseBridgeMessage rejects anything else (brief Step 1)', () => {
     expect(parseBridgeMessage({ type: 'tellr:edit-hold' })).toBeNull();
     expect(parseBridgeMessage({ type: 'tellr:edit-resume' })).toBeNull();
     expect(parseBridgeMessage({ type: 'tellr:edit-exit' })).toBeNull();
+  });
+
+  it('rejects the parent-to-bridge tellr:edit-pointed message: it is not a BridgeToParent (Task 6, X14)', () => {
+    expect(parseBridgeMessage({ type: 'tellr:edit-pointed', ids: ['0', '3'] })).toBeNull();
+    expect(parseBridgeMessage({ type: 'tellr:edit-pointed', ids: [] })).toBeNull();
   });
 
   it.each([
@@ -199,6 +237,33 @@ describe('parseBridgeMessage rejects anything else (brief Step 1)', () => {
     ['selection with style.fontSize missing', VALID.selectionStyled, ['style', 'fontSize'], REMOVE],
     ['selection with style.fontSize: -1', VALID.selectionStyled, ['style', 'fontSize'], -1],
   ] as Array<[string, object, string[], unknown]>)('rejects %s', (_name, base, path, value) => {
+    expect(parseBridgeMessage(withField(base, path, value))).toBeNull();
+  });
+
+  // Task 6, edit-point (X14): pointId is a string or null, rect is null or four finite numbers,
+  // additive is a boolean, each checked on its own. Each case first checks that its valid base
+  // parses, so a rejection is about the bad field and never only about an unknown type.
+  it.each([
+    ['point with pointId: 3', VALID.point, ['pointId'], 3],
+    ['point with pointId: {}', VALID.point, ['pointId'], {}],
+    ['point with pointId: ["3"]', VALID.point, ['pointId'], ['3']],
+    ['point with pointId: false', VALID.pointBackground, ['pointId'], false],
+    ['point with no pointId', VALID.point, ['pointId'], REMOVE],
+    ['point with additive: "true"', VALID.point, ['additive'], 'true'],
+    ['point with additive: 1', VALID.pointAdditive, ['additive'], 1],
+    ['point with additive: null', VALID.point, ['additive'], null],
+    ['point with no additive', VALID.point, ['additive'], REMOVE],
+    ['point with rect: "0,0,1,1"', VALID.point, ['rect'], '0,0,1,1'],
+    ['point with rect: {x: "1"}', VALID.point, ['rect'], { x: '1' }],
+    ['point with rect: []', VALID.point, ['rect'], []],
+    ['point with rect.x: "88"', VALID.point, ['rect', 'x'], '88'],
+    ['point with rect.width missing', VALID.point, ['rect', 'width'], REMOVE],
+    ['point with rect.height: null', VALID.point, ['rect', 'height'], null],
+    ['point with rect.y: Infinity', VALID.point, ['rect', 'y'], Infinity],
+    ['point with rect.x: NaN', VALID.point, ['rect', 'x'], NaN],
+    ['point with no rect', VALID.pointBackground, ['rect'], REMOVE],
+  ] as Array<[string, object, string[], unknown]>)('rejects %s (its valid base is accepted)', (_name, base, path, value) => {
+    expect(parseBridgeMessage(JSON.parse(JSON.stringify(base))), 'the valid base').toEqual(base);
     expect(parseBridgeMessage(withField(base, path, value))).toBeNull();
   });
 });

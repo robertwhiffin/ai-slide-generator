@@ -1179,6 +1179,7 @@ class ChatService:
         engine_mode: str = "monolith",
         user_message_persisted: bool = False,
         stage_slide: Optional[Dict[str, Any]] = None,
+        stage_elements: Optional[List[Dict[str, Any]]] = None,
     ) -> Generator[StreamEvent, None, None]:
         """Send a message and yield streaming events.
 
@@ -1208,6 +1209,9 @@ class ChatService:
                 the slide on stage when the message was sent.  Graph-only: it
                 is handed to the graph limb and seeded on the graph's initial
                 state; the monolith path ignores it.
+            stage_elements: Optional list of the elements the user pointed at
+                on the stage slide (``{path, tag, label, text}`` dicts).
+                Graph-only, like ``stage_slide``; the monolith path ignores it.
 
         Yields:
             StreamEvent objects for real-time display
@@ -1290,6 +1294,7 @@ class ChatService:
                 is_first_message=is_first_message,
                 request_id=request_id,
                 stage_slide=stage_slide,
+                stage_elements=stage_elements,
             )
             return
 
@@ -1958,6 +1963,7 @@ class ChatService:
         is_first_message: bool = False,
         request_id: Optional[str] = None,
         stage_slide: Optional[Dict[str, Any]] = None,
+        stage_elements: Optional[List[Dict[str, Any]]] = None,
     ) -> Generator[StreamEvent, None, None]:
         """Run one turn on the LangGraph engine, yielding events as they arrive.
 
@@ -2018,6 +2024,9 @@ class ChatService:
                 included -- because turn state accumulates across a
                 checkpointed thread: omitting the key would let a stage-less
                 turn inherit an earlier turn's stage.
+            stage_elements: The elements the user pointed at on the stage slide,
+                or ``None``.  Seeded the same way (``None`` included); an empty
+                list counts as nothing.
 
         Yields:
             Every ``StreamEvent`` the graph emits, then ``COMPLETE`` carrying
@@ -2067,7 +2076,11 @@ class ChatService:
             try:
                 state_container["state"] = invoke_graph(
                     session_id,
-                    {"architect_message": message, "stage_slide": stage_slide},
+                    {
+                        "architect_message": message,
+                        "stage_slide": stage_slide,
+                        "stage_elements": stage_elements or None,
+                    },
                     emitter=event_queue,
                     request_id=request_id,
                 )

@@ -1,0 +1,29 @@
+{
+  "intent": "edit",
+  "message": "I'll set the four bullets on slide 2 in two columns.",
+  "deck_spec": null,
+  "data_request": null,
+  "target_positions": [],
+  "proposed_design_contract": null,
+  "operations": [
+    {
+      "op": "update",
+      "position": 1,
+      "after_position": null,
+      "slides": [
+        {
+          "purpose": "Frame the problem — why presentation quality matters and where PowerPoint falls short",
+          "content_brief": "Explain that presentations are a primary vehicle for persuasion and decision-making, yet most are constrained by a 30-year-old format. Use bullet points set in two columns of two, side by side, with a callout highlighting common PowerPoint pain points: font substitution, fixed-resolution layouts, bloated file sizes (8–15 MB average), and version-control headaches",
+          "assumes": "The audience has experienced frustration with PowerPoint at least once",
+          "hands_off": "PowerPoint's legacy architecture imposes real limits on presentation quality",
+          "data_references": [],
+          "slide_type": null,
+          "template_section_index": null,
+          "look": null
+        }
+      ],
+      "instruction": "Put the four bullets in two columns of two, side by side, keeping their wording."
+    }
+  ],
+  "deck_changes": null
+}

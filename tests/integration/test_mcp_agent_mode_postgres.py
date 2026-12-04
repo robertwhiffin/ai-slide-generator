@@ -172,6 +172,8 @@ def _graph_payload(session_id: str, message: str) -> Dict[str, Any]:
         "image_ids": None,
         "engine_mode": "graph",
         "stage_slide": None,
+        # Ask Tellr: MCP points at nothing.
+        "stage_elements": None,
     }
 
 

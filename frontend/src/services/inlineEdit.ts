@@ -6,7 +6,8 @@
  *     data-tellr-edit-kind="text|list". Ids are document-order indices.
  *   - mergeUnitEdit sanitises one unit's edited innerHTML and writes it into the annotated
  *     copy, keeping every annotation.
- *   - stripEditAnnotations removes the annotations, giving the HTML that is saved.
+ *   - stripEditAnnotations removes the annotations, giving the HTML that is saved. That
+ *     includes the pointing annotations (pointing.ts), which are never saved either.
  *
  * Every parse happens in body context (a `<body>` prefix), as the stage's own document
  * does. A bare fragment parse would hoist a leading <style> into <head> and lose it.
@@ -22,6 +23,16 @@ export const MAX_UNIT_HTML_LENGTH = 20_000;
  * earlier session can still be cleared. It is saved with the slide (empty value).
  */
 export const STYLE_MARKER_ATTR = 'data-tellr-style';
+/**
+ * Ask Tellr's pointing annotations. They are defined here, not in pointing.ts (which exports
+ * them as its interface), so this module can strip and refuse them without importing
+ * pointing.ts, which imports this one.
+ *   - POINT_ID_ATTR marks each pointable element with its id (pointing.ts annotatePointables).
+ *   - POINTED_ON_ATTR is the edit bridge's live outline on a pointed element, in the frame's DOM
+ *     only.
+ */
+export const POINT_ID_ATTR = 'data-tellr-point';
+export const POINTED_ON_ATTR = 'data-tellr-pointed-on';
 
 export type UnitKind = 'text' | 'list';
 
@@ -38,7 +49,8 @@ const SKIP = new Set(
 );
 const SKIP_SELECTOR = [...SKIP].join(',');
 
-const INLINE = new Set(
+/** Inline tags: an element made only of these (and text) is a text unit. */
+export const INLINE: ReadonlySet<string> = new Set(
   (
     'a abbr b bdi bdo br cite code data del dfn em font i ins kbd label mark q s samp ' +
     'small span strong sub sup time u var wbr'
@@ -62,7 +74,8 @@ function hasText(node: Node): boolean {
   return /\S/.test(node.textContent ?? '');
 }
 
-function isInlineOnly(el: Element): boolean {
+/** Whether every element under `el` is an inline tag. */
+export function isInlineOnly(el: Element): boolean {
   return Array.from(el.children).every((child) => INLINE.has(tag(child)) && isInlineOnly(child));
 }
 
@@ -91,11 +104,27 @@ function isTextUnit(el: Element, body: HTMLElement): boolean {
   );
 }
 
+/** Removes the pointing annotations from every element under `root`. */
+export function removePointAnnotations(root: ParentNode): void {
+  root.querySelectorAll(`[${POINT_ID_ATTR}],[${POINTED_ON_ATTR}]`).forEach((el) => {
+    el.removeAttribute(POINT_ID_ATTR);
+    el.removeAttribute(POINTED_ON_ATTR);
+  });
+}
+
 function removeAnnotations(root: ParentNode): void {
   root.querySelectorAll(`[${EDIT_ID_ATTR}],[${EDIT_KIND_ATTR}]`).forEach((el) => {
     el.removeAttribute(EDIT_ID_ATTR);
     el.removeAttribute(EDIT_KIND_ATTR);
   });
+  removePointAnnotations(root);
+}
+
+/** The innerHTML `el` would have with no pointing annotations, without changing `el`. */
+function innerHtmlWithoutPoints(el: Element): string {
+  const copy = el.cloneNode(true) as Element;
+  removePointAnnotations(copy);
+  return copy.innerHTML;
 }
 
 export function annotateEditableUnits(html: string): AnnotatedSlide {
@@ -126,16 +155,25 @@ export function stripEditAnnotations(annotatedHtml: string): string {
 
 // ── sanitiser ────────────────────────────────────────────────────────────────
 
-/** Lower-case tag plus the sorted `name=value` attribute pairs. */
+/**
+ * Lower-case tag plus the sorted `name=value` attribute pairs. The point annotations are left
+ * out: a kept element loses them anyway (isForbiddenAttr), so after one commit the base no longer
+ * carries them while the live frame still does, and they must not decide what is kept.
+ */
 function signature(el: Element): string {
   const attrs = Array.from(el.attributes)
+    .filter((a) => !a.name.startsWith(POINT_ID_ATTR))
     .map((a) => `${a.name}=${a.value}`)
     .sort();
   return `${tag(el)}|${attrs.join('|')}`;
 }
 
+/**
+ * Attributes an edited element never keeps: the edit and point annotations (every
+ * data-tellr-point* name, the server's data-tellr-pointed mark included) and contenteditable.
+ */
 function isForbiddenAttr(name: string): boolean {
-  return name.startsWith(EDIT_ID_ATTR) || name === 'contenteditable';
+  return name.startsWith(EDIT_ID_ATTR) || name.startsWith(POINT_ID_ATTR) || name === 'contenteditable';
 }
 
 interface Ctx {
@@ -373,7 +411,9 @@ export function mergeUnitEdit(
       ? sanitiseList(edited, ctx)
       : sanitiseInline(edited, ctx);
 
-  const before = unit.innerHTML;
+  // The kept elements lose their point annotations (isForbiddenAttr), so a merge that differs
+  // from the unit only in those is no change.
+  const before = innerHtmlWithoutPoints(unit);
   unit.replaceChildren(...nodes);
   if (!keepNbsp) replaceNbsp(unit);
   if (unit.innerHTML === before) return { html: annotatedHtml, changed: false };

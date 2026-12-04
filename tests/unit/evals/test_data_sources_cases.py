@@ -61,8 +61,10 @@ NEW_DECK = ("genie_agent_listed_needs_figures", "no_sources_needs_figures")
 #: The cases that start from a seeded deck.
 SEEDED = ("write_request_refused", "sources_listed_no_data_needed")
 #: The keys of every production first call of the architect (``architect_node``); the retry's
-#: ``rejected_edit`` is the one key a first call never carries.
-FIRST_CALL_KEYS = MODEL_PAYLOAD_KEYS[AGENT] - {"rejected_edit"}
+#: ``rejected_edit`` is the one key a first call never carries.  Ask Tellr's
+#: ``pointed_elements`` is sent only when the user pointed at the stage slide, which
+#: none of these cases does.
+FIRST_CALL_KEYS = MODEL_PAYLOAD_KEYS[AGENT] - {"rejected_edit", "pointed_elements"}
 
 
 def _cases() -> dict:

@@ -181,3 +181,150 @@ describe('no stage: the field is absent (controls; these pass before the change 
     expect(posted[0].body).not.toHaveProperty('stage_slide');
   });
 });
+
+// ── Task 7: Ask Tellr ─────────────────────────────────────────────────────────
+//
+// Contract (task-7-brief.md, ruling Y9): streamChat, submitChatAsync, startPolling and
+// sendChatMessage take a trailing `stageElements?` AFTER `stageSlide`, sent as `stage_elements`
+// only when deckMode === 'agent' and the list is non-empty; otherwise the key is absent, so every
+// existing body-shape pin holds.
+
+/** Structural mirror of StageElementRef (= pointing.ts PointedElement). */
+interface StageElement { path: string; tag: string; label: string; text: string }
+
+const ELEMENTS: StageElement[] = [
+  { path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly review' },
+  { path: '0.2.1', tag: 'li', label: 'Text', text: 'Two' },
+];
+
+describe('stage_elements on the chat request bodies (Ask Tellr)', () => {
+  let cancel: (() => void) | null = null;
+
+  afterEach(() => {
+    cancel?.();
+    cancel = null;
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('streamChat POSTs stage_elements after stage_slide, beside every existing field', async () => {
+    const posted: Posted[] = [];
+    const fetchMock = stubFetch(posted);
+
+    cancel = streamChat('sess-1', 'make it punchier', SLIDE_CONTEXT, () => {}, () => {}, ['img-1'], AGENT_CONFIG, MODE, STAGE, ELEMENTS);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0].url).toContain('/api/chat/stream');
+    expect(posted[0].body.stage_elements).toEqual(ELEMENTS);
+    expect(posted[0].body).toMatchObject({
+      session_id: 'sess-1',
+      message: 'make it punchier',
+      slide_context: { indices: [1], slide_htmls: ['<div class="slide">two</div>'] },
+      image_ids: ['img-1'],
+      agent_config: { tools: [] },
+      deck_mode: 'agent',
+      stage_slide: { slide_number: 3, slide_id: 'slide-uuid-c' },
+    });
+  });
+
+  it('submitChatAsync POSTs stage_elements after stage_slide, beside every existing field', async () => {
+    const posted: Posted[] = [];
+    stubFetch(posted);
+
+    await expect(submitChatAsync('sess-1', 'make it punchier', SLIDE_CONTEXT, ['img-1'], AGENT_CONFIG, MODE, STAGE, ELEMENTS))
+      .resolves.toEqual({ request_id: 'req-stage' });
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0].url).toContain('/api/chat/async');
+    expect(posted[0].body.stage_elements).toEqual(ELEMENTS);
+    expect(posted[0].body).toMatchObject({
+      session_id: 'sess-1',
+      message: 'make it punchier',
+      slide_context: { indices: [1], slide_htmls: ['<div class="slide">two</div>'] },
+      image_ids: ['img-1'],
+      agent_config: { tools: [] },
+      deck_mode: 'agent',
+      stage_slide: { slide_number: 3, slide_id: 'slide-uuid-c' },
+    });
+  });
+
+  it.each<{ transport: string; polling: boolean; url: string }>([
+    { transport: 'SSE', polling: false, url: '/api/chat/stream' },
+    { transport: 'polling (through startPolling)', polling: true, url: '/api/chat/async' },
+  ])('sendChatMessage threads stage_elements over $transport', async ({ polling, url }) => {
+    if (polling) vi.stubEnv('VITE_USE_POLLING', 'true');
+    const posted: Posted[] = [];
+    const fetchMock = stubFetch(posted);
+
+    cancel = sendChatMessage('sess-1', 'hello', undefined, () => {}, () => {}, undefined, undefined, MODE, STAGE, ELEMENTS);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    expect(posted).toHaveLength(1);
+    expect(posted[0].url).toContain(url);
+    expect(posted[0].body.stage_elements).toEqual(ELEMENTS);
+    expect(posted[0].body.stage_slide).toEqual({ slide_number: 3, slide_id: 'slide-uuid-c' });
+    expect(posted[0].body.deck_mode).toBe('agent');
+  });
+
+  it.each<{ transport: string; polling: boolean; url: string }>([
+    { transport: 'SSE', polling: false, url: '/api/chat/stream' },
+    { transport: 'polling', polling: true, url: '/api/chat/async' },
+  ])('a Legacy send over $transport never carries stage_elements, even when given', async ({ polling, url }) => {
+    if (polling) vi.stubEnv('VITE_USE_POLLING', 'true');
+    const posted: Posted[] = [];
+    const fetchMock = stubFetch(posted);
+
+    cancel = sendChatMessage('sess-1', 'hello', undefined, () => {}, () => {}, undefined, undefined, 'legacy', STAGE, ELEMENTS);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+    expect(posted[0].url).toContain(url);
+    expect(posted[0].body).not.toHaveProperty('stage_elements');
+    expect(posted[0].body.deck_mode).toBe('legacy');
+  });
+
+  it('streamChat and submitChatAsync called directly drop stage_elements for Legacy and for no mode', async () => {
+    const posted: Posted[] = [];
+    const fetchMock = stubFetch(posted);
+
+    cancel = streamChat('sess-1', 'hello', undefined, () => {}, () => {}, undefined, undefined, 'legacy', undefined, ELEMENTS);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await submitChatAsync('sess-1', 'hello', undefined, undefined, undefined, 'legacy', undefined, ELEMENTS);
+    await submitChatAsync('sess-1', 'hello', undefined, undefined, undefined, undefined, undefined, ELEMENTS);
+
+    expect(posted).toHaveLength(3);
+    for (const p of posted) expect(p.body).not.toHaveProperty('stage_elements');
+    // Control: the same direct call on an Agent deck carries them.
+    await submitChatAsync('sess-1', 'hello', undefined, undefined, undefined, MODE, undefined, ELEMENTS);
+    expect(posted[3].body.stage_elements).toEqual(ELEMENTS);
+  });
+
+  it.each<{ transport: string; polling: boolean }>([
+    { transport: 'SSE', polling: false },
+    { transport: 'polling', polling: true },
+  ])('an empty list is omitted over $transport, beside a control send that carries one', async ({ polling }) => {
+    if (polling) vi.stubEnv('VITE_USE_POLLING', 'true');
+    const posted: Posted[] = [];
+    const fetchMock = stubFetch(posted);
+
+    const c1 = sendChatMessage('sess-1', 'hello', undefined, () => {}, () => {}, undefined, undefined, MODE, STAGE, []);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    cancel = sendChatMessage('sess-1', 'again', undefined, () => {}, () => {}, undefined, undefined, MODE, STAGE, ELEMENTS);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    c1();
+
+    const byMessage = Object.fromEntries(posted.map((p) => [p.body.message, p.body]));
+    expect(byMessage.hello).not.toHaveProperty('stage_elements');
+    expect(byMessage.again.stage_elements).toEqual(ELEMENTS);
+  });
+
+  it('no stage elements given: the key is absent (control; passes before the change too)', async () => {
+    const posted: Posted[] = [];
+    stubFetch(posted);
+
+    await submitChatAsync('sess-1', 'hello', undefined, undefined, undefined, MODE, STAGE);
+    await submitChatAsync('sess-1', 'hello', undefined, undefined, undefined, MODE, STAGE, undefined);
+
+    for (const p of posted) expect(p.body).not.toHaveProperty('stage_elements');
+  });
+});

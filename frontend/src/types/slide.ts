@@ -1,5 +1,6 @@
 import type { VerificationResult } from './verification';
 import type { SlideFinding } from './finding';
+import type { PointedElement } from '../services/pointing';
 
 export interface Slide {
   index: number;
@@ -159,6 +160,9 @@ export interface StageSlideContext {
   slide_number: number;
   slide_id?: string;
 }
+
+/** One element the user pointed at on the stage (Ask Tellr); the request's `stage_elements` item. */
+export type StageElementRef = PointedElement;
 
 export interface SlideContext {
   indices: number[];

@@ -52,18 +52,20 @@ SCHEMA_CONTRACT_LEDGER = {
     ("architect", 2, "9d83be8d41cae5550012e7a32c83f126ce38fb70965c46f749f53c8032102132"),
     ("architect", 1, "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab"),
     ("architect", 2, "0db6fdaf0cec0c6dd2d1b0442c76eb3e41ff54834dd9975e7553a33d37480725"),
+    ("architect", 1, "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274"),
+    ("architect", 2, "2154fe15616ac5923b3e1f3b663f068f2bcdd1e6bdd7518382d135d1bd3fd3b4"),
 }
 
 #: The one live digest per ``(role, version)``; every other ledger row is historical.
 LIVE_SCHEMA_CONTRACT_DIGESTS = {
-    ("architect", 1): "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+    ("architect", 1): "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
     ("data_analyst", 1): "610545fe1d094f2544a5c602c2ebb45f542b813bf47e347e96ba7e22a6bfc281",
     ("builder", 1): "fc4bd6a9020b228a79cc0d933066478225947605916e05bd6f44ba7eccc82387",
     ("build_reviewer", 1): "50963d37738f8c97b12caa7688d282d3174a1e0c5e3606c8ec7a73c5ae50c70d",
     ("fixer", 1): "7a4e984c602d16ea73c2f5f3f26ac385c440527001fa14b1cfb5c1245de12297",
     ("fix_reviewer", 1): "31ff0a6d02cefb7db4cd2c499b4e7905fdadcda789c658e1c7605cdde01020df",
     ("deck_reviewer", 1): "56c7ce141e07a70fc2c57f614e915ebb9e3914d24b3c11057401c4cc1c637467",
-    ("architect", 2): "0db6fdaf0cec0c6dd2d1b0442c76eb3e41ff54834dd9975e7553a33d37480725",
+    ("architect", 2): "2154fe15616ac5923b3e1f3b663f068f2bcdd1e6bdd7518382d135d1bd3fd3b4",
     ("data_analyst", 2): "0543006dd98d1d84dc72c1f9b918a97daa93a3020d31e3557b2af8a91715b6c5",
     ("builder", 2): "65f29cb9774f96f131dba7dfe48ff04b8775dc0960f95a3c6efc19f326ba6aad",
     ("build_reviewer", 2): "20f69d5e65e0b94d4401b0645d16f8b238acd8b4571f9ce184b9d7d9956fc6b1",
