@@ -2,7 +2,7 @@
   {
     "id": "external-tools",
     "title": "You can connect your own tools",
-    "body": "Add a Genie Agent or an MCP server from the Tools row in the agent config, and Tellr can use it.",
+    "body": "Add a Genie Agent or an MCP server from the Tools row in Agent Config, and Tellr can use it.",
     "screenshot": true
   },
   {

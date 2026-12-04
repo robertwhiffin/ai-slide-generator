@@ -80,7 +80,7 @@
  *    flags and adds the PNGs. Sabotage: set one of them back to
  *    `screenshot: false`, or delete its PNG -> that tip's test goes red.
  *  - "images/ screenshots fit the popup": every PNG on disk (read with
- *    node:fs, found from import.meta.url) has the PNG signature and IHDR, is
+ *    node:fs, found from import.meta.dirname) has the PNG signature and IHDR, is
  *    under 300 KB, is 600-1600 px wide (a 300-800 CSS px clip at
  *    deviceScaleFactor 2, shown at ~400 CSS px) and no taller than wide.
  *    Vacuous with an empty folder. Sabotage: a too-narrow, too-wide, taller-

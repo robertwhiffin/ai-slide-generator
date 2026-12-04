@@ -46,9 +46,9 @@ function isPresenterPath(pathname: string): boolean {
 }
 
 /**
- * The tour, welcome and "What's new" overlays belong to the editor. The
- * presenter window is a small pop-up the presenter reads from mid-talk, so
- * none of them may mount over it.
+ * The tour, welcome, "What's new" and "Did you know?" overlays belong to the
+ * editor. The presenter window is a small pop-up the presenter reads from
+ * mid-talk, so none of them may mount over it.
  */
 function EditorOverlays() {
   const { pathname } = useLocation();
