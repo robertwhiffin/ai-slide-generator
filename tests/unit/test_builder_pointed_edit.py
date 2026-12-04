@@ -988,3 +988,94 @@ def test_the_checker_fix_notice_is_written_after_the_row(graph_env, monkeypatch)
     assert CHECKER_FIX_SLIDE_2 not in at_write[0], "written before the row"
     assert infos == [CHECKER_FIX_SLIDE_2]
     assert _infos(graph_env, before) == [CHECKER_FIX_SLIDE_2]
+
+
+# ===========================================================================
+# 9. Both notices are the turn's, and never the architect's history (review m11)
+# ===========================================================================
+
+#: The turn's request id, bound as ``invoke_graph`` binds it for a polled turn.
+NOTICE_REQUEST_ID = "req-ask-tellr-notices"
+#: Ordinary transcript rows the architect does replay (the control).
+EARLIER_ASK = "Make slide 3's title shorter"
+EARLIER_REPLY = "I'll shorten the title on slide 3."
+
+
+def _with_history(env) -> None:
+    """One earlier user row and one earlier reply, written before the turn binds its id."""
+    from src.api.services.session_manager import get_session_manager
+
+    manager = get_session_manager()
+    manager.add_message(env.session_id, role="user", content=EARLIER_ASK, message_type="user_input")
+    manager.add_message(
+        env.session_id, role="assistant", content=EARLIER_REPLY, message_type="llm_response"
+    )
+
+
+def _under_request(env, run: Callable[[], Any]) -> Any:
+    """Runs *run* with the turn's request id bound (its ``chat_requests`` row seeded)."""
+    from src.services.graph.event_emitter import set_chat_request_id
+
+    env.seed_running_request(NOTICE_REQUEST_ID)
+    set_chat_request_id(NOTICE_REQUEST_ID)
+    try:
+        return run()
+    finally:
+        set_chat_request_id(None)
+
+
+def _assert_the_turns_and_not_the_architects(env, notice: str) -> None:
+    """*notice* is one ``info`` row of the turn's request (what the poll reads, and what a
+    rollback deletes), and ``nodes._conversation`` (the architect's history) leaves it out
+    while it keeps the ordinary rows around it."""
+    from src.api.services.session_manager import get_session_manager
+
+    polled = get_session_manager().get_messages_for_request(NOTICE_REQUEST_ID)
+    rows = [m for m in polled if m["content"] == notice]
+    assert len(rows) == 1, [m["content"] for m in polled]
+    assert rows[0]["message_type"] == "info"
+
+    history = [turn["content"] for turn in nodes._conversation(env.session_id)]
+    assert EARLIER_ASK in history and EARLIER_REPLY in history, "control: the history replays"
+    assert notice not in history
+    assert not any(notice in content for content in history)
+
+
+def test_the_stale_pointer_notice_is_the_turns_and_stays_out_of_the_architects_history(
+    graph_env,
+):
+    """m11: the stale-pointer notice carries the turn's request id, so the poll delivers it
+    and a stopped or failed turn's rollback deletes it, and the architect's next turn never
+    reads it back as its own prose.
+
+    Sabotage: ``_surface_notice`` stamps ``request_id=None``, or ``_AI_TYPES`` gains
+    ``"info"`` -> red."""
+    sids = _kpi_deck(graph_env)
+    _with_history(graph_env)
+    t = _turn(
+        graph_env,
+        _ops_out([_update(2, INSTRUCTION)]),
+        **_pointing(sids[2], [GONE]),
+    )
+
+    built = _under_request(graph_env, lambda: _build_watching(graph_env, t.merged, 2))
+
+    assert built.notices == [STALE_SLIDE_3]
+    _assert_the_turns_and_not_the_architects(graph_env, STALE_SLIDE_3)
+
+
+def test_the_checker_fix_notice_is_the_turns_and_stays_out_of_the_architects_history(
+    graph_env,
+):
+    """m11: the same for the checker-fix notice of a winning fix on an instructed slide.
+
+    Sabotage: as above."""
+    _fix_deck(graph_env)
+    _with_history(graph_env)
+
+    _, infos = _under_request(
+        graph_env, lambda: _review_fix(graph_env, _fix_round(graph_env), _clean)
+    )
+
+    assert infos == [CHECKER_FIX_SLIDE_2]
+    _assert_the_turns_and_not_the_architects(graph_env, CHECKER_FIX_SLIDE_2)
