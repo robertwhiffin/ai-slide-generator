@@ -251,6 +251,55 @@ def _checklist_slide(icons) -> str:
 """
 
 
+# ---- Ask Tellr: pointed edits (the train generator's shape, on deck 2; C21) -----------------------
+# Four of the train kinds, at positions the held-out pack renders (never 4).
+
+_STAT_CARD = (
+    '<div class="card" style="display:flex;flex-direction:column;justify-content:center;'
+    'align-items:center;text-align:center;padding:var(--space-lg) var(--space-md);">'
+)
+
+EDIT_CASES = (
+    m.PointedEdit(
+        "edit_reword_title", 1, (("0.1", "h2"),),
+        'Reword this title to "Unstructured prompts quietly cost money, quality and time".',
+        html_changes=((
+            "Ad-hoc prompting silently drains budget, quality, and velocity",
+            "Unstructured prompts quietly cost money, quality and time", 1),),
+    ),
+    m.PointedEdit(
+        "edit_add_bullet", 2, (("0.3.0", "ul"),),
+        "Add a bullet to this list on expert role-play: asking the model to answer as a named "
+        "expert sharpens its tone and depth.",
+        html_changes=((
+            "reduce token waste by 30–50%</li>\n",
+            "reduce token waste by 30–50%</li>\n      <li><strong "
+            'style="color:var(--brand-core-ink);">Expert role-play</strong> — Ask the model to '
+            "answer as a named expert to sharpen its tone and depth</li>\n", 1),),
+    ),
+    m.PointedEdit(
+        "edit_colour_box", 3, (("0.3.2", "div"),),
+        "Give this box a 4px left border in sky blue, var(--brand-accents-sky), to match its "
+        "figure.",
+        html_changes=((
+            _STAT_CARD + '\n      <div class="stat-value" style="color:var(--brand-accents-sky);">',
+            _STAT_CARD.replace('var(--space-md);">',
+                               'var(--space-md);border-left:4px solid var(--brand-accents-sky);">')
+            + '\n      <div class="stat-value" style="color:var(--brand-accents-sky);">', 1),),
+    ),
+    m.PointedEdit(
+        "edit_text_in_box", 3, (("0.3.0.0", "div"),),
+        "Align everything in the box this figure sits in to the left instead of centring it.",
+        html_changes=((
+            _STAT_CARD + '\n      <div class="stat-value">30–50%</div>',
+            _STAT_CARD.replace("align-items:center;text-align:center;",
+                               "align-items:flex-start;text-align:left;")
+            + '\n      <div class="stat-value">30–50%</div>', 1),),
+        expect={"edit_scope_paths": ["0.3.0"]},
+    ),
+)
+
+
 def _gold_rd():
     return copy.deepcopy(case.gold_deck_spec(DECK)["resolved_data"])
 
@@ -318,6 +367,10 @@ def generate(out_dir: pathlib.Path | None = None):
         expect={"deck_style_classes": list(ICONS_CLASSES), "brand_assets": m.brand_asset_handles(),
                 "brand_icons": m.brand_icon_handles()},
     )
+
+    # Ask Tellr: the pointed edits, each on its deck-2 gold slide's usual payload.
+    for edit in EDIT_CASES:
+        m.write_edit_case(out, edit, slides[edit.position], rd, deck=DECK)
 
 
 if __name__ == "__main__":

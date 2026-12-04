@@ -2,11 +2,13 @@
 import copy
 import json
 import pathlib
+from dataclasses import dataclass, field
 
 import yaml
 
 import src.core.database  # noqa: F401  (break import cycle before src.services.*)
 from src.domain.deck_spec import DeckStyle
+from src.domain.stage_pointers import StagePointer, mark_pointed_elements, strip_pointer_marks
 from src.services.agent_model_payload import model_payload_for
 
 from evals.harness import case
@@ -311,6 +313,185 @@ def _icons_slide(srcs) -> str:
 """
 
 
+# ---- Ask Tellr: pointed edits of a stored slide (builder edit mode) ------------------------------
+# An Agent-mode update of an existing slide reaches the builder with the slide as stored. After the
+# position's usual payload come ``current_html`` (the stored HTML with the pointed elements marked
+# by ``mark_pointed_elements``), ``current_scripts`` and the architect's ``edit_instruction``. The
+# cases sit on gold Meridian slides with no deck style (W4). The reference is the edit a careful
+# editor makes: the stored slide, byte for byte, with only the change asked for. The should_fail is
+# the instruction not applied, the unmarked input returned as it is; ``edit_scope`` passes it, and
+# the judge must fail it (W3).
+
+#: The gold deck has no table, so the table case edits this stored slide. It is gold slide 3 with
+#: the device-fidelity figures as a table in place of the chart, built from Meridian's classes
+#: and layout-only inline styles.
+TABLE_SLIDE = """<section class="slide">
+  <p class="eyebrow">Responsive design</p>
+  <h2 class="slide-title">HTML slides adapt to every screen — PowerPoint doesn't</h2>
+  <p class="slide-subtitle">98% of devices worldwide run a modern browser, making HTML the universal canvas</p>
+  <div class="grid-2">
+    <table style="width:100%;border-collapse:collapse;align-self:start;">
+      <thead>
+        <tr><th style="padding:10px 16px;text-align:left;border-bottom:2px solid var(--brand-core-border);">Device</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid var(--brand-core-border);">HTML slides</th><th style="padding:10px 16px;text-align:left;border-bottom:2px solid var(--brand-core-border);">PowerPoint (.pptx)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">Laptop</td><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">100%</td><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">95%</td></tr>
+        <tr><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">Tablet</td><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">100%</td><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">60%</td></tr>
+        <tr><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">Phone</td><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">100%</td><td style="padding:10px 16px;border-bottom:1px solid var(--brand-core-border);">35%</td></tr>
+        <tr><td style="padding:10px 16px;">Projector</td><td style="padding:10px 16px;">100%</td><td style="padding:10px 16px;">70%</td></tr>
+      </tbody>
+    </table>
+    <div class="content">
+      <ul class="bullets">
+        <li><strong>Fluid layout:</strong> HTML reflows text, charts, and images to fit any viewport — laptop, tablet, phone, or projector</li>
+        <li><strong>Fixed canvas trap:</strong> PowerPoint locks every element to a 13.3 × 7.5″ rectangle, cropping or stretching on non-standard screens</li>
+        <li><strong>Zero manual work:</strong> No duplicate decks for different devices — one file renders everywhere</li>
+      </ul>
+      <div class="callout">
+        <strong>98%</strong> of devices have a modern browser — HTML slides reach virtually every screen without conversion.
+        <span style="display:block;font-size:var(--fs-caption);color:var(--brand-core-muted);margin-top:4px;">Source: StatCounter GlobalStats 2024</span>
+      </div>
+    </div>
+  </div>
+  <div class="slide-footer"><span>Meridian</span><span>3</span></div>
+</section>
+"""
+
+
+@dataclass(frozen=True)
+class PointedEdit:
+    """One pointed-edit case: the stored slide at ``position``, the elements pointed at
+    (``(path, tag)``, Task 4's notation) and the instruction. ``html_changes`` and
+    ``script_changes`` turn the stored slide into the reference: each is ``(old, new, count)``,
+    ``old`` found exactly ``count`` times. ``source_html`` replaces the gold slide (the table
+    case); ``expect`` is the case's (the container case's ``edit_scope_paths``, W5)."""
+
+    case_id: str
+    position: int
+    pointers: tuple[tuple[str, str], ...]
+    instruction: str
+    html_changes: tuple[tuple[str, str, int], ...] = ()
+    script_changes: tuple[tuple[str, str, int], ...] = ()
+    source_html: str | None = None
+    expect: dict = field(default_factory=dict)
+
+
+def _changed(text: str, changes) -> str:
+    for old, new, count in changes:
+        assert text.count(old) == count, (old, text.count(old), count)
+        text = text.replace(old, new)
+    return text
+
+
+_SAME_HEIGHT_CARD = (
+    '<div class="card" style="display:flex; flex-direction:column; gap:var(--space-sm);">')
+
+#: The train cases: one per instruction kind of the brief, on the train gold slides.
+EDIT_CASES = (
+    PointedEdit(
+        "edit_reword_title", 8, (("0.1", "h2"),),
+        'Reword this title to "Switching to HTML costs less than you think".',
+        html_changes=((
+            "The switching costs are real — but lower than you think",
+            "Switching to HTML costs less than you think", 1),),
+    ),
+    PointedEdit(
+        "edit_shorten_paragraph", 2, (("0.2", "p"),),
+        "Shorten this subtitle to one short line of at most eight words.",
+        html_changes=((
+            "HTML slides are full presentations built with HTML, CSS, and JavaScript — rendered "
+            "natively in any browser",
+            "HTML, CSS and JavaScript, rendered in any browser", 1),),
+    ),
+    PointedEdit(
+        "edit_colour_box", 5, (("0.3.0.1.1", "div"),),
+        "Make this box's left border amber, var(--brand-accents-amber), in place of the red.",
+        html_changes=((
+            '<div class="card" style="border-left: 4px solid var(--brand-accents-negative); '
+            'flex: 1;">',
+            '<div class="card" style="border-left: 4px solid var(--brand-accents-amber); '
+            'flex: 1;">', 1),),
+    ),
+    PointedEdit(
+        "edit_same_height", 9, (("0.1.0", "div"), ("0.1.1", "div"), ("0.1.2", "div")),
+        "Make these three boxes the same height, 200px tall.",
+        html_changes=((
+            _SAME_HEIGHT_CARD,
+            _SAME_HEIGHT_CARD.replace('var(--space-sm);">', 'var(--space-sm); height:200px;">'),
+            3),),
+    ),
+    PointedEdit(
+        "edit_add_bullet", 1, (("0.3.0", "ul"),),
+        "Add a fifth bullet to this list on accessibility: retrofitting it to a finished deck is "
+        "slow, manual work.",
+        html_changes=((
+            "tracked in git</li>\n",
+            "tracked in git</li>\n      <li><strong>Accessibility retrofits:</strong> making a "
+            "finished deck accessible is slow, manual work</li>\n", 1),),
+    ),
+    PointedEdit(
+        "edit_chart_type", 3, (("0.3.0.0", "canvas"),),
+        "Change this chart from bars to a line chart, one line per format.",
+        script_changes=(
+            ("type: 'bar'", "type: 'line'", 1),
+            # A line is drawn in its border colour: each series keeps its own.
+            ("backgroundColor: '#0F766E',",
+             "backgroundColor: '#0F766E',\n          borderColor: '#0F766E',", 1),
+            ("backgroundColor: '#B91C1C',",
+             "backgroundColor: '#B91C1C',\n          borderColor: '#B91C1C',", 1),
+            # A line chart drops the bar-only options and takes line styling (W12 calibration
+            # fix: the judge failed a reference that only flipped the type).
+            ("borderRadius: 6,\n          barPercentage: 0.7,\n          categoryPercentage: 0.6",
+             "borderWidth: 3,\n          pointRadius: 4,\n          tension: 0.3,\n"
+             "          fill: false", 2),
+        ),
+    ),
+    PointedEdit(
+        "edit_table_cell", 3, (("0.3.0.1.3.0", "td"),),
+        'Reword this cell to "Conference projector".',
+        html_changes=((
+            '<td style="padding:10px 16px;">Projector</td>',
+            '<td style="padding:10px 16px;">Conference projector</td>', 1),),
+        source_html=TABLE_SLIDE,
+    ),
+    PointedEdit(
+        "edit_text_in_box", 4, (("0.3.0.1.1.1.1", "div"),),
+        "Give the box this caption sits in more room: raise its padding to var(--space-lg).",
+        html_changes=((
+            '<div class="card" style="display:flex;align-items:flex-start;gap:var(--space-sm);'
+            'padding:var(--space-md);">',
+            '<div class="card" style="display:flex;align-items:flex-start;gap:var(--space-sm);'
+            'padding:var(--space-lg);">', 1),),
+        expect={"edit_scope_paths": ["0.3.0.1.1"]},
+    ),
+)
+
+
+def write_edit_case(out, edit: PointedEdit, slide: dict, resolved_data: dict, deck: str = "train"):
+    """Write one pointed-edit case on ``deck``'s gold slide (or the edit's own source slide)."""
+    if edit.source_html is not None:
+        html, scripts = edit.source_html, ""
+    else:
+        html, scripts = case.gold_slide(edit.position, deck), case.gold_scripts(edit.position, deck)
+    marked = mark_pointed_elements(html, [StagePointer(path=p, tag=t) for p, t in edit.pointers])
+    assert marked is not None, (edit.case_id, edit.pointers)
+    payload = {
+        **_payload(slide, resolved_data),
+        "current_html": marked,
+        "current_scripts": scripts,
+        "edit_instruction": edit.instruction,
+    }
+    reference = {
+        "position": edit.position,
+        "html": _changed(html, edit.html_changes),
+        "scripts": _changed(scripts, edit.script_changes),
+    }
+    should_fail = {
+        "position": edit.position, "html": strip_pointer_marks(marked), "scripts": scripts}
+    _write(out, edit.case_id, "positive", "", payload, reference, should_fail,
+           expect=dict(edit.expect))
+
+
 def _dump(path, obj):
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
 
@@ -442,6 +623,10 @@ def generate(out_dir: pathlib.Path | None = None):
         expect={"deck_style_classes": list(ICONS_CLASSES), "brand_assets": brand_asset_handles(),
                 "brand_icons": brand_icon_handles()},
     )
+
+    # Ask Tellr: the pointed edits, each on its gold slide's usual payload.
+    for edit in EDIT_CASES:
+        write_edit_case(out, edit, slides[edit.position], gold_rd)
 
 
 if __name__ == "__main__":

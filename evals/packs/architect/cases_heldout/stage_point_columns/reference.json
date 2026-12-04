@@ -1,0 +1,29 @@
+{
+  "intent": "edit",
+  "message": "I'll put the five checklist bullets on slide 6 in two columns.",
+  "deck_spec": null,
+  "data_request": null,
+  "target_positions": [],
+  "proposed_design_contract": null,
+  "operations": [
+    {
+      "op": "update",
+      "position": 5,
+      "after_position": null,
+      "slides": [
+        {
+          "purpose": "Close with a concrete checklist and call to action the team can adopt immediately",
+          "content_brief": "Bullet slide presenting, in two columns side by side, a five-item prompt optimisation checklist (define task scope, choose patterns, write eval criteria, run test suite, document winning prompt) with a callout stating the call to action: adopt this checklist for every new LLM feature starting this sprint",
+          "assumes": "Audience has seen the techniques, evidence, and workflow",
+          "hands_off": "Start using the checklist this sprint — no new tooling required",
+          "data_references": [],
+          "slide_type": null,
+          "template_section_index": null,
+          "look": null
+        }
+      ],
+      "instruction": "Set the checklist's five bullets in two columns, three on the left and two on the right, keeping their wording."
+    }
+  ],
+  "deck_changes": null
+}

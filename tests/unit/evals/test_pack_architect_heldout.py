@@ -60,7 +60,11 @@ DECK_STYLE_CASES = DECK_STYLE_BUILD_CASES + DECK_STYLE_EDIT_CASES
 STAGE_CASES = [
     "stage_restyle_deck", "stage_explicit_other", "stage_deictic_title",
     "stage_unqualified_title", "stage_question", "stage_move",
+    # Ask Tellr (Task 5, C22): four more, three of them pointed (POINTED_STAGE_CASES).
+    "stage_point_shorter", "stage_point_redo", "stage_titles_shorter", "stage_point_columns",
 ]
+# The pointed stage cases carry ``pointed_elements``, last (Addendum Task 2).
+POINTED_STAGE_CASES = {"stage_point_shorter", "stage_point_redo", "stage_point_columns"}
 # Each Stage Slide case's model-facing stage_slide; every other case's is null.
 STAGE_SLIDE = {
     "stage_restyle_deck": {"slide_number": 3, "position": 2},
@@ -69,6 +73,10 @@ STAGE_SLIDE = {
     "stage_unqualified_title": {"slide_number": 6, "position": 5},
     "stage_question": {"slide_number": 5, "position": 4},
     "stage_move": {"slide_number": 6, "position": 5},
+    "stage_point_shorter": {"slide_number": 3, "position": 2},
+    "stage_point_redo": {"slide_number": 5, "position": 4},
+    "stage_titles_shorter": {"slide_number": 4, "position": 3},
+    "stage_point_columns": {"slide_number": 6, "position": 5},
 }
 NEW_CASE_IDS = (
     CASES_313 + INSERT_CASES + BLANK_CASES + OPERATIONS_CASES + REDESCRIBE_CASES
@@ -140,6 +148,23 @@ EXPECT = {
     "stage_question": {"intent": "discuss"},
     "stage_move": {
         "intent": "edit", "positions": [], "inserted": [], "layout": [0, 1, 5, 2, 3, 4],
+    },
+    # Ask Tellr (Task 5): ``instructed`` names the updates that carry an instruction (C23).
+    "stage_point_shorter": {
+        "intent": "edit", "positions": [2], "inserted": [], "layout": list(range(6)),
+        "instructed": [2],
+    },
+    "stage_point_redo": {
+        "intent": "edit", "positions": [4], "inserted": [], "layout": list(range(6)),
+        "instructed": [],
+    },
+    "stage_titles_shorter": {
+        "intent": "edit", "positions": list(range(6)), "inserted": [], "layout": list(range(6)),
+        "instructed": list(range(6)),
+    },
+    "stage_point_columns": {
+        "intent": "edit", "positions": [5], "inserted": [], "layout": list(range(6)),
+        "instructed": [5],
     },
 }
 HAS_DECK = {"edit_request", "confirm_design", "discuss"} | (
@@ -347,6 +372,11 @@ SLIDE_REFERENCES = {
     "stage_move": [
         {"text": "slide 2", "slide_numbers": [2], "positions": [1], "out_of_range": []},
     ],
+    # Ask Tellr: none of the four names a slide.
+    "stage_point_shorter": [],
+    "stage_point_redo": [],
+    "stage_titles_shorter": [],
+    "stage_point_columns": [],
 }
 LAYOUT =case.EVALS_DIR / "fixtures/meridian/bundle/templates/standard/index.html"
 
@@ -542,7 +572,9 @@ def test_case_contract(cid):
     c = _load(cid)
     assert c.design_system_active is True
     assert set(c.payload) <= set(MODEL_PAYLOAD_KEYS[AGENT])
-    assert list(c.payload) == PAYLOAD_KEYS  # the keys, in architect_node's order
+    # The keys, in architect_node's order; a pointed stage case adds pointed_elements last.
+    want = [*PAYLOAD_KEYS, "pointed_elements"] if cid in POINTED_STAGE_CASES else PAYLOAD_KEYS
+    assert list(c.payload) == want
     assert c.kind == ("mutation" if cid in MUTATIONS else "positive")
     assert (c.fault == "") == (c.kind == "positive")
     assert c.expect == EXPECT[cid]

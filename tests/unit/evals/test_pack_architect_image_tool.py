@@ -72,8 +72,8 @@ def test_the_set_lives_apart_from_train_and_held_out():
     assert ROOT not in (case.cases_dir(AGENT), case.cases_dir(AGENT, split="heldout"))
     for split in case.SPLITS:
         ids = {c.case_id for c in case.load_cases(AGENT, split=split)}
-        # 22 plus the six Stage Slide cases (plan Task 4).
-        assert len(ids) == 28 and not ids & CASE_IDS, split
+        # 22 plus the six Stage Slide cases (plan Task 4), plus Ask Tellr's four (Task 5, C22).
+        assert len(ids) == 32 and not ids & CASE_IDS, split
         assert not any(
             "image_tool" in (c.expect or {}) for c in case.load_cases(AGENT, split=split))
 
