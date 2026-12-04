@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import type { SlideDeck, Slide, StageSlideContext } from '../../types/slide';
+import type { SlideDeck, Slide, StageElementRef, StageSlideContext } from '../../types/slide';
 import { ChatPanel, type ChatPanelHandle } from '../ChatPanel/ChatPanel';
 import { SlideViewer, type SlideViewerHandle } from '../SlideViewer/SlideViewer';
 import { syntheticSlideId } from '../SlideViewer/newSlides';
@@ -600,6 +600,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
 
   const handleSendMessage = useCallback((content: string, slideContext?: { indices: number[]; slide_htmls: string[] }) => {
     chatPanelRef.current?.sendMessage(content, slideContext);
+  }, []);
+
+  // Ask Tellr: an ordinary Agent chat turn that also carries what the user pointed at.
+  const handleAskTellr = useCallback((message: string, stageElements: StageElementRef[]) => {
+    chatPanelRef.current?.sendMessage(message, undefined, { stageElements });
   }, []);
 
   const handleSessionRestore = useCallback(
@@ -1388,6 +1393,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                         setSlideDeckGated(deck, deck.version);
                       }}
                       onSendMessage={isReadOnly ? undefined : handleSendMessage}
+                      onAskTellr={isReadOnly || isLegacyDeck ? undefined : handleAskTellr}
                       readOnly={isReadOnly}
                       lockedBy={!isLockHolder ? editingLockHolder : null}
                       onVerificationComplete={handleVerificationComplete}

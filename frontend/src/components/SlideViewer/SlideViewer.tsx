@@ -10,7 +10,7 @@ import {
 import { LayoutGrid, Loader2, Plus, Trash2, WandSparkles } from 'lucide-react';
 import { Button } from '@/ui/button';
 import { Tooltip } from '../common/Tooltip';
-import type { SlideDeck, StageSlideContext } from '../../types/slide';
+import type { SlideDeck, StageElementRef, StageSlideContext } from '../../types/slide';
 import type { VerificationResult } from '../../types/verification';
 import { DECK_LEVEL_CRITERIA, type DrawerCallbacks, type SlideFinding } from '../../types/finding';
 import { ViewerProvider, useViewer, type DrawerTab } from '../../contexts/ViewerContext';
@@ -54,6 +54,8 @@ interface SlideViewerProps {
   // CRUD props (optional — absent in read-only contexts)
   onSlideChange?: (slideDeck: SlideDeck) => void;
   onSendMessage?: (content: string, slideContext?: SlideContext) => void;
+  /** Ask Tellr: a message about the elements pointed at on the stage. Offered only on an editable stage. */
+  onAskTellr?: (message: string, elements: StageElementRef[]) => void;
   readOnly?: boolean;
   lockedBy?: string | null;
   onVerificationComplete?: () => void;
@@ -115,7 +117,7 @@ const ViewerBody = forwardRef<
   Omit<SlideViewerProps, 'slideDeck'> & { slideDeck: SlideDeck }
 >(({
   slideDeck, deckKey, findings, callbacks, onReorder,
-  onSlideChange, onSendMessage, readOnly = false, lockedBy = null,
+  onSlideChange, onSendMessage, onAskTellr, readOnly = false, lockedBy = null,
   onVerificationComplete, sessionId, insertDisabled = false, imageGenerationAvailable = false,
   onStageActivity,
 }, ref) => {
@@ -784,6 +786,8 @@ const ViewerBody = forwardRef<
   // 1-based numbers of the slides still flagged new, for the screen-reader line.
   const freshNumbers = slideDeck.slides.flatMap((s, i) => (freshIds.has(s.slide_id) ? [i + 1] : []));
 
+  const stageEditable = !readOnly && !!onSlideChange && !!sessionId && !insertDisabled;
+
   return (
     <div data-testid="slide-viewer" className="flex h-full min-h-0 flex-1">
       {freshNumbers.length > 0 && (
@@ -946,7 +950,8 @@ const ViewerBody = forwardRef<
             slides={slideDeck.slides}
             css={slideDeck.css}
             externalScripts={slideDeck.external_scripts}
-            editable={!readOnly && !!onSlideChange && !!sessionId && !insertDisabled}
+            editable={stageEditable}
+            onAsk={stageEditable ? onAskTellr : undefined}
             onCommitText={handleCommitText}
             onEditingChange={handleEditingChange}
             onHoldChange={(held) => {

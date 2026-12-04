@@ -20,7 +20,15 @@ import {
   type TextStyleProperty,
 } from '../../services/editBridgeProtocol';
 import { deckSwatches, normaliseColor } from '../../services/textStyle';
+import {
+  annotatePointables,
+  chipLabel,
+  describePoint,
+  pointIdAt,
+  type PointedElement,
+} from '../../services/pointing';
 import { FormatBar } from './FormatBar';
+import { AskTellr } from './AskTellr';
 
 /**
  * The viewer's answer to one text commit (`onCommitText`).
@@ -60,6 +68,11 @@ interface SlideStageProps {
    * turn reworked the slide) or is gone. That edit is written nowhere; the viewer tells the user.
    */
   onRetryConflict?: (slideId: string) => void;
+  /**
+   * Ask Tellr: the user pointed at elements of the slide and sent a message about them. Without
+   * it the stage points at nothing and behaves exactly as it did before pointing existed (Y1).
+   */
+  onAsk?: (message: string, elements: PointedElement[]) => void;
 }
 
 /** Slides author against a fixed 1280x720 canvas (the size ThumbnailRibbon and PresentationMode also assume). */
@@ -87,6 +100,8 @@ const SAVED_CHIP_MS = 1500;
 const EDIT_GRACE_MS = 1000;
 /** Gap between the format bar and the selection, in app px. */
 const BAR_GAP = 8;
+/** The server rejects more than 20 stage elements in one request (C34). */
+const MAX_POINTED = 20;
 
 const FAILED: TextCommitResult = { status: 'failed' };
 
@@ -132,6 +147,15 @@ interface LiveRecord {
   slideId: string;
   /** The slide with unit annotations and every box committed on it, saved or not. */
   annotatedHtml: string;
+  /** Built with point annotations (an `onAsk` stage). A record built the other way is stale (Y2). */
+  pointed: boolean;
+  /**
+   * Y3: the stage's copy of what the frame on screen holds: the point-annotated HTML it was
+   * mounted with, plus the raw html of each of its own commits. The frame is not reloaded after
+   * a commit and its point ids never renumber, so this (not `annotatedHtml`) validates and
+   * describes a point. Meaningless unless `pointed`.
+   */
+  frameHtml: string;
   /** Unit key (see `unitAt`) → that unit's latest commit on this record (S11, F6). */
   unitEdits: Map<string, UnitEdit>;
   /** What the stage believes the server holds: the build input, then the newest saved send. */
@@ -163,17 +187,21 @@ interface UnitEdit {
   before: readonly string[];
 }
 
-function buildRecord(inputs: DocInputs): LiveRecord {
+function buildRecord(inputs: DocInputs, pointed: boolean): LiveRecord {
   const annotatedHtml = annotateEditableUnits(inputs.html).html;
+  // Y2: unit annotations first, then point annotations (annotatePointables clears stale marks).
+  const frameHtml = pointed ? annotatePointables(annotatedHtml).html : annotatedHtml;
   return {
     slideId: inputs.slideId,
     annotatedHtml,
+    pointed,
+    frameHtml,
     unitEdits: new Map(),
     storedHtml: inputs.html,
     storedSeq: 0,
     pendingKeys: [],
     seenHtml: inputs.html,
-    srcDoc: stageDocument(annotatedHtml, inputs, true),
+    srcDoc: stageDocument(frameHtml, inputs, true),
     css: inputs.css,
     scripts: inputs.scripts,
     externalScripts: [...inputs.externalScripts],
@@ -189,9 +217,10 @@ function sameStrings(a: readonly string[], b: readonly string[]): boolean {
  * the user. The css, scripts and external scripts are compared by value: every refresh brings
  * new arrays. The html must be the one last shown, the one stored, or one the stage sent.
  */
-function canReuse(record: LiveRecord, inputs: DocInputs): boolean {
+function canReuse(record: LiveRecord, inputs: DocInputs, pointed: boolean): boolean {
   return (
     record.slideId === inputs.slideId &&
+    record.pointed === pointed &&
     record.css === inputs.css &&
     record.scripts === inputs.scripts &&
     sameStrings(record.externalScripts, inputs.externalScripts) &&
@@ -200,6 +229,15 @@ function canReuse(record: LiveRecord, inputs: DocInputs): boolean {
       record.pendingKeys.includes(inputs.html))
   );
 }
+
+/** One pointed element: its frame id and rect (slide px) from its edit-point, and its description. */
+interface PointItem extends PointedElement {
+  id: string;
+  rect: SelectionRect;
+}
+
+/** The description a request carries: exactly these four keys. */
+const described = ({ path, tag, label, text }: PointItem): PointedElement => ({ path, tag, label, text });
 
 function removeOne(list: string[], value: string): void {
   const i = list.indexOf(value);
@@ -272,6 +310,17 @@ function uncovered(failure: SaveTicket, saves: Iterable<SaveCover>): Map<string,
 
 function slideBody(html: string): HTMLElement {
   return new DOMParser().parseFromString('<!DOCTYPE html><body>' + html, 'text/html').body;
+}
+
+/** Y3: `html` with the unit `unitId`'s content replaced by the raw html of a commit. */
+function withUnitContent(html: string, unitId: string, raw: string): string {
+  const body = slideBody(html);
+  const unit = Array.from(body.querySelectorAll(`[${EDIT_ID_ATTR}]`)).find(
+    (el) => el.getAttribute(EDIT_ID_ATTR) === unitId,
+  );
+  if (!unit) return html;
+  unit.innerHTML = raw;
+  return body.innerHTML;
 }
 
 /**
@@ -465,6 +514,29 @@ function placeBar(
   };
 }
 
+/**
+ * Where the Ask Tellr control goes, in px relative to the stage root: below the last pointed
+ * element, or above it when below does not fit, and always inside the stage. Same scale math as
+ * placeBar.
+ */
+function placeAsk(
+  rect: SelectionRect,
+  scale: number,
+  stage: DOMRect,
+  frame: DOMRect,
+  control: DOMRect,
+): { top: number; left: number } {
+  const frameLeft = frame.left - stage.left;
+  const frameTop = frame.top - stage.top;
+  let top = frameTop + (rect.y + rect.height) * scale + BAR_GAP;
+  if (top + control.height > stage.height) top = frameTop + rect.y * scale - control.height - BAR_GAP;
+  const within = (v: number, max: number) => Math.max(0, Math.min(v, max));
+  return {
+    top: within(top, stage.height - control.height),
+    left: within(frameLeft + rect.x * scale, stage.width - control.width),
+  };
+}
+
 // ── the stage ────────────────────────────────────────────────────────────────
 
 export const SlideStage: React.FC<SlideStageProps> = ({
@@ -477,6 +549,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   onHoldChange,
   onActivity,
   onRetryConflict,
+  onAsk,
 }) => {
   const { currentIndex, next, prev, first, last } = useViewer();
   const lastWheelRef = useRef(0);
@@ -486,6 +559,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   const [scale, setScale] = useState(1);
 
   const canEdit = editable && !!onCommitText;
+  const pointing = !!onAsk;
 
   // Editing state. The refs are what message handlers read and write synchronously (several
   // bridge messages can arrive before React renders); the state mirrors drive the render.
@@ -503,6 +577,14 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   onActivityRef.current = onActivity;
   const onRetryConflictRef = useRef(onRetryConflict);
   onRetryConflictRef.current = onRetryConflict;
+  const onAskRef = useRef(onAsk);
+  onAskRef.current = onAsk;
+  // Y4: one ordered set of pointed elements per slide (slide_id → items), replaced, never mutated.
+  const pointedRef = useRef(new Map<string, PointItem[]>());
+  const [, bumpPointed] = useState(0);
+  // The slide whose Ask Tellr input is open (null: the button, or nothing).
+  const [askOpenFor, setAskOpenFor] = useState<string | null>(null);
+  const [askPos, setAskPos] = useState<{ top: number; left: number } | null>(null);
   const seqRef = useRef(0);
   const [session, setSession] = useState<EditSession | null>(null);
   // The bridge has answered tellr:edit-hold for the open box: the menus' fields may take focus.
@@ -584,9 +666,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   const onScreen = recordRef.current;
   const cached = inputs ? (recordsRef.current.get(inputs.slideId) ?? null) : null;
   if (inputs) {
-    const reusable = cached !== null && canReuse(cached, inputs);
+    const reusable = cached !== null && canReuse(cached, inputs, pointing);
     if (canEdit) {
-      record = reusable ? cached : buildRecord(inputs);
+      record = reusable ? cached : buildRecord(inputs, pointing);
     } else if (reusable && cached === onScreen && isBoxOpen(session, cached)) {
       // C5: editing was switched off with a box open. Keep its document until that box ends
       // (it saves first) or EDIT_GRACE_MS pass. No new box can open meanwhile (S2).
@@ -598,12 +680,17 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   // S13.2: a cached record coming back on screen mounts a new frame anyway, so rebuild its
   // document from every box committed on it, saved or not. While its frame stays mounted the
   // document never changes for the stage's own saves (C3).
+  // Y2: that new frame needs every point id, which commits stripped from a committed box's
+  // descendants (M6). It is also the new frame copy (Y3).
+  const remounting = record !== null && record === cached && record !== onScreen;
+  const remountHtml =
+    remounting && record?.pointed ? annotatePointables(record.annotatedHtml).html : record?.annotatedHtml;
   const recordSrcDoc =
     record === null
       ? null
-      : record === onScreen || record !== cached
-        ? record.srcDoc
-        : stageDocument(record.annotatedHtml, record, true);
+      : remounting
+        ? stageDocument(remountHtml ?? record.annotatedHtml, record, true)
+        : record.srcDoc;
 
   const readOnlyDoc = useMemo(() => {
     if (!slide) return '';
@@ -616,6 +703,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     const records = recordsRef.current;
     if (record && inputs && recordSrcDoc !== null) {
       record.srcDoc = recordSrcDoc;
+      if (remounting && record.pointed && remountHtml !== undefined) record.frameHtml = remountHtml;
       record.seenHtml = inputs.html;
       records.set(record.slideId, record);
     }
@@ -625,7 +713,20 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     // S13.1: forget slides that left the deck.
     const ids = new Set(slides.map((s) => s.slide_id));
     for (const id of Array.from(records.keys())) if (!ids.has(id)) records.delete(id);
+    for (const id of Array.from(pointedRef.current.keys())) {
+      if (!ids.has(id)) pointedRef.current.delete(id);
+    }
   });
+
+  // Y2: turning Ask Tellr on or off rebuilds every record (canReuse) and forgets every set.
+  const prevPointingRef = useRef(pointing);
+  useLayoutEffect(() => {
+    if (prevPointingRef.current === pointing) return;
+    prevPointingRef.current = pointing;
+    pointedRef.current.clear();
+    setAskOpenFor(null);
+    bumpPointed((n) => n + 1);
+  }, [pointing]);
 
   const closeSession = useCallback(() => {
     const wasOpen = sessionRef.current !== null;
@@ -773,6 +874,91 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     });
   };
 
+  // ── pointed set (Ask Tellr) ──
+
+  /** The record on screen when pointing is live there, else null. */
+  const livePointing = () => {
+    const live = recordRef.current;
+    return live !== null && live.pointed && onAskRef.current ? live : null;
+  };
+
+  /** Replaces a slide's set, tells the frame on screen which elements to outline, and renders. */
+  const setPointedItems = (live: LiveRecord, items: PointItem[]) => {
+    if (items.length > 0) pointedRef.current.set(live.slideId, items);
+    else {
+      pointedRef.current.delete(live.slideId);
+      setAskOpenFor(null);
+    }
+    bumpPointed((n) => n + 1);
+    // '*': the sandboxed frame has an opaque origin, as with every other message to it.
+    frameRef.current?.contentWindow?.postMessage(
+      { type: 'tellr:edit-pointed', ids: items.map((i) => i.id) } satisfies ParentToBridge,
+      '*',
+    );
+  };
+
+  /** Y3: describes each item again from the frame copy by its id; an item whose id is gone drops. */
+  const refreshPointed = (live: LiveRecord) => {
+    const items = pointedRef.current.get(live.slideId);
+    if (!items) return;
+    const fresh = items.flatMap((item) => {
+      const d = describePoint(live.frameHtml, item.id);
+      return d ? [{ ...item, ...d }] : [];
+    });
+    if (fresh.length < items.length) setPointedItems(live, fresh);
+    else {
+      pointedRef.current.set(live.slideId, fresh);
+      bumpPointed((n) => n + 1);
+    }
+  };
+
+  /** Y5: a rebuilt frame has new ids; each item keeps its place by (path, tag). */
+  const remapPointed = (live: LiveRecord) => {
+    const items = pointedRef.current.get(live.slideId);
+    if (!items || items.length === 0) return;
+    const fresh = items.flatMap((item) => {
+      const id = pointIdAt(live.frameHtml, item.path, item.tag);
+      const d = id === null ? null : describePoint(live.frameHtml, id);
+      return id !== null && d ? [{ ...item, ...d, id }] : [];
+    });
+    setPointedItems(live, fresh);
+  };
+
+  /** Y6: one accepted edit-point from the frame on screen. */
+  const pointAt = (id: string | null, rect: SelectionRect | null, additive: boolean) => {
+    const live = livePointing();
+    if (!live) return;
+    const items = pointedRef.current.get(live.slideId) ?? [];
+    if (id === null) {
+      onActivityRef.current?.();
+      if (!additive && items.length > 0) setPointedItems(live, []);
+      return;
+    }
+    // Only ids the frame copy has: the slide's own scripts can post anything (spec §7).
+    const d = describePoint(live.frameHtml, id);
+    if (!d || rect === null) return;
+    onActivityRef.current?.();
+    const item: PointItem = { ...d, id, rect };
+    if (!additive) setPointedItems(live, [item]);
+    else if (items.some((i) => i.id === id)) setPointedItems(live, items.filter((i) => i.id !== id));
+    else if (items.length < MAX_POINTED) setPointedItems(live, [...items, item]);
+  };
+
+  /** Y8: Escape with no box and no input open. */
+  const clearPointed = () => {
+    const live = livePointing();
+    if (live && (pointedRef.current.get(live.slideId)?.length ?? 0) > 0) setPointedItems(live, []);
+  };
+
+  const sendAsk = (message: string) => {
+    const live = livePointing();
+    const items = live ? pointedRef.current.get(live.slideId) : undefined;
+    const text = message.trim();
+    if (!live || !items || items.length === 0 || text === '') return;
+    onAskRef.current?.(text, items.map(described));
+    setPointedItems(live, []);
+  };
+
   // ── bridge messages ──
 
   const openBox = (source: Window, unitId: string, kind: UnitKind) => {
@@ -806,6 +992,13 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     // or not, so a late commit from a replaced frame shows when the slide comes back.
     const cachedRecord = recordsRef.current.get(s.slideId) === s.record;
     if (cachedRecord) s.record.annotatedHtml = merged.html;
+    // Y3: the frame on screen keeps its point ids and is not reloaded, so its copy takes the
+    // box's raw html exactly as the bridge sent it. A late commit from a replaced frame is not
+    // this frame's.
+    if (s.record.pointed && !s.detached && s.record === recordRef.current) {
+      s.record.frameHtml = withUnitContent(s.record.frameHtml, s.unitId, editedHtml);
+      refreshPointed(s.record);
+    }
     // S11: set before the save goes, and the save carries the record's whole map, since the
     // session's base came from that record. F6: `before` keeps every content the box held on
     // this record, since the server holds one of them until this edit is saved.
@@ -902,14 +1095,26 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       // While a box is open, keys and wheel never page (spec §6.3.5, S3).
       case 'tellr:edit-key':
         onActivityRef.current?.();
-        if (!isBoxOpen(sessionRef.current, recordRef.current)) pageByKey(msg.key);
+        if (!isBoxOpen(sessionRef.current, recordRef.current)) {
+          // Y8: Escape with no box open (a box's own Escape cancelled it first).
+          if (msg.key === 'Escape') clearPointed();
+          pageByKey(msg.key);
+        }
         break;
       case 'tellr:edit-wheel':
         onActivityRef.current?.();
         if (!isBoxOpen(sessionRef.current, recordRef.current)) pageByWheel(msg.deltaY);
         break;
+      case 'tellr:edit-point':
+        pointAt(msg.pointId, msg.rect, msg.additive);
+        break;
+      case 'tellr:edit-ready': {
+        // Y5: a (re)built frame has new point ids. No activity: the user did nothing.
+        const live = livePointing();
+        if (live) remapPointed(live);
+        break;
+      }
       default:
-        // edit-ready: nothing depends on it (S1).
         break;
     }
   };
@@ -973,6 +1178,35 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     postToBox({ type: 'tellr:edit-exit' });
   };
 
+  // ── Ask Tellr control ──
+
+  const askItems = canEdit && pointing && record ? pointedRef.current.get(record.slideId) : undefined;
+  const askShown = askItems !== undefined && askItems.length > 0;
+  const askOpen = askShown && askOpenFor === record?.slideId;
+  const askRect = askItems?.at(-1)?.rect;
+
+  // Measured after render: the control's own size decides where it fits.
+  useLayoutEffect(() => {
+    if (!askRect) return;
+    const stageEl = stageRef.current;
+    const frameEl = frameRef.current;
+    const askEl = stageEl?.querySelector<HTMLElement>('[data-testid="ask-tellr"]');
+    if (!stageEl || !frameEl || !askEl) return;
+    const pos = placeAsk(
+      askRect,
+      scale,
+      stageEl.getBoundingClientRect(),
+      frameEl.getBoundingClientRect(),
+      askEl.getBoundingClientRect(),
+    );
+    setAskPos((p) => (p && p.top === pos.top && p.left === pos.left ? p : pos));
+  }, [askRect, askOpen, scale]);
+
+  const askPlaceholder =
+    askItems?.length === 1
+      ? `Ask Tellr about this ${askItems[0].label.toLowerCase()}…`
+      : `Ask Tellr about these ${askItems?.length ?? 0} items…`;
+
   // The deck's colours as picker swatches: its CSS plus the slide on stage.
   const swatches = useMemo(() => deckSwatches(css, slide?.html ?? ''), [css, slide?.html]);
   const textStyle = selection?.style
@@ -1004,6 +1238,10 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       tabIndex={-1}
       className="relative flex flex-1 items-center justify-center overflow-hidden bg-muted/30 p-4 outline-none"
       onWheel={handleWheel}
+      // Y8: Escape with focus on the stage itself (after a box or the input closed) clears the set.
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && e.target === e.currentTarget) clearPointed();
+      }}
     >
       <Button
         variant="outline"
@@ -1080,6 +1318,24 @@ export const SlideStage: React.FC<SlideStageProps> = ({
           onExit={exitHeld}
           holdReady={holdReady}
           dismissKey={dismissKey}
+        />
+      )}
+
+      {askShown && askItems && (
+        <AskTellr
+          key={record?.slideId}
+          top={askPos?.top ?? 0}
+          left={askPos?.left ?? 0}
+          open={askOpen}
+          chip={chipLabel(currentIndex + 1, askItems)}
+          placeholder={askPlaceholder}
+          onOpen={() => setAskOpenFor(record?.slideId ?? null)}
+          onClose={() => setAskOpenFor(null)}
+          onEscape={() => {
+            setAskOpenFor(null);
+            stageRef.current?.focus();
+          }}
+          onSend={sendAsk}
         />
       )}
 

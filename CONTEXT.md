@@ -66,6 +66,18 @@ _Avoid_: Selection, slide context
 
 See [stage-context exposure trade-off](docs/technical/architect-stage-context.md) for the current default and the future on-demand-tool alternative.
 
+**Ask Tellr**:
+The way a user points at parts of the slide on the stage and asks Tellr to change them: click an element (⌘/Ctrl-click for several), press `✦ Ask Tellr` and type. It sends an ordinary Agent-mode chat turn that also carries the Pointed Elements, and shows a chip (`Slide 3 · Title`) on the user's message. It is offered only on an editable stage of an Agent-mode deck. The change is made by the builder editing the slide's stored HTML, and the architect never sees that HTML. See [AI slide edits](docs/technical/ai-slide-edits.md).
+_Avoid_: Slide selection, slide context (the monolith's UI selection)
+
+**Pointed element**:
+One part of the stage slide the user pointed at, sent as `{ path, tag, label, text }`. The `path` is the dot-joined 0-based element-child indices from `<body>`, in the tree html5lib and the browser both build from `<!DOCTYPE html><body>` plus the slide's HTML, and the `tag` must match the element found there. The `label` is `Title`, `Text`, `List`, `Table`, `Chart`, `Image`, `Shape` or `Box`, and `text` is at most 80 characters. A request carries at most 20. When the stored slide no longer holds an element at that path with that tag, the pointer is stale and the whole slide is edited instead.
+_Avoid_: Selection, target (an Operation's target is a Slide Position)
+
+**Edit instruction**:
+The `instruction` of an `update` Operation: what to change in the slide, in the user's words. When it is present and non-blank, the builder edits the slide from its stored HTML instead of rebuilding it from the plan. An `update` without one rebuilds from the plan, as releases written before it do.
+_Avoid_: Brief (the plan's description of a slide), prompt
+
 **Slide Insertion**:
 An edit whose revised spec has more slides than the deck. New slides go where the user asked, later slides take a higher Slide Position and Slide Number (by the number of slides inserted before them) but keep their identity and records, and only new and revised slides are built. `architect_node` derives it from the edit's insert and replace Operations, or, for an edit with no Operations, by aligning the revised spec to the current one (`src/domain/slide_alignment.py`) and refusing when the alignment is ambiguous. It never uses the model's targets.
 _Avoid_: Add intent, build

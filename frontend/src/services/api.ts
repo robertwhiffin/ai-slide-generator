@@ -7,7 +7,7 @@ import type {
   ImageGenerationOptions,
   ImageGenerationRequest,
 } from '../types/image';
-import type { SlideDeck, Slide, SlideContext, StageSlideContext, ReplacementInfo } from '../types/slide';
+import type { SlideDeck, Slide, SlideContext, StageSlideContext, StageElementRef, ReplacementInfo } from '../types/slide';
 import type { VerificationResult } from '../types/verification';
 import type { AgentConfig, ToolEntry, AvailableTool, ProfileSummary, DiscoveryResponse, ColumnDiscoveryResponse, GatewayItem, GatewayMcpStatus, GatewayConnection, GatewayConnectionCreate, GatewayConnectionUpdate } from '../types/agentConfig';
 import type { TurnProgress } from '../types/turnProgress';
@@ -163,6 +163,14 @@ export interface SessionMessage {
 }
 
 export type DeckMode = 'agent' | 'legacy';
+
+/** The request's `stage_elements`: Agent turns only, and absent (undefined) when there are none. */
+function agentStageElements(
+  deckMode: DeckMode | undefined,
+  elements: StageElementRef[] | undefined,
+): StageElementRef[] | undefined {
+  return deckMode === 'agent' && elements && elements.length > 0 ? elements : undefined;
+}
 
 export interface Session {
   session_id: string;
@@ -1032,6 +1040,7 @@ export const api = {
     agentConfig?: AgentConfig,
     deckMode?: DeckMode,
     stageSlide?: StageSlideContext,
+    stageElements?: StageElementRef[],
   ): () => void {
     const controller = new AbortController();
 
@@ -1050,6 +1059,7 @@ export const api = {
             agent_config: agentConfig,
             deck_mode: deckMode,
             stage_slide: stageSlide,
+            stage_elements: agentStageElements(deckMode, stageElements),
           }),
           signal: controller.signal,
         });
@@ -1131,6 +1141,7 @@ export const api = {
     agentConfig?: AgentConfig,
     deckMode?: DeckMode,
     stageSlide?: StageSlideContext,
+    stageElements?: StageElementRef[],
   ): Promise<{ request_id: string }> {
     const response = await fetch(`${API_BASE_URL}/api/chat/async`, {
       method: 'POST',
@@ -1143,6 +1154,7 @@ export const api = {
         agent_config: agentConfig,
         deck_mode: deckMode,
         stage_slide: stageSlide,
+        stage_elements: agentStageElements(deckMode, stageElements),
       }),
     });
 
@@ -1230,13 +1242,14 @@ export const api = {
     agentConfig?: AgentConfig,
     deckMode?: DeckMode,
     stageSlide?: StageSlideContext,
+    stageElements?: StageElementRef[],
   ): () => void {
     let cancelled = false;
     let pollInterval: ReturnType<typeof setInterval> | null = null;
 
     (async () => {
       try {
-        const { request_id } = await this.submitChatAsync(sessionId, message, slideContext, imageIds, agentConfig, deckMode, stageSlide);
+        const { request_id } = await this.submitChatAsync(sessionId, message, slideContext, imageIds, agentConfig, deckMode, stageSlide, stageElements);
 
         if (cancelled) return;
         onEvent({ type: 'request_accepted', request_id });
@@ -1423,11 +1436,12 @@ export const api = {
     agentConfig?: AgentConfig,
     deckMode?: DeckMode,
     stageSlide?: StageSlideContext,
+    stageElements?: StageElementRef[],
   ): () => void {
     if (isPollingMode()) {
-      return this.startPolling(sessionId, message, slideContext, onEvent, onError, imageIds, agentConfig, deckMode, stageSlide);
+      return this.startPolling(sessionId, message, slideContext, onEvent, onError, imageIds, agentConfig, deckMode, stageSlide, stageElements);
     } else {
-      return this.streamChat(sessionId, message, slideContext, onEvent, onError, imageIds, agentConfig, deckMode, stageSlide);
+      return this.streamChat(sessionId, message, slideContext, onEvent, onError, imageIds, agentConfig, deckMode, stageSlide, stageElements);
     }
   },
 

@@ -39,6 +39,14 @@ import {
   SLIDE_PREVIEW_RESET_STYLE,
 } from '../../services/slideDocument';
 import type { Slide } from '../../types/slide';
+import type { Mock } from 'vitest';
+import {
+  annotatePointables,
+  describePoint,
+  pointIdAt,
+  POINT_ID_ATTR,
+  type PointedElement,
+} from '../../services/pointing';
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
@@ -2230,5 +2238,949 @@ describe('SlideStage onActivity (final review F5)', () => {
       args.some((a) => typeof a === 'string' && a.includes('while rendering a different component')),
     );
     expect(renderPhase).toEqual([]);
+  });
+});
+
+// ── Ask Tellr (Task 7) ───────────────────────────────────────────────────────
+//
+// Contract: task-7-brief.md Step 1 as refined by the supervisor's rulings Y1–Y8
+// (task-7-rulings.md), PLAN-CORRECTIONS C33–C35 and the Task 6 addendum. Each test names what it
+// pins.
+//
+// Harness, beyond the file header's:
+//   - tellr:edit-point and tellr:edit-ready are simulated like every other bridge message.
+//   - A frame's point ids are read from the stage's own srcdoc (frameId), never hard-coded. Every
+//     expected description is the literal the pointing rules give (path, lowercase tag, label,
+//     rendered text; the fixture sanity test checks them against pointing.ts), so a stage that
+//     describes another element than the one with that id fails.
+//   - Raw commit HTML carries the frame's live point ids, as the bridge sends it (it strips only
+//     data-tellr-pointed-on). A bullet made with Enter carries a copy of its source bullet's id (M4).
+//   - The input is typed with fireEvent.change and sent with a keydown Enter on the input itself;
+//     no form submission is simulated. Escape on the stage root is a keydown whose target is the
+//     root.
+
+const ASK_0 =
+  '<div class="slide"><h1>Quarterly review</h1><p>Revenue grew 12%</p><ul><li>One</li><li>Two</li><li>Three</li></ul></div>';
+/** ASK_0 after an AI turn reworked it: the p became a KPI box, and bullet Two changed. */
+const ASK_0_REWORKED =
+  '<div class="slide"><h1>Quarterly review</h1><div class="kpi"><div>12%</div></div>' +
+  '<ul><li>One</li><li>Two, revised</li><li>Three</li></ul></div>';
+
+const D_H1: PointedElement = { path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly review' };
+const D_P: PointedElement = { path: '0.1', tag: 'p', label: 'Text', text: 'Revenue grew 12%' };
+const D_THREE: PointedElement = { path: '0.2.2', tag: 'li', label: 'Text', text: 'Three' };
+const D_TITLE_1: PointedElement = { path: '0.0', tag: 'h1', label: 'Title', text: 'Title one' };
+
+const ASK_TITLE = unitId(ASK_0, 'h1');
+const ASK_LIST = unitId(ASK_0, 'ul');
+
+/** A deck whose first slide is ASK_0 (slides 2 and 3 as in the rest of this file). */
+const askDeck = (htmlById: Record<string, string> = {}) => deck({ 'slide-0': ASK_0, ...htmlById });
+
+/** The editable stage document of a stage with onAsk: point annotations on the unit annotations. */
+function pointedDoc(html: string, scripts: string, o: DocInputs = {}): string {
+  return buildSlideDocument(annotatePointables(annotateEditableUnits(html).html).html, {
+    css: o.css ?? CSS,
+    externalScripts: o.externalScripts ?? EXT,
+    scripts,
+    extraHeadStyle: reset,
+    includeEditBridge: true,
+  });
+}
+
+/** `selector`'s point id in a body-context parse of `html`, or null. */
+function idIn(html: string, selector: string): string | null {
+  const doc = new DOMParser().parseFromString('<!DOCTYPE html><body>' + html, 'text/html');
+  return doc.body.querySelector(selector)?.getAttribute(POINT_ID_ATTR) ?? null;
+}
+
+/** The document the stage's frame was mounted with. */
+function frameDoc(): Document {
+  return new DOMParser().parseFromString(srcdoc() ?? '', 'text/html');
+}
+
+/** The point id the stage's frame document gives the element `selector` finds. */
+function frameId(selector: string): string {
+  const id = frameDoc().querySelector(selector)?.getAttribute(POINT_ID_ATTR);
+  if (id == null) throw new Error(`the stage's frame document has no ${POINT_ID_ATTR} on ${selector}`);
+  return id;
+}
+
+type AskFn = (message: string, elements: PointedElement[]) => void;
+
+interface AskProps extends StageProps {
+  /** Task 7: Ask Tellr. Without it the stage behaves exactly as before (Y1). */
+  onAsk?: AskFn;
+}
+
+function AskHarness(props: AskProps) {
+  return (
+    <div>
+      <textarea aria-label="Chat input" />
+      <ViewerProvider slideCount={props.slides.length}>
+        <SlideStage {...props} />
+      </ViewerProvider>
+    </div>
+  );
+}
+
+/** An editable stage with onAsk on askDeck(), unless `initial` says otherwise. */
+function renderAsk(initial: Partial<AskProps> = {}) {
+  let current: AskProps = {
+    slides: askDeck(),
+    css: CSS,
+    externalScripts: EXT,
+    editable: true,
+    onCommitText: saves().fn,
+    onAsk: vi.fn<AskFn>(),
+    ...initial,
+  };
+  const r = render(<AskHarness {...current} />);
+  return {
+    onAsk: current.onAsk as Mock<AskFn>,
+    update(patch: Partial<AskProps>) {
+      current = { ...current, ...patch };
+      r.rerender(<AskHarness {...current} />);
+    },
+  };
+}
+
+const point = (
+  pointId: string | null,
+  source: Source,
+  opts: { additive?: boolean; rect?: Rect } = {},
+) =>
+  post(
+    {
+      type: 'tellr:edit-point',
+      pointId,
+      rect: opts.rect !== undefined ? opts.rect : pointId === null ? null : RECT,
+      additive: opts.additive ?? false,
+    },
+    source,
+  );
+const additive = (pointId: string | null, source: Source, rect?: Rect) =>
+  point(pointId, source, { additive: true, rect });
+const ready = (source: Source) => post({ type: 'tellr:edit-ready', unitCount: 3 }, source);
+
+const askButton = () => screen.queryByTestId('ask-tellr-button');
+const askInput = () => screen.queryByTestId('ask-tellr-input') as HTMLInputElement | null;
+const askChip = () => screen.queryByTestId('ask-tellr-chip');
+const askSend = () => screen.queryByTestId('ask-tellr-send');
+const prevSlide = () => fireEvent.click(screen.getByTestId('stage-prev'));
+
+/** Clicks the Ask Tellr button and returns the input it opens. */
+function openAsk(): HTMLInputElement {
+  const button = askButton();
+  if (!button) throw new Error('no Ask Tellr button on the stage');
+  press(button);
+  const input = askInput();
+  if (!input) throw new Error('the Ask Tellr button opened no input');
+  return input;
+}
+
+function openInput(): HTMLInputElement {
+  const input = askInput();
+  if (!input) throw new Error('the Ask Tellr input is not open');
+  return input;
+}
+
+const typeAsk = (text: string) => fireEvent.change(openInput(), { target: { value: text } });
+const enter = () => fireEvent.keyDown(openInput(), { key: 'Enter' });
+
+/** Opens the input, types `text` and presses Enter. */
+function ask(text: string) {
+  openAsk();
+  typeAsk(text);
+  enter();
+}
+
+type PostSpy = { mock: { calls: unknown[][] } };
+
+/** The `ids` of every tellr:edit-pointed the spy saw, in order. */
+function pointedPosts(spy: PostSpy): string[][] {
+  return spy.mock.calls
+    .map(([msg]) => msg as { type?: unknown; ids?: unknown })
+    .filter((m) => m?.type === 'tellr:edit-pointed')
+    .map((m) => m.ids as string[]);
+}
+
+/** pointedPosts with an unchanged re-post of the set just posted counted once. */
+function pointedSets(spy: PostSpy): string[][] {
+  const all = pointedPosts(spy);
+  return all.filter((ids, i) => i === 0 || JSON.stringify(ids) !== JSON.stringify(all[i - 1]));
+}
+
+describe('Ask Tellr', () => {
+  it('fixture sanity: the expected descriptions are what the pointing rules give', () => {
+    const annotated = annotatePointables(annotateEditableUnits(ASK_0).html).html;
+    const id = (html: string, selector: string) => {
+      const found = idIn(html, selector);
+      if (found === null) throw new Error(`no point id on ${selector}`);
+      return found;
+    };
+    expect(describePoint(annotated, id(annotated, 'h1'))).toStrictEqual(D_H1);
+    expect(describePoint(annotated, id(annotated, 'p'))).toStrictEqual(D_P);
+    expect(describePoint(annotated, id(annotated, 'ul'))?.label).toBe('List');
+    expect(describePoint(annotated, id(annotated, 'li:nth-child(3)'))).toStrictEqual(D_THREE);
+    // The slide root (a direct child of body) is never pointable.
+    expect(idIn(annotated, '.slide')).toBeNull();
+    // The rework gives bullet Two a new id at the same path, and the p's (path, tag) is gone.
+    const reworked = annotatePointables(annotateEditableUnits(ASK_0_REWORKED).html).html;
+    expect(id(reworked, 'li:nth-child(2)')).not.toBe(id(annotated, 'li:nth-child(2)'));
+    expect(pointIdAt(reworked, '0.1', 'p')).toBeNull();
+    expect(describePoint(reworked, id(reworked, 'li:nth-child(2)'))).toStrictEqual({
+      path: '0.2.1',
+      tag: 'li',
+      label: 'Text',
+      text: 'Two, revised',
+    });
+    expect(describePoint(annotatePointables(annotateEditableUnits(HTML_1).html).html, '0')).toStrictEqual(
+      D_TITLE_1,
+    );
+  });
+
+  // ── the brief's tests ──
+
+  it('the button appears after edit-point', async () => {
+    renderAsk();
+    expect(askButton()).toBeNull();
+    await point(frameId('h1'), frameWin());
+    const button = askButton();
+    expect(button).not.toBeNull();
+    expect(button!.textContent).toBe('✦ Ask Tellr');
+  });
+
+  it('an additive point gives the 3-items chip', async () => {
+    renderAsk();
+    const win = frameWin();
+    await point(frameId('h1'), win);
+    await additive(frameId('p'), win);
+    await additive(frameId('li:nth-child(3)'), win);
+    const input = openAsk();
+    expect(askChip()!.textContent).toBe('Slide 1 · 3 items');
+    expect(input.placeholder).toBe('Ask Tellr about these 3 items…');
+  });
+
+  it('a null point clears the set', async () => {
+    renderAsk();
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await point(frameId('h1'), win);
+    await additive(frameId('p'), win);
+    expect(askButton()).not.toBeNull();
+    await point(null, win);
+    expect(askButton()).toBeNull();
+    expect(pointedPosts(postSpy).at(-1)).toEqual([]);
+  });
+
+  it('Enter calls onAsk with the message and exactly [{path, tag, label, text}]', async () => {
+    const { onAsk } = renderAsk();
+    await point(frameId('h1'), frameWin());
+    ask('  Make it punchier  ');
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    expect(onAsk.mock.calls[0]).toStrictEqual(['Make it punchier', [D_H1]]);
+  });
+
+  it('Escape closes the input', async () => {
+    const { onAsk } = renderAsk();
+    await point(frameId('h1'), frameWin());
+    openAsk();
+    typeAsk('half a thought');
+    fireEvent.keyDown(openInput(), { key: 'Escape' });
+    expect(askInput()).toBeNull();
+    expect(onAsk).not.toHaveBeenCalled();
+  });
+
+  it('a forged source or unknown id is ignored', async () => {
+    const onActivity = vi.fn<() => void>();
+    const { onAsk } = renderAsk({ onActivity });
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    const h1 = frameId('h1');
+
+    // Another source, with a real id: the slide's parent window, or none.
+    await point(h1, window);
+    await point(h1, null);
+    await additive(h1, window);
+    // The frame, with ids its document does not have.
+    await point('999', win);
+    await point('x', win);
+    await additive('42', win);
+    expect(askButton()).toBeNull();
+    expect(onActivity).not.toHaveBeenCalled();
+    expect(pointedPosts(postSpy)).toEqual([]);
+
+    // A set in place is left alone by the same forgeries.
+    await point(h1, win);
+    expect(onActivity).toHaveBeenCalledTimes(1);
+    await point(frameId('p'), window);
+    await point(null, window);
+    await point('999', win);
+    await additive('999', win);
+    expect(onActivity).toHaveBeenCalledTimes(1);
+    expect(pointedPosts(postSpy)).toEqual([[h1]]);
+    ask('Shorter');
+    expect(onAsk.mock.calls[0]).toStrictEqual(['Shorter', [D_H1]]);
+  });
+
+  it('keeps the pointed set across a frame rebuild', async () => {
+    const onActivity = vi.fn<() => void>();
+    const { onAsk, update } = renderAsk({ onActivity });
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    const oldTwo = frameId('li:nth-child(2)');
+    await point(frameId('p'), win);
+    await additive(oldTwo, win);
+
+    // An AI turn reworked the slide: the stage builds a new document, and the frame reloads.
+    update({ slides: askDeck({ 'slide-0': ASK_0_REWORKED }) });
+    expect(srcdoc()).toBe(pointedDoc(ASK_0_REWORKED, SCRIPTS_0));
+    const newTwo = frameId('li:nth-child(2)');
+    expect(newTwo).not.toBe(oldTwo);
+    postSpy.mockClear();
+    onActivity.mockClear();
+
+    // Not from the frame: no re-map.
+    await ready(window);
+    expect(pointedPosts(postSpy)).toEqual([]);
+
+    // The rebuilt frame is ready: bullet Two keeps its place at its new id, the p is gone.
+    await ready(frameWin());
+    expect(pointedSets(postSpy)).toEqual([[newTwo]]);
+    expect(onActivity).not.toHaveBeenCalled();
+
+    const input = openAsk();
+    expect(askChip()!.textContent).toBe('Slide 1 · Text');
+    expect(input.placeholder).toBe('Ask Tellr about this text…');
+    typeAsk('Say it with a number');
+    enter();
+    expect(onAsk.mock.calls).toStrictEqual([
+      ['Say it with a number', [{ path: '0.2.1', tag: 'li', label: 'Text', text: 'Two, revised' }]],
+    ]);
+  });
+
+  it('there is no button without onAsk', async () => {
+    renderAsk({ onAsk: undefined });
+    await point('0', frameWin());
+    await point('3', frameWin(), { additive: true });
+    expect(askButton()).toBeNull();
+    expect(askInput()).toBeNull();
+  });
+
+  // ── Y1: a stage without onAsk behaves exactly as today ──
+
+  it("Y1: without onAsk, edit-point is ignored completely: today's document, no activity, no post, nothing rendered", async () => {
+    const onActivity = vi.fn<() => void>();
+    renderAsk({ onAsk: undefined, onActivity });
+    expect(srcdoc()).toBe(editableDoc(ASK_0, SCRIPTS_0));
+    expect(frameDoc().querySelectorAll(`[${POINT_ID_ATTR}]`)).toHaveLength(0);
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    const before = stage().innerHTML;
+
+    await point('0', win);
+    await point('1', win, { additive: true });
+    await point(null, win);
+    await point(null, win, { additive: true });
+    expect(onActivity).not.toHaveBeenCalled();
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(askButton()).toBeNull();
+    expect(stage().innerHTML).toBe(before);
+  });
+
+  // ── Y2: annotation, and toggling onAsk ──
+
+  it('Y2: with onAsk the editable document carries point annotations on the unit annotations', () => {
+    renderAsk();
+    expect(srcdoc()).toBe(pointedDoc(ASK_0, SCRIPTS_0));
+    expect(frameDoc().querySelector('h1')?.getAttribute(EDIT_ID_ATTR)).toBe(ASK_TITLE);
+    expect(frameDoc().querySelectorAll(`[${POINT_ID_ATTR}]`).length).toBeGreaterThan(0);
+  });
+
+  it("Y2: with onAsk but not editable, the stage shows today's read-only document and ignores points", async () => {
+    const onActivity = vi.fn<() => void>();
+    renderAsk({ editable: false, onActivity });
+    expect(srcdoc()).toBe(todayDoc(ASK_0, SCRIPTS_0));
+    await point('0', frameWin());
+    expect(askButton()).toBeNull();
+    expect(onActivity).not.toHaveBeenCalled();
+  });
+
+  it('Y2: toggling onAsk rebuilds the document and clears the set; a new onAsk identity does neither', async () => {
+    const { update } = renderAsk();
+    const frameBefore = frame();
+    await point(frameId('h1'), frameWin());
+    expect(askButton()).not.toBeNull();
+
+    // A new function on every render is still "with onAsk".
+    update({ onAsk: vi.fn<AskFn>() });
+    expect(frame()).toBe(frameBefore);
+    expect(srcdoc()).toBe(pointedDoc(ASK_0, SCRIPTS_0));
+    expect(askButton()).not.toBeNull();
+
+    // Off: today's editable document byte for byte, and nothing shows.
+    update({ onAsk: undefined });
+    expect(srcdoc()).toBe(editableDoc(ASK_0, SCRIPTS_0));
+    expect(askButton()).toBeNull();
+
+    // On again: the pointed document, and the set did not survive the toggle.
+    const latest = vi.fn<AskFn>();
+    update({ onAsk: latest });
+    expect(srcdoc()).toBe(pointedDoc(ASK_0, SCRIPTS_0));
+    const postSpy = vi.spyOn(frameWin(), 'postMessage');
+    await ready(frameWin());
+    expect(askButton()).toBeNull();
+    expect(pointedPosts(postSpy)).toEqual([]);
+
+    // The callback in force is the latest one.
+    await point(frameId('p'), frameWin());
+    ask('Why this number?');
+    expect(latest.mock.calls).toStrictEqual([['Why this number?', [D_P]]]);
+  });
+
+  it('Y2: a cached record coming back on screen is point-annotated again, committed bullets included', async () => {
+    const s = saves();
+    const { onAsk } = renderAsk({ onCommitText: s.fn });
+    const win = frameWin();
+    const [one, two, three] = [1, 2, 3].map((n) => frameId(`li:nth-child(${n})`));
+    await start(ASK_LIST, 'list', win);
+    await commit(
+      ASK_LIST,
+      `<li ${POINT_ID_ATTR}="${one}">One</li><li ${POINT_ID_ATTR}="${two}">Two</li>` +
+        `<li ${POINT_ID_ATTR}="${three}">Three</li><li ${POINT_ID_ATTR}="${three}">Four</li>`,
+      win,
+    );
+    await end(ASK_LIST, win);
+    const saved = ASK_0.replace('</ul>', '<li>Four</li></ul>');
+    expect(s.fn.mock.calls).toEqual([['slide-0', saved]]);
+
+    next();
+    prevSlide();
+    expect(position()).toHaveTextContent('1 / 3');
+    expect(srcdoc()).toBe(pointedDoc(saved, SCRIPTS_0));
+    expect(frameDoc().querySelectorAll(`li[${POINT_ID_ATTR}]`)).toHaveLength(4);
+
+    // The new frame's ids are the ones the stage trusts.
+    await ready(frameWin());
+    await point(frameId('li:nth-child(4)'), frameWin());
+    ask('Is this one needed?');
+    expect(onAsk.mock.calls).toStrictEqual([
+      ['Is this one needed?', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Four' }]],
+    ]);
+  });
+
+  // ── Y3: the stage's annotated copy mirrors the frame on screen, commits included ──
+
+  it('Y3 (i): a bullet added before a pointed one: Enter sends it at its new path with its committed text', async () => {
+    const { onAsk } = renderAsk();
+    const win = frameWin();
+    const [one, two, three] = [1, 2, 3].map((n) => frameId(`li:nth-child(${n})`));
+    await point(three, win);
+    await start(ASK_LIST, 'list', win);
+    // Enter at the end of "Two" made a new bullet that carries Two's id (M4); "Three" was retyped.
+    await commit(
+      ASK_LIST,
+      `<li ${POINT_ID_ATTR}="${one}">One</li><li ${POINT_ID_ATTR}="${two}">Two</li>` +
+        `<li ${POINT_ID_ATTR}="${two}">Two and a half</li><li ${POINT_ID_ATTR}="${three}">Three, revised</li>`,
+      win,
+    );
+    await end(ASK_LIST, win);
+
+    ask('Shorten it');
+    expect(onAsk.mock.calls).toStrictEqual([
+      ['Shorten it', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Three, revised' }]],
+    ]);
+  });
+
+  it('Y3: a commit that removes a pointed bullet drops it and re-sends the outlines', async () => {
+    renderAsk();
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    const [one, two, three] = [1, 2, 3].map((n) => frameId(`li:nth-child(${n})`));
+    await point(two, win);
+    await start(ASK_LIST, 'list', win);
+    await commit(
+      ASK_LIST,
+      `<li ${POINT_ID_ATTR}="${one}">One</li><li ${POINT_ID_ATTR}="${three}">Three</li>`,
+      win,
+    );
+    await end(ASK_LIST, win);
+    expect(askButton()).toBeNull();
+    expect(pointedPosts(postSpy).at(-1)).toEqual([]);
+  });
+
+  it("Y3 (ii): after a list commit, a point at a bullet's frame id is accepted and describes that bullet", async () => {
+    const onActivity = vi.fn<() => void>();
+    const { onAsk } = renderAsk({ onActivity });
+    const win = frameWin();
+    const [one, two, three] = [1, 2, 3].map((n) => frameId(`li:nth-child(${n})`));
+    await start(ASK_LIST, 'list', win);
+    // Enter at the start of "One" split it: both bullets carry One's id (M4). "Two" was retyped.
+    await commit(
+      ASK_LIST,
+      `<li ${POINT_ID_ATTR}="${one}">Zero</li><li ${POINT_ID_ATTR}="${one}">One</li>` +
+        `<li ${POINT_ID_ATTR}="${two}">Two, edited</li><li ${POINT_ID_ATTR}="${three}">Three</li>`,
+      win,
+    );
+    await end(ASK_LIST, win);
+    onActivity.mockClear();
+
+    await point(two, win);
+    expect(onActivity).toHaveBeenCalledTimes(1);
+    expect(askButton()).not.toBeNull();
+    ask('Expand this');
+    expect(onAsk.mock.calls).toStrictEqual([
+      ['Expand this', [{ path: '0.2.2', tag: 'li', label: 'Text', text: 'Two, edited' }]],
+    ]);
+  });
+
+  it('Y3 (iii): a pointed title retyped in its box: Enter sends the committed text', async () => {
+    const { onAsk } = renderAsk();
+    const win = frameWin();
+    await point(frameId('h1'), win);
+    await start(ASK_TITLE, 'text', win);
+    await commit(ASK_TITLE, 'Quarterly results', win);
+    await end(ASK_TITLE, win);
+    ask('Make it bolder');
+    expect(onAsk.mock.calls).toStrictEqual([
+      ['Make it bolder', [{ path: '0.0', tag: 'h1', label: 'Title', text: 'Quarterly results' }]],
+    ]);
+  });
+
+  // ── Y4: one ordered set per slide ──
+
+  it("Y4: a slide's set is hidden on another slide and comes back after paging back and edit-ready", async () => {
+    const { onAsk } = renderAsk();
+    await point(frameId('h1'), frameWin());
+    expect(askButton()).not.toBeNull();
+
+    next();
+    expect(position()).toHaveTextContent('2 / 3');
+    expect(askButton()).toBeNull();
+    await ready(frameWin());
+    expect(askButton()).toBeNull();
+
+    // Slide 2 has its own set.
+    await point(frameId('h1'), frameWin());
+    openAsk();
+    expect(askChip()!.textContent).toBe('Slide 2 · Title');
+    fireEvent.keyDown(openInput(), { key: 'Escape' });
+
+    prevSlide();
+    expect(position()).toHaveTextContent('1 / 3');
+    const win0 = frameWin();
+    const postSpy = vi.spyOn(win0, 'postMessage');
+    await ready(win0);
+    expect(pointedSets(postSpy)).toEqual([[frameId('h1')]]);
+    openAsk();
+    expect(askChip()!.textContent).toBe('Slide 1 · Title');
+    typeAsk('Shorter title');
+    enter();
+    expect(onAsk.mock.calls).toStrictEqual([['Shorter title', [D_H1]]]);
+
+    // Slide 2's set is still there.
+    next();
+    await ready(frameWin());
+    openAsk();
+    expect(askChip()!.textContent).toBe('Slide 2 · Title');
+    typeAsk('And this one');
+    enter();
+    expect(onAsk.mock.calls[1]).toStrictEqual(['And this one', [D_TITLE_1]]);
+  });
+
+  it('Y4: a slide that leaves the deck loses its set, even when it comes back', async () => {
+    const { update } = renderAsk();
+    await point(frameId('h1'), frameWin());
+    update({ slides: askDeck().filter((s) => s.slide_id !== 'slide-0') });
+    expect(askButton()).toBeNull();
+    update({ slides: askDeck() });
+    expect(position()).toHaveTextContent('1 / 3');
+    const postSpy = vi.spyOn(frameWin(), 'postMessage');
+    await ready(frameWin());
+    expect(askButton()).toBeNull();
+    expect(pointedPosts(postSpy)).toEqual([]);
+  });
+
+  // ── Y5: edit-ready re-maps the on-screen set ──
+
+  it('Y5: edit-ready with an empty set posts nothing and is no activity', async () => {
+    const onActivity = vi.fn<() => void>();
+    renderAsk({ onActivity });
+    const postSpy = vi.spyOn(frameWin(), 'postMessage');
+    await ready(frameWin());
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(onActivity).not.toHaveBeenCalled();
+  });
+
+  // ── Y6: edit-point semantics ──
+
+  it('Y6: plain sets one, additive toggles in add order, a null additive changes nothing, a null plain clears; each is activity and posts the set', async () => {
+    const onActivity = vi.fn<() => void>();
+    const { onAsk } = renderAsk({ onActivity });
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    const [h1, p, ul, three] = ['h1', 'p', 'ul', 'li:nth-child(3)'].map(frameId);
+
+    await point(h1, win); // [h1]
+    await additive(three, win); // [h1, three]
+    await additive(p, win); // [h1, three, p]
+    await additive(three, win); // [h1, p]
+    await additive(null, win); // no change
+    expect(onActivity).toHaveBeenCalledTimes(5);
+    expect(pointedSets(postSpy)).toEqual([[h1], [h1, three], [h1, three, p], [h1, p]]);
+    for (const call of postSpy.mock.calls) expect(call[1]).toBe('*');
+
+    // The set, in the order it was added.
+    ask('Make these match');
+    expect(onAsk.mock.calls).toStrictEqual([['Make these match', [D_H1, D_P]]]);
+    expect(pointedPosts(postSpy).at(-1)).toEqual([]);
+
+    // A plain point replaces the set; a plain null point clears it.
+    onActivity.mockClear();
+    postSpy.mockClear();
+    await point(h1, win);
+    await additive(p, win);
+    await point(ul, win);
+    expect(onActivity).toHaveBeenCalledTimes(3);
+    openAsk();
+    expect(askChip()!.textContent).toBe('Slide 1 · List');
+    expect(openInput().placeholder).toBe('Ask Tellr about this list…');
+    onActivity.mockClear();
+    await point(null, win);
+    expect(onActivity).toHaveBeenCalledTimes(1);
+    expect(askInput()).toBeNull();
+    expect(askButton()).toBeNull();
+    expect(pointedSets(postSpy)).toEqual([[h1], [h1, p], [ul], []]);
+  });
+
+  it('Y6: a known id with no rect is ignored', async () => {
+    const { onAsk } = renderAsk();
+    const win = frameWin();
+    await point(frameId('h1'), win, { rect: null });
+    expect(askButton()).toBeNull();
+    await point(frameId('h1'), win);
+    await additive(frameId('p'), win, null);
+    ask('Only the title');
+    expect(onAsk.mock.calls).toStrictEqual([['Only the title', [D_H1]]]);
+  });
+
+  it('Y6: a point from a frame paging replaced is ignored', async () => {
+    const onActivity = vi.fn<() => void>();
+    renderAsk({ onActivity });
+    const oldWin = frameWin();
+    next();
+    expect(position()).toHaveTextContent('2 / 3');
+    await point(frameId('h1'), oldWin);
+    expect(askButton()).toBeNull();
+    expect(onActivity).not.toHaveBeenCalled();
+  });
+
+  it('Y6 / C34: the set holds at most 20; the 21st add is ignored but is still activity', async () => {
+    const MANY =
+      '<div class="slide"><ul>' +
+      Array.from({ length: 22 }, (_, i) => `<li>Item ${i + 1}</li>`).join('') +
+      '</ul></div>';
+    const onActivity = vi.fn<() => void>();
+    const { onAsk } = renderAsk({ slides: deck({ 'slide-0': MANY }), onActivity });
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    const item = (n: number) => frameId(`li:nth-child(${n})`);
+
+    await point(item(1), win);
+    for (let n = 2; n <= 20; n++) await additive(item(n), win);
+    await additive(item(21), win); // a 21st: ignored
+    expect(onActivity).toHaveBeenCalledTimes(21);
+    expect(pointedSets(postSpy).at(-1)).toEqual(Array.from({ length: 20 }, (_, i) => item(i + 1)));
+
+    await additive(item(1), win); // out: 19
+    await additive(item(21), win); // in: 20
+    openAsk();
+    expect(askChip()!.textContent).toBe('Slide 1 · 20 items');
+    typeAsk('Group these');
+    enter();
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    const [, elements] = onAsk.mock.calls[0];
+    expect(elements.map((e) => e.text)).toEqual(Array.from({ length: 20 }, (_, i) => `Item ${i + 2}`));
+    expect(elements[19]).toStrictEqual({ path: '0.0.20', tag: 'li', label: 'Text', text: 'Item 21' });
+  });
+
+  it('Y7: nothing renders, and points are refused, once editing is switched off (C5 grace included)', async () => {
+    const onActivity = vi.fn<() => void>();
+    const { update } = renderAsk({ onActivity });
+    const win = frameWin();
+    await point(frameId('h1'), win);
+    await start(ASK_TITLE, 'text', win);
+    expect(askButton()).not.toBeNull();
+    onActivity.mockClear();
+
+    // C5 grace: the box is still open, but the stage is no longer editable.
+    update({ editable: false });
+    expect(askButton()).toBeNull();
+    await point(frameId('p'), win);
+    expect(askButton()).toBeNull();
+    expect(onActivity).not.toHaveBeenCalled();
+  });
+
+  // ── Y7: the button and the input ──
+
+  it('Y7: the input is a real focused input with its chip, its placeholder and a Send button, in place of the button', async () => {
+    renderAsk();
+    await point(frameId('h1'), frameWin());
+    const input = openAsk();
+    expect(input.tagName).toBe('INPUT');
+    expect(input.getAttribute('aria-label')).toBe('Ask Tellr');
+    expect(document.activeElement).toBe(input);
+    expect(input.placeholder).toBe('Ask Tellr about this title…');
+    expect(askChip()!.textContent).toBe('Slide 1 · Title');
+    expect(askSend()!.textContent).toBe('Send');
+    expect(askButton()).toBeNull();
+  });
+
+  it('Y7: the chip and placeholder follow the set while the input is open; an emptied set closes it and drops the draft', async () => {
+    renderAsk();
+    const win = frameWin();
+    await point(frameId('h1'), win);
+    openAsk();
+    typeAsk('draft');
+    await additive(frameId('p'), win);
+    expect(askChip()!.textContent).toBe('Slide 1 · 2 items');
+    expect(openInput().placeholder).toBe('Ask Tellr about these 2 items…');
+    expect(openInput().value).toBe('draft');
+    await additive(frameId('h1'), win);
+    expect(askChip()!.textContent).toBe('Slide 1 · Text');
+    expect(openInput().placeholder).toBe('Ask Tellr about this text…');
+
+    await additive(frameId('p'), win); // the set is empty now
+    expect(askInput()).toBeNull();
+    await point(frameId('p'), win);
+    expect(openAsk().value).toBe('');
+  });
+
+  it('Y7: Send sends, as Enter does, and the set clears after a send', async () => {
+    const { onAsk } = renderAsk();
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await point(frameId('h1'), win);
+    await additive(frameId('li:nth-child(3)'), win);
+    openAsk();
+    typeAsk(' Align these ');
+    press(askSend()!);
+    expect(onAsk.mock.calls).toStrictEqual([['Align these', [D_H1, D_THREE]]]);
+    expect(askInput()).toBeNull();
+    expect(askButton()).toBeNull();
+    expect(pointedPosts(postSpy).at(-1)).toEqual([]);
+  });
+
+  it('Y7: blank text does nothing, by Enter or by Send; Enter while composing does nothing', async () => {
+    const { onAsk } = renderAsk();
+    await point(frameId('h1'), frameWin());
+    openAsk();
+    enter();
+    typeAsk('   ');
+    enter();
+    press(askSend()!);
+    expect(onAsk).not.toHaveBeenCalled();
+    expect(askInput()).not.toBeNull();
+
+    typeAsk('こんにちは');
+    const input = openInput();
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 });
+    expect(onAsk).not.toHaveBeenCalled();
+    expect(askInput()).not.toBeNull();
+    fireEvent.compositionEnd(input);
+    enter();
+    expect(onAsk.mock.calls).toStrictEqual([['こんにちは', [D_H1]]]);
+  });
+
+  it.each([
+    ['the chat box', () => screen.getByLabelText('Chat input')],
+    ['the slide frame', () => frame()],
+  ] as const)('Y7: focus moving to %s closes the input and drops the draft; the set stays', async (_label, target) => {
+    const { onAsk } = renderAsk();
+    await point(frameId('h1'), frameWin());
+    openAsk();
+    typeAsk('a draft that is dropped');
+    act(() => {
+      (target() as HTMLElement).focus();
+    });
+    expect(askInput()).toBeNull();
+    expect(askButton()).not.toBeNull();
+    expect(openAsk().value).toBe('');
+    expect(onAsk).not.toHaveBeenCalled();
+  });
+
+  it('Y7: focus moving to its own Send button is not a click away', async () => {
+    const { onAsk } = renderAsk();
+    await point(frameId('h1'), frameWin());
+    openAsk();
+    typeAsk('Keep me');
+    act(() => {
+      askSend()!.focus();
+    });
+    expect(askInput()).not.toBeNull();
+    expect(openInput().value).toBe('Keep me');
+    press(askSend()!);
+    expect(onAsk.mock.calls).toStrictEqual([['Keep me', [D_H1]]]);
+  });
+
+  // ── Y8: Escape ──
+
+  it('Y8: Escape in the input closes it, drops the draft and focuses the stage root; the set stays', async () => {
+    const { onAsk } = renderAsk();
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await point(frameId('h1'), win);
+    openAsk();
+    typeAsk('never mind');
+    fireEvent.keyDown(openInput(), { key: 'Escape' });
+    expect(askInput()).toBeNull();
+    expect(document.activeElement).toBe(stage());
+    expect(askButton()).not.toBeNull();
+    expect(pointedSets(postSpy)).toEqual([[frameId('h1')]]);
+    expect(openAsk().value).toBe('');
+    expect(onAsk).not.toHaveBeenCalled();
+  });
+
+  it('Y8: Escape on the stage root with no input open clears the set; Escape elsewhere does not', async () => {
+    renderAsk();
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await point(frameId('h1'), win);
+    fireEvent.keyDown(chatInput(), { key: 'Escape' });
+    expect(askButton()).not.toBeNull();
+    act(() => stage().focus());
+    fireEvent.keyDown(stage(), { key: 'Escape' });
+    expect(askButton()).toBeNull();
+    expect(pointedPosts(postSpy).at(-1)).toEqual([]);
+  });
+
+  it('Y8: an edit-key Escape from the frame clears the set only while no box is open, and only from the frame', async () => {
+    renderAsk();
+    const win = frameWin();
+    const postSpy = vi.spyOn(win, 'postMessage');
+    await point(frameId('h1'), win);
+    await key('Escape', window);
+    expect(askButton()).not.toBeNull();
+    await start(ASK_TITLE, 'text', win);
+    await key('Escape', win);
+    expect(askButton()).not.toBeNull();
+    await end(ASK_TITLE, win);
+    await key('Escape', win);
+    expect(askButton()).toBeNull();
+    expect(pointedPosts(postSpy).at(-1)).toEqual([]);
+  });
+
+  it('Y8: Escape in an open box cancels it and gives the stage root focus; a second Escape clears the set', async () => {
+    renderAsk();
+    const win = frameWin();
+    frame().focus();
+    await point(frameId('h1'), win);
+    await start(ASK_TITLE, 'text', win);
+    // The bridge's Escape in a box: cancel, then end.
+    await cancel(ASK_TITLE, win);
+    await end(ASK_TITLE, win);
+    expect(document.activeElement).toBe(stage());
+    expect(askButton()).not.toBeNull();
+    fireEvent.keyDown(stage(), { key: 'Escape' });
+    expect(askButton()).toBeNull();
+  });
+
+  // ── Y7: placement ──
+
+  describe('placement at scale 0.5', () => {
+    // The frame paints 640x360 at (180, 70); the stage root sits at (100, 50) and is 800x400.
+    // So frameLeft = 80 and frameTop = 20. The button is 100x28.
+    const STAGE_BOX = { left: 100, top: 50, width: 800, height: 400 };
+    const FRAME_BOX = { left: 180, top: 70, width: 640, height: 360 };
+    const BUTTON_BOX = { left: 0, top: 0, width: 100, height: 28 };
+    const ZERO = { left: 0, top: 0, width: 0, height: 0 };
+
+    function box(b: { left: number; top: number; width: number; height: number }): DOMRect {
+      return {
+        ...b,
+        x: b.left,
+        y: b.top,
+        right: b.left + b.width,
+        bottom: b.top + b.height,
+        toJSON: () => b,
+      } as DOMRect;
+    }
+
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: Element,
+      ) {
+        if (this.matches('[data-testid="slide-stage"]')) return box(STAGE_BOX);
+        if (this.matches('[data-testid="slide-stage-frame"]')) return box(FRAME_BOX);
+        const inStage = this.closest('[data-testid="slide-stage"]') !== null;
+        // The fit box and the scaled wrapper: anything inside the stage that holds the frame.
+        if (inStage && this.querySelector('[data-testid="slide-stage-frame"]')) return box(FRAME_BOX);
+        // The button, or a wrapper inside the stage that holds it.
+        if (
+          this.matches('[data-testid="ask-tellr-button"]') ||
+          (inStage && this.querySelector('[data-testid="ask-tellr-button"]'))
+        ) {
+          return box(BUTTON_BOX);
+        }
+        return box(ZERO);
+      });
+    });
+
+    /** Where the stage put the button: its own top/left, or the nearest wrapper's that has one. */
+    function placed() {
+      let el: HTMLElement | null = askButton();
+      if (!el) throw new Error('no Ask Tellr button on the stage');
+      while (el && el !== stage() && !el.style.top) el = el.parentElement;
+      if (!el || el === stage()) throw new Error('the Ask Tellr button carries no top/left');
+      return { left: el.style.left, top: el.style.top, el };
+    }
+
+    async function pointAt(rect: Rect) {
+      renderAsk();
+      expect(frame().style.transform).toBe('scale(0.5)');
+      await point(frameId('h1'), frameWin(), { rect });
+    }
+
+    it('(a) below the element: top = frameTop + (y + height) * scale + 8, left = frameLeft + x * scale', async () => {
+      await pointAt({ x: 200, y: 300, width: 100, height: 40 });
+      // 20 + 340 * 0.5 + 8 = 198;  80 + 200 * 0.5 = 180
+      const p = placed();
+      expect({ left: p.left, top: p.top }).toEqual({ left: '180px', top: '198px' });
+      // At app scale: inside the stage root, with no transformed element between them.
+      expect(stage().contains(p.el)).toBe(true);
+      expect(frame().contains(p.el)).toBe(false);
+      for (let el: HTMLElement | null = p.el; el && el !== stage(); el = el.parentElement) {
+        expect(el.style.transform).toBe('');
+      }
+    });
+
+    it('(b) above the element when below does not fit: top = frameTop + y * scale - height - 8', async () => {
+      // Below would be 20 + 720 * 0.5 + 8 = 388, and 388 + 28 > 400.
+      await pointAt({ x: 200, y: 640, width: 100, height: 80 });
+      // 20 + 640 * 0.5 - 28 - 8 = 304
+      const p = placed();
+      expect({ left: p.left, top: p.top }).toEqual({ left: '180px', top: '304px' });
+    });
+
+    it('(c) clamped inside the stage horizontally: 0 <= left <= stageWidth - buttonWidth', async () => {
+      await pointAt({ x: 1250, y: 300, width: 20, height: 40 });
+      // 80 + 625 = 705 > 800 - 100
+      expect(placed().left).toBe('700px');
+      await point(frameId('h1'), frameWin(), { rect: { x: -400, y: 300, width: 20, height: 40 } });
+      // 80 - 200 = -120 < 0
+      expect(placed().left).toBe('0px');
+    });
+
+    it("(d) it follows the set's last item", async () => {
+      await pointAt({ x: 100, y: 40, width: 400, height: 60 });
+      // 20 + 100 * 0.5 + 8 = 78;  80 + 100 * 0.5 = 130
+      expect({ left: placed().left, top: placed().top }).toEqual({ left: '130px', top: '78px' });
+      await additive(frameId('p'), frameWin(), { x: 200, y: 300, width: 100, height: 40 });
+      expect({ left: placed().left, top: placed().top }).toEqual({ left: '180px', top: '198px' });
+      await additive(frameId('p'), frameWin());
+      expect({ left: placed().left, top: placed().top }).toEqual({ left: '130px', top: '78px' });
+    });
   });
 });
