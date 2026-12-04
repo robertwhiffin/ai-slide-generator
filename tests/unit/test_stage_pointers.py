@@ -653,6 +653,59 @@ def test_strip_removes_the_attribute_and_the_whitespace_before_it(marked, expect
     assert out.encode("utf-8") == expected.encode("utf-8")
 
 
+@pytest.mark.parametrize(
+    "marked, expected",
+    [
+        ("<img src=a.png data-tellr-pointed/>", "<img src=a.png />"),
+        ('<br class=x data-tellr-pointed=""/>', "<br class=x />"),
+        ('<p class=t data-tellr-pointed="x"id=a>T</p>', "<p class=t id=a>T</p>"),
+        ('<p data-tellr-pointed=""class="x">T</p>', '<p class="x">T</p>'),
+        (
+            '<p a=b data-tellr-pointed data-tellr-pointed="y"/>',
+            "<p a=b />",
+        ),
+        ('<br class="x" data-tellr-pointed=""/>', '<br class="x"/>'),
+    ],
+    ids=[
+        "slash-after-an-unquoted-value",
+        "valued-mark-then-slash-after-an-unquoted-value",
+        "no-space-after-the-mark-after-an-unquoted-value",
+        "no-space-after-the-mark-after-the-tag-name",
+        "two-marks-then-slash-after-an-unquoted-value",
+        "control-slash-after-a-quoted-value",
+    ],
+)
+def test_strip_never_joins_the_marks_neighbours(marked, expected):
+    """Reviewer (Task 4): the whitespace before a mark stays when taking it would join
+    the tokens either side: an unquoted value would swallow the ``/`` after the mark
+    (``src`` = ``a.png/``), or the attribute after a quoted mark value would run into
+    the tag name or the value before it.  The tree is the input's without the marks."""
+    out = _sp().strip_pointer_marks(marked)
+    assert out.encode("utf-8") == expected.encode("utf-8")
+    assert _tree(out) == _tree(marked, mark=[])
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<div><pre>\n\ncode</pre><textarea>\n\ny &amp; z</textarea><listing>\n\nq</listing></div>",
+        "<div><xmp>a &amp; <b></xmp><iframe>a &amp; b</iframe></div>",
+        "<div><noembed>a &amp; b</noembed><noframes>&lt;p&gt;</noframes></div>",
+    ],
+    ids=["leading-newline-kept", "xmp-and-iframe-text", "noembed-and-noframes-text"],
+)
+def test_marking_keeps_the_tree_of_text_the_parser_reads_specially(html):
+    """Reviewer (Task 4): C20's tree equality on what the fixture does not hold.  The
+    parser drops the first newline of a ``pre``, ``textarea`` or ``listing``, so a
+    second one must be written back; and the text of a raw-text element is written as
+    is, or an ``&`` read back as ``&amp;``."""
+    sp = _sp()
+    out = sp.mark_pointed_elements(html, [_ptr("0", "div")])
+    assert isinstance(out, str)
+    assert _tree(out) == _tree(html, mark=["0"])
+    assert _tree(sp.strip_pointer_marks(out)) == _tree(html)
+
+
 def test_strip_restores_a_hand_marked_real_slide_byte_for_byte():
     """Marks in several forms on several elements of the real KPI slide: every one
     goes, and every other byte (newlines, ``▲``, ``·``, the base64 logo) is kept."""

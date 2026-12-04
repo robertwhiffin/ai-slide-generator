@@ -183,6 +183,13 @@ def _scan_tag(html: str, start: int) -> Tuple[int, str, List[Tuple[int, int]]]:
     attribute: the whitespace before it, its name, and ``=`` with its value when
     it has one.  Quoted values are skipped whole, so a ``>`` or a mark-shaped
     string inside another attribute's value is not markup.
+
+    The whitespace before a mark stays when taking it would join the mark's two
+    neighbours into one token: a mark followed straight by a character that is
+    not whitespace or ``>`` (``<p data-tellr-pointed=""class="x">`` must not become
+    the tag ``pclass="x"``), or by ``/`` after an unquoted value
+    (``<img src=a.png data-tellr-pointed/>`` must not give ``src`` the value
+    ``a.png/``).
     """
     n = len(html)
     j = start
@@ -190,6 +197,8 @@ def _scan_tag(html: str, start: int) -> Tuple[int, str, List[Tuple[int, int]]]:
         j += 1
     name = html[start:j]
     marks: List[Tuple[int, int]] = []
+    # Whether the last attribute kept before this point ended in an unquoted value.
+    after_unquoted = False
     while j < n:
         char = html[j]
         if char == ">":
@@ -203,6 +212,7 @@ def _scan_tag(html: str, start: int) -> Tuple[int, str, List[Tuple[int, int]]]:
             j += 1
         attribute = html[name_start:j]
         end = j
+        unquoted = False
         k = j
         while k < n and html[k] in _WS:
             k += 1
@@ -216,12 +226,23 @@ def _scan_tag(html: str, start: int) -> Tuple[int, str, List[Tuple[int, int]]]:
             else:
                 while k < n and html[k] not in _WS and html[k] != ">":
                     k += 1
+                unquoted = True
             end = j = k
         if _ascii_lower(attribute) == POINTED_ATTR:
             lead = name_start
-            while lead > start and html[lead - 1] in _WS:
-                lead -= 1
+            following = html[end : end + 1]
+            joins = (
+                following != ""
+                and following not in _WS
+                and following != ">"
+                and (following != "/" or after_unquoted)
+            )
+            if not joins:
+                while lead > start and html[lead - 1] in _WS:
+                    lead -= 1
             marks.append((lead, end))
+        else:
+            after_unquoted = unquoted
     return n, name, marks
 
 
@@ -229,7 +250,8 @@ def strip_pointer_marks(html: str) -> str:
     """Removes every POINTED_ATTR attribute (attribute syntax only); the rest is byte-identical.
 
     Only inside start tags: the attribute goes with the whitespace before it, in
-    any case and every value form (bare, ``=""``, ``="x"``, ``='x'``, ``=x``).  Text,
+    any case and every value form (bare, ``=""``, ``="x"``, ``='x'``, ``=x``),
+    unless taking that whitespace would join its neighbours (:func:`_scan_tag`).  Text,
     comments, end tags and the content of raw-text elements are not markup, so a
     mention of the mark there stays, as does an attribute whose name only starts
     with it (``data-tellr-pointed-by``).
