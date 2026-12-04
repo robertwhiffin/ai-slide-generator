@@ -32,7 +32,7 @@
   {
     "id": "save-points",
     "title": "You can go back to an earlier version",
-    "body": "Open Save Points above the deck to preview an earlier version, then revert to it.",
+    "body": "Click the version number next to the deck title to preview an earlier Save Point, then revert to it.",
     "screenshot": false
   },
   {

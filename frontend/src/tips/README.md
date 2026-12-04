@@ -1,7 +1,9 @@
 # Did you know? tips
 
-The weekly "Did you know?" popup shows one tip from `tips.json`. `tips.ts` validates the file at
-import (a bad tip fails the build and the tests) and looks up each tip's screenshot.
+The weekly "Did you know?" popup shows one tip from `tips.json`. `tips.ts` validates the file
+when it is imported and looks up each tip's screenshot. `npm run build` does not run that check:
+a bad tip fails `tips.test.ts` (part of CI's unit tests) and would stop the app from loading, so
+run that test before you push.
 
 ## Format
 
@@ -39,5 +41,6 @@ import (a bad tip fails the build and the tests) and looks up each tip's screens
 
 ## Screenshots
 
-Screenshots are PNGs in `images/`, made by `npm run capture:tips`, which writes `images/<id>.png`
-and sets `screenshot` to `true`. Every PNG must belong to a tip with `screenshot: true`.
+Screenshots are PNGs in `images/`, made by `npm run capture:tips`, which writes `images/<id>.png`.
+It does not edit `tips.json`: set `screenshot: true` by hand on exactly the tips it captured. Every
+PNG must belong to a tip with `screenshot: true`.
