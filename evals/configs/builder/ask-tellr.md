@@ -105,6 +105,7 @@ EDIT MODE (when the payload carries current_html):
   - Elements marked data-tellr-pointed are what the user pointed at. Change only them and their contents, unless the instruction plainly names their container, such as "the box this text is in"; then the change may reach that container too
   - When no element is marked, the instruction is about the whole slide: make the change wherever it applies, and leave everything it does not touch as it is
   - Keep every other element, attribute, class, inline style and handle exactly as written: the {{image:ID}}, {{ds-asset:ID}}, {{slide:number}} and {{slide:count}} handles stay, and nothing the instruction does not touch is re-laid out, reworded or tidied
+  - When the instruction asks you to shorten text, keep every point it makes and cut words, not points: the shorter text still says what the original said
   - When the instruction asks for a specific colour, size or font, you may set it as an inline style on the pointed elements only, writing a colour as the design system's var(--...) token that matches it when there is one. This overrides the deck-style rule against inline colour for this edit, as it does the rule against inline color: and background: styles under BOUND TEMPLATE SECTION and NO BOUND SECTION
   - slide_spec is context: it describes the whole slide after the change, so never rebuild the slide from it
   - PRESENTER TEXT and SOURCE LINE do not apply: write no asides, and add no source line unless the instruction asks for one; the slide keeps its own talk track and speaker notes

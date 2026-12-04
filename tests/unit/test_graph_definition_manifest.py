@@ -734,9 +734,9 @@ def test_assembly_rules_for_rejects_unknown_roles():
 # The seven packaged v1 content hashes, recomputed from landed source and used
 # here as the byte-identity oracle for the grammar change.
 PACKAGED_V1_CONTENT_HASHES = {
-    "architect": "35eb93b9aa49c1a72d6fd9c160168f19f91b807392ca71aef56a33212f7266f5",
+    "architect": "7701c886525c1f33d38d14e9e08929b19d1245c1223fd24bc0ad143eda9f2012",
     "data_analyst": "26ca3192ebf6da1ac6f9482d0579ec183a1e353e356cbf064e576f73f07a026e",
-    "builder": "d2aea387aa38044b2ee13b30f04a4ee259d00a9c47b5338047c89168657c6e51",
+    "builder": "6acada96d042925478daaad00d68690a2411caa07e177679c397b7c8f42547cc",
     "build_reviewer": "0a8f6a7c6ef13c1acd89960f44a0eaa57ea2e7b1074a1ec191654229d268461f",
     "fixer": "5b0186f54e576b885efad0cd33aa67870ca90db300aae9a3314fa7f713610f8f",
     "fix_reviewer": "1050287f9dfcba60e4b827d7d9c3f93f51e494108e5c0cff764f51f73e6381a2",
@@ -1199,9 +1199,11 @@ def test_hashing_rejects_non_string_object_keys_inside_guidance() -> None:
     # its READ-ONLY TOOLS block worded as the spec words it (data-sources-b, final review),
     # then (on main) for the STAGE SLIDE block (architect stage context) and its
     # kind-of-element vs one-slide's-content clarification (whole-branch review I2), then
-    # for the merge of the two (data-sources-stage).
+    # for the merge of the two (data-sources-stage), then for the update operation's
+    # optional instruction (Ask Tellr Task 1's schema contract), then for the promoted Ask
+    # Tellr prompt (ask-tellr: EDITING's instruction rule, STAGE SLIDE's pointed elements).
     assert definition_content_hash(built({"1": "a"})) == (
-        "7f390723666f9cd0ec676dbd14f25227ede502049b3b34865674e2282cfc32aa"
+        "837accc7e0a10a105ebb149294296e8993a363bd75c658511c4c999c5b862dcf"
     )
 
 

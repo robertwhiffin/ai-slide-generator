@@ -223,6 +223,8 @@ INSTRUCTIONS: str = (
     "  - Keep every other element, attribute, class, inline style and handle exactly as "
     "written: the {{image:ID}}, {{ds-asset:ID}}, {{slide:number}} and {{slide:count}} handles "
     "stay, and nothing the instruction does not touch is re-laid out, reworded or tidied\n"
+    "  - When the instruction asks you to shorten text, keep every point it makes and cut "
+    "words, not points: the shorter text still says what the original said\n"
     "  - When the instruction asks for a specific colour, size or font, you may set it as an "
     "inline style on the pointed elements only, writing a colour as the design system's "
     "var(--...) token that matches it when there is one. This overrides the deck-style rule "
