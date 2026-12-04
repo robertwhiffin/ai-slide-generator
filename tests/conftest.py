@@ -133,6 +133,37 @@ def _image_generation_off_unless_marked(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _session_kind_slides_unless_htmlit(request, monkeypatch):
+    """Every deck is a Tellr slides deck, unless the test is about html-it decks.
+
+    ``htmlit_deck.session_kind`` reads the deck owner's rows through
+    ``src.core.database.get_db_session``. A unit test that has not patched that
+    reaches the per-worker throwaway SQLite file, which has no tables, so a kind
+    lookup on an existing path would fail closed and break every test written
+    before html-it decks existed (Ruling R1, PLAN-CORRECTIONS C12). So the lookup
+    answers ``"slides"``, except in a module whose name contains ``htmlit`` and in
+    a test marked ``@pytest.mark.htmlit_kind``, which get the real function.
+
+    ``raising=False``: the function may not exist yet. A ``htmlit_deck`` that
+    cannot be imported is left to the html-it tests to report.
+    """
+    path = getattr(request.node, "path", None)
+    module_name = path.stem if path is not None else ""
+    if "htmlit" in module_name or request.node.get_closest_marker("htmlit_kind") is not None:
+        yield
+        return
+    try:
+        from src.services import htmlit_deck
+    except Exception:  # noqa: BLE001 - reported by the html-it tests themselves
+        htmlit_deck = None
+    if htmlit_deck is not None:
+        monkeypatch.setattr(
+            htmlit_deck, "session_kind", lambda session_id, db=None: "slides", raising=False
+        )
+    yield
+
+
+@pytest.fixture(autouse=True)
 def clear_settings_cache():
     """
     Clear settings cache before each test.
