@@ -16,8 +16,6 @@ HELDOUT_CASE_IDS = {
     "builder": {
         "cover_slide", "bullets_problem", "stat_cards", "too_much_content", "stat_no_data",
         "deck_style_code", "deck_style_table", "deck_style_icons",
-        # Ask Tellr (Task 5, C21): four pointed-edit cases on deck 2.
-        "edit_reword_title", "edit_add_bullet", "edit_colour_box", "edit_text_in_box",
     },
     "build_reviewer": {
         "clean", "broken_handoff", "rogue_colour", "overflow", "source_contradiction",
@@ -40,8 +38,6 @@ HELDOUT_CASE_IDS = {
         # Architect stage context (plan Task 4): six Stage Slide cases.
         "stage_restyle_deck", "stage_explicit_other", "stage_deictic_title",
         "stage_unqualified_title", "stage_question", "stage_move",
-        # Ask Tellr (Task 5, C22): four more Stage Slide cases, three of them pointed.
-        "stage_point_shorter", "stage_point_redo", "stage_titles_shorter", "stage_point_columns",
     },
     "data_analyst": {
         "figures_inline", "conflicting_figures", "two_sources", "needs_tool", "unsourced_public_stat",
@@ -86,11 +82,9 @@ def test_total_heldout_case_count():
     # one, the deck-style build and restyle two), seven for the build_reviewer (two deck-style
     # cases) and eight for the builder (those two plus Addendum A's deck_style_icons):
     # 4 x 5 + 7 + 8 + 22, plus the architect's six Stage Slide cases (plan Task 4): 63.
-    # Ask Tellr (Task 5): four builder pointed-edit cases (C21) and four architect Stage Slide
-    # cases (C22): 71.
-    assert sum(len(v) for v in HELDOUT_CASE_IDS.values()) == 71
-    assert len(HELDOUT_CASE_IDS["architect"]) == 32
-    assert len(HELDOUT_CASE_IDS["builder"]) == 12
+    assert sum(len(v) for v in HELDOUT_CASE_IDS.values()) == 63
+    assert len(HELDOUT_CASE_IDS["architect"]) == 28
+    assert len(HELDOUT_CASE_IDS["builder"]) == 8
 
 
 @pytest.mark.parametrize("agent", AGENTS)

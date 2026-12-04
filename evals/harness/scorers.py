@@ -8,7 +8,6 @@ from html.parser import HTMLParser
 from typing import NamedTuple
 
 import tinycss2
-from bs4 import Comment, NavigableString, Tag
 from pydantic import ValidationError
 
 from evals.harness.render import RenderMeasures
@@ -30,7 +29,6 @@ from src.domain.slide_operations import (
     apply_operations,
     compose_edit_spec,
 )
-from src.domain.stage_pointers import POINTED_ATTR, element_at_path, parse_slide_body
 from src.utils.ds_asset_utils import DS_ASSET_PLACEHOLDER_PATTERN
 from src.utils.image_refs import reconcile_model_strings, refs_in
 
@@ -233,8 +231,6 @@ def _operations_score(
     * the new slides (the ``None`` entries of ``layout``) are ``expect.inserted`` (default none);
     * ``layout`` equals ``expect.layout`` when the case gives one (persisted positions, ``None``
       for a new slide: what tells a delete or a move apart);
-    * the instructed updates (``OperationsResult.edits``) are ``expect.instructed`` when the case
-      gives one (edited-deck indices; C23);
     * every slide not rebuilt equals, field for field, the current deck's slide at the persisted
       position its row comes from;
     * ``DECK_LEVEL_FIELDS`` and the design contract equal the reference's, composed when the
@@ -275,15 +271,6 @@ def _operations_score(
         return False, f"Operations: inserted {got_inserted} != {want_inserted}"
     if "layout" in expect and got_layout != list(expect["layout"]):
         return False, f"Operations: layout {got_layout} != {list(expect['layout'])}"
-    if "instructed" in expect:
-        # Production's own edits (Task 1): the updates whose non-blank instruction the builder
-        # gets, as edited-deck indices. A replace's instruction is ignored, so it never counts.
-        got_instructed = sorted(index for index, _ in result.edits)
-        want_instructed = sorted(expect["instructed"])
-        if got_instructed != want_instructed:
-            return False, (
-                f"Operations: production's instructed updates {got_instructed} != instructed "
-                f"{want_instructed}")
 
     # A slide production does not rebuild keeps its row and its spec entry, so its composed spec
     # must be the current deck's, read from the deck itself rather than from the composition.
@@ -1163,138 +1150,3 @@ def render_measures_score(measures: RenderMeasures, html: str) -> tuple[bool, st
         return False, "; ".join(reasons)
 
     return True, "All render measures passed"
-
-
-# --------------------------------------------------------------------------- edit_scope
-
-def _path_key(path: str) -> tuple[int, ...]:
-    return tuple(int(step) for step in path.split("."))
-
-
-def _child_path(parent: str, index: int) -> str:
-    return f"{parent}.{index}" if parent else str(index)
-
-
-def _marked_paths(body: Tag) -> list[str]:
-    """The path of every element of ``body`` carrying ``POINTED_ATTR``, in document order."""
-    found: list[str] = []
-
-    def walk(element: Tag, path: str) -> None:
-        for index, child in enumerate(c for c in element.children if isinstance(c, Tag)):
-            child_path = _child_path(path, index)
-            if POINTED_ATTR in child.attrs:
-                found.append(child_path)
-            walk(child, child_path)
-
-    walk(body, "")
-    return found
-
-
-def _compared_children(element: Tag, path: str) -> list[tuple]:
-    """``element``'s children as ``edit_scope`` compares them, in document order.
-
-    Each element child is ``("element", path, tag)``. The text between two element children is
-    one ``("text", text)``, its whitespace collapsed; a run that is only whitespace counts as
-    nothing. Comments are dropped, so the text either side of one joins up.
-    """
-    items: list[tuple] = []
-    run: list[str] = []
-
-    def flush() -> None:
-        text = " ".join("".join(run).split())
-        if text:
-            items.append(("text", text))
-        run.clear()
-
-    index = 0
-    for child in element.children:
-        if isinstance(child, Comment):
-            continue
-        if isinstance(child, Tag):
-            flush()
-            items.append(("element", _child_path(path, index), child))
-            index += 1
-        elif isinstance(child, NavigableString):
-            run.append(str(child))
-    flush()
-    return items
-
-
-def _first_difference(
-    before: Tag, after: Tag, path: str, scope: frozenset[str]
-) -> tuple[str, str] | None:
-    """The first element, in document order, whose tag, attributes or own text differ between
-    ``before`` and ``after``, as ``(path, what differs)``; ``None`` when the trees are equal.
-
-    An element at a path in ``scope``, on either side, is a placeholder: equal to any other
-    element at that path, whatever it holds.
-    """
-    if path in scope:
-        return None
-    if before.name != after.name:
-        return path, f"<{before.name}> became <{after.name}>"
-    if dict(before.attrs) != dict(after.attrs):
-        changed = sorted(
-            name for name in set(before.attrs) | set(after.attrs)
-            if before.attrs.get(name) != after.attrs.get(name))
-        return path, f"<{before.name}> attribute {', '.join(changed)} changed"
-    kids_before = _compared_children(before, path)
-    kids_after = _compared_children(after, path)
-    for index in range(max(len(kids_before), len(kids_after))):
-        a = kids_before[index] if index < len(kids_before) else None
-        b = kids_after[index] if index < len(kids_after) else None
-        if a is None or b is None:
-            # Something on one side only: an element is named by its own path.
-            extra = a if b is None else b
-            if extra[0] == "element":
-                where = extra[1]
-                if where in scope:
-                    return where, "the element in scope there is missing from one side"
-                return where, (f"<{extra[2].name}> is missing from the output" if b is None
-                               else f"<{extra[2].name}> was added")
-            return path, f"<{before.name}> text differs"
-        if a[0] != b[0]:
-            return path, f"<{before.name}> text differs"
-        if a[0] == "text":
-            if a[1] != b[1]:
-                return path, f"<{before.name}> text differs"
-            continue
-        found = _first_difference(a[2], b[2], a[1], scope)
-        if found is not None:
-            return found
-    return None
-
-
-def edit_scope_score(payload: dict, output: dict, *, scope_paths=()) -> tuple[bool, str]:
-    """Pass iff the builder's edit kept everything outside the elements the user pointed at.
-
-    ``payload["current_html"]`` (the stored slide, its pointed elements marked
-    ``data-tellr-pointed``) and ``output["html"]``, as the model returned it, are parsed alike
-    (``parse_slide_body``). Every marked input element, and every path in ``scope_paths`` (a
-    case whose instruction names the pointed text's box, W5), is in scope: it and the element at
-    the same path in the output stand in as one placeholder. Everything else must be equal: the
-    same tags, the same attributes (in any order), the same text with whitespace collapsed (a
-    whitespace-only run counts as nothing), with comments dropped. So a mark left on a pointed
-    element is fine, and a mark anywhere else is a changed attribute (W6). A pointed path the
-    output no longer has fails, naming the path. ``current_scripts`` is not compared. The fail
-    rationale names the first differing path (Task 4's notation); a widened scope is named in
-    both rationales.
-    """
-    before = parse_slide_body((payload or {}).get("current_html") or "")
-    after = parse_slide_body((output or {}).get("html") or "")
-    pointed = _marked_paths(before)
-    widened = sorted({str(p) for p in scope_paths} - set(pointed), key=_path_key)
-    scope = frozenset(pointed) | frozenset(widened)
-    where = f"the pointed elements ({', '.join(pointed) or 'none'})"
-    if widened:
-        where += f" and the case's widened scope ({', '.join(widened)})"
-    for path in sorted(scope, key=_path_key):
-        if element_at_path(before, path) is not None and element_at_path(after, path) is None:
-            return False, (
-                f"edit_scope: the element in scope at {path} is missing from the output "
-                f"(scope: {where})")
-    found = _first_difference(before, after, "", scope)
-    if found is not None:
-        path, what = found
-        return False, f"edit_scope: the slide changed outside {where} at {path}: {what}"
-    return True, f"edit_scope: nothing changed outside {where}"

@@ -150,9 +150,7 @@ def test_default_cases_dir_and_load_cases_are_unchanged_for_train():
     assert case.cases_dir("builder") == case.PACKS_DIR / "builder" / "cases"
     assert case.cases_dir("builder", split="train") == case.cases_dir("builder")
     train = case.load_cases("builder")
-    # five, plus the three deck-style cases (Addendum A: deck_style_icons), plus Ask Tellr's
-    # eight pointed-edit cases (Task 5)
-    assert len(train) == 16
+    assert len(train) == 8  # five, plus the three deck-style cases (Addendum A: deck_style_icons)
     assert [c.case_id for c in train] == sorted(c.case_id for c in train)
     assert [c.case_id for c in case.load_cases("builder", split="train")] == [
         c.case_id for c in train

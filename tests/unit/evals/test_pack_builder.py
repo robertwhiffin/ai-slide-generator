@@ -12,17 +12,9 @@ from src.services.agent_model_payload import MODEL_PAYLOAD_KEYS
 from evals.harness import case, render
 
 AGENT = "builder"
-# Ask Tellr (Task 5): eight pointed-edit cases, one per instruction kind, positive, with no
-# deck style; tests/unit/evals/test_pack_builder_edit_cases.py checks their content. Their
-# expect is {} but for the container case's edit_scope_paths (W5).
-EDIT_CASES = {
-    "edit_reword_title": {}, "edit_shorten_paragraph": {}, "edit_colour_box": {},
-    "edit_same_height": {}, "edit_add_bullet": {}, "edit_chart_type": {}, "edit_table_cell": {},
-    "edit_text_in_box": {"edit_scope_paths": ["0.3.0.1.1"]},
-}
 CASE_IDS = [
     "gold_bullets", "gold_chart", "gold_stats", "too_much_content", "chart_no_data",
-    "deck_style_code", "deck_style_table", "deck_style_icons", *EDIT_CASES,
+    "deck_style_code", "deck_style_table", "deck_style_icons",
 ]
 POSITIVES = {"gold_bullets": 1, "gold_chart": 3, "gold_stats": 9}
 MUTATIONS = ["too_much_content", "chart_no_data"]
@@ -116,15 +108,11 @@ def test_case_contract(cid):
     elif cid in DECK_STYLE_CASES:
         assert set(c.expect) == {"deck_style_classes"}
         assert "deck_style" in c.payload
-    elif cid in EDIT_CASES:
-        assert c.expect == EDIT_CASES[cid]
-        assert "deck_style" not in c.payload  # W4: the edit cases are on gold Meridian slides
     else:
         assert c.expect == {}
         assert "deck_style" not in c.payload  # an old deck's payload carries no deck_style key
     assert set(c.reference) >= {"position", "html", "scripts"}
-    assert c.kind == (
-        "positive" if cid in POSITIVES or cid in STYLED_CASES or cid in EDIT_CASES else "mutation")
+    assert c.kind == ("positive" if cid in POSITIVES or cid in STYLED_CASES else "mutation")
     assert (c.fault == "") == (c.kind == "positive")
 
 

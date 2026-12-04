@@ -1,6 +1,0 @@
-kind: positive
-fault: ''
-expect:
-  edit_scope_paths:
-  - 0.3.0
-design_system_active: true

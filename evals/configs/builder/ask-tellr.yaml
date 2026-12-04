@@ -1,9 +1,0 @@
-# The shipped v1 builder prompt (presenter-text) plus one EDIT MODE block, before IMAGE RULES:
-# when the payload carries current_html, the builder edits that slide as it stands, changing
-# only the elements marked data-tellr-pointed (or the container the instruction names), keeping
-# every other element, attribute, class, inline style and handle, and never returning the mark.
-# Nothing else in the prompt changes.
-agent_key: builder
-name: builder-ask-tellr
-base: v1
-prompt_file: ask-tellr.md

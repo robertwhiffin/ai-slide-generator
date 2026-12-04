@@ -14,19 +14,10 @@ from evals.harness import case, render
 
 AGENT = "builder"
 DECK = "heldout"
-# Ask Tellr (Task 5, C21): four pointed-edit cases on deck 2, positive, with no deck style;
-# tests/unit/evals/test_pack_builder_edit_cases.py checks their content. Their expect is {} but
-# for the container case's edit_scope_paths (W5).
-EDIT_CASES = {
-    "edit_reword_title": {}, "edit_add_bullet": {}, "edit_colour_box": {},
-    "edit_text_in_box": {"edit_scope_paths": ["0.3.0"]},
-}
 CASE_IDS = [
     "cover_slide", "bullets_problem", "stat_cards", "too_much_content", "stat_no_data",
-    "deck_style_code", "deck_style_table", "deck_style_icons", *EDIT_CASES,
+    "deck_style_code", "deck_style_table", "deck_style_icons",
 ]
-# Builder edit mode (Task 3): an edit case's payload adds these three keys, in this order.
-EDIT_KEYS = {"current_html", "current_scripts", "edit_instruction"}
 POSITIVES = {"cover_slide": 0, "bullets_problem": 1, "stat_cards": 3}
 MUTATIONS = {"too_much_content": 1, "stat_no_data": 3}
 POSITION_OF = {**POSITIVES, **MUTATIONS}
@@ -159,12 +150,7 @@ def test_case_has_four_files(cid):
 def test_case_contract(cid):
     c = _load(cid)
     assert c.design_system_active is True
-    if cid in STYLED_CASES:
-        assert set(c.payload) == BUILDER_KEYS | {"deck_style"}
-    elif cid in EDIT_CASES:
-        assert set(c.payload) == BUILDER_KEYS | EDIT_KEYS
-    else:
-        assert set(c.payload) == BUILDER_KEYS
+    assert set(c.payload) == (BUILDER_KEYS | {"deck_style"} if cid in STYLED_CASES else BUILDER_KEYS)
     assert set(c.payload) <= set(MODEL_PAYLOAD_KEYS[AGENT])
     assert c.payload["section_css"] == case.meridian_section_css()
     assert c.payload["resolved_style"] == case.meridian_resolved_style()
@@ -173,13 +159,10 @@ def test_case_contract(cid):
         assert set(c.expect) == {"deck_style_classes", "brand_assets", "brand_icons"}
     elif cid in DECK_STYLE_CASES:
         assert set(c.expect) == {"deck_style_classes"}
-    elif cid in EDIT_CASES:
-        assert c.expect == EDIT_CASES[cid]
     else:
         assert c.expect == {}
     assert set(c.reference) >= {"position", "html", "scripts"}
-    assert c.kind == (
-        "positive" if cid in POSITIVES or cid in STYLED_CASES or cid in EDIT_CASES else "mutation")
+    assert c.kind == ("positive" if cid in POSITIVES or cid in STYLED_CASES else "mutation")
     assert (c.fault == "") == (c.kind == "positive")
 
 

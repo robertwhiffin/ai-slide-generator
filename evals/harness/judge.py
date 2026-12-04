@@ -35,10 +35,6 @@ def _brief_or_finding(case: Case):
         # A slide built on a deck style is judged against the pieces the role was given (C21).
         if p.get("deck_style") is not None:
             brief["deck_style"] = p["deck_style"]
-        # A builder editing a stored slide (Ask Tellr, W3) is judged on whether it made the change
-        # asked for; the stored slide itself is not shown, so a case without one keeps its brief.
-        if role == "builder" and p.get("edit_instruction") is not None:
-            brief["edit_instruction"] = p["edit_instruction"]
         return brief
     if role in ("fixer", "fix_reviewer"):
         return p.get("finding")
@@ -49,9 +45,6 @@ def _brief_or_finding(case: Case):
         # case without a stage keeps exactly its old brief.
         if p.get("stage_slide") is not None:
             brief["stage_slide"] = p["stage_slide"]
-        # What the user pointed at on the stage slide (Ask Tellr, W3), only when there is any.
-        if p.get("pointed_elements") is not None:
-            brief["pointed_elements"] = p["pointed_elements"]
         return brief
     if role == "data_analyst":
         return p.get("data_request")

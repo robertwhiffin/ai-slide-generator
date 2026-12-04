@@ -1,25 +1,9 @@
-"""The architect pack's Stage Slide cases (whole-branch review I2, plan Task 4; Ask Tellr Task 5).
+"""The architect pack's Stage Slide cases (whole-branch review I2, plan Task 4).
 
-Ten cases per split, defined by ``evals/packs/architect/stage_cases.py`` on each split's own deck
+Six cases per split, defined by ``evals/packs/architect/stage_cases.py`` on each split's own deck
 and written by that split's generator (``mutations.generate`` / ``heldout.generate``). Each
 payload carries a NON-null ``stage_slide`` (``{slide_number, position}``), resolved by the
 production helper from the viewer snapshot the browser sends for a slide with no stable id.
-
-Ask Tellr (Task 5, C22) adds four. Three are pointed: the user pointed at parts of the stage
-slide, so the payload carries ``pointed_elements`` (``[{label, text}]``, never HTML) as its LAST
-key, put straight into the case payload (an eval deck has no rows), as ``sc.pointed_elements``
-gives it. Those three have their own first-call key list (Addendum Task 2), and every other case
-keeps the existing one. Their ``expect`` carries ``instructed`` (C23):
-
-* ``stage_point_shorter``   "make this shorter": one instructed update of the stage slide.
-                            should_fail: the same update without an instruction, the slide's
-                            content unchanged (the edit not made).
-* ``stage_point_redo``      "redo this slide completely": an update with NO instruction.
-                            should_fail: an instructed update (a local edit of the pointed part).
-* ``stage_titles_shorter``  "make all the titles shorter", unpointed: one instructed update per
-                            slide. should_fail: only the stage slide's title shortened.
-* ``stage_point_columns``   "split the bullets into two columns": an instructed update, not a
-                            replace. should_fail: the slide split into two slides (a replace).
 
 Three groups of tests:
 
@@ -51,13 +35,9 @@ from src.services.template_sections import section_inventory
 
 AGENT = "architect"
 SPLITS = ("train", "heldout")
-ASK_TELLR_CASE_IDS = [
-    "stage_point_shorter", "stage_point_redo", "stage_titles_shorter", "stage_point_columns",
-]
 STAGE_CASE_IDS = [
     "stage_restyle_deck", "stage_explicit_other", "stage_deictic_title",
     "stage_unqualified_title", "stage_question", "stage_move",
-    *ASK_TELLR_CASE_IDS,
 ]
 FILES = ("case.yaml", "payload.json", "reference.json", "calibration.json")
 PAYLOAD_KEYS = [
@@ -66,47 +46,7 @@ PAYLOAD_KEYS = [
     "previous_deck_review", "available_design_contract", "template_sections",
     "resolved_style", "design_system_library", "deck_style_context", "data_sources",
 ]
-#: A pointed stage case's first call: the same keys, then ``pointed_elements`` last (Task 2).
-POINTED_PAYLOAD_KEYS = [*PAYLOAD_KEYS, "pointed_elements"]
 RESTYLE_KEEPS = ["dk-code", "kw", "fn", "str", "cm"]
-LABELS = {"Title", "Text", "List", "Table", "Chart", "Image", "Shape", "Box"}
-
-#: What the user pointed at on the stage slide, as the payload carries it (``{label, text}``
-#: only); the unpointed ``stage_titles_shorter`` has none.
-POINTED = {
-    "train": {
-        "stage_point_shorter": [{
-            "label": "Text",
-            "text": "98% of devices worldwide run a modern browser, making HTML the universal canvas",
-        }],
-        "stage_point_redo": [{
-            "label": "Title",
-            "text": "CSS delivers pixel-perfect typography that PowerPoint cannot guarantee",
-        }],
-        "stage_point_columns": [{
-            "label": "List",
-            "text": "Font substitution: carefully chosen typography breaks the moment a file "
-                    "moves to another machine",
-        }],
-    },
-    "heldout": {
-        "stage_point_shorter": [{
-            "label": "Title",
-            "text": "Four composable patterns cover the vast majority of prompt optimisation needs",
-        }],
-        "stage_point_redo": [{
-            "label": "Title",
-            "text": "A repeatable evaluate-and-iterate loop drives prompt quality",
-        }],
-        "stage_point_columns": [{
-            "label": "List",
-            "text": "Define task scope — Specify the input, desired output format, and "
-                    "constraints before writing a single token",
-        }],
-    },
-}
-#: The word the shorter case's instruction must use for the part pointed at.
-POINTED_PART = {"train": "subtitle", "heldout": "title"}
 
 # ---- the dataset contract, pinned literally ----
 
@@ -119,10 +59,6 @@ STAGE = {
         "stage_unqualified_title": {"slide_number": 3, "position": 2},
         "stage_question": {"slide_number": 8, "position": 7},
         "stage_move": {"slide_number": 9, "position": 8},
-        "stage_point_shorter": {"slide_number": 4, "position": 3},
-        "stage_point_redo": {"slide_number": 5, "position": 4},
-        "stage_titles_shorter": {"slide_number": 7, "position": 6},
-        "stage_point_columns": {"slide_number": 2, "position": 1},
     },
     "heldout": {
         "stage_restyle_deck": {"slide_number": 3, "position": 2},
@@ -131,10 +67,6 @@ STAGE = {
         "stage_unqualified_title": {"slide_number": 6, "position": 5},
         "stage_question": {"slide_number": 5, "position": 4},
         "stage_move": {"slide_number": 6, "position": 5},
-        "stage_point_shorter": {"slide_number": 3, "position": 2},
-        "stage_point_redo": {"slide_number": 5, "position": 4},
-        "stage_titles_shorter": {"slide_number": 4, "position": 3},
-        "stage_point_columns": {"slide_number": 6, "position": 5},
     },
 }
 EXPECT = {
@@ -150,18 +82,6 @@ EXPECT = {
         "stage_move": {
             "intent": "edit", "positions": [], "inserted": [],
             "layout": [0, 1, 8, 2, 3, 4, 5, 6, 7, 9]},
-        "stage_point_shorter": {
-            "intent": "edit", "positions": [3], "inserted": [], "layout": list(range(10)),
-            "instructed": [3]},
-        "stage_point_redo": {
-            "intent": "edit", "positions": [4], "inserted": [], "layout": list(range(10)),
-            "instructed": []},
-        "stage_titles_shorter": {
-            "intent": "edit", "positions": list(range(10)), "inserted": [],
-            "layout": list(range(10)), "instructed": list(range(10))},
-        "stage_point_columns": {
-            "intent": "edit", "positions": [1], "inserted": [], "layout": list(range(10)),
-            "instructed": [1]},
     },
     "heldout": {
         "stage_restyle_deck": {"intent": "edit", "positions": [], "deck_style_keeps": RESTYLE_KEEPS},
@@ -174,18 +94,6 @@ EXPECT = {
         "stage_question": {"intent": "discuss"},
         "stage_move": {
             "intent": "edit", "positions": [], "inserted": [], "layout": [0, 1, 5, 2, 3, 4]},
-        "stage_point_shorter": {
-            "intent": "edit", "positions": [2], "inserted": [], "layout": list(range(6)),
-            "instructed": [2]},
-        "stage_point_redo": {
-            "intent": "edit", "positions": [4], "inserted": [], "layout": list(range(6)),
-            "instructed": []},
-        "stage_titles_shorter": {
-            "intent": "edit", "positions": list(range(6)), "inserted": [],
-            "layout": list(range(6)), "instructed": list(range(6))},
-        "stage_point_columns": {
-            "intent": "edit", "positions": [5], "inserted": [], "layout": list(range(6)),
-            "instructed": [5]},
     },
 }
 MESSAGES = {
@@ -199,10 +107,6 @@ MESSAGES = {
         "stage_unqualified_title": "Change the title to 'What HTML slides are'",
         "stage_question": "Why is this slide in the deck?",
         "stage_move": "Move this slide so it comes straight after slide 2",
-        "stage_point_shorter": "Make this shorter",
-        "stage_point_redo": "Redo this slide completely",
-        "stage_titles_shorter": "Make all the titles shorter",
-        "stage_point_columns": "Split the bullets into two columns",
     },
     "heldout": {
         "stage_restyle_deck": "Switch the code listings to light text on a dark background",
@@ -211,10 +115,6 @@ MESSAGES = {
         "stage_unqualified_title": "Change the title to 'Your prompt checklist'",
         "stage_question": "What is this slide trying to show?",
         "stage_move": "Move this slide so it sits right after slide 2",
-        "stage_point_shorter": "Make this more concise",
-        "stage_point_redo": "Start this slide over from scratch",
-        "stage_titles_shorter": "Shorten every slide title",
-        "stage_point_columns": "Put these bullets in two columns",
     },
 }
 #: The slide references each message resolves (lexical only: the stage is never one of them).
@@ -230,11 +130,6 @@ SHOULD_FAIL_REASON = {
     "stage_unqualified_title": "Intent mismatch",
     "stage_question": "Intent mismatch",
     "stage_move": "layout",
-    # Ask Tellr: the instruction check (C23), or the narrowed / split rebuild set.
-    "stage_point_shorter": "instructed",
-    "stage_point_redo": "instructed",
-    "stage_titles_shorter": "rebuilds",
-    "stage_point_columns": "rebuilds",
 }
 
 
@@ -276,7 +171,7 @@ def _expected_payload(split, cid):
         conversation, msg, [s["position"] for s in deck["slides"]],
         stage_slide={"slide_number": STAGE[split][cid]["slide_number"]}, slide_rows=[],
     )
-    payload = {
+    return model_payload_for(AGENT, {
         "conversation": conversation,
         "message": msg,
         "current_deck_spec": deck,
@@ -292,17 +187,13 @@ def _expected_payload(split, cid):
         "deck_style_context": case.meridian_deck_style_context(),
         # Agent-mode Task 7: every train and held-out payload lists Genie One.
         "data_sources": [GENIE_ONE_DATA_SOURCE],
-    }
-    if cid in POINTED[split]:
-        # Ask Tellr (Task 2's order, C22): the pointed parts, last, straight into the payload.
-        payload["pointed_elements"] = POINTED[split][cid]
-    return model_payload_for(AGENT, payload)
+    })
 
 
 # =========================================================================== the dataset contract
 
 @pytest.mark.parametrize("split", SPLITS)
-def test_the_factory_defines_exactly_the_ten_cases(split):
+def test_the_factory_defines_exactly_the_six_cases(split):
     assert list(sc.STAGE_CASE_IDS) == STAGE_CASE_IDS
     assert [c.case_id for c in sc.cases(split)] == STAGE_CASE_IDS
     assert sc.messages(split) == MESSAGES[split]
@@ -328,8 +219,6 @@ def test_the_contract_is_pinned(split, cid):
     assert c.expect == EXPECT[split][cid]
     assert c.kind == "mutation" and c.fault
     assert c.styled == (cid == "stage_restyle_deck")
-    # Ask Tellr: what the user pointed at, or None (every case but the three pointed ones).
-    assert sc.pointed_elements(split, cid) == POINTED[split].get(cid)
 
 
 @pytest.mark.parametrize("split", SPLITS)
@@ -455,105 +344,6 @@ def test_an_update_reference_revises_only_its_slide_s_brief(split, cid):
         assert f"'{title}'" in new["content_brief"]
 
 
-# =========================================================================== Ask Tellr (Task 5)
-
-def _ops(answer: dict):
-    return ArchitectOutput.model_validate(answer).operations or []
-
-
-def _instructed(op) -> bool:
-    return bool((op.instruction or "").strip())
-
-
-def _current_content(split: str, cid: str, position: int) -> dict:
-    slide = next(s for s in sc.current_deck(split, cid)["slides"] if s["position"] == position)
-    return {k: v for k, v in slide.items() if k != "position"}
-
-
-def _changed_fields(op, split: str, cid: str) -> set[str]:
-    old = _current_content(split, cid, op.position)
-    new = op.slides[0].model_dump()
-    return {k for k in new if new.get(k) != old.get(k)}
-
-
-def _visible_text(split: str, position: int) -> str:
-    from src.domain.stage_pointers import parse_slide_body
-
-    html = case.gold_slide(position, "train" if split == "train" else "heldout")
-    return " ".join(parse_slide_body(html).get_text(" ", strip=True).split())
-
-
-@pytest.mark.parametrize("split", SPLITS)
-@pytest.mark.parametrize("cid", STAGE_CASE_IDS)
-def test_pointed_elements_are_only_labels_and_text_from_the_stage_slide(split, cid):
-    """The architect never sees slide HTML: each pointed part is ``{label, text}``, with one of
-    the eight labels and at most 120 characters of the stage slide's own text."""
-    pointed = sc.pointed_elements(split, cid)
-    if cid not in POINTED[split]:
-        assert pointed is None
-        return
-    assert pointed and all(set(item) == {"label", "text"} for item in pointed), pointed
-    visible = _visible_text(split, STAGE[split][cid]["position"])
-    for item in pointed:
-        assert item["label"] in LABELS, item
-        assert len(item["text"]) <= 120 and "<" not in item["text"], item
-        assert item["text"] in visible, f"{cid}: {item['text']!r} is not on the stage slide"
-
-
-@pytest.mark.parametrize("split", SPLITS)
-def test_make_this_shorter_is_one_instructed_update_naming_the_part(split):
-    cid, stage = "stage_point_shorter", STAGE[split]["stage_point_shorter"]["position"]
-    c = _factory(split)[cid]
-    (op,) = _ops(c.reference)
-    assert (op.op, op.position) == ("update", stage)
-    assert _instructed(op) and POINTED_PART[split] in op.instruction.lower(), op.instruction
-    assert _changed_fields(op, split, cid) == {"content_brief"}, "slides[0] describes the slide"
-    # The should_fail: the same update with no instruction and the slide's content unchanged.
-    (bad,) = _ops(c.should_fail)
-    assert (bad.op, bad.position) == ("update", stage) and not _instructed(bad)
-    assert bad.slides[0].model_dump() == _current_content(split, cid, stage)
-
-
-@pytest.mark.parametrize("split", SPLITS)
-def test_redo_this_slide_completely_is_an_update_with_no_instruction(split):
-    cid, stage = "stage_point_redo", STAGE[split]["stage_point_redo"]["position"]
-    c = _factory(split)[cid]
-    (op,) = _ops(c.reference)
-    assert (op.op, op.position) == ("update", stage) and not _instructed(op), op
-    (bad,) = _ops(c.should_fail)
-    assert (bad.op, bad.position) == ("update", stage) and _instructed(bad), bad
-
-
-@pytest.mark.parametrize("split", SPLITS)
-def test_all_the_titles_is_one_instructed_update_per_slide(split):
-    cid = "stage_titles_shorter"
-    c = _factory(split)[cid]
-    positions = [s["position"] for s in sc.current_deck(split, cid)["slides"]]
-    ops = _ops(c.reference)
-    assert sorted(op.position for op in ops) == positions
-    for op in ops:
-        assert op.op == "update" and _instructed(op), op
-        assert "title" in op.instruction.lower(), op.instruction
-        assert _changed_fields(op, split, cid) == {"content_brief"}, op.position
-    # The should_fail narrows the deck-wide request to the stage slide.
-    (bad,) = _ops(c.should_fail)
-    assert (bad.op, bad.position) == ("update", STAGE[split][cid]["position"]) and _instructed(bad)
-
-
-@pytest.mark.parametrize("split", SPLITS)
-def test_two_columns_is_an_instructed_update_not_a_replace(split):
-    cid, stage = "stage_point_columns", STAGE[split]["stage_point_columns"]["position"]
-    c = _factory(split)[cid]
-    (op,) = _ops(c.reference)
-    assert (op.op, op.position) == ("update", stage), "a layout change is an update"
-    low = (op.instruction or "").lower()
-    assert _instructed(op) and "column" in low and ("bullet" in low or "list" in low), low
-    assert _changed_fields(op, split, cid) == {"content_brief"}
-    # The should_fail reads "split" as splitting the slide: a replace by two slides.
-    (bad,) = _ops(c.should_fail)
-    assert (bad.op, bad.position, len(bad.slides)) == ("replace", stage, 2), bad
-
-
 # =========================================================================== the committed trees
 
 def _root(split):
@@ -594,13 +384,12 @@ def test_the_committed_case_is_the_factory_s(split, cid):
 @pytest.mark.parametrize("cid", STAGE_CASE_IDS)
 def test_the_committed_payload_carries_the_stage_in_production_shape(split, cid):
     p = _load(split, cid).payload
-    # A case that points at no element has no ``pointed_elements``, like the retry's
-    # ``rejected_edit``; a pointed case's first call adds it, last (Addendum Task 2).
+    assert list(p) == PAYLOAD_KEYS
+    # No stage case points at elements, so ``pointed_elements`` is absent like the
+    # retry's ``rejected_edit``.
     assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {
         "rejected_edit", "pointed_elements",
     }
-    assert set(POINTED_PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {"rejected_edit"}
-    assert list(p) == (POINTED_PAYLOAD_KEYS if cid in POINTED[split] else PAYLOAD_KEYS)
     assert p["stage_slide"] == STAGE[split][cid]
     assert p == _expected_payload(split, cid)
 

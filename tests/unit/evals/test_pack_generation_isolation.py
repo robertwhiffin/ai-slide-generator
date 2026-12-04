@@ -13,9 +13,7 @@ AGENTS = ["builder", "build_reviewer", "fixer", "fix_reviewer", "deck_reviewer",
 # one), the build_reviewer seven (two deck-style cases) and the builder eight (those two plus
 # Addendum A's deck_style_icons).
 # The architect stage context (plan Task 4) adds six Stage Slide cases: 28.
-# Ask Tellr (Task 5) adds four Stage Slide cases to the architect (32) and eight pointed-edit
-# cases to the builder (16).
-EXPECTED_CASE_COUNT = {"architect": 32, "builder": 16, "build_reviewer": 7}
+EXPECTED_CASE_COUNT = {"architect": 28, "builder": 8, "build_reviewer": 7}
 
 
 def _stat(root):
