@@ -572,12 +572,16 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
     "html-it deck: wrote the story" or "html-it deck: revised the story".
   - **How.** Today's block loads the slide deck and calls `create_save_point`. An html-it deck has no
     slides, so `_get_or_load_deck` returns `None` (`chat_service.py:3176`) and no save point would be
-    made. So on an html-it deck the block skips both. It calls `create_version` directly, with
+    made. So on an html-it deck the block skips both. It loads the owner's stored story
+    (`htmlit_deck.load`) and calls `create_version` directly, with
     `htmlit_deck.save_point_snapshot(story)` as the `deck_dict` (`{"title", "slides": [],
-    "htmlit_story"}`) and an empty verification map.
-  - **The story goes in.** `SessionManager.create_version` (`src/api/services/session_manager.py:3529`)
-    adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story. It does no kind
-    lookup: it reads the owner's story row for every caller.
+    "htmlit_story"}`), an empty verification map, and `request_id=request_id`. The request id keeps the
+    turn fence, so a turn that a timeout or Stop ended gets no save point; `TurnFencedError` is caught as
+    today.
+  - **The story goes in.** Both html-it callers pass the story in their `deck_dict`.
+    `SessionManager.create_version` (`src/api/services/session_manager.py:3529`) adds `htmlit_story`
+    only when the `deck_dict` has none and the owner has a story row. It does no kind lookup: it reads
+    the owner's story row for every caller.
   - **The manual save point.** `POST /versions/create` (`src/api/routes/slides.py:742`) checks the kind
     after its `CAN_EDIT` check and before its `try`, whose `except Exception` would turn a 503 into a 500.
     A failed lookup answers 503. On an html-it deck it then saves the same way as the turn's save point,
@@ -989,4 +993,5 @@ exception to the never-`str(e)` rule, make every reader but `GET /slides` and th
 and correct three anchors. A third prose review (round 3) returned Ready, 4/5. Its one fix moved the 503
 from `create_version`, which every save point calls, to the `POST /versions/create` route. Tracing that
 route showed it saves through `create_save_point`, which needs slides, so the route now saves an html-it
-story through `create_version` directly. Both fixes are **unreviewed**.
+story through `create_version` directly. Round 4 found the turn's save point had the same gap, so it
+calls `create_version` directly too, passing the turn's request id. These fixes are **unreviewed**.

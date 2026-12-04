@@ -2745,10 +2745,12 @@ Expected: FAIL.
   `create_save_point` (`:3340`) is not used for an html-it deck, because it needs a `SlideDeck`.
 - The `COMPLETE` metadata (`:2246`-`:2251`): add
   `"htmlit_deck": bool(scoped_vals(final, "htmlit_deck"))` and `"htmlit_saved": bool(scoped_vals(final, "htmlit_saved"))`.
-- `create_version`: after `deck_dict` is final and before the row is written, when
-  `htmlit_deck.load(session_id)` returns a story, set
+- `create_version`: after `deck_dict` is final and before the row is written, take
+  `story = deck_dict.get(htmlit_deck.STORY_KEY)`; when it is absent and `htmlit_deck.load(session_id)` returns a
+  story, use that one. When there is a story, set
   `deck_dict = {**deck_dict, htmlit_deck.STORY_KEY: story, "slide_count": htmlit_deck.topic_count(story)}`.
-  The returned `slide_count` (`:3647`) then reads it. It calls no `session_kind`, so the post-seal save point
+  Both html-it callers already pass the story through `save_point_snapshot`, so the load fills it only for other
+  callers. The returned `slide_count` (`:3647`) then reads it. It calls no `session_kind`, so the post-seal save point
   never loses its version to a failed kind lookup.
 - `slides.py`, the `POST /versions/create` handler (`:742`-`:783`): after the permission check and BEFORE its
   `try` (whose `except Exception` would turn the error into a 500), call
