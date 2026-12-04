@@ -834,6 +834,7 @@ jobs:
               - deck-prompts-integration
               - deck-prompts-ui
               - delete-message
+              - did-you-know
               - session-config-isolation
               - slide-surface-fidelity
               - template-preview-import-scan
