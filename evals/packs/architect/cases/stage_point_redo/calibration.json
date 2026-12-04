@@ -1,7 +1,7 @@
 {
   "should_fail": {
     "intent": "edit",
-    "message": "I'll rebuild slide 5 from scratch, keeping its point: CSS gives presenters typographic control that PowerPoint cannot match.",
+    "message": "I'll rewrite only the title of slide 5 and keep the rest of the slide as it is.",
     "deck_spec": null,
     "data_request": null,
     "target_positions": [],
@@ -23,7 +23,7 @@
             "look": null
           }
         ],
-        "instruction": "Rewrite the title in fresher words."
+        "instruction": "Rewrite only the title, in fresher words; keep the rest of the slide as it is."
       }
     ],
     "deck_changes": null

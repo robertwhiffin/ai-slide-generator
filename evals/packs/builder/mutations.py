@@ -439,6 +439,11 @@ EDIT_CASES = (
              "backgroundColor: '#0F766E',\n          borderColor: '#0F766E',", 1),
             ("backgroundColor: '#B91C1C',",
              "backgroundColor: '#B91C1C',\n          borderColor: '#B91C1C',", 1),
+            # A line chart drops the bar-only options and takes line styling (W12 calibration
+            # fix: the judge failed a reference that only flipped the type).
+            ("borderRadius: 6,\n          barPercentage: 0.7,\n          categoryPercentage: 0.6",
+             "borderWidth: 3,\n          pointRadius: 4,\n          tension: 0.3,\n"
+             "          fill: false", 2),
         ),
     ),
     PointedEdit(

@@ -248,7 +248,12 @@ _TRAIN = {
             "I'll rebuild slide 5 from scratch, keeping its point: CSS gives presenters "
             "typographic control that PowerPoint cannot match."
         ),
-        "wrong_instruction": "Rewrite the title in fresher words.",
+        # W12 calibration fix: the should_fail says plainly that it narrows the redo to the
+        # pointed title, so the judge (which has no instruction rule) can see the fault.
+        "wrong_instruction": (
+            "Rewrite only the title, in fresher words; keep the rest of the slide as it is."),
+        "wrong_reply": (
+            "I'll rewrite only the title of slide 5 and keep the rest of the slide as it is."),
     },
     "stage_titles_shorter": {
         "message": "Make all the titles shorter",
@@ -545,7 +550,7 @@ def cases(split: str) -> tuple[StageCase, ...]:
             current = _content(_fields(_slide(deck, stage_pos)))
             reference = m._operations_out(row["reply"], [m._op(
                 "update", position=stage_pos, slides=[current])])
-            should_fail = m._operations_out(row["reply"], [m._op(
+            should_fail = m._operations_out(row.get("wrong_reply", row["reply"]), [m._op(
                 "update", position=stage_pos, slides=[current],
                 instruction=row["wrong_instruction"])])
         elif cid == "stage_titles_shorter":
