@@ -12,6 +12,20 @@ Code session pushes the branch and opens the PR itself. No stage sends a Slack m
 a browser tab, window, or viewer:** the browser tests in Task 16 attach to the shared headless browser
 on port 9555 and open only their own disposable contexts.
 
+**Ruling on Task 16 (browser tests).** The pre-pass brief marks browser tasks "outside the chain"
+(`.claude/skills/executing-plans-tellr/pre-pass-brief.md:63`-`:64`). This plan overrides that for Task 16:
+it runs **inside** the chain, because its tests skip themselves unless `SHARED_BROWSER_CDP` or `CI` is set,
+so writing and committing them needs no browser. Task 18 then runs them against the shared browser on port
+9555. No test in this plan ever launches a local browser.
+
+**Ruling on fail-closed readers.** `htmlit_deck.session_kind` raises `HtmlitKindUnavailableError` on a lookup
+error. Only `GET /api/sessions/{id}/slides` (and through it the dropdown) uses the quiet fallback,
+`session_kind_quietly`. Every other new reader (the refused routes, the `/htmlit/{file}` route,
+`create_version`, `duplicate_session`, and the MCP reply) lets the error propagate, and the app answers
+503 with `Tellr couldn't check this deck right now. Try again in a minute.` A chat or MCP turn fails as
+any failed turn does. The save-point minting and `deck_changed` read the turn's own state, so they do no
+lookup.
+
 **Goal:** New Tellr decks become html-it decks (one whole HTML deck with builds, html-it 0.5.3's
 presenter, and a talk-track runbook, built by html-it's own builder from one JSON story), while
 existing decks, Legacy decks, and every other design system keep Tellr's slide builder.
@@ -58,11 +72,13 @@ change it as the task says. Never merge or rebase it in.
   - 409 for edits: `This is an html-it deck. Change it through the chat.`
   - 409 for exports: `This is an html-it deck. Export it from the deck's Print menu.`
   - 409 for the built-in row's PUT: `The html-it design system is built in`
+  - 503 when a deck's kind cannot be read: `Tellr couldn't check this deck right now. Try again in a minute.`
   - Reply: `Wrote the story and built the html-it deck: N topics.` / `Revised the story and rebuilt the html-it deck: N topics.`
   - Pasted story: `Building the deck from the story you gave.`
   - Failure prefix: `html-it's builder reported:` (up to 8 errors, each cut to 300 characters)
   - Kit fallback page: `This deck was made with an earlier html-it. Send any message in the chat to rebuild it.`
-  - Phase labels: `Writing the story`, `Building the deck`
+  - Phase labels: `Writing the story…`, `Building the deck…` (with the `…` every other phase label carries,
+    `frontend/src/utils/turnProgress.ts:11`-`:16`)
   - Stop dialog: `Your deck is being written. If you stop now, the deck goes back to how it was before you sent this message.`
   - Tooltips: `html-it decks run on Agent mode.` and `Start a new deck to switch between html-it and Tellr slides.`
   - Settings panel line: `Built in. html-it builds these decks with its own Databricks look.`
@@ -85,8 +101,9 @@ owning task.
 1. **Story text carrying markup** (`<script>`, `"`, `&`, `</section>` in a headline or script). It
    must reach the deck escaped, and must not split a topic. Pinned by
    `test_story_markup_is_escaped_and_never_splits_a_topic` in Task 1.
-2. **A numeric key number** (`"value": 42` where the schema allows it). `architect_view` must still
-   validate. Pinned by `test_architect_view_accepts_a_numeric_key_number` in Task 5.
+2. **A minimal story** (only the schema's required fields: no `key_numbers`, no `deck` block), as a
+   pasted story often is. `architect_view` must still validate, with no figures and the title as the
+   argument. Pinned by `test_architect_view_of_a_minimal_story` in Task 5.
 3. **A contributor's turn on an html-it deck.** The kind, the story read, and the save all resolve to
    the deck owner, and the save is attributed to the contributor. Pinned by
    `test_contributor_session_reads_the_owner_kind` (Task 3) and
@@ -94,9 +111,10 @@ owning task.
 4. **A file request with no story, or an unknown file name.** `GET /htmlit/deck.html` on a session
    with no story is a 404 under the html-it headers, and `/htmlit/../x` is a 404, never a 500. Pinned by
    `test_htmlit_route_404s_without_a_story_or_for_an_unknown_file` in Task 11.
-5. **Restoring a save point that has no `htmlit_story`** on an html-it deck (one minted by
-   `POST /versions/create` before any story). The current story stays, and nothing raises. Pinned by
-   `test_restore_without_story_keeps_the_current_story` in Task 10.
+5. **A model answer that is not a story object** (no `story` key, or `story` as a string, so the
+   runtime's structured output fails to parse or validate). It must count as a failed check and get the
+   one retry, then fail the turn with html-it's message, never a generic error. Pinned by
+   `test_an_answer_without_a_story_object_gets_the_retry` in Task 8.
 
 ## File map
 
@@ -108,6 +126,7 @@ owning task.
 | `src/core/database.py` | `_migrate_session_htmlit_decks`, `_migrate_generation_snapshot_htmlit`, `_seed_htmlit_design_system` | 1, 2, 7 |
 | `src/api/routes/settings/design_systems.py`, `src/core/settings_db.py` | Built-in row guards, `deck_kind` | 2 |
 | `src/api/services/session_manager.py`, `src/api/routes/chat.py`, `src/api/routes/agent_config.py`, `src/api/routes/profiles.py` | `strip_for_legacy` writers; save points; duplicate | 3, 10 |
+| `src/api/main.py` | The 503 handler for `HtmlitKindUnavailableError` | 3 |
 | `src/services/graph/state.py`, `builder.py`, `routers.py`, `progress.py` | Turn keys, edges, phases | 4, 8 |
 | `src/services/graph/nodes.py` | Architect html-it mode; analyst synthesis | 4, 5 |
 | `src/services/agent_runtime.py`, `agent_runtime_identity.py` | `run_code_owned_prompt`, `prompt_owner` | 6 |
@@ -143,7 +162,34 @@ owning task.
 | 15 Frontend selectors, phases, copy | `test=opus impl=sonnet` | Additive UI rules |
 | 16 Browser tests | `test=opus impl=sonnet` | Test-only task: the test author writes them, the implementer fixes only what they expose |
 | 17 Story-writer eval | `test=opus impl=sonnet` | Deterministic scorers |
-| 18 Full verification and PR body | `test=— impl=opus` | Run by the final agent |
+| 18 Full verification and PR body | `test=n/a impl=opus` | Run by the final agent |
+
+## Order and parallelism
+
+Tasks run in number order. A task may start only when every task on its `Depends on` line is committed.
+The chained build runs one supervisor at a time, so the parallel groups below are what a single-session
+run may overlap; they never share a file.
+
+| Task | Depends on | May run beside |
+|---|---|---|
+| 1 | none | none |
+| 2 | 1 | 6 |
+| 3 | 1, 2 | 6 |
+| 4 | 3 | 6 |
+| 5 | 1, 3, 4 | 6, 7 |
+| 6 | none (independent of the html-it code) | 2, 3, 4, 5 |
+| 7 | 1, 3 | 5 |
+| 8 | 1, 4, 5, 6, 7 | none |
+| 9 | 8 | 11, 12 |
+| 10 | 7, 8 | 11, 12 |
+| 11 | 1, 3 | 9, 10, 12 |
+| 12 | 3 | 9, 10, 11 |
+| 13 | 3, 11 | 14, 15 |
+| 14 | 11 | 13, 15, 17 |
+| 15 | 2, 8, 11 | 13, 14, 17 |
+| 16 | 11, 14 | 17 |
+| 17 | 8 | 14, 15, 16 |
+| 18 | 1 to 17 | none |
 
 ---
 
@@ -151,13 +197,16 @@ owning task.
 
 **Models:** `test=opus impl=sonnet`
 
+**Depends on:** none.
+
 **Files:**
 - Create: `scripts/sync_html_it_kit.sh` (copy from the prototype), `src/vendor/html_it/` (by running the
   script), `src/database/models/htmlit_deck.py`, `src/services/htmlit_deck.py`,
   `tests/unit/test_htmlit_deck.py`, `tests/unit/fixtures/htmlit_stories/` (four JSON fixtures)
 - Modify: `src/database/models/__init__.py` (export `HtmlitDeck`), `src/core/database.py` (add
-  `_migrate_session_htmlit_decks`, called from `_run_migrations` after `_migrate_session_slide_speaker_notes`,
-  `:1574`), `pyproject.toml` and `packages/databricks-tellr-app/pyproject.toml` (`jsonschema`, only if absent)
+  `_migrate_session_htmlit_decks(conn, schema)`, called from `_run_migrations` right after
+  `_migrate_generation_snapshots(conn, schema)`, `:671`), `pyproject.toml` and
+  `packages/databricks-tellr-app/pyproject.toml` (`jsonschema`, absent from both today), `uv.lock`
 
 **Interfaces:**
 - Consumes: nothing from earlier tasks.
@@ -329,10 +378,32 @@ def test_failure_message_caps_count_and_length():
     assert text.count("e") >= 8 and "e8 " not in text
     assert all(len(part) <= 300 for part in text.split(": ", 1)[1].split("; "))
 
-def test_htmlit_table_exists_after_migrations(sqlite_engine_with_decks):
-    from sqlalchemy import inspect
-    cols = {c["name"] for c in inspect(sqlite_engine_with_decks).get_columns("session_htmlit_decks")}
+def test_the_migration_creates_the_table_on_an_install_that_predates_it():
+    """create_all makes the table on a fresh install, so drop it first: only the migration brings it back."""
+    from sqlalchemy import inspect, text
+    from src.core import database as db_mod
+    from tests.unit.conftest import _make_in_memory_engine
+    engine = _make_in_memory_engine()
+    with engine.begin() as c:
+        c.execute(text("DROP TABLE session_htmlit_decks"))
+    assert "session_htmlit_decks" not in inspect(engine).get_table_names()
+    with engine.begin() as c:
+        db_mod._migrate_session_htmlit_decks(c, None)
+    cols = {c["name"] for c in inspect(engine).get_columns("session_htmlit_decks")}
     assert {"session_id", "story_json", "version"} <= cols and "kit_version" not in cols
+
+def test_a_tab_or_newline_inside_a_scheme_is_still_refused():
+    """Browsers drop tab, newline and carriage return inside a URL, so java<TAB>script: runs as javascript:."""
+    for value in ("java\tscript:alert(1)", "java\nscript:alert(1)", "\x01javascript:alert(1)", " JaVaScRiPt:alert(1)"):
+        story = _load("demo_example.json")
+        story["products"][0]["docs"] = value
+        assert not htmlit_deck.check_story(story).ok, repr(value)
+
+def test_words_ending_in_a_colon_are_not_links():
+    story = _load("pov_example.json")
+    story["decision"] = "Leakage:"          # the POV example's own deck.title_lead ends this way
+    story["next_step"] = "Readmissions: from a spike to a plan"
+    assert htmlit_deck.check_story(story).ok
 ```
 
 - [ ] **Step 4: Run them to confirm red**
@@ -344,18 +415,33 @@ Expected: FAIL (`ModuleNotFoundError: src.services.htmlit_deck` or missing attri
 
 Copy the prototype's `src/services/htmlit_deck.py` and `src/database/models/htmlit_deck.py`, then:
 
-1. Model: delete `kit_version`; make `session_id` unique with `ondelete="CASCADE"`.
-2. Migration in `src/core/database.py`, following `_migrate_session_slide_speaker_notes`:
+1. Model: delete `kit_version`. The prototype's `session_id` is already unique with `ondelete="CASCADE"`;
+   keep it.
+2. Migration in `src/core/database.py`, with the signature and schema handling of
+   `_migrate_generation_snapshots` (`:1526`), called right after `_migrate_generation_snapshots(conn, schema)`
+   in `_run_migrations` (`:671`):
 
 ```python
-def _migrate_session_htmlit_decks(conn) -> None:
-    """Create session_htmlit_decks on installs that predate it (create_all makes it on fresh ones)."""
+def _migrate_session_htmlit_decks(conn, schema: str | None = None) -> None:
+    """Ensure the ``session_htmlit_decks`` table exists (idempotent, dialect-safe).
+
+    ``create_all`` makes it on a fresh install; this earns its keep on databases
+    provisioned before html-it decks.
+    """
     from src.database.models.htmlit_deck import HtmlitDeck
-    if "session_htmlit_decks" not in sa_inspect(conn).get_table_names():
-        HtmlitDeck.__table__.create(bind=conn, checkfirst=True)
+
+    table = HtmlitDeck.__table__
+    if schema and table.schema is None:
+        table.schema = schema
+    table.create(bind=conn, checkfirst=True)
+    logger.info("Migration: session_htmlit_decks table ensured")
 ```
 
-3. In the service, replace the prototype's `render`, `check_story`, and `topic_count`, and add the rest:
+3. Dependency: `jsonschema` is only a transitive entry in `uv.lock` today, and in neither pyproject. Add
+   `"jsonschema>=4.25"` to the dependencies of both `pyproject.toml` and
+   `packages/databricks-tellr-app/pyproject.toml`, then run `uv lock && uv sync --extra dev`.
+
+4. In the service, replace the prototype's `render`, `check_story`, and `topic_count`, and add the rest:
 
 ```python
 import hashlib, html as _html
@@ -368,7 +454,12 @@ MAX_ERROR_CHARS = 300
 _CACHE_MAX = 64
 _cache: "OrderedDict[str, dict[str, str]]" = OrderedDict()
 _cache_lock = threading.Lock()
-_SCHEME = re.compile(r"^\s*([A-Za-z][A-Za-z0-9+.\-]*):")   # "scheme:" at the very start, no space before ':'
+# A URL candidate is "scheme:" at the start, followed straight away by a non-space character.
+# "Ratio: 3 to 1" and "Leakage:" are words, not links; "javascript:alert(1)" is a link.
+_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):(?=\S)")
+# Browsers drop tab, newline and carriage return anywhere in a URL, and leading C0 controls and spaces,
+# so the check reads the value the way the browser will.
+_URL_IGNORED = re.compile(r"[\t\n\r]")
 _SECTION = re.compile(r"<section\b([^>]*)>", re.S)
 _ATTR = lambda name: re.compile(rf'\s{name}="([^"]*)"')
 
@@ -464,10 +555,11 @@ def _url_errors(value, path=()) -> list:
     if isinstance(value, list):
         return [e for i, v in enumerate(value) for e in _url_errors(v, path + (i,))]
     if isinstance(value, str):
-        m = _SCHEME.match(value)
+        seen = _URL_IGNORED.sub("", value).lstrip("".join(chr(c) for c in range(0x21)))
+        m = _SCHEME.match(seen)
         if m and m.group(1).lower() not in ("http", "https"):
             return [f"{'/'.join(map(str, path))}: only https: and http: links are allowed, not {m.group(1)}:"]
-        if m and not re.match(r"^\s*https?://[^\s/]+", value, re.I):
+        if m and not re.match(r"^https?://[^\s/]+", seen, re.I):
             return [f"{'/'.join(map(str, path))}: a link must be an absolute https: or http: URL"]
     return []
 
@@ -496,11 +588,8 @@ def check_story(story) -> StoryCheck:
     return StoryCheck([], gaps)
 ```
 
-The `_SCHEME` pattern needs no space before the colon, so "Ratio: 3 to 1" (a space after the word, then
-text) still matches `Ratio:`. Tighten it: a value is a URL candidate only when the text after the colon
-starts with `//` or has no spaces before the next whitespace-free run, i.e. use
-`re.compile(r"^\s*([A-Za-z][A-Za-z0-9+.\-]*):(?!\s)")`. That refuses `javascript:alert(1)` and
-`data:text/html,...` and passes `Ratio: 3 to 1`. Use that form.
+The `_SCHEME` pattern above was checked against every string in both vendored worked examples and the
+prototype's story: none is flagged, while `javascript:`, `data:`, `vbscript:`, `mailto:` and `ftp:` values are.
 
 Delete the prototype's `is_htmlit_design_system`, `session_is_htmlit`, `_call_model`, and `story_for_turn`
 (Tasks 3 and 8 replace them). Keep `load`, `load_quietly`, `_owner`, `_write`, `save`, `restore_from_save_point`,
@@ -530,210 +619,315 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=opus`
 
+**Depends on:** 1.
+
 **Files:**
-- Modify: `src/core/database.py` (`_seed_htmlit_design_system`, called from `_run_migrations` right after
-  `_migrate_design_system_partial_name_index`, `:596`), `src/api/routes/settings/design_systems.py`
-  (`PUT /{ds_id}` guard at `:694`; `deck_kind` in the list response at `:494`), `src/core/settings_db.py`
+- Modify: `src/core/database.py` (`_seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite)`, called
+  from `_run_migrations` right after `_migrate_design_system_partial_name_index(...)`, `:594`-`:596`),
+  `src/api/routes/settings/design_systems.py` (`DesignSystemSummary` `:161` and `_summary` `:443` gain
+  `deck_kind`; the `update_design_system` guard at `:694`), `src/core/settings_db.py`
   (`get_default_design_system_id` docstring at `:116`)
 - Test: `tests/unit/test_htmlit_seed.py`
 
 **Interfaces:**
 - Consumes: `htmlit_deck.CREATED_BY`, `DECK_KIND_KEY`, `DECK_KIND` (Task 1).
 - Produces:
-  - `src.core.database._seed_htmlit_design_system(conn) -> None` (never raises)
+  - `src.core.database._seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite) -> None` (never raises)
   - `src.services.htmlit_deck.SEED_MIGRATION = "seed_htmlit_design_system_v1"`
   - `src.services.htmlit_deck.SEED_NAMES = ("html-it deck", "html-it deck (built in)", "html-it deck (built in 2)")`
-  - The list response item gains `deck_kind: "htmlit" | None`.
+  - `DesignSystemSummary.deck_kind: Optional[Literal["htmlit"]] = None` (also on `DesignSystemDetail`)
+
+Facts this task relies on (checked on `f642f592`): the soft-delete column is `is_active`
+(`design_system.py:156`), live means `is_active` true; `version` and `is_default` are NOT NULL with
+Python-side defaults only (`:146`, `:160`); `_data_migration_applied(conn, insp, schema, _qual, name)`
+returns None when `data_migrations` is missing (`database.py:2336`-`:2350`), and
+`_record_data_migration(conn, _qual, name)` (`:2353`) is NOT a no-op then, so the seed records only when the
+check returned False. The design-system routes are mounted at `/api/settings/design-systems`
+(`main.py:596`, router prefix `design_systems.py:71`) and take `db: Session = Depends(get_db)`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 """The built-in html-it design system: seeded once as the org default, and guarded."""
+import json
 import pytest
-from sqlalchemy import text
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from src.core import database as db_mod
+from src.core.database import Base, get_db
+from src.database.models.design_system import DesignSystem
 from src.services import htmlit_deck
-from tests.unit.conftest import _make_in_memory_engine, _make_factory, _make_fake_db
+
+def _engine():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind=engine)
+    db_mod._run_migrations(engine)
+    return engine
 
 def _rows(engine):
     with engine.connect() as c:
-        return c.execute(text(
-            "select id, name, is_default, created_by, is_deleted from design_system order by id")).mappings().all()
+        return [dict(r) for r in c.execute(text(
+            "select id, name, is_default, created_by, is_active from design_system order by id")).mappings()]
 
 def _htmlit(engine):
     return [r for r in _rows(engine) if r["created_by"] == htmlit_deck.CREATED_BY]
 
+def _add_ds(engine, **values):
+    row = {"name": "Brand", "manifest_json": {"name": values.get("name", "Brand")}, "published": True,
+           "is_default": False, "is_active": True, "version": 1, "created_by": "admin@x"}
+    row.update(values)
+    with engine.begin() as c:
+        c.execute(DesignSystem.__table__.insert().values(**row))
+
+def _forget_seed(engine):
+    with engine.begin() as c:
+        c.execute(DesignSystem.__table__.delete().where(DesignSystem.created_by == htmlit_deck.CREATED_BY))
+        c.execute(text("delete from data_migrations where name = :n"), {"n": htmlit_deck.SEED_MIGRATION})
+
 def test_seed_runs_once_and_sets_the_default():
-    engine = _make_in_memory_engine()   # runs _run_migrations, so the seed already ran
+    engine = _engine()
     [row] = _htmlit(engine)
-    assert row["is_default"] and row["name"] == "html-it deck"
-    assert sum(r["is_default"] for r in _rows(engine)) == 1
+    assert row["is_default"] and row["is_active"] and row["name"] == "html-it deck"
+    assert sum(bool(r["is_default"]) for r in _rows(engine)) == 1
     db_mod._run_migrations(engine)
     assert len(_htmlit(engine)) == 1
 
+def test_the_seed_replaces_an_existing_default_once():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind=engine)
+    _add_ds(engine, name="Old default", is_default=True)
+    db_mod._run_migrations(engine)
+    defaults = [r["name"] for r in _rows(engine) if r["is_default"]]
+    assert defaults == ["html-it deck"]
+
 def test_the_manifest_is_minimal_and_marks_the_kind():
-    engine = _make_in_memory_engine()
+    engine = _engine()
     with engine.connect() as c:
-        manifest = c.execute(text("select manifest_json from design_system where created_by=:c"),
+        manifest = c.execute(text("select manifest_json from design_system where created_by = :c"),
                              {"c": htmlit_deck.CREATED_BY}).scalar_one()
-    import json
     m = json.loads(manifest) if isinstance(manifest, str) else manifest
     assert m == {"name": "html-it deck", "x-tellr-deck-kind": "htmlit"}
 
 @pytest.mark.parametrize("action", ["set_other_default", "clear_default", "soft_delete"])
 def test_the_seed_never_undoes_an_admin_choice(action):
-    engine = _make_in_memory_engine()
+    engine = _engine()
     with engine.begin() as c:
-        if action == "set_other_default":
-            c.execute(text("update design_system set is_default=0"))
-            c.execute(text("insert into design_system (name, manifest_json, is_default, published, created_by) "
-                           "values ('Brand', '{\"name\": \"Brand\"}', 1, 1, 'admin@x')"))
-        elif action == "clear_default":
-            c.execute(text("update design_system set is_default=0"))
-        else:
-            c.execute(text("update design_system set is_deleted=1, is_default=0 where created_by=:c"),
-                      {"c": htmlit_deck.CREATED_BY})
+        c.execute(text("update design_system set is_default = :f"), {"f": False})
+        if action == "soft_delete":
+            c.execute(text("update design_system set is_active = :f where created_by = :c"),
+                      {"f": False, "c": htmlit_deck.CREATED_BY})
+    if action == "set_other_default":
+        _add_ds(engine, name="Brand", is_default=True)
     before = _rows(engine)
     db_mod._run_migrations(engine)
     assert _rows(engine) == before
 
-def test_a_name_clash_takes_a_suffixed_name():
-    engine = _make_in_memory_engine()
+def test_a_soft_deleted_row_blocks_the_seed_even_without_the_migration_record():
+    engine = _engine()
     with engine.begin() as c:
-        c.execute(text("delete from design_system where created_by=:c"), {"c": htmlit_deck.CREATED_BY})
-        c.execute(text("delete from data_migrations where name=:n"), {"n": htmlit_deck.SEED_MIGRATION})
-        c.execute(text("insert into design_system (name, manifest_json, published, created_by) "
-                       "values ('html-it deck', '{\"name\": \"html-it deck\"}', 1, 'someone')"))
+        c.execute(text("update design_system set is_active = :f, is_default = :f where created_by = :c"),
+                  {"f": False, "c": htmlit_deck.CREATED_BY})
+        c.execute(text("delete from data_migrations where name = :n"), {"n": htmlit_deck.SEED_MIGRATION})
     db_mod._run_migrations(engine)
-    assert _htmlit(engine)[0]["name"] == "html-it deck (built in)"
+    assert [r["is_active"] for r in _htmlit(engine)] == [False]
 
-def test_a_failed_seed_never_aborts_startup(monkeypatch, caplog):
-    engine = _make_in_memory_engine()
-    with engine.begin() as c:
-        c.execute(text("delete from design_system where created_by=:c"), {"c": htmlit_deck.CREATED_BY})
-        c.execute(text("delete from data_migrations where name=:n"), {"n": htmlit_deck.SEED_MIGRATION})
-    monkeypatch.setattr(htmlit_deck, "SEED_NAMES", ())   # every name "clashes": nothing to try
-    db_mod._run_migrations(engine)                        # must not raise
+def test_a_name_clash_takes_a_suffixed_name():
+    engine = _engine()
+    _forget_seed(engine)
+    _add_ds(engine, name="html-it deck", created_by="someone")
+    db_mod._run_migrations(engine)
+    [row] = _htmlit(engine)
+    assert row["name"] == "html-it deck (built in)" and row["is_default"]
+
+def test_a_failed_seed_never_aborts_startup(monkeypatch):
+    engine = _engine()
+    _forget_seed(engine)
+    monkeypatch.setattr(htmlit_deck, "SEED_NAMES", ())        # nothing to try: logged, not raised
+    db_mod._run_migrations(engine)
     assert _htmlit(engine) == []
     monkeypatch.undo()
-    db_mod._run_migrations(engine)                        # the next boot tries again
+    db_mod._run_migrations(engine)                             # the next boot tries again
     assert len(_htmlit(engine)) == 1
 
-def test_without_data_migrations_a_hard_delete_reseeds(monkeypatch):
-    engine = _make_in_memory_engine()
+def test_an_unexpected_error_rolls_back_only_the_seed(monkeypatch):
+    engine = _engine()
+    _forget_seed(engine)
+    class Boom:
+        def __iter__(self):
+            raise RuntimeError("disk full")
+    monkeypatch.setattr(htmlit_deck, "SEED_NAMES", Boom())
+    db_mod._run_migrations(engine)                             # must not raise
+    assert _htmlit(engine) == []
+    with engine.connect() as c:
+        assert c.execute(text("select 1 from data_migrations where name = :n"),
+                         {"n": htmlit_deck.SEED_MIGRATION}).first() is None
+
+def test_without_data_migrations_a_hard_delete_reseeds():
+    engine = _engine()
     with engine.begin() as c:
         c.execute(text("drop table data_migrations"))
-        c.execute(text("delete from design_system where created_by=:c"), {"c": htmlit_deck.CREATED_BY})
-    # If _run_migrations recreates data_migrations before the seed runs, this test must instead call
-    # the seed directly inside engine.begin(); the pre-pass checks the order in _run_migrations.
+        c.execute(DesignSystem.__table__.delete().where(DesignSystem.created_by == htmlit_deck.CREATED_BY))
+    # create_all would recreate data_migrations, so call the seed the way _run_migrations does
     with engine.begin() as c:
-        db_mod._seed_htmlit_design_system(c)
-    assert len(_htmlit(engine)) == 1 and _htmlit(engine)[0]["is_default"]
+        insp = inspect(c)
+        db_mod._seed_htmlit_design_system(c, insp, None, lambda t: f'"{t}"', True)
+    [row] = _htmlit(engine)
+    assert row["is_default"]
 
-def test_the_seeded_row_survives_the_compiler_and_the_list_endpoint(client_with_engine):
-    client, engine = client_with_engine
+@pytest.fixture
+def client_and_engine(monkeypatch):
+    from src.api.main import app
+    from src.api.routes import _authz
+    engine = _engine()
+    session = sessionmaker(autocommit=False, autoflush=False, bind=engine)()
+    def override_get_db():
+        yield session
+    app.dependency_overrides[get_db] = override_get_db
+    monkeypatch.setattr(_authz, "_is_production", lambda: True)
+    monkeypatch.setattr(_authz, "get_current_user", lambda: "admin@test.com")
+    monkeypatch.setattr(_authz, "_admin_acl_probe", lambda user: True)
+    _authz.reset_admin_cache()
+    with TestClient(app, raise_server_exceptions=False) as c:
+        yield c, engine, session
+    app.dependency_overrides.clear()
+    _authz.reset_admin_cache()
+    session.close()
+
+def test_the_seeded_row_survives_the_list_endpoint_and_the_compiler(client_and_engine):
+    from src.services.design_system_compiler import ensure_compiled_style_content_current
+    client, engine, session = client_and_engine
     r = client.get("/api/settings/design-systems")
     assert r.status_code == 200
-    items = r.json()["design_systems"] if "design_systems" in r.json() else r.json()
-    [item] = [i for i in items if i.get("deck_kind") == "htmlit"]
-    from src.services.agent_resolution import ensure_compiled_style_content_current  # :144 path
-    ensure_compiled_style_content_current(item["id"])   # must not raise
+    [item] = [i for i in r.json()["design_systems"] if i["deck_kind"] == "htmlit"]
+    assert all(i["deck_kind"] is None for i in r.json()["design_systems"] if i["id"] != item["id"])
+    ds = session.get(DesignSystem, item["id"])
+    assert isinstance(ensure_compiled_style_content_current(ds), str)
 
-def test_put_on_the_built_in_row_accepts_only_name_and_description(client_with_engine):
-    client, engine = client_with_engine
+def test_put_on_the_built_in_row_accepts_only_name_and_description(client_and_engine):
+    client, engine, _ = client_and_engine
     ds_id = _htmlit(engine)[0]["id"]
-    assert client.put(f"/api/settings/design-systems/{ds_id}", json={"name": "Decks"}).status_code == 200
-    assert client.put(f"/api/settings/design-systems/{ds_id}", json={"description": "x"}).status_code == 200
-    r = client.put(f"/api/settings/design-systems/{ds_id}", json={"manifest_json": {"name": "x"}})
-    assert r.status_code == 409 and "The html-it design system is built in" in r.text
-    assert client.put(f"/api/settings/design-systems/{ds_id}", json={"tokens": {}}).status_code == 409
+    url = f"/api/settings/design-systems/{ds_id}"
+    assert client.put(url, json={"name": "Decks"}).status_code == 200
+    assert client.put(url, json={"description": "x"}).status_code == 200
+    r = client.put(url, json={"manifest_json": {"name": "x"}})
+    assert r.status_code == 409 and r.json()["detail"] == "The html-it design system is built in"
+    assert client.put(url, json={"tokens": []}).status_code == 409
 ```
-
-`client_with_engine` is a fixture in this file: build `_make_in_memory_engine()`, patch
-`src.core.database.get_db_session` and every route module's `get_db_session` import with
-`_make_fake_db(_make_factory(engine))`, give the app an admin user the way
-`tests/unit/test_design_systems_routes.py` (or the nearest existing design-system route test; the
-pre-pass names it) does, and yield `(TestClient(app), engine)`. Copy that existing test's admin setup
-rather than inventing one. If `ensure_compiled_style_content_current` takes a different argument, call
-it the way `agent_resolution.py:144` does.
 
 - [ ] **Step 2: Run them to confirm red**
 
 Run: `uv run --no-sync pytest tests/unit/test_htmlit_seed.py -q`
-Expected: FAIL (no html-it row; `SEED_MIGRATION` missing).
+Expected: FAIL (`AttributeError: SEED_MIGRATION`, or no html-it row).
 
 - [ ] **Step 3: Implement the seed**
 
+In `htmlit_deck.py`, add `SEED_MIGRATION` and `SEED_NAMES`. In `database.py`:
+
 ```python
-def _seed_htmlit_design_system(conn) -> None:
+def _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite) -> None:
     """Seed the built-in html-it design system and make it the org default, once.
 
     This REPLACES the install's current default design system, once. An admin can make
     another design system the default again, or clear the default; the seed never runs
     again after it has run (data_migrations), and never while any row it made exists,
-    active or soft-deleted. With no data_migrations table, a HARD delete of the row means
-    the next boot seeds it again.
+    active or soft-deleted. With no data_migrations table (a hand-built schema;
+    create_all always makes it), a HARD delete of the row means the next boot seeds it
+    again. Any failure rolls back only this seed and is logged; startup carries on.
     """
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+    from src.database.models.design_system import DesignSystem
     from src.services import htmlit_deck as h
+
+    outer = conn.begin_nested()
     try:
-        if _data_migration_applied(conn, h.SEED_MIGRATION):
+        applied = _data_migration_applied(conn, inspector, schema, _qual, h.SEED_MIGRATION)
+        if applied:
+            outer.commit()
             return
-        exists = conn.execute(text("select 1 from design_system where created_by = :c limit 1"),
-                              {"c": h.CREATED_BY}).first()
+        exists = conn.execute(
+            text(f"SELECT 1 FROM {_qual('design_system')} WHERE created_by = :c"),
+            {"c": h.CREATED_BY},
+        ).first()
         if exists:
-            _record_data_migration(conn, h.SEED_MIGRATION)
+            if applied is False:
+                _record_data_migration(conn, _qual, h.SEED_MIGRATION)
+            outer.commit()
             return
+        table = DesignSystem.__table__
+        if schema and table.schema is None:
+            table.schema = schema
         for name in h.SEED_NAMES:
-            sp = conn.begin_nested()
+            attempt = conn.begin_nested()
             try:
-                manifest = json.dumps({"name": name, h.DECK_KIND_KEY: h.DECK_KIND})
-                new_id = conn.execute(text(
-                    "insert into design_system (name, description, manifest_json, published, created_by, is_default) "
-                    "values (:n, :d, :m, :p, :c, :f) returning id"),
-                    {"n": name, "d": "html-it decks: whole HTML decks with builds, a presenter, and a runbook.",
-                     "m": manifest, "p": True, "c": h.CREATED_BY, "f": False}).scalar_one()
-                conn.execute(text("update design_system set is_default = :f where id <> :i"), {"f": False, "i": new_id})
-                conn.execute(text("update design_system set is_default = :t where id = :i"), {"t": True, "i": new_id})
-                sp.commit()
-                _record_data_migration(conn, h.SEED_MIGRATION)
-                return
+                new_id = conn.execute(
+                    table.insert().values(
+                        name=name,
+                        description="html-it decks: whole HTML decks with builds, a presenter, and a runbook.",
+                        manifest_json={"name": name, h.DECK_KIND_KEY: h.DECK_KIND},
+                        published=True,
+                        is_default=False,
+                        is_active=True,
+                        version=1,
+                        created_by=h.CREATED_BY,
+                        updated_by=h.CREATED_BY,
+                    )
+                ).inserted_primary_key[0]
+                attempt.commit()
             except IntegrityError:
-                sp.rollback()
+                attempt.rollback()          # the live-name index: try the next name
                 continue
-        logger.warning("html-it design system not seeded: every name is taken; will try again next boot")
+            conn.execute(table.update().where(table.c.id != new_id).values(is_default=False))
+            conn.execute(table.update().where(table.c.id == new_id).values(is_default=True))
+            if applied is False:
+                _record_data_migration(conn, _qual, h.SEED_MIGRATION)
+            outer.commit()
+            logger.info("Migration: seeded the built-in html-it design system as the default")
+            return
+        outer.rollback()
+        logger.warning("html-it design system not seeded: every name is taken; the next boot tries again")
     except Exception:
-        logger.exception("html-it design system seed failed; startup continues, next boot tries again")
+        outer.rollback()
+        logger.exception("html-it design system seed failed; startup continues, the next boot tries again")
 ```
 
-Match the table and column names to `src/database/models/design_system.py:109` (the pre-pass confirms
-them; use the ORM `DesignSystem.__table__` insert if the raw names differ, and drop `returning` if the
-test SQLite build lacks it, reading `lastrowid` instead). Wrap the whole body in its own
-`conn.begin_nested()` so any non-integrity error rolls back only the seed and never `_run_migrations`'
-transaction (`:462`). `_record_data_migration` must be a no-op when the table is missing, as
-`_data_migration_applied` returns None then; check and keep that contract.
+Call it in `_run_migrations` right after `_migrate_design_system_partial_name_index(conn, inspector, schema,
+_qual, is_sqlite)` (`:594`-`:596`). `table.insert()` applies the model's Python-side defaults for
+`created_at` and `updated_at`. `manifest_json` is `JSON().with_variant(JSONB(), "postgresql")`
+(`design_system.py:106`), so pass the dict. `inspector`, `schema`, `_qual` and `is_sqlite` are in scope at the call
+site, as the sibling calls at `:574`-`:596` show.
 
 - [ ] **Step 4: Implement the guards and the docstring**
 
-In `update_design_system` (`design_systems.py:694`), before any write:
+In `design_systems.py`, add `deck_kind: Optional[Literal["htmlit"]] = None` to `DesignSystemSummary` (`:161`)
+and `DesignSystemDetail`, set in `_summary` (`:443`) and `_detail` (`:464`) as
+`deck_kind="htmlit" if ds.created_by == htmlit_deck.CREATED_BY else None`. In `update_design_system`
+(`:694`), right after `_require_creator_or_admin(ds)`:
 
 ```python
-if row.created_by == htmlit_deck.CREATED_BY:
-    changed = {k for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
-    if changed - {"name", "description"}:
-        raise HTTPException(status_code=409, detail="The html-it design system is built in")
+        if ds.created_by == htmlit_deck.CREATED_BY and (
+            request.tokens is not None or request.manifest_json is not None
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The html-it design system is built in",
+            )
 ```
 
-In the list serializer (`:494`), add `"deck_kind": "htmlit" if row.created_by == htmlit_deck.CREATED_BY else None`,
-and the same field on the detail response model if one exists. Update
-`get_default_design_system_id`'s docstring (`settings_db.py:116`) from "are all user-uploaded" to say
-every design system is user-uploaded except the one built-in html-it row; no logic change.
+`DesignSystemUpdate` has exactly `name`, `description`, `tokens`, `manifest_json` (`:225`-`:229`), so this
+admits only a rename and a description change. Update `get_default_design_system_id`'s docstring
+(`settings_db.py:116`): every design system is user-uploaded except the one built-in html-it row. No logic
+change.
 
 - [ ] **Step 5: Run the tests to confirm green**
 
 Run: `uv run --no-sync pytest tests/unit/test_htmlit_seed.py tests/unit -k "design_system" -q`
-Expected: PASS. Existing design-system tests that counted rows or asserted "no default" on a fresh
-engine now see the seeded row: fix each such test by excluding `created_by = "system:htmlit"` from its
-count, never by disabling the seed, and list every test you touched in the commit message.
+Expected: PASS. An existing test that builds its engine with `_run_migrations` and counts design systems or
+asserts "no default" now sees the seeded row. Fix each such test by excluding
+`created_by == "system:htmlit"` from what it counts, never by disabling the seed, and list every test you
+touched in the commit message.
 
 - [ ] **Step 6: Commit**
 
@@ -751,29 +945,44 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=opus`
 
+**Depends on:** 1, 2.
+
 **Files:**
-- Modify: `src/services/htmlit_deck.py` (`session_kind`, `session_kind_quietly`, `htmlit_design_system_id`,
-  `strip_for_legacy`), `src/api/services/session_manager.py` (`add_user_message` lock, `:2156`-`:2171`),
-  `src/api/routes/chat.py` (`_maybe_create_session`, `:537`-`:548`), `src/api/routes/agent_config.py`
-  (PUT, `:270`), `src/api/routes/profiles.py` (load-profile, write at `:272`)
+- Modify: `src/services/htmlit_deck.py` (`HtmlitKindUnavailableError`, `session_kind`, `session_kind_quietly`,
+  `load_deck_kind`, `htmlit_design_system_id`, `strip_for_legacy`), `src/api/main.py` (one exception handler),
+  `src/api/services/session_manager.py` (`add_user_message` lock, `:2156`-`:2185`), `src/api/routes/chat.py`
+  (`_maybe_create_session` sync, `:536`-`:548`), `src/api/routes/agent_config.py` (`put_agent_config`, `:270`),
+  `src/api/routes/profiles.py` (`load_profile_into_session`, write at `:272`)
 - Test: `tests/unit/test_htmlit_session_kind.py`
 
 **Interfaces:**
 - Consumes: `HtmlitDeck` (Task 1), the seeded row (Task 2).
 - Produces:
-  - `htmlit_deck.session_kind(session_id: str) -> Literal["htmlit", "slides"]` (raises on a lookup error)
-  - `htmlit_deck.session_kind_quietly(session_id: str | None) -> Literal["htmlit", "slides"]` (logs, answers `"slides"`)
-  - `htmlit_deck.htmlit_design_system_id(db=None) -> int | None` (the active built-in row's id)
-  - `htmlit_deck.strip_for_legacy(agent_config: dict | None, deck_mode: str | None, db=None) -> dict | None`
-    (returns a new dict; unchanged when `deck_mode != "legacy"` or the config names no html-it row)
+  - `class HtmlitKindUnavailableError(RuntimeError)`; `KIND_UNAVAILABLE_DETAIL = "Tellr couldn't check this deck right now. Try again in a minute."`
+  - `session_kind(session_id: str, db=None) -> Literal["htmlit", "slides"]` (any lookup error is raised as
+    `HtmlitKindUnavailableError`)
+  - `session_kind_quietly(session_id: str | None) -> Literal["htmlit", "slides"]` (logs, answers `"slides"`;
+    used only by `GET /api/sessions/{id}/slides`)
+  - `load_deck_kind(session_factory, session_id: str) -> str` (the `invoke_graph` loader, Task 4)
+  - `htmlit_design_system_id(db=None) -> int | None` (the active built-in row's id)
+  - `strip_for_legacy(agent_config: dict | None, deck_mode: str | None, db=None) -> dict | None`
+  - an app exception handler: `HtmlitKindUnavailableError` → 503 `{"detail": KIND_UNAVAILABLE_DETAIL}`
+
+Facts this task relies on: the soft-delete flag is `DesignSystem.is_active` (`design_system.py:156`);
+`session_slides.session_id` is the owner's `user_sessions.id` directly (`session.py:604`), so the slide-row
+check needs no join; a contributor's owner is one hop away through `parent_session_id`
+(`session_manager.py:1446`); the four writers write `agent_config` on the requesting session
+(`chat.py:544`, `agent_config.py:270`, `profiles.py:272`) or the owner (the lock).
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-"""session_kind's four rules, fail closed on turns, and the four Legacy writers."""
-import json
+"""session_kind's four rules, fail closed, and the four Legacy writers."""
 import pytest
 from sqlalchemy import text
+from src.database.models import UserSession, SessionSlide
+from src.database.models.design_system import DesignSystem
+from src.database.models.htmlit_deck import HtmlitDeck
 from src.services import htmlit_deck
 from tests.unit.conftest import _make_in_memory_engine, _make_factory, _make_fake_db, _new_session_id
 
@@ -782,118 +991,136 @@ def env(monkeypatch):
     engine = _make_in_memory_engine()
     factory = _make_factory(engine)
     fake = _make_fake_db(factory)
-    for target in ("src.core.database.get_db_session", "src.api.services.session_manager.get_db_session"):
-        monkeypatch.setattr(target, fake)
+    for target in ("src.core.database.get_db_session", "src.api.services.session_manager.get_db_session",
+                   "src.api.routes.agent_config.get_db_session", "src.api.routes.profiles.get_db_session"):
+        monkeypatch.setattr(target, fake, raising=False)
+    monkeypatch.setattr("src.core.settings_db.get_default_slide_style_id", lambda: 5)
     with engine.connect() as c:
-        ds_id = c.execute(text("select id from design_system where created_by=:c"),
+        ds_id = c.execute(text("select id from design_system where created_by = :c"),
                           {"c": htmlit_deck.CREATED_BY}).scalar_one()
     return engine, factory, ds_id
 
-def _session(factory, *, config=None, deck_mode=None):
-    from src.database.models import UserSession
+def _session(factory, *, config=None, deck_mode=None, parent_pk=None):
     db = factory(); sid = _new_session_id()
-    db.add(UserSession(session_id=sid, created_by="u@x", agent_config=config, deck_mode=deck_mode))
+    db.add(UserSession(session_id=sid, created_by="u@x", agent_config=config, deck_mode=deck_mode,
+                       parent_session_id=parent_pk))
     db.commit(); pk = db.query(UserSession).filter_by(session_id=sid).one().id; db.close()
     return sid, pk
 
+def _add(factory, row):
+    db = factory(); db.add(row); db.commit(); db.close()
+
 def test_rule1_a_story_row_means_htmlit(env):
-    engine, factory, _ = env
-    sid, pk = _session(factory, config={"design_system_id": None, "slide_style_id": 3})
-    with engine.begin() as c:
-        c.execute(text("insert into session_htmlit_decks (session_id, story_json, version) values (:p, '{}', 1)"), {"p": pk})
+    _, factory, _ = env
+    sid, pk = _session(factory, config={"slide_style_id": 3})
+    _add(factory, HtmlitDeck(session_id=pk, story_json="{}", version=1))
     assert htmlit_deck.session_kind(sid) == "htmlit"
 
-def test_rule2_slide_rows_mean_slides_even_with_the_htmlit_row_selected(env, deck_fixture):
-    # deck_fixture gives a session with session_slides rows; point its config at the html-it row
-    _, _, ds_id = env
-    sid = deck_fixture.session_id_with_slides(config={"design_system_id": ds_id})
+def test_rule2_slide_rows_mean_slides_even_with_the_htmlit_row_selected(env):
+    _, factory, ds_id = env
+    sid, pk = _session(factory, config={"design_system_id": ds_id}, deck_mode="agent")
+    _add(factory, SessionSlide(session_id=pk, position=0, html="<div>1</div>"))
     assert htmlit_deck.session_kind(sid) == "slides"
 
-def test_rule3_the_active_row_on_agent_mode_means_htmlit(env):
+def test_rule3_the_active_row_on_agent_or_unlocked_mode_means_htmlit(env):
     _, factory, ds_id = env
-    sid, _ = _session(factory, config={"design_system_id": ds_id}, deck_mode="agent")
-    assert htmlit_deck.session_kind(sid) == "htmlit"
-    sid2, _ = _session(factory, config={"design_system_id": ds_id}, deck_mode=None)
-    assert htmlit_deck.session_kind(sid2) == "htmlit"
+    assert htmlit_deck.session_kind(_session(factory, config={"design_system_id": ds_id}, deck_mode="agent")[0]) == "htmlit"
+    assert htmlit_deck.session_kind(_session(factory, config={"design_system_id": ds_id})[0]) == "htmlit"
 
 def test_rule3_needs_an_active_row_and_not_legacy(env):
     engine, factory, ds_id = env
-    sid, _ = _session(factory, config={"design_system_id": ds_id}, deck_mode="legacy")
-    assert htmlit_deck.session_kind(sid) == "slides"
+    assert htmlit_deck.session_kind(_session(factory, config={"design_system_id": ds_id}, deck_mode="legacy")[0]) == "slides"
     with engine.begin() as c:
-        c.execute(text("update design_system set is_deleted=1 where id=:i"), {"i": ds_id})
-    sid2, _ = _session(factory, config={"design_system_id": ds_id}, deck_mode="agent")
-    assert htmlit_deck.session_kind(sid2) == "slides"
+        c.execute(DesignSystem.__table__.update().where(DesignSystem.id == ds_id).values(is_active=False))
+    assert htmlit_deck.session_kind(_session(factory, config={"design_system_id": ds_id}, deck_mode="agent")[0]) == "slides"
 
 def test_an_imported_row_with_the_marker_is_ordinary(env):
     engine, factory, _ = env
     with engine.begin() as c:
-        c.execute(text("insert into design_system (name, manifest_json, published, created_by) values "
-                       "('Look-alike', :m, 1, 'admin@x')"), {"m": json.dumps({"name": "x", "x-tellr-deck-kind": "htmlit"})})
-        other = c.execute(text("select id from design_system where name='Look-alike'")).scalar_one()
-    sid, _ = _session(factory, config={"design_system_id": other}, deck_mode="agent")
-    assert htmlit_deck.session_kind(sid) == "slides"
+        other = c.execute(DesignSystem.__table__.insert().values(
+            name="Look-alike", manifest_json={"name": "x", "x-tellr-deck-kind": "htmlit"}, published=True,
+            is_default=False, is_active=True, version=1, created_by="admin@x")).inserted_primary_key[0]
+    assert htmlit_deck.session_kind(_session(factory, config={"design_system_id": other}, deck_mode="agent")[0]) == "slides"
 
 def test_rule4_otherwise_slides(env):
     _, factory, _ = env
-    sid, _ = _session(factory, config={"slide_style_id": 1})
-    assert htmlit_deck.session_kind(sid) == "slides"
+    assert htmlit_deck.session_kind(_session(factory, config={"slide_style_id": 1})[0]) == "slides"
 
-def test_contributor_session_reads_the_owner_kind(env, contributor_session):
-    """Review Focus 3: the kind is the deck owner's, read through _get_deck_owner_session."""
-    _, _, ds_id = env
-    owner_sid, contrib_sid = contributor_session.make(owner_config={"design_system_id": ds_id}, owner_deck_mode="agent")
+def test_contributor_session_reads_the_owner_kind(env):
+    """Review Focus 3: the kind is the deck owner's."""
+    _, factory, ds_id = env
+    owner_sid, owner_pk = _session(factory, config={"design_system_id": ds_id}, deck_mode="agent")
+    contrib_sid, _ = _session(factory, config={"slide_style_id": 1}, parent_pk=owner_pk)
     assert htmlit_deck.session_kind(contrib_sid) == htmlit_deck.session_kind(owner_sid) == "htmlit"
 
-def test_lookup_errors_fail_closed_on_turns_and_quietly_elsewhere(monkeypatch, caplog):
+def test_lookup_errors_fail_closed_and_quietly_only_where_allowed(monkeypatch, caplog):
     def boom(*a, **k):
         raise RuntimeError("database unavailable")
     monkeypatch.setattr(htmlit_deck, "_owner", boom)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(htmlit_deck.HtmlitKindUnavailableError):
         htmlit_deck.session_kind("s1")
     assert htmlit_deck.session_kind_quietly("s1") == "slides"
     assert "html-it" in caplog.text
 
+def test_the_app_maps_an_unavailable_kind_to_503(monkeypatch):
+    from fastapi.testclient import TestClient
+    from src.api.main import app
+    @app.get("/__test_kind_unavailable")
+    def _raise():
+        raise htmlit_deck.HtmlitKindUnavailableError("db down")
+    try:
+        r = TestClient(app, raise_server_exceptions=False).get("/__test_kind_unavailable")
+        assert r.status_code == 503 and r.json()["detail"] == htmlit_deck.KIND_UNAVAILABLE_DETAIL
+    finally:
+        app.router.routes[:] = [rt for rt in app.router.routes if getattr(rt, "path", "") != "/__test_kind_unavailable"]
+
 def test_strip_for_legacy(env):
     _, _, ds_id = env
     stripped = htmlit_deck.strip_for_legacy({"design_system_id": ds_id, "tools": [1]}, "legacy")
-    assert stripped["design_system_id"] is None and stripped["tools"] == [1]
-    assert stripped["slide_style_id"] is not None          # seeded default slide style
+    assert stripped["design_system_id"] is None and stripped["tools"] == [1] and stripped["slide_style_id"] == 5
     same = {"design_system_id": ds_id}
-    assert htmlit_deck.strip_for_legacy(same, "agent") == same
-    assert htmlit_deck.strip_for_legacy({"design_system_id": 999999}, "legacy") == {"design_system_id": 999999}
+    assert htmlit_deck.strip_for_legacy(same, "agent") is same
+    other = {"design_system_id": 999999}
+    assert htmlit_deck.strip_for_legacy(other, "legacy") is other
 
-def test_two_legacy_messages_never_keep_the_htmlit_row(chat_client, env):
-    """The lock, then the chat sync: the browser keeps resending the html-it row."""
+def test_the_lock_strips_the_owner_config(env):
+    from src.api.services.session_manager import SessionManager
     _, factory, ds_id = env
-    sid = chat_client.new_session()
-    for text_ in ("first", "second"):
-        chat_client.send(sid, text_, agent_config={"design_system_id": ds_id}, deck_mode="legacy")
-        stored = chat_client.stored_config(sid)
-        assert stored.get("design_system_id") != ds_id
-        assert stored.get("slide_style_id") is not None
+    sid, pk = _session(factory, config={"design_system_id": ds_id})
+    SessionManager().add_user_message(sid, "first", message_type="user_query", requested_deck_mode="legacy")
+    db = factory(); stored = db.get(UserSession, pk).agent_config; db.close()
+    assert stored.get("design_system_id") is None and stored.get("slide_style_id") == 5
 
-def test_agent_config_put_on_a_legacy_session_strips(chat_client, env):
-    _, _, ds_id = env
-    sid = chat_client.new_session(); chat_client.send(sid, "hi", agent_config={}, deck_mode="legacy")
-    r = chat_client.client.put(f"/api/sessions/{sid}/agent-config", json={"design_system_id": ds_id})
-    assert r.status_code == 200
-    assert chat_client.stored_config(sid).get("design_system_id") != ds_id
+def test_the_chat_sync_strips_on_a_legacy_session(env):
+    from types import SimpleNamespace
+    from src.api.routes.chat import _maybe_create_session
+    _, factory, ds_id = env
+    sid, pk = _session(factory, config={"slide_style_id": 5}, deck_mode="legacy")
+    from src.api.services.session_manager import SessionManager
+    request = SimpleNamespace(session_id=sid, agent_config={"design_system_id": ds_id}, deck_mode="legacy")
+    _maybe_create_session(request, SessionManager())
+    db = factory(); stored = db.get(UserSession, pk).agent_config; db.close()
+    assert stored.get("design_system_id") != ds_id
 
-def test_load_profile_into_a_legacy_session_strips(chat_client, env):
-    _, _, ds_id = env
-    sid = chat_client.new_session(); chat_client.send(sid, "hi", agent_config={}, deck_mode="legacy")
-    profile_id = chat_client.make_profile(agent_config={"design_system_id": ds_id})
-    assert chat_client.client.post(f"/api/sessions/{sid}/load-profile/{profile_id}").status_code == 200
-    assert chat_client.stored_config(sid).get("design_system_id") != ds_id
+def test_agent_config_put_and_load_profile_strip_on_a_legacy_session(env, route_client):
+    _, factory, ds_id = env
+    sid, pk = _session(factory, config={"slide_style_id": 5}, deck_mode="legacy")
+    assert route_client.put(f"/api/sessions/{sid}/agent-config", json={"design_system_id": ds_id}).status_code == 200
+    db = factory(); assert db.get(UserSession, pk).agent_config.get("design_system_id") != ds_id; db.close()
+    profile_id = route_client.make_profile(agent_config={"design_system_id": ds_id})
+    assert route_client.post(f"/api/sessions/{sid}/load-profile/{profile_id}").status_code == 200
+    db = factory(); assert db.get(UserSession, pk).agent_config.get("design_system_id") != ds_id; db.close()
 ```
 
-`chat_client` is a fixture in this file built on the existing chat-route test harness (the pre-pass names
-the nearest one, for example the tests that exercise `_maybe_create_session`). It patches the graph run
-to a no-op so `send` only drives the lock and the config sync. `deck_fixture.session_id_with_slides` and
-`contributor_session.make` wrap the existing `deck_fixture` and `contributor_session` fixtures in
-`tests/unit/conftest.py`; add the two helper methods there if they do not exist, as thin wrappers over
-what those fixtures already build.
+`route_client` is a fixture in this file: `TestClient(app)` with `_check_deck_permission_for_session`
+patched to a no-op in `src.api.routes.agent_config` and `src.api.routes.profiles`, `_validate_references`
+patched to a no-op in `agent_config`, `get_permission_service().require_use_profile` patched to a no-op,
+and `make_profile(agent_config=...)` inserting a `ConfigProfile` row through the same factory.
+`_maybe_create_session` reads `request.session_id` and `request.agent_config` and, on an existing session,
+calls `session_manager.get_session(...)` (`chat.py:462`-`:467`), so the test passes a real `SessionManager`. Pre-pass:
+confirm that the `AgentConfig.model_validate` and `normalize_style_source_exclusivity` calls at
+`chat.py:427`-`:448` accept `{"design_system_id": <the html-it id>}` against this engine; if one of them needs a
+database it does not get through the patched targets, add that module's `get_db_session` to the list.
 
 - [ ] **Step 2: Run them to confirm red**
 
@@ -903,11 +1130,20 @@ Expected: FAIL (`AttributeError: session_kind`).
 - [ ] **Step 3: Implement**
 
 ```python
+KIND_UNAVAILABLE_DETAIL = "Tellr couldn't check this deck right now. Try again in a minute."
+
+
+class HtmlitKindUnavailableError(RuntimeError):
+    """The deck's kind could not be read. Turns fail; routes answer 503."""
+
+
 def htmlit_design_system_id(db=None):
-    from src.database.models import DesignSystem
+    from src.database.models.design_system import DesignSystem
+
     def q(s):
         row = (s.query(DesignSystem.id)
-                .filter(DesignSystem.created_by == CREATED_BY, DesignSystem.is_deleted.is_(False)).first())
+                .filter(DesignSystem.created_by == CREATED_BY, DesignSystem.is_active.is_(True))
+                .first())
         return row[0] if row else None
     if db is not None:
         return q(db)
@@ -916,21 +1152,37 @@ def htmlit_design_system_id(db=None):
         return q(s)
 
 
-def session_kind(session_id: str) -> str:
-    from src.core.database import get_db_session
+def _kind(db, session_id: str) -> str:
     from src.database.models import HtmlitDeck, SessionSlide
-    with get_db_session() as db:
-        owner = _owner(db, session_id)
-        if owner is None:
-            return "slides"
-        if db.query(HtmlitDeck.id).filter(HtmlitDeck.session_id == owner.id).first():
-            return "htmlit"
-        if _owner_has_slide_rows(db, owner.id):
-            return "slides"
-        ds_id = ((owner.agent_config or {}).get("design_system_id"))
-        if ds_id and ds_id == htmlit_design_system_id(db) and owner.deck_mode != "legacy":
-            return "htmlit"
+    owner = _owner(db, session_id)
+    if owner is None:
         return "slides"
+    if db.query(HtmlitDeck.id).filter(HtmlitDeck.session_id == owner.id).first():
+        return "htmlit"
+    if db.query(SessionSlide.session_id).filter(SessionSlide.session_id == owner.id).first():
+        return "slides"
+    ds_id = (owner.agent_config or {}).get("design_system_id")
+    if ds_id and ds_id == htmlit_design_system_id(db) and owner.deck_mode != "legacy":
+        return "htmlit"
+    return "slides"
+
+
+def session_kind(session_id: str, db=None) -> str:
+    try:
+        if db is not None:
+            return _kind(db, session_id)
+        from src.core.database import get_db_session
+        with get_db_session() as s:
+            return _kind(s, session_id)
+    except HtmlitKindUnavailableError:
+        raise
+    except Exception as exc:
+        raise HtmlitKindUnavailableError(str(exc)) from exc
+
+
+def load_deck_kind(session_factory, session_id: str) -> str:
+    with session_factory() as db:
+        return session_kind(session_id, db=db)
 
 
 def session_kind_quietly(session_id):
@@ -938,8 +1190,8 @@ def session_kind_quietly(session_id):
         return "slides"
     try:
         return session_kind(session_id)
-    except Exception:
-        logger.warning("html-it kind lookup failed; treating it as a Tellr slides deck", exc_info=True)
+    except HtmlitKindUnavailableError:
+        logger.warning("html-it kind lookup failed; showing a Tellr slides deck", exc_info=True)
         return "slides"
 
 
@@ -952,37 +1204,44 @@ def strip_for_legacy(agent_config, deck_mode, db=None):
     out = dict(agent_config)
     out["design_system_id"] = None
     if not out.get("slide_style_id"):
-        from src.core.settings_db import get_default_slide_style_id
-        out["slide_style_id"] = get_default_slide_style_id()
+        from src.core import settings_db
+        out["slide_style_id"] = settings_db.get_default_slide_style_id()
     return out
 ```
 
-`_owner_has_slide_rows(db, owner_pk)` is a one-query helper: any `SessionSlide` row joined to the owner's
-`session_slide_decks` row (match the existing join in `session_manager.py`; the pre-pass names it).
-`deck_mode` and `agent_config` must be read from the **owner** row, the same hop
-`resolve_engine_mode` uses (`chat_service.py:152`).
+`agent_config` is a `NormalizedAgentConfig` column (`session.py:216`), so read it as the dict the ORM
+returns. In `src/api/main.py`, beside the app's other exception handlers:
 
-Apply `strip_for_legacy` at the four writers, each inside its existing transaction, with the owner's
-`deck_mode`:
+```python
+@app.exception_handler(htmlit_deck.HtmlitKindUnavailableError)
+async def _htmlit_kind_unavailable(request, exc):
+    return JSONResponse(status_code=503, content={"detail": htmlit_deck.KIND_UNAVAILABLE_DETAIL})
+```
 
-1. `add_user_message` lock (`session_manager.py:2156`-`:2171`): right after it sets `deck_mode = 'legacy'`,
-   `owner.agent_config = htmlit_deck.strip_for_legacy(owner.agent_config, "legacy", db)`.
-2. `_maybe_create_session` (`chat.py:537`-`:548`): `config = htmlit_deck.strip_for_legacy(config, owner_deck_mode)`
-   before the write. A NULL `deck_mode` with a request `deck_mode == "legacy"` counts as legacy, because the
-   lock in (1) runs later in the same request; pass `owner_deck_mode or request.deck_mode`.
-3. Agent-config PUT (`agent_config.py:270`): the same, before the write.
-4. Load profile (`profiles.py:246`, write `:272`): the same, before the write.
+Apply `strip_for_legacy` at the four writers, each inside its existing transaction:
+
+1. The lock (`session_manager.py:2171`, inside `if chosen == DECK_MODE_LEGACY:`):
+   `owner.agent_config = htmlit_deck.strip_for_legacy(owner.agent_config, DECK_MODE_LEGACY, db)`, and the
+   same for `session` when it is not `owner`.
+2. The chat sync (`chat.py:544`): before `session.agent_config = agent_config_data`, resolve the owner with
+   `get_session_manager()._get_deck_owner_session(db, session)` and set
+   `agent_config_data = htmlit_deck.strip_for_legacy(agent_config_data, owner.deck_mode or request.deck_mode, db)`.
+   A NULL `deck_mode` with `request.deck_mode == "legacy"` counts as Legacy, because the lock runs later in
+   the same request.
+3. `put_agent_config` (`agent_config.py:270`) and 4. `load_profile_into_session` (`profiles.py:272`): the
+   same, using the owner's `deck_mode`, on the dict they are about to write (`config.model_dump()`), and
+   return the stripped config.
 
 - [ ] **Step 4: Run the tests to confirm green**
 
-Run: `uv run --no-sync pytest tests/unit/test_htmlit_session_kind.py tests/unit -k "agent_config or profile or deck_mode" -q`
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_session_kind.py tests/unit -k "agent_config or profile or deck_mode or chat_route" -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/services/htmlit_deck.py src/api tests/unit
-git -c commit.gpgSign=false commit -m "feat(htmlit): session_kind and strip_for_legacy at the four config writers
+git -c commit.gpgSign=false commit -m "feat(htmlit): session_kind fails closed, and Legacy decks never keep the html-it row
 
 Co-authored-by: Isaac <no-reply@databricks.com>"
 ```
@@ -993,24 +1252,35 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=sonnet`
 
+**Depends on:** 3.
+
 **Files:**
 - Modify: `src/services/graph/state.py` (`_EMPTY_FOR` at `:59`; `GraphState` fields),
-  `src/services/graph/builder.py` (`invoke_graph`, next to `describe_only` at `:369`),
-  `src/services/graph/nodes.py` (`data_analyst_node` updates at `:6488`; rounds-cap return at `:6309`)
-- Test: `tests/unit/test_htmlit_graph_state.py`
+  `src/services/graph/builder.py` (`invoke_graph` at `:255`: a `kind_loader` parameter beside `pin_loader` and
+  `root_loader`, `:263`-`:264`; the keys next to `describe_only` at `:369`), `src/services/graph/nodes.py`
+  (`data_analyst_node` updates at `:6486`-`:6491`; rounds-cap return at `:6309`), every unit fixture that
+  patches `builder_module.get_session_local` with a fake factory (see Step 3)
+- Test: `tests/unit/test_htmlit_graph_state.py`; update `tests/unit/test_graph_nodes.py:1883`
 
 **Interfaces:**
-- Consumes: `htmlit_deck.session_kind` (Task 3).
-- Produces: state keys `htmlit_deck` (bool), `user_request` (str), `htmlit_saved` (bool | None),
-  `analyst_synthesis` (list[str], `turn_scoped_concat`), `htmlit_changes` (dict | None), each read only
-  through `scoped_vals`.
+- Consumes: `htmlit_deck.load_deck_kind`, `HtmlitKindUnavailableError` (Task 3).
+- Produces:
+  - state keys `htmlit_deck` (bool), `user_request` (str), `htmlit_saved` (bool | None), `analyst_synthesis`
+    (list[str], `turn_scoped_concat`), `htmlit_changes` (dict | None), each read only through `scoped_vals`
+  - `invoke_graph(..., kind_loader: Callable[[sessionmaker, str], str] | None = None)`; `None` means
+    `builder.load_deck_kind`, looked up at call time so a fixture can patch it
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 import pytest
+from src.services import htmlit_deck
+from src.services.graph import builder as builder_module
 from src.services.graph import state as st
+from src.services.graph.builder import invoke_graph
 from src.services.graph.state import scoped, scoped_vals, turn_scoped_concat
+from tests.unit.test_graph_builder import fake_graph  # noqa: F401  (the fixture)
+from tests.unit.conftest_graph import graph_env  # noqa: F401  (the fixture)
 
 NEW = {"htmlit_deck": False, "user_request": "", "htmlit_saved": None, "analyst_synthesis": [], "htmlit_changes": None}
 
@@ -1020,48 +1290,57 @@ def test_the_five_keys_are_registered_with_their_empty_values():
         assert scoped_vals({"turn_id": "t"}, key) == empty
 
 def test_graph_state_declares_them_and_synthesis_concatenates():
-    hints = st.GraphState.__annotations__
     for key in NEW:
-        assert key in hints
-    a = scoped("t", ["one"]); b = scoped("t", ["two"])
-    assert scoped_vals({"turn_id": "t", "analyst_synthesis": turn_scoped_concat(a, b)}, "analyst_synthesis") == ["one", "two"]
+        assert key in st.GraphState.__annotations__
+    merged = turn_scoped_concat(scoped("t", ["one"]), scoped("t", ["two"]))
+    assert scoped_vals({"turn_id": "t", "analyst_synthesis": merged}, "analyst_synthesis") == ["one", "two"]
 
-def test_invoke_graph_seeds_the_keys_from_the_turn(fake_graph_invocation, monkeypatch):
-    monkeypatch.setattr("src.services.htmlit_deck.session_kind", lambda sid: "htmlit")
-    seen = fake_graph_invocation(initial={"architect_message": "Build a churn deck"})
-    assert scoped_vals(seen, "htmlit_deck") is True
-    assert scoped_vals(seen, "user_request") == "Build a churn deck"
-    assert scoped_vals(seen, "htmlit_saved") is None
+def test_invoke_graph_seeds_the_keys_from_the_turn(fake_graph):
+    invoke_graph("sess-42", {"architect_message": "Build a churn deck"}, kind_loader=lambda f, s: "htmlit")
+    state = fake_graph.calls[0]["state"]
+    assert scoped_vals(state, "htmlit_deck") is True
+    assert scoped_vals(state, "user_request") == "Build a churn deck"
+    assert scoped_vals(state, "htmlit_saved") is None
 
-def test_invoke_graph_fails_closed_when_the_kind_lookup_fails(fake_graph_invocation, monkeypatch):
-    def boom(sid):
-        raise RuntimeError("db down")
-    monkeypatch.setattr("src.services.htmlit_deck.session_kind", boom)
-    with pytest.raises(RuntimeError):
-        fake_graph_invocation(initial={"architect_message": "x"})
+def test_a_slides_deck_reads_false(fake_graph):
+    invoke_graph("sess-42", {"architect_message": "x"}, kind_loader=lambda f, s: "slides")
+    assert scoped_vals(fake_graph.calls[0]["state"], "htmlit_deck") is False
 
-def test_analyst_writes_the_spotlighted_message_not_raw_synthesis(run_data_analyst):
-    out = run_data_analyst(raw_synthesis="RAW <<GENIE>> text")
-    [entry] = scoped_vals({"turn_id": out["turn_id"], **out["updates"]}, "analyst_synthesis")
-    assert entry == out["updates"]["architect_message"]
-    assert entry != "RAW <<GENIE>> text"
+def test_the_loader_gets_the_session_factory_and_id(fake_graph):
+    seen = []
+    invoke_graph("sess-42", {}, kind_loader=lambda f, s: seen.append((f, s)) or "slides")
+    assert seen == [(builder_module.get_session_local(), "sess-42")]
 
-def test_rounds_cap_writes_no_synthesis(run_data_analyst):
-    out = run_data_analyst(at_rounds_cap=True)
-    assert scoped_vals({"turn_id": out["turn_id"], **out["updates"]}, "analyst_synthesis") == []
+def test_invoke_graph_fails_closed_when_the_kind_lookup_fails(fake_graph):
+    def boom(factory, sid):
+        raise htmlit_deck.HtmlitKindUnavailableError("db down")
+    with pytest.raises(htmlit_deck.HtmlitKindUnavailableError):
+        invoke_graph("sess-42", {"architect_message": "x"}, kind_loader=boom)
+    assert fake_graph.calls == []
+
+def test_the_analyst_writes_the_message_it_hands_the_architect(graph_env):
+    from src.services.graph.nodes import data_analyst_node
+    from src.domain.skill_io import AnalystOutput
+    graph_env.skills.set("data_analyst", AnalystOutput(outcome="missing_data", gap="none"))
+    state = graph_env.state(architect_message="DATA REQUEST: churn")
+    updates = data_analyst_node(state)
+    merged = {**state, **updates}
+    assert scoped_vals(merged, "analyst_synthesis") == [updates["architect_message"]]
+
+def test_the_rounds_cap_writes_no_synthesis(graph_env):
+    from src.services.graph.nodes import data_analyst_node, MAX_ANALYST_ROUNDS_PER_TURN
+    state = graph_env.state(architect_message="DATA REQUEST: x")
+    state["analyst_rounds"] = scoped(state["turn_id"], [{"answers": 1}] * MAX_ANALYST_ROUNDS_PER_TURN)
+    updates = data_analyst_node(state)
+    assert scoped_vals({**state, **updates}, "analyst_synthesis") == []
 ```
 
-`fake_graph_invocation` and `run_data_analyst` are fixtures in this file. Build them from the existing
-`invoke_graph` and `data_analyst_node` tests (`tests/unit/test_graph_builder.py` and
-`tests/unit/test_graph_nodes.py`; the pre-pass names the exact helpers): `fake_graph_invocation` patches the
-compiled graph's `invoke` to capture its input state and returns it; `run_data_analyst` drives
-`data_analyst_node` with a fake Genie answer, as the existing analyst tests do, and returns
-`{"turn_id", "updates"}`.
+`AnalystOutput` is `src.domain.skill_io.AnalystOutput` (`skill_io.py:141`).
 
 - [ ] **Step 2: Run them to confirm red**
 
 Run: `uv run --no-sync pytest tests/unit/test_htmlit_graph_state.py -q`
-Expected: FAIL (`KeyError` / missing keys).
+Expected: FAIL (`TypeError: unexpected keyword argument 'kind_loader'`, missing keys).
 
 - [ ] **Step 3: Implement**
 
@@ -1080,31 +1359,48 @@ Expected: FAIL (`KeyError` / missing keys).
 and in `GraphState`: `htmlit_deck: Any`, `user_request: Any`, `htmlit_saved: Any`,
 `analyst_synthesis: Annotated[Any, turn_scoped_concat]`, `htmlit_changes: Any`.
 
-`builder.py`, in `invoke_graph`'s dict next to `describe_only`:
+`builder.py`: `from src.services.htmlit_deck import load_deck_kind` at module level, the parameter
+`kind_loader: Optional[Callable[[sessionmaker, str], str]] = None` after `root_loader`, and right after the root
+load (`:346`):
 
 ```python
-            "htmlit_deck": scoped(turn_id, htmlit_deck.session_kind(session_id) == "htmlit"),
+    # The deck's kind, read after the pin and the root and fail closed: a lookup
+    # that cannot run raises HtmlitKindUnavailableError and the turn fails.
+    deck_kind = (kind_loader or load_deck_kind)(get_session_local(), session_id)
+```
+
+Then in the state dict, next to `describe_only`:
+
+```python
+            "htmlit_deck": scoped(turn_id, deck_kind == "htmlit"),
             "user_request": scoped(turn_id, (initial or {}).get("architect_message") or ""),
             "htmlit_saved": scoped(turn_id, None),
 ```
 
-`session_kind` is called before the dict is built, after the pin load (`:345`), so its exception
-propagates out of `invoke_graph` (fail closed).
+`kind_loader or load_deck_kind` reads the module global at call time, so a fixture can patch
+`builder_module.load_deck_kind`. Patch it in every unit fixture that replaces `builder_module.get_session_local`
+with a fake factory: `monkeypatch.setattr(builder_module, "load_deck_kind", lambda factory, sid: "slides")`.
+Find them with `grep -rln "get_session_local" tests/unit`; today that is `test_graph_builder.py` (`fake_graph`,
+`:186`), `test_graph_nodes.py`, `test_generation_rollback.py`, `test_generation_fence_writers.py`,
+`test_checkpointer.py`, `test_graph_gateway_mcp.py`, and `test_architect_stage_context.py`. A fixture that hands
+`invoke_graph` a real factory over a real schema (for example `graph_env_threadsafe`) needs no patch: the real
+loader reads that schema.
 
-`nodes.py`, in `data_analyst_node`'s `updates` (`:6488`):
+`nodes.py`, in `data_analyst_node`'s `updates` (`:6486`-`:6491`):
 `"analyst_synthesis": scoped(turn_id, [architect_message]),`; at the rounds-cap return (`:6309`), add
-`"analyst_synthesis": scoped(turn_id, []),` to the returned updates.
+`"analyst_synthesis": scoped(turn_id, []),`. Update the key-order assertion at `test_graph_nodes.py:1883` to
+`["architect_message", "analyst_figures", "analyst_rounds", "analyst_synthesis"]`.
 
 - [ ] **Step 4: Run the tests to confirm green**
 
-Run: `uv run --no-sync pytest tests/unit/test_htmlit_graph_state.py tests/unit/test_graph_state.py tests/unit/test_graph_builder.py -q`
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_graph_state.py tests/unit/test_graph_builder.py tests/unit/test_graph_nodes.py tests/unit/test_generation_rollback.py tests/unit/test_checkpointer.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/services/graph tests/unit/test_htmlit_graph_state.py
-git -c commit.gpgSign=false commit -m "feat(htmlit): turn-scoped html-it keys and the analyst synthesis
+git add src/services/graph tests/unit
+git -c commit.gpgSign=false commit -m "feat(htmlit): turn-scoped html-it keys, a kind loader, and the analyst synthesis
 
 Co-authored-by: Isaac <no-reply@databricks.com>"
 ```
@@ -1114,6 +1410,8 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 ### Task 5: The architect on an html-it deck
 
 **Models:** `test=opus impl=opus`
+
+**Depends on:** 1, 3, 4.
 
 **Files:**
 - Modify: `src/services/htmlit_deck.py` (`architect_view`), `src/services/graph/nodes.py`
@@ -1155,14 +1453,24 @@ def test_architect_view_validates_and_mirrors_the_topics(name):
     for s, t in zip(spec.slides, topics):
         assert s.content_brief == (t.whole_say or t.settled_say or "")
 
-def test_architect_view_accepts_a_numeric_key_number():
-    """Review Focus 2."""
+def test_architect_view_of_a_minimal_story():
+    """Review Focus 2: only the schema's required fields, no key numbers and no deck block."""
     story = json.loads((FIX / "pov_example.json").read_text())
-    story.setdefault("key_numbers", [{"label": "Sites", "value": "3"}])
-    story["key_numbers"][0]["value"] = 42
-    if htmlit_deck.check_story(story).ok:   # only if the schema allows a number
-        spec = htmlit_deck.architect_view(story, 7)
-        assert spec.resolved_data.figures[0].value in (42, "42")
+    story.pop("key_numbers", None)
+    story.pop("deck", None)
+    assert htmlit_deck.check_story(story).ok
+    spec = htmlit_deck.architect_view(story, 7)
+    DeckSpec.model_validate(spec.model_dump())
+    assert spec.resolved_data.figures == []
+    assert spec.argument == story["title"]
+    assert len(spec.slides) == htmlit_deck.topic_count(story) > 0
+
+def test_a_key_number_without_a_source_is_attributed_to_the_story():
+    story = json.loads((FIX / "demo_example.json").read_text())
+    first = next(k for k in story["key_numbers"] if not k.get("source"))
+    spec = htmlit_deck.architect_view(story, 7)
+    fig = next(f for f in spec.resolved_data.figures if f.key == first["label"])
+    assert fig.value == first["value"] and fig.source == "html-it story"
 
 def test_topic_three_resolves_to_position_two(architect_harness):
     run = architect_harness(htmlit=True, story="pov_example.json", message="Change topic 3 to lead with cost")
@@ -1196,7 +1504,9 @@ def test_an_edit_reaches_the_story_writer_with_no_slide_or_deck_writes(architect
 
 def test_a_build_puts_the_answer_spec_with_genie_figures(architect_harness):
     run = architect_harness(htmlit=True, story=None, answer={"intent": "build"}, genie_figures=[{"key": "Churn", "value": "4%"}])
-    assert any(f["key"] == "Churn" for f in run.updates["deck_spec"]["resolved_data"]["figures"])
+    spec = run.updates["deck_spec"]
+    assert isinstance(spec, DeckSpec)                       # GraphState.deck_spec is Optional[DeckSpec] (state.py:221)
+    assert any(f.key == "Churn" for f in spec.resolved_data.figures)
 
 def test_a_pasted_story_makes_no_model_call(architect_harness):
     story = json.loads((FIX / "pov_example.json").read_text())
@@ -1207,13 +1517,19 @@ def test_a_pasted_story_makes_no_model_call(architect_harness):
 
 def test_slides_decks_are_unchanged_and_never_see_the_htmlit_row(architect_harness):
     run = architect_harness(htmlit=False, story=None, answer={"intent": "build"})
-    assert all(d.get("created_by") != "system:htmlit" for d in run.payload["design_system_library"])
+    htmlit_id = htmlit_deck.htmlit_design_system_id()
+    assert htmlit_id is not None
+    assert all(d["design_system_id"] != htmlit_id for d in run.payload["design_system_library"])
     assert run.went_through_full_build_path
 ```
 
-`architect_harness` is a fixture in this file built on the existing `architect_node` test machinery
-(`tests/unit/test_graph_nodes.py`; the pre-pass names the helpers that fake the runtime, the conversation,
-`read_deck_spec`, and the say). It seeds `htmlit_deck` and `user_request` through `scoped`, stores the
+`architect_harness` is a fixture in this file built on `graph_env` (`tests/unit/conftest_graph.py:480`),
+which gives a real in-memory schema with the seeded html-it row, a `SkillStub` runtime
+(`graph_env.skills.set("architect", output)`, `graph_env.skills.calls_for("architect")`), and patched
+`get_db_session` in the graph modules. The harness also patches `src.core.database.get_db_session` with
+`conftest_graph._fake_db(graph_env.factory)`, because `htmlit_deck` imports it lazily from there. It builds the
+architect's answer with the `architect_build` / `make_spec` helpers the existing architect tests use
+(`test_graph_nodes.py:300`). It seeds `htmlit_deck` and `user_request` through `scoped`, stores the
 named fixture story with `htmlit_deck.save` when given, and records: the payload sent to the model,
 `model_calls`, whether `_ImageToolPass` was constructed, the updates, the say calls (and separately the
 build-or-edit say), `session_slides` rows written, and `write_deck_level_columns` calls (patched). Its
@@ -1231,9 +1547,8 @@ def architect_view(story: dict, htmlit_design_system_id: int):
     from src.domain.deck_spec import DeckSpec, DesignContractRef, ResolvedData, ResolvedFigure, SlideSpec
     ts = topics(story)
     deck = story.get("deck") or {}
-    figures = [ResolvedFigure(key=str(k.get("label", "")), value=k.get("value") if isinstance(k.get("value"), str) else str(k.get("value")),
-                              source=str(k.get("source") or "html-it story"))
-               for k in (story.get("key_numbers") or []) if isinstance(k, dict)]
+    figures = [ResolvedFigure(key=k["label"], value=k["value"], source=k.get("source") or "html-it story")
+               for k in (story.get("key_numbers") or [])]
     return DeckSpec(
         title=story["title"], audience=story["audience"], purpose=story["decision"],
         argument=deck.get("headline") or story["title"], call_to_action=story["next_step"],
@@ -1245,10 +1560,7 @@ def architect_view(story: dict, htmlit_design_system_id: int):
     )
 ```
 
-Match the field and class names to `src/domain/deck_spec.py:75`-`:110` and `:158`-`:178`; the
-pre-pass corrects any name that differs. `audience` and `next_step` may be strings or objects in the
-schema; if either is an object, use its text field the schema names. `ResolvedFigure.value` takes a
-string, so a number is stringified (Review Focus 2).
+These names are the real ones (`src/domain/deck_spec.py:42`-`:178`): `ResolvedFigure(key, value, source)` takes strings, and the schema makes `key_numbers[].value` a string (`demo_story.schema.json:102`-`:104`), so no conversion is needed. `title`, `audience`, `decision` and `next_step` are required strings in the schema. `DeckSpec` validates a non-empty title and unique slide positions.
 
 - [ ] **Step 4: Implement html-it mode in `architect_node`**
 
@@ -1277,9 +1589,9 @@ Then, at the payload (`:4859`-`:4910`), when `htmlit`:
 - `committed_positions = range(htmlit_deck.topic_count(htmlit_story)) if htmlit_story else []`, so
   `committed_slide_count` is the topic count and `architect_slide_payload` gets positions `0..n-1`, with
   `slide_rows=[]` and `stage_slide=None`;
-- `"design_system_library": [] if htmlit else [d for d in _design_system_library() if d.get("created_by") != htmlit_deck.CREATED_BY]`
-  (make `_design_system_library` carry `created_by`, or filter by id against `htmlit_design_system_id()`,
-  whichever its current shape supports);
+- `"design_system_library": [] if htmlit else [d for d in _design_system_library() if d["design_system_id"] != htmlit_deck.htmlit_design_system_id()]`
+  (`_design_system_library` returns `{"design_system_id", "name", "description", "is_default", "templates"}` per
+  row, `nodes.py:1091`-`:1100`);
 - the image tool: `images = (... ) if not describe_only and not htmlit and _image_generation_available() else None` (`:4959`).
 
 Pass `htmlit=htmlit` to `_plan_answer`, and in `_plan_answer` change the non-build return condition
@@ -1293,8 +1605,10 @@ and inside it, before `_say_architect_message`, add:
             spec_out = spec if spec is not None else (
                 htmlit_deck.architect_view(htmlit_story, htmlit_ds_id) if htmlit_story else None)
             if spec_out is not None:
-                spec_out = _with_genie_figures(spec_out, _code_owned_genie_figures(state))
-                updates["deck_spec"] = spec_out.model_dump()
+                genie_figures = _code_owned_genie_figures(state, prior_spec)
+                if genie_figures:
+                    spec_out = _with_genie_figures(spec_out, genie_figures)
+                updates["deck_spec"] = spec_out          # a DeckSpec, as nodes.py:5657 writes it
             if intent == "edit":
                 updates["htmlit_changes"] = scoped(turn_id, {
                     "target_positions": list(out.target_positions or []),
@@ -1303,10 +1617,9 @@ and inside it, before `_say_architect_message`, add:
                 })
 ```
 
-Use the same helper call shapes `nodes.py:5221` uses for `_with_genie_figures` and
-`_code_owned_genie_figures` (`:3581`); the snippet's argument order is the intent, the existing call is
-the truth. `deck_spec` must be a declared `GraphState` key already (it is read as `state["deck_spec"]`);
-if it is not, the pre-pass flags it. The existing `ask_data` handling inside the branch stays as it is.
+These are the real call shapes (`nodes.py:5227`-`:5232`): `_code_owned_genie_figures(state, prior_spec)` and
+`_with_genie_figures(spec, figures)`. `deck_spec` is declared `Optional[DeckSpec]` (`state.py:221`). The
+existing `ask_data` handling inside the branch stays as it is.
 
 - [ ] **Step 5: Run the tests to confirm green**
 
@@ -1328,9 +1641,11 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=opus`
 
+**Depends on:** none.
+
 **Files:**
-- Modify: `src/services/agent_runtime.py` (new method beside `run`, `:1061`), `src/services/agent_runtime_identity.py`
-  (`AgentInvocationIdentity`, `:14`)
+- Modify: `src/services/agent_runtime.py` (new method beside `run`, `:1061`; a private keyword on
+  `_run_resolved`, `:1238`), `src/services/agent_runtime_identity.py` (`AgentInvocationIdentity`, `:14`)
 - Test: `tests/unit/test_agent_runtime.py` (extend `test_run_published_baseline_resolves_exactly_as_run_does`,
   `:1679`), `tests/unit/test_htmlit_runtime.py`
 
@@ -1338,85 +1653,149 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 - Consumes: nothing from earlier tasks.
 - Produces:
   - `AgentInvocationIdentity.prompt_owner: str | None = None` (last field, defaulted)
-  - `AgentRuntime.run_code_owned_prompt(self, agent_key: str, graph_release_id: int, prompt: str, schema: type[BaseModel], assembly_context: AgentAssemblyContext) -> AgentInvocationResult`
+  - `AgentRuntime.run_code_owned_prompt(self, agent_key: str, graph_release_id: int, prompt: str, schema: type[BaseModel], assembly_context: AgentAssemblyContext) -> AgentInvocationResult`;
+    `result.output` is an instance of `schema`
+  - an answer that does not validate against `schema` raises `AgentOutputValidationError`
+    (`agent_schema_registry.py:361`), the type `run` raises for an invalid answer
+
+How the code-owned path differs from `run`, and only this: the definition is resolved by `run`'s exact
+role check and loader try/except; its content is validated and its protected bundle resolved as
+`_run_resolved` does (`:1248`-`:1266`); then the registry's `compose` and the `PromptAssembler.assemble` step are
+skipped. The prompt and the schema are the arguments. The model configuration is the definition's own
+`saved_model_configuration(content.model)` (`:228`, `:1301`). The identity carries `prompt_owner="htmlit"`. The
+answer is validated with `schema.model_validate(...)`, not `self._schema_registry.validate_output` (`:1371`),
+because the registry composes only the seven roles' schemas; a pydantic `ValidationError` is re-raised as
+`AgentOutputValidationError`.
 
 - [ ] **Step 1: Write the failing tests**
 
-In `tests/unit/test_agent_runtime.py`, extend the AST test at `:1679`: it already extracts `run`'s
-resolution statements and compares them with the baseline's. Add `run_code_owned_prompt` to the set it
-compares, so the resolution prefix of `run_code_owned_prompt` (role check through the loader try/except,
-`:1061`-`:1087`) must equal `run`'s statement for statement.
+In `tests/unit/test_agent_runtime.py`, extend the AST test at `:1679`:
+
+```python
+    assert resolution(AgentRuntime.run_code_owned_prompt) == resolution(AgentRuntime.run)
+```
 
 `tests/unit/test_htmlit_runtime.py`:
 
 ```python
+from types import SimpleNamespace
+from typing import Any
 import pytest
 from pydantic import BaseModel
-from typing import Any
-from src.services.agent_runtime import AgentAssemblyContext, UnknownAgentKeyError
-from src.services.persisted_graph_release import PinnedInvocationEndpointError
+from src.services.agent_runtime import (
+    AgentAssemblyContext, AgentRuntime, ModelProviderUnavailableError, UnknownAgentKeyError,
+    saved_model_configuration,
+)
+from src.services.agent_runtime_identity import RecordingAgentInvocationIdentitySink
+from src.services.agent_schema_registry import AgentOutputValidationError
+from src.services.graph_definition_manifest import load_graph_v1_manifest, definition_content_hash
+from src.services.persisted_graph_release import PinnedInvocationEndpointError, ResolvedDefinition
 
 class StoryAnswer(BaseModel):
     story: dict[str, Any]
 
-def test_it_uses_the_pinned_builder_config_and_records_prompt_owner(runtime_with_fakes):
-    rt, adapter, sink = runtime_with_fakes(answer={"story": {"title": "x"}})
-    ctx = AgentAssemblyContext(design_system_active=False, root_session_id="owner", actor_session_id="actor")
-    result = rt.run_code_owned_prompt("builder", 11, "PROMPT", StoryAnswer, ctx)
-    assert adapter.last_prompt == "PROMPT" and adapter.last_schema is StoryAnswer
-    assert adapter.last_config.endpoint == rt.pinned_builder_config(11).endpoint
-    assert adapter.last_config.max_tokens == rt.pinned_builder_config(11).max_tokens
-    [identity] = sink.identities
-    assert identity.agent_key == "builder" and identity.graph_release_id == 11
+class FakeAdapter:
+    def __init__(self, answer=None, unavailable=False):
+        self.answer, self.unavailable, self.calls = answer, unavailable, []
+    def invoke(self, *, agent_key, configuration, schema, prompt):
+        self.calls.append(SimpleNamespace(agent_key=agent_key, configuration=configuration, schema=schema, prompt=prompt))
+        if self.unavailable:
+            raise ModelProviderUnavailableError("endpoint down")
+        return self.answer
+
+def _runtime(adapter):
+    content = next(d for d in load_graph_v1_manifest().definitions if d.agent_key == "builder")
+    loader = SimpleNamespace(resolve=lambda graph_release_id, agent_key: ResolvedDefinition(
+        graph_version=3, graph_release_id=graph_release_id, agent_key=agent_key,
+        agent_definition_revision_id=41, content_hash=definition_content_hash(content), content=content))
+    sink = RecordingAgentInvocationIdentitySink()
+    return AgentRuntime(persisted_release_loader=loader, model_adapter=adapter, identity_sink=sink), sink, content
+
+CTX = AgentAssemblyContext(False, root_session_id="owner", actor_session_id="actor")
+
+def test_it_uses_the_pinned_builder_config_and_records_prompt_owner():
+    adapter = FakeAdapter(answer=StoryAnswer(story={"title": "x"}))
+    rt, sink, content = _runtime(adapter)
+    result = rt.run_code_owned_prompt("builder", 11, "PROMPT", StoryAnswer, CTX)
+    [call] = adapter.calls
+    assert call.prompt == "PROMPT" and call.schema is StoryAnswer and call.agent_key == "builder"
+    assert call.configuration == saved_model_configuration(content.model)
+    [identity] = sink.calls
+    assert (identity.agent_key, identity.graph_release_id, identity.agent_definition_revision_id) == ("builder", 11, 41)
     assert identity.prompt_owner == "htmlit"
-    assert identity.root_session_id == "owner" and identity.actor_session_id == "actor"
-    assert result.output["story"] == {"title": "x"}
+    assert (identity.root_session_id, identity.actor_session_id) == ("owner", "actor")
+    assert isinstance(result.output, StoryAnswer) and result.output.story == {"title": "x"}
 
-def test_every_other_call_records_no_prompt_owner(runtime_with_fakes):
-    rt, adapter, sink = runtime_with_fakes(answer={})
-    rt.run("builder", 11, {}, AgentAssemblyContext(design_system_active=False))
-    assert sink.identities[-1].prompt_owner is None
+def test_every_other_call_records_no_prompt_owner():
+    from tests.fixtures.deterministic_model_adapter import DeterministicFakeModelAdapter
+    rt, sink, _ = _runtime(DeterministicFakeModelAdapter())
+    rt.run("builder", 11, {"message": "m"}, AgentAssemblyContext(False))
+    assert sink.calls[-1].prompt_owner is None
 
-def test_an_unknown_key_is_refused_before_resolution(runtime_with_fakes):
-    rt, *_ = runtime_with_fakes(answer={})
+def test_an_unknown_key_is_refused_before_resolution():
+    rt, sink, _ = _runtime(FakeAdapter())
     with pytest.raises(UnknownAgentKeyError):
-        rt.run_code_owned_prompt("story_writer", 11, "P", StoryAnswer, AgentAssemblyContext(design_system_active=False))
+        rt.run_code_owned_prompt("story_writer", 11, "P", StoryAnswer, CTX)
+    assert sink.calls == []
 
-def test_provider_unavailable_maps_to_pinned_endpoint_error(runtime_with_fakes):
-    rt, adapter, _ = runtime_with_fakes(answer={}, provider_unavailable=True)
+def test_provider_unavailable_maps_to_pinned_endpoint_error():
+    rt, _, _ = _runtime(FakeAdapter(unavailable=True))
     with pytest.raises(PinnedInvocationEndpointError):
-        rt.run_code_owned_prompt("builder", 11, "P", StoryAnswer, AgentAssemblyContext(design_system_active=False))
+        rt.run_code_owned_prompt("builder", 11, "P", StoryAnswer, CTX)
+
+def test_an_answer_that_does_not_validate_raises_the_runtime_s_output_error():
+    class NotAStory(BaseModel):
+        story: str
+    rt, _, _ = _runtime(FakeAdapter(answer=NotAStory(story="not an object")))
+    with pytest.raises(AgentOutputValidationError):
+        rt.run_code_owned_prompt("builder", 11, "P", StoryAnswer, CTX)
 ```
 
-`runtime_with_fakes` builds an `AgentRuntime` with the fake loader, fake adapter, and fake identity sink
-the existing `test_agent_runtime.py` suite uses (the pre-pass names them). `result.output` and
-`pinned_builder_config` stand for however that suite reads a result's validated output and the pinned
-definition's saved model configuration (`saved_model_configuration`, `:228`); use the suite's own access.
+The imports match `tests/unit/test_agent_runtime.py:43`-`:56`, and `_runtime` is that file's
+`_baseline_runtime` (`:1692`) with the builder's content. Pre-pass: confirm at
+`tests/fixtures/deterministic_model_adapter.py` that `DeterministicFakeModelAdapter` answers a `builder` call
+whose payload is `{"message": "m"}`; if it needs more keys, use the payload the existing builder runtime tests pass.
 
 - [ ] **Step 2: Run them to confirm red**
 
-Run: `uv run --no-sync pytest tests/unit/test_htmlit_runtime.py tests/unit/test_agent_runtime.py -q -k "code_owned or resolves_exactly or prompt_owner"`
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_runtime.py tests/unit/test_agent_runtime.py -q -k "code_owned or resolves_exactly or prompt_owner or story"`
 Expected: FAIL (`AttributeError: run_code_owned_prompt`).
 
 - [ ] **Step 3: Implement**
 
-Add `prompt_owner: str | None = None` as the last field of `AgentInvocationIdentity`, with a comment:
-"Set only by `run_code_owned_prompt`: the prompt was not the definition's, so the revision and hash name the
-definition whose endpoint and limits the call used, and this names whose prompt it was."
+`agent_runtime_identity.py`, last field of `AgentInvocationIdentity`:
 
-`run_code_owned_prompt`: copy `run`'s body from the role check through the loader try/except verbatim
-(the AST test holds it there). Then follow `_run_resolved` (`:1238`) with three differences: the prompt is
-the argument (no `PromptAssembler`), the schema is the argument, and the identity is built with
-`prompt_owner="htmlit"`. Keep its `ModelProviderUnavailableError` → `PinnedInvocationEndpointError`
-mapping (`:1353`). The model configuration is the definition's own `saved_model_configuration` with no
-override. If `_run_resolved` can take an optional `prompt_override` and `schema_override` and an
-`identity_extra` cleanly, add those as keyword-only parameters instead of copying it, and have
-`run_code_owned_prompt` call it; either shape passes the tests.
+```python
+    # Set only by ``AgentRuntime.run_code_owned_prompt``: the prompt was not the
+    # definition's, so the revision and hash name the definition whose endpoint and
+    # limits the call used, and this names whose prompt it was.
+    prompt_owner: str | None = None
+```
 
-Check `TestNoCallSiteMayTraceBlank` (`tests/unit/test_graph_nodes.py`) and #265's
-`test_every_production_runtime_call_passes_all_four_pinned_arguments`: if either scans for runtime method
-calls by name, add `run_code_owned_prompt` to what they check (five arguments, with a real assembly
-context), not to an exemption list.
+`agent_runtime.py`: `run_code_owned_prompt` is `run` with the same two top-level statements (the role check
+`if` and the loader `try`), copied verbatim, and a final
+`return self._run_resolved(definition, {}, assembly_context, _code_owned=(prompt, schema))`. In `_run_resolved`
+add the keyword-only `_code_owned: tuple[str, type[BaseModel]] | None = None` and, when it is set:
+
+1. inside the existing `try`, keep the content validation, the role match, `schema_contract_identity`, the
+   v1 overlay check, and `resolve_bundle`; skip `self._schema_registry.compose(...)` and
+   `self._prompt_assembler.assemble(...)`;
+2. `prompt = _code_owned[0]`; the adapter gets `schema=_code_owned[1]`; the identity is built with
+   `prompt_owner="htmlit"`; a set `toolset` raises `TypeError("a code-owned prompt runs no tools")`;
+3. the callback returns
+   `ValidatedAgentOutput(canonical_output=_validated(schema, provider_output), additional_fields={})`, where
+   `_validated` does `schema.model_validate(provider_output.model_dump(mode="python"))` and turns a
+   `ValidationError` into
+   `AgentOutputValidationError((_runtime_issue("output_invalid_canonical_field", "Output contains an invalid canonical field."),))`
+   (import `_runtime_issue` from `agent_schema_registry`, `:379`);
+4. the diagnostics carry `assembled_prompt=prompt`, `assembly_stages=()`, and the resolved
+   `schema_contract` and `protected_prompt`.
+
+Every `run` path is unchanged: with `_code_owned=None` the method runs exactly as before.
+
+The AST call-site guards (`TestAgentRuntimeSeam` at `test_graph_nodes.py:285` and
+`TestNoCallSiteMayTraceBlank` at `:6556`) scan only `nodes.py` for `.run(`, so they neither see nor count the
+new method. Task 8 adds the matching guard for `story_writer.py`.
 
 - [ ] **Step 4: Run the tests to confirm green**
 
@@ -1438,168 +1817,219 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=opus`
 
+**Depends on:** 1, 3.
+
 **Files:**
 - Modify: `src/services/htmlit_deck.py` (`save_story`), `src/database/models/generation_snapshot.py`
-  (`htmlit_deck_json`, beside `:24`-`:38`), `src/core/database.py` (`_migrate_generation_snapshot_htmlit`,
-  beside `_migrate_generation_snapshots`, `:1526`), `src/services/generation_rollback.py`
-  (`take_generation_snapshot` `:183`; `_restore_deck` `:436`, before the early return `:453`-`:460`)
+  (`htmlit_deck_json`, beside `:24`-`:38`), `src/core/database.py` (`_migrate_generation_snapshot_htmlit(conn,
+  inspector, schema, _qual, is_sqlite)`, called right after `_migrate_generation_snapshots(conn, schema)`, `:671`),
+  `src/services/generation_rollback.py` (`take_generation_snapshot` `:183`; `_restore_deck` `:436`, before the
+  early return at `:453`)
 - Test: `tests/unit/test_htmlit_storage.py`
 
 **Interfaces:**
-- Consumes: `HtmlitDeck`, `_owner`, `topic_count` (Task 1).
+- Consumes: `HtmlitDeck`, `_owner`, `_write`, `topic_count` (Task 1).
 - Produces:
-  - `htmlit_deck.save_story(session_id: str, story: dict, *, actor_session_id: str) -> int` (new version;
-    one transaction: `fence_turn_write(db)`, story upsert, deck row create-or-update with `title` and
-    `slide_count`, `record_shared_deck_mutation(operation="save_deck", object_type="deck")`)
-  - `GenerationSnapshot.htmlit_deck_json: JSON | None` (`{"story_json", "version"}` or NULL)
+  - `htmlit_deck.save_story(session_id: str, story: dict, *, graph_release_id: int | None) -> int` (the new
+    story version). `session_id` is the acting session (owner or contributor); `graph_release_id` is its
+    persisted pin (`state["graph_release_id"]` in a turn).
+  - `GenerationSnapshot.htmlit_deck_json` (Text, nullable): the JSON of `{"story_json": str, "version": int}`, or NULL
+
+The real attribution call (`shared_deck_attribution.py:64`-`:74`) needs `requesting_session` (the acting
+`UserSession`), `deck_owner`, `deck` (the owner's `SessionSlideDeck`), `actor=MutationActor(session_id,
+graph_release_id)`, `operation`, `object_type`, and `object_id`. It checks that the actor's persisted pin equals
+`graph_release_id`. `SharedDeckMutationEvent.actor_session_id` is the acting session's integer primary key
+(`session.py:479`).
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 import json, pathlib
-import pytest
+from src.api.services.session_manager import get_session_manager
 from src.services import htmlit_deck
+from tests.unit.test_generation_rollback import (  # noqa: F401  (env is the fixture)
+    RollbackResult, env, in_turn, press_enter, roll_back,
+)
 
 FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
 POV = json.loads((FIX / "pov_example.json").read_text())
 
-def test_save_story_writes_story_deck_row_and_mutation_in_one_transaction(storage_env):
-    sid = storage_env.new_session()
-    with storage_env.turn(sid):
-        v = htmlit_deck.save_story(sid, POV, actor_session_id=sid)
-    assert v == 1
-    deck = storage_env.deck_row(sid)
-    assert deck.title == POV["title"] and deck.slide_count == htmlit_deck.topic_count(POV)
-    assert storage_env.slide_rows(sid) == 0
-    [m] = storage_env.mutations(sid)
-    assert (m.operation, m.object_type) == ("save_deck", "deck")
+def _pin(env, sid):
+    return env.session_row(sid)["graph_release_id"]
 
-def test_a_stopped_turn_cannot_save(storage_env):
-    sid = storage_env.new_session()
-    with storage_env.turn(sid, stopped=True):
-        with pytest.raises(Exception):
-            htmlit_deck.save_story(sid, POV, actor_session_id=sid)
-    assert htmlit_deck.load(sid) is None and storage_env.deck_row(sid) is None
+def _events(env, owner_sid):
+    pk = env.pk(owner_sid)
+    return [e for e in env.tables()["shared_deck_mutation_event"] if e["root_session_id"] == pk]
 
-def test_contributor_save_lands_on_the_owner_and_is_attributed(storage_env):
-    """Review Focus 3."""
-    owner, contrib = storage_env.owner_and_contributor()
-    with storage_env.turn(contrib):
-        htmlit_deck.save_story(contrib, POV, actor_session_id=contrib)
-    assert htmlit_deck.load(owner)["version"] == 1
-    assert storage_env.mutations(owner)[-1].actor_session_id == contrib   # the field _foreign_change_since reads
+def _first_turn(env, sid, story=POV):
+    rid = press_enter(env, sid)
+    with in_turn(rid):
+        version = htmlit_deck.save_story(sid, story, graph_release_id=_pin(env, sid))
+    return rid, version
 
-def test_stop_after_save_on_a_first_build_removes_story_and_deck_row(storage_env):
-    sid = storage_env.new_session()
-    snap = storage_env.take_snapshot(sid)
-    with storage_env.turn(sid):
-        htmlit_deck.save_story(sid, POV, actor_session_id=sid)
-    storage_env.rollback(snap)
+def test_save_story_writes_story_deck_row_and_mutation_together(env):
+    sid = env.new_session(created_by="owner@x", title="t")
+    _, version = _first_turn(env, sid)
+    assert version == 1
+    deck = env.deck_row(sid)
+    assert deck["title"] == POV["title"] and deck["slide_count"] == htmlit_deck.topic_count(POV)
+    assert env.slide_htmls(sid) == []
+    [event] = _events(env, sid)
+    assert (event["operation"], event["object_type"], event["actor_session_id"]) == ("save_deck", "deck", env.pk(sid))
+
+def test_a_stopped_turn_cannot_save(env):
+    sid = env.new_session(created_by="owner@x", title="t")
+    rid = press_enter(env, sid)
+    assert roll_back(rid, "cancelled", None, True) == RollbackResult.ROLLED_BACK
+    with in_turn(rid):
+        try:
+            htmlit_deck.save_story(sid, POV, graph_release_id=_pin(env, sid))
+        except Exception as exc:
+            assert type(exc).__name__ == "TurnFencedError"
+        else:
+            raise AssertionError("a stopped turn saved its story")
+    assert htmlit_deck.load(sid) is None and env.deck_row(sid) is None
+
+def test_contributor_save_lands_on_the_owner_and_is_attributed(env):
+    """Review Focus 3. Outside a turn, as the rollback suite's foreign_edit does (no request id, no fence)."""
+    owner = env.new_session(created_by="owner@x", title="t")
+    htmlit_deck.save_story(owner, POV, graph_release_id=_pin(env, owner))
+    contrib = env.contributor(owner)
+    htmlit_deck.save_story(contrib, dict(POV, title="Theirs"), graph_release_id=_pin(env, contrib))
+    assert htmlit_deck.load(owner)["version"] == 2
+    assert htmlit_deck.load(contrib)["story"]["title"] == "Theirs"
+    assert _events(env, owner)[-1]["actor_session_id"] == env.pk(contrib)
+
+def test_stop_after_save_on_a_first_build_removes_story_and_deck_row(env):
+    sid = env.new_session(created_by="owner@x", title="t")
+    rid, _ = _first_turn(env, sid)
+    assert roll_back(rid, "cancelled", None, True) == RollbackResult.ROLLED_BACK
     assert htmlit_deck.load(sid) is None
-    assert storage_env.deck_row(sid) is None
+    assert env.deck_row(sid) is None
 
-def test_stop_after_save_on_an_edit_returns_the_previous_story(storage_env):
-    sid = storage_env.new_session()
-    with storage_env.turn(sid):
-        htmlit_deck.save_story(sid, POV, actor_session_id=sid)
-    snap = storage_env.take_snapshot(sid)
-    revised = dict(POV, title="Revised title")
-    with storage_env.turn(sid):
-        htmlit_deck.save_story(sid, revised, actor_session_id=sid)
-    storage_env.rollback(snap)
+def test_stop_after_save_on_an_edit_returns_the_previous_story(env):
+    sid = env.new_session(created_by="owner@x", title="t")
+    htmlit_deck.save_story(sid, POV, graph_release_id=_pin(env, sid))     # an earlier, finished build
+    rid = press_enter(env, sid)
+    with in_turn(rid):
+        htmlit_deck.save_story(sid, dict(POV, title="Revised"), graph_release_id=_pin(env, sid))
+    assert roll_back(rid, "cancelled", None, True) == RollbackResult.ROLLED_BACK
     back = htmlit_deck.load(sid)
     assert back["story"]["title"] == POV["title"] and back["version"] == 1
 
-def test_a_foreign_contributor_save_refuses_the_stop(storage_env):
-    owner, contrib = storage_env.owner_and_contributor()
-    snap = storage_env.take_snapshot(owner)
-    with storage_env.turn(owner):
-        htmlit_deck.save_story(owner, POV, actor_session_id=owner)
-    with storage_env.turn(contrib):
-        htmlit_deck.save_story(contrib, dict(POV, title="theirs"), actor_session_id=contrib)
-    assert storage_env.rollback(snap, expect_refused=True) == "refused"
+def test_a_foreign_contributor_save_refuses_the_stop(env):
+    owner = env.new_session(created_by="owner@x", title="t")
+    rid, _ = _first_turn(env, owner)
+    contrib = env.contributor(owner)
+    htmlit_deck.save_story(contrib, dict(POV, title="Theirs"), graph_release_id=_pin(env, contrib))
+    assert roll_back(rid, "cancelled", None, True) == RollbackResult.REFUSED_FOREIGN_CHANGE
 ```
 
-`storage_env` is a fixture in this file on `_make_in_memory_engine`, patching `get_db_session` in every
-module these paths import it from. `turn(sid, stopped=False)` opens a generation the way
-`tests/unit/test_generation_rollback.py` does (the pre-pass names its helpers) and, when `stopped`,
-marks it stopped so `fence_turn_write` refuses. `take_snapshot` calls `take_generation_snapshot`;
-`rollback` calls the same restore path a Stop uses and returns its outcome. `owner_and_contributor`
-wraps the `contributor_session` fixture.
+The `env` fixture routes `src.core.database.get_session_local` onto its engine
+(`test_generation_rollback.py:243`), so `htmlit_deck`'s lazy `get_db_session` import lands there too. The event
+table is `shared_deck_mutation_event` (`session.py:458`); `_events` reads it through `env.tables()`.
 
 - [ ] **Step 2: Run them to confirm red**
 
 Run: `uv run --no-sync pytest tests/unit/test_htmlit_storage.py -q`
-Expected: FAIL.
+Expected: FAIL (`AttributeError: save_story`).
 
-- [ ] **Step 3: Implement**
-
-`save_story`:
+- [ ] **Step 3: Implement the save**
 
 ```python
-def save_story(session_id: str, story: dict, *, actor_session_id: str) -> int:
+def save_story(session_id: str, story: dict, *, graph_release_id) -> int:
+    from src.api.services.session_manager import get_session_manager
     from src.core.database import get_db_session
+    from src.database.models import SessionSlideDeck
     from src.services.generation_fence import fence_turn_write
-    from src.services.shared_deck_attribution import record_shared_deck_mutation
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
     with get_db_session() as db:
         fence_turn_write(db)
-        owner = _owner(db, session_id)
-        if owner is None:
-            raise ValueError(f"no session {session_id!r}")
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
         version = _write(db, owner.id, story)
-        deck = _ensure_deck_row(db, owner.id)
+        deck = owner.slide_deck
+        if deck is None:
+            deck = SessionSlideDeck(session_id=owner.id, html_content="", slide_count=0, version=1)
+            db.add(deck)
+            db.flush()
         deck.title = story.get("title") or deck.title
         deck.slide_count = topic_count(story)
-        db.flush()
-        record_shared_deck_mutation(db, deck=deck, actor_session_id=actor_session_id,
-                                    operation="save_deck", object_type="deck")
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=deck,
+            actor=MutationActor(session_id, graph_release_id),
+            operation="save_deck",
+            object_type="deck",
+            object_id=None,
+        )
         return version
 ```
 
-`_ensure_deck_row` creates the owner's `session_slide_decks` row with the minimum the model requires if
-none exists. Call `record_shared_deck_mutation` and `fence_turn_write` with their real signatures
-(`shared_deck_attribution.py:64`, `generation_fence.py:63`), the way `SlideWriter` does
-(`slide_repository.py:214`, `:279`).
+This mirrors `SlideWriter` (`slide_repository.py:214`-`:288`): the fence first, the owner hop, a minimal deck row
+created when there is none (`:218`-`:225`), and the evidence inside the same transaction.
 
-Snapshot: add `htmlit_deck_json = Column(JSON, nullable=True)` and the migration:
+- [ ] **Step 4: Implement the snapshot and the restore**
+
+Add `htmlit_deck_json = Column(Text, nullable=True)` to `GenerationSnapshot`, holding `json.dumps(...)` as the
+model's other snapshot columns do (`deck_columns_json`, `slide_rows_json`, `generation_snapshot.py:30`-`:32`), and
+the migration, in the sibling shape of `_migrate_session_slide_speaker_notes` (`database.py:1574`):
 
 ```python
-def _migrate_generation_snapshot_htmlit(conn) -> None:
-    cols = {c["name"] for c in sa_inspect(conn).get_columns("generation_snapshots")}
-    if "htmlit_deck_json" not in cols:
-        conn.execute(text("ALTER TABLE generation_snapshots ADD COLUMN htmlit_deck_json JSON"))
+def _migrate_generation_snapshot_htmlit(conn, inspector, schema, _qual, is_sqlite) -> None:
+    """Add ``generation_snapshots.htmlit_deck_json`` (nullable, idempotent)."""
+    from sqlalchemy import text
+
+    try:
+        cols = {c["name"] for c in inspector.get_columns("generation_snapshots", schema=schema)}
+    except Exception:
+        return
+    if not cols or "htmlit_deck_json" in cols:
+        return
+    conn.execute(text(f"ALTER TABLE {_qual('generation_snapshots')} ADD COLUMN htmlit_deck_json TEXT NULL"))
 ```
 
-Use the table name the model declares, and the JSON column type the neighbouring migrations use for
-Postgres and SQLite.
+The table is `generation_snapshots` (`generation_snapshot.py:22`). The inspector was taken before
+`_migrate_generation_snapshots` created the table on an old install; there `cols` is empty and `create_all` of
+the model already includes the column, so returning is right.
 
-`take_generation_snapshot`: read the owner's `HtmlitDeck` row and set
-`htmlit_deck_json = {"story_json": row.story_json, "version": row.version}` or None.
+`take_generation_snapshot` (`:183`): after `owner` is resolved (`:194`), read the owner's `HtmlitDeck` row and pass
+`htmlit_deck_json=json.dumps({"story_json": row.story_json, "version": row.version})` (or None) to the snapshot it
+builds.
 
-`_restore_deck`: as its **first** step, before `if not snapshot.deck_present:`:
+`_restore_deck` (`:436`): as its **first** statements, before the slide delete and the
+`if not snapshot.deck_present:` early return (`:453`):
 
 ```python
-    row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner_pk).first()
-    saved = snapshot.htmlit_deck_json
+    from src.database.models import HtmlitDeck
+
+    row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+    saved = json.loads(snapshot.htmlit_deck_json) if snapshot.htmlit_deck_json else None
     if saved is None:
         if row is not None:
             db.delete(row)
     else:
         if row is None:
-            row = HtmlitDeck(session_id=owner_pk); db.add(row)
+            row = HtmlitDeck(session_id=owner.id)
+            db.add(row)
         row.story_json, row.version = saved["story_json"], saved["version"]
+    db.flush()
 ```
 
-The existing deck restore then removes the deck row the turn created (snapshot had no deck), as it does
-for a slides deck. Confirm `_foreign_change_since` (`:384`) sees the `save_deck` mutation; if it filters
-by operation, add `save_deck`.
+The existing restore then removes the deck row the turn created (the snapshot had no deck), as it does for a
+slides deck. `_foreign_change_since` (`:384`) reads every event after the watermark whose actor is not the turn's,
+with no operation filter, so a contributor's `save_deck` refuses the stop with no change.
 
-- [ ] **Step 4: Run the tests to confirm green**
+- [ ] **Step 5: Run the tests to confirm green**
 
 Run: `uv run --no-sync pytest tests/unit/test_htmlit_storage.py tests/unit/test_generation_rollback.py -q`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add src tests/unit/test_htmlit_storage.py
@@ -1614,13 +2044,16 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=opus`
 
+**Depends on:** 1, 4, 5, 6, 7.
+
 **Files:**
 - Create: `src/services/graph/story_writer.py`
 - Modify: `src/services/htmlit_deck.py` (`build_prompt(payload, errors)`, `WRITE_RULES`, `REVISE_RULES`,
   `StoryAnswer`), `src/services/graph/routers.py` (`architect_router`), `src/services/graph/builder.py`
   (`build_graph`: node, edge map, `story_writer → END`; module docstring "Six nodes" → seven, `:18`),
   `src/services/graph/progress.py` (`TurnPhase`, `PHASE_RANK`)
-- Test: `tests/unit/test_htmlit_story_writer.py`, `tests/unit/test_graph_routers.py` (extend)
+- Test: `tests/unit/test_htmlit_story_writer.py`, `tests/unit/test_graph_routers.py` (extend),
+  `tests/unit/test_graph_builder.py` (the topology tests, `:46`-`:77`)
 
 **Interfaces:**
 - Consumes: `check_story`, `save_story`, `load`, `story_in_message`, `topic_count`, `HtmlitStoryNotBuiltError`
@@ -1728,6 +2161,35 @@ def test_the_payload_carries_request_outline_data_and_current(writer_env):
     assert "Genie said churn is 4%" in p["data"]["synthesis"]
     assert p["data"]["figures"][0]["key"] == "Churn"
 
+def test_an_answer_without_a_story_object_gets_the_retry(writer_env):
+    """Review Focus 5."""
+    from src.services.agent_schema_registry import AgentOutputValidationError
+    run = writer_env.run(answers=[AgentOutputValidationError(()), {"story": POV}], intent="build")
+    assert run.model_calls == 2 and "not one JSON story object" in run.prompts[1]
+    assert htmlit_deck.load(run.session_id)["version"] == 1
+    with pytest.raises(htmlit_deck.HtmlitStoryNotBuiltError) as exc:
+        writer_env.fresh().run(answers=[AgentOutputValidationError(()), AgentOutputValidationError(())], intent="build")
+    assert "not one JSON story object" in str(exc.value)
+
+def test_a_first_story_with_only_gaps_survives_a_broken_retry(writer_env):
+    no_ws = json.loads((FIX / "no_whole_say.json").read_text())
+    broken = {"title": "x"}
+    run = writer_env.run(answers=[{"story": no_ws}, {"story": broken}], intent="build")
+    assert htmlit_deck.load(run.session_id)["story"] == no_ws
+    assert "whole-slide" in run.replies[0].text
+
+def test_every_runtime_call_in_story_writer_passes_five_arguments_and_the_one_context_helper():
+    import ast, inspect
+    from src.services.graph import story_writer
+    calls = [c for c in ast.walk(ast.parse(inspect.getsource(story_writer)))
+             if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "run_code_owned_prompt"]
+    assert len(calls) == 1
+    [call] = calls
+    assert len(call.args) == 5 and call.keywords == []
+    ctx = call.args[4]
+    assert isinstance(ctx, ast.Call) and isinstance(ctx.func, ast.Name) and ctx.func.id == "_assembly_context"
+    assert len(ctx.args) == 3 and ctx.keywords == []
+
 def test_it_calls_the_runtime_with_the_builder_role_and_the_session_pin(writer_env):
     run = writer_env.run(answers=[{"story": POV}], intent="build")
     [call] = run.runtime_calls
@@ -1765,18 +2227,32 @@ def test_describe_only_never_reaches_the_story_writer():
     assert architect_router(state) == END
 
 def test_build_graph_has_story_writer_to_end():
-    g = build_graph()
-    assert "story_writer" in g.nodes
-    assert ("story_writer", END) in {(e.source, e.target) for e in g.get_graph().edges}
+    assembled = build_graph(checkpointer=False).builder
+    assert "story_writer" in assembled.nodes
+    assert ("story_writer", END) in assembled.edges
 ```
 
-Use the router test file's own imports and the destination names `_INTENT_ROUTES` uses (the analyst's node
-name may differ from `"data_analyst"`; take it from the map). `writer_env` is a fixture in the story-writer
-test file: a storage env as in Task 7, a fake `get_agent_runtime()` whose `run_code_owned_prompt` returns
-the queued answers in order and records `(agent_key, graph_release_id, prompt, schema)`, a patched
-`report_phase` that records phases, a patched message writer that records replies, and patched rename and
-`create_version` that count calls. `payloads` are the dicts `story_payload` produced for each call (patch
-`build_prompt` to record its `payload` argument and call through).
+The destinations are the real `_INTENT_ROUTES` values (`routers.py:44`-`:50`): `"data_analyst"`, `"foreman"`,
+`END`. Update the topology tests this graph change breaks, in `tests/unit/test_graph_builder.py`: `NODE_NAMES`
+(`:46`) gains `"story_writer"` and `test_exactly_six_nodes_and_no_seventh` (`:68`) is renamed
+`test_exactly_seven_nodes`; `test_the_static_edges_are_exactly_these_five` (`:71`) gains
+`("story_writer", END)` and becomes "these six". `test_the_two_conditionally_routed_nodes` stays as it is.
+
+`writer_env` is a fixture in the story-writer test file, built on `graph_env` (`conftest_graph.py:480`) with
+`src.core.database.get_db_session` also patched to `conftest_graph._fake_db(graph_env.factory)`. It provides:
+- `run(answers, intent, user_request=..., htmlit_changes=None, analyst_synthesis=(), analyst_figures=())`: builds
+  `graph_env.state(...)` with `architect_intent=intent`, `user_request`, `htmlit_changes`, `analyst_synthesis` and
+  `analyst_figures` wrapped in `scoped(turn_id, ...)`, runs `story_writer_node`, and returns a record;
+- a fake runtime patched at `src.services.agent_runtime.get_agent_runtime` whose `run_code_owned_prompt`
+  takes the next queued answer: an exception is raised, a dict becomes
+  `SimpleNamespace(output=StoryAnswer(**answer))`; it records `(agent_key, graph_release_id, prompt, schema)`;
+- `report_phase` patched at `src.services.graph.story_writer.report_phase` to record phases;
+- `_say` and `_emit` patched at `src.services.graph.nodes` to record replies (`text`, `message_type`), with
+  `after_architect_message` true when the reply follows the architect's recorded message;
+- `SessionManager.rename_session` and `create_version` patched to count calls;
+- `build_prompt` wrapped to record each `payload` it receives and each prompt it returns;
+- `store(story)` (a direct `_write` outside any turn), `fresh()` (a new session in the same env), and
+  `session_id`, `turn_id`, `pinned_release_id`.
 
 - [ ] **Step 2: Run them to confirm red**
 
@@ -1854,7 +2330,8 @@ logger = logging.getLogger(__name__)
 
 def story_payload(state: dict, current):
     from src.services.graph.nodes import _turn_analyst_figures
-    outline = state.get("deck_spec") if isinstance(state.get("deck_spec"), dict) else None
+    spec = state.get("deck_spec")            # Optional[DeckSpec] (state.py:221); a dict only in old checkpoints
+    outline = spec.model_dump(mode="json") if hasattr(spec, "model_dump") else (spec if isinstance(spec, dict) else None)
     return {
         "request": scoped_vals(state, "user_request"),
         "outline": outline,
@@ -1869,13 +2346,29 @@ def story_payload(state: dict, current):
     }
 
 
+NOT_A_STORY = "the answer was not one JSON story object"
+
+
 def _call(state, prompt):
-    from src.services.agent_runtime import get_agent_runtime
+    """One model call. An answer the runtime cannot parse or validate is a failed check, not a crash."""
+    from src.services.agent_runtime import get_agent_runtime, is_provider_parse_error
+    from src.services.agent_schema_registry import AgentOutputValidationError
     from src.services.graph.nodes import _assembly_context
-    ctx = _assembly_context(False, state.get("root_session_id"), state.get("actor_session_id"))
-    result = get_agent_runtime().run_code_owned_prompt(
-        "builder", state["graph_release_id"], prompt, htmlit_deck.StoryAnswer, ctx)
-    return _story_from(result)
+    try:
+        result = get_agent_runtime().run_code_owned_prompt(
+            "builder",
+            state["graph_release_id"],
+            prompt,
+            htmlit_deck.StoryAnswer,
+            _assembly_context(False, state.get("root_session_id"), state.get("actor_session_id")),
+        )
+    except AgentOutputValidationError:
+        return None
+    except Exception as exc:
+        if is_provider_parse_error(exc):
+            return None
+        raise
+    return result.output.story
 
 
 def story_writer_node(state: dict) -> dict[str, Any]:
@@ -1891,15 +2384,19 @@ def story_writer_node(state: dict) -> dict[str, Any]:
     else:
         payload = story_payload(state, current)
         story = _call(state, htmlit_deck.build_prompt(payload))
-        check = htmlit_deck.check_story(story)
+        check = htmlit_deck.check_story(story) if story is not None else htmlit_deck.StoryCheck([NOT_A_STORY], [])
         if check.errors or check.gaps:
-            story = _call(state, htmlit_deck.build_prompt(payload, check.errors + check.gaps))
-            check = htmlit_deck.check_story(story)
+            retry = _call(state, htmlit_deck.build_prompt(payload, check.errors + check.gaps))
+            retry_check = (htmlit_deck.check_story(retry) if retry is not None
+                           else htmlit_deck.StoryCheck([NOT_A_STORY], []))
+            # Keep the first story when it built with only gaps and the retry broke it.
+            if not (check.ok and not retry_check.ok):
+                story, check = retry, retry_check
         verb = "Revised the story and rebuilt" if current is not None else "Wrote the story and built"
     if check.errors:
         raise htmlit_deck.HtmlitStoryNotBuiltError(check.errors)
     report_phase(TurnPhase.BUILDING_DECK)
-    htmlit_deck.save_story(session_id, story, actor_session_id=session_id)
+    htmlit_deck.save_story(session_id, story, graph_release_id=state["graph_release_id"])
     n = htmlit_deck.topic_count(story)
     reply = f"{verb} the html-it deck: {n} topics."
     if check.gaps:
@@ -1909,12 +2406,13 @@ def story_writer_node(state: dict) -> dict[str, Any]:
     return {"htmlit_saved": scoped(turn_id, True)}
 ```
 
-`_story_from(result)` reads the validated output's `story` dict (or returns `None` when absent, which
-`check_story` reports as "the story must be one JSON object"). `_persist_reply` writes an assistant
-`llm_response` message tagged with the turn's request id, after the architect's message, through the same
-writer `_say_architect_message` uses (`nodes.py:2866`); pass a type of `llm_response`. The session id key
-names (`actor_session_id`, `graph_release_id`) are the ones `invoke_graph` writes (`builder.py:360`-`:368`).
-`save_story` already goes to the owner through `_owner`.
+`result.output` is a `StoryAnswer` (Task 6). `_persist_reply(state, reply)` says the reply on both surfaces,
+exactly as `_say_architect_message` does (`nodes.py:2866`-`:2887`):
+`nodes._emit(StreamEventType.ASSISTANT, content=reply, metadata={"node": "story_writer", "intent": state.get("architect_intent")})`
+then `nodes._say(state, reply)`. `_say` (`nodes.py:457`) persists an `llm_response` row and takes the request id
+from the turn's ContextVar, so the row lands after the architect's message, tagged with the turn. The session id
+keys (`actor_session_id`, `root_session_id`, `graph_release_id`) are the ones `invoke_graph` writes
+(`builder.py:360`-`:368`). `save_story` goes to the owner through the owner hop, with the actor's pin.
 
 - [ ] **Step 5: Implement routing, the graph, and phases**
 
@@ -1959,86 +2457,137 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=sonnet`
 
+**Depends on:** 8.
+
 **Files:**
-- Modify: `src/api/services/chat_service.py` (`_send_message_streaming_graph` failure branch, `:2060`-`:2081`)
-- Test: `tests/unit/test_htmlit_failure.py`, and extend the ChatPanel rollback test in
-  `frontend/src/components/ChatPanel/` (the one that asserts `FAILED_NOTICE`; the pre-pass names it)
+- Modify: `src/api/services/chat_service.py` (`run_graph`'s `except Exception` branch, `:2059`-`:2081`)
+- Test: `tests/unit/test_htmlit_failure.py`, `tests/unit/test_mcp_server.py` (one case); extend `tests/unit/test_job_queue_rollback.py` (beside
+  `test_graph_failure_rolls_back`, `:634`) and `frontend/src/components/ChatPanel/ChatPanel.stop.test.tsx` (`:1018`)
 
 **Interfaces:**
 - Consumes: `HtmlitStoryNotBuiltError` (Task 1); the node raising it (Task 8).
-- Produces: an `ERROR` event whose message is `str(HtmlitStoryNotBuiltError)`; the request in `error` with
-  that `error_message`; MCP `get_deck_status` `"status": "failed"` with that message.
+- Produces: on a failed html-it build, `run_graph` puts `StreamEvent(type=ERROR, error=str(e))` on the event
+  queue and stores the `HtmlitStoryNotBuiltError` itself (not a `GraphTurnFailedError`) in
+  `error_container["error"]`, so `_send_message_streaming_graph` re-raises it (`:2181`) and the job queue rolls
+  back with `error_message=str(e)` (`job_queue.py:393`-`:407`).
+
+`run_graph` (`chat_service.py:2019`) is a thread function, not a generator. It reports a failure by setting
+`error_container["error"]` and calling `event_queue.put(StreamEvent(type=StreamEventType.ERROR, error=...))`
+(`:2077`-`:2081`); the field is `error=`. Its comment says the client gets the code-owned message, never
+`str(e)` (`:2063`-`:2064`), because exception text can carry model output. `HtmlitStoryNotBuiltError` is the one
+exception, for a stated reason: its text is built by Tellr's code from html-it's schema and build errors, at most
+eight, each cut to 300 characters, and the only story text it can quote is the story's own values, which are the
+deck content the user asked for. Say so in the comment.
 
 - [ ] **Step 1: Write the failing tests**
 
+`tests/unit/test_htmlit_failure.py`, in the shape of `tests/unit/test_graph_turn_error_text.py`:
+
 ```python
+import threading
+from unittest.mock import MagicMock, patch
 import pytest
+from src.api.schemas.streaming import StreamEventType
+from src.api.services.chat_service import GRAPH_TURN_FAILED_MESSAGE, ChatService
 from src.services import htmlit_deck
 
 ERR = htmlit_deck.HtmlitStoryNotBuiltError(["build: the story is missing topics"])
 
-def test_the_chat_error_event_carries_the_html_it_message(stream_with_failing_graph):
-    events = stream_with_failing_graph(ERR)
-    [error] = [e for e in events if e.type == "error"]
-    assert error.message.startswith("html-it's builder reported:")
-    from src.api.services.chat_service import GRAPH_TURN_FAILED_MESSAGE
-    assert error.message != GRAPH_TURN_FAILED_MESSAGE
+def _service() -> ChatService:
+    service = ChatService.__new__(ChatService)
+    service._deck_cache = {}
+    service._cache_lock = threading.Lock()
+    service._get_or_load_deck = MagicMock(return_value=None)
+    service.get_slides = MagicMock(return_value=None)
+    return service
 
-def test_the_job_queue_request_ends_in_error_with_that_message(queued_request_with_failing_graph):
-    request = queued_request_with_failing_graph(ERR)
-    assert request.status == "error" and request.error_message == str(ERR)
+@patch("src.api.services.chat_service.get_session_manager")
+def test_the_error_event_and_the_re_raise_carry_html_it_s_message(_sm):
+    def failing_invoke_graph(session_id, state, *, emitter, request_id=None):
+        raise ERR
+    events = []
+    with patch("src.services.graph.builder.invoke_graph", failing_invoke_graph):
+        stream = _service()._send_message_streaming_graph(session_id="s-1", message="m", is_first_message=False)
+        with pytest.raises(htmlit_deck.HtmlitStoryNotBuiltError) as raised:
+            for event in stream:
+                events.append(event)
+    [error] = [e for e in events if e.type == StreamEventType.ERROR]
+    assert error.error == str(ERR) and error.error.startswith("html-it's builder reported:")
+    assert error.error != GRAPH_TURN_FAILED_MESSAGE
+    assert raised.value is ERR
 
-def test_mcp_reports_failed(mcp_status_for_failed_request):
-    body = mcp_status_for_failed_request(str(ERR))
-    assert body["status"] == "failed" and str(ERR) in body["message"]
+@patch("src.api.services.chat_service.get_session_manager")
+def test_any_other_failure_still_gets_the_code_owned_message(_sm):
+    def failing_invoke_graph(session_id, state, *, emitter, request_id=None):
+        raise RuntimeError("model said SECRET")
+    events = []
+    with patch("src.services.graph.builder.invoke_graph", failing_invoke_graph):
+        stream = _service()._send_message_streaming_graph(session_id="s-1", message="m", is_first_message=False)
+        with pytest.raises(Exception):
+            for event in stream:
+                events.append(event)
+    [error] = [e for e in events if e.type == StreamEventType.ERROR]
+    assert error.error == GRAPH_TURN_FAILED_MESSAGE
+
 ```
 
-Build the three fixtures from the existing failure tests for `_send_message_streaming_graph`
-(`SessionNotFoundError` kept unwrapped, `:2070`), the job queue rollback (`job_queue.py:392`-`:407`), and
-MCP `get_deck_status`; the pre-pass names each.
+Write the MCP test as a copy of `test_status_of_an_errored_turn_still_reports_its_own_error`
+(`test_mcp_server.py:2603`), which calls `_db_terminal_status(fake_request, identity, db_status="error",
+error_message=...)`, with `error_message=str(ERR)` and `reported=str(ERR)`. Put it in that test's class, so it uses
+the same `fake_request` and `identity` fixtures and the `_db_terminal_status` helper.
 
-Frontend (extend the existing ChatPanel rollback test):
+In `tests/unit/test_job_queue_rollback.py`, add a case beside `test_graph_failure_rolls_back` (`:634`) whose
+`env.graph.body` raises `ERR` after `first_generation_turn`, and assert `_assert_rolled_back_to_enter(...,
+terminal_status="error", error_message=str(ERR), ...)`.
 
-```tsx
-it('shows FAILED_NOTICE with the html-it message as its detail', async () => {
-  // drive the same failed-request path the existing test drives, with this server message
-  const message = "html-it's builder reported: build: the story is missing topics";
-  // ...existing arrange/act with `message` as the server error...
-  expect(screen.getByText(FAILED_NOTICE)).toBeInTheDocument();
-  expect(screen.getByText(message)).toBeInTheDocument();
-});
-```
-
-Write the arrange and act as copies of the existing test's lines, with the server message replaced.
+Frontend: in `frontend/src/components/ChatPanel/ChatPanel.stop.test.tsx`, beside
+`test_failure_rolled_back_behaves_like_stop_with_failed_notice` (`:1018`), add a case copied from it with the server
+message `"html-it's builder reported: build: the story is missing topics"`, and assert both `FAILED_NOTICE` and
+that message (its muted second line, `ChatPanel.tsx:152`-`:155`) are shown.
 
 - [ ] **Step 2: Run them to confirm red**
 
-Run: `uv run --no-sync pytest tests/unit/test_htmlit_failure.py -q`
-Expected: the chat event test FAILS (it carries `GRAPH_TURN_FAILED_MESSAGE`). The job-queue and MCP tests
-may already pass; that is expected, because those paths need no change. Keep them as pins.
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_failure.py tests/unit/test_job_queue_rollback.py -q -k "html_it or htmlit or code_owned"`
+Expected: the event and job-queue tests FAIL (they see `GRAPH_TURN_FAILED_MESSAGE`). The code-owned test and the
+MCP test already pass; keep them as pins.
 
 - [ ] **Step 3: Implement**
 
-In the failure branch, beside the `SessionNotFoundError` case:
+In `run_graph`'s `except Exception as e:` branch, replace the `if isinstance(e, SessionNotFoundError): ... else: ...`
+block and the `event_queue.put(...)` after it with:
 
 ```python
-        except htmlit_deck.HtmlitStoryNotBuiltError as exc:
-            yield StreamEvent(type=StreamEventType.ERROR, message=str(exc))   # the event shape this branch already emits
-            raise
+                if isinstance(e, SessionNotFoundError):
+                    # The routes map this type to their own code-owned text.
+                    error_container["error"] = e
+                    client_text = GRAPH_TURN_FAILED_MESSAGE
+                elif isinstance(e, HtmlitStoryNotBuiltError):
+                    # The one exception to "never str(e)": this text is built by
+                    # htmlit_deck from html-it's schema and build errors, at most
+                    # eight, each cut to 300 characters. The only story text it can
+                    # quote is the story's own values, the deck content the user
+                    # asked for, so it carries no provider internals.
+                    error_container["error"] = e
+                    client_text = str(e)
+                else:
+                    failure = GraphTurnFailedError()
+                    failure.__cause__ = e
+                    error_container["error"] = failure
+                    client_text = GRAPH_TURN_FAILED_MESSAGE
+                event_queue.put(StreamEvent(type=StreamEventType.ERROR, error=client_text))
 ```
 
-Keep it unwrapped (re-raise the same exception, not `GraphTurnFailedError`), in the same order as the
-existing case, and emit through the same helper the branch uses today.
+with `from src.services.htmlit_deck import HtmlitStoryNotBuiltError` at the top of the module.
 
 - [ ] **Step 4: Run the tests to confirm green**
 
-Run: `uv run --no-sync pytest tests/unit/test_htmlit_failure.py tests/unit -k "chat_service or job_queue" -q && (cd frontend && npx vitest run src/components/ChatPanel)`
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_failure.py tests/unit/test_graph_turn_error_text.py tests/unit/test_job_queue_rollback.py -q && (cd frontend && npx vitest run src/components/ChatPanel)`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/api/services/chat_service.py tests/unit/test_htmlit_failure.py frontend/src/components/ChatPanel
+git add src/api/services/chat_service.py tests/unit frontend/src/components/ChatPanel
 git -c commit.gpgSign=false commit -m "feat(htmlit): a story that cannot be built fails the turn with html-it's errors
 
 Co-authored-by: Isaac <no-reply@databricks.com>"
@@ -2050,21 +2599,34 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=sonnet`
 
+**Depends on:** 7, 8.
+
 **Files:**
-- Modify: `src/api/services/chat_service.py` (save-point minting, `:2187`-`:2229`; `COMPLETE` metadata),
-  `src/api/services/session_manager.py` (`create_version` `:3529`, its count at `:3647`; `restore_version`
-  `:3816`; `duplicate_session` `:1693`, deck dict copy `:1746`), `src/api/mcp_server.py` (`deck_changed`, `:941`)
-- Test: `tests/unit/test_htmlit_versions.py`
+- Modify: `src/api/services/chat_service.py` (the post-seal save point, `:2198`-`:2241`; the `COMPLETE` metadata,
+  `:2243`-`:2252`), `src/api/services/session_manager.py` (`create_version` `:3529`, its returned count `:3647`;
+  `restore_version` `:3816`; `duplicate_session` `:1693`, the deck dict at `:1746`), `src/api/mcp_server.py`
+  (`deck_changed`, `:941`-`:944`)
+- Test: `tests/unit/test_htmlit_versions.py`; one case in `tests/unit/test_mcp_server.py`
 
 **Interfaces:**
-- Consumes: `load`, `restore_from_save_point`, `topic_count`, `STORY_KEY`, `_write` (Task 1); `htmlit_saved` (Task 8).
-- Produces: save point `deck_json` gains `htmlit_story` and `slide_count`; `COMPLETE` metadata gains
-  `htmlit_saved: bool`.
+- Consumes: `load`, `restore_from_save_point`, `save_point_snapshot`, `topic_count`, `STORY_KEY`, `session_kind`
+  (Tasks 1, 3); `htmlit_deck`, `htmlit_saved` in the final state (Tasks 4, 8).
+- Produces:
+  - a save point's `deck_json` carries `htmlit_story` and `slide_count` whenever the owner has a story;
+  - the `COMPLETE` metadata gains `"htmlit_deck": bool` and `"htmlit_saved": bool`;
+  - `create_version` and `duplicate_session` read the kind with `session_kind` (fail closed: the routes answer
+    503 through Task 3's handler).
+
+The routes are mounted at `/api/slides` (`slides.py:66`) and take `session_id` in the body or the query:
+`POST /api/slides/versions/create` with `{"session_id", "description"}` (`:728`-`:732`),
+`POST /api/slides/versions/{n}/restore` with `{"session_id"}` (`:722`-`:725`), and
+`POST /api/sessions/{session_id}/duplicate` (`sessions.py:676`).
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 import json, pathlib
+import pytest
 from src.services import htmlit_deck
 FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
 POV = json.loads((FIX / "pov_example.json").read_text())
@@ -2073,47 +2635,73 @@ def test_one_save_point_per_saving_turn_and_none_on_discuss(turn_env):
     turn_env.complete_turn(intent="build", htmlit_saved=True, story=POV)
     turn_env.complete_turn(intent="discuss", htmlit_saved=None)
     [sp] = turn_env.save_points()
-    assert sp.description == "html-it deck: wrote the story"
-    assert sp.deck_json["htmlit_story"] == POV
-    assert sp.slide_count == htmlit_deck.topic_count(POV)
+    assert sp["description"] == "html-it deck: wrote the story"
+    assert json.loads(sp["deck_json"])["htmlit_story"] == POV
+    assert json.loads(sp["deck_json"])["slide_count"] == htmlit_deck.topic_count(POV)
     turn_env.complete_turn(intent="edit", htmlit_saved=True, story=dict(POV, title="x"))
-    assert turn_env.save_points()[-1].description == "html-it deck: revised the story"
+    assert turn_env.save_points()[-1]["description"] == "html-it deck: revised the story"
 
-def test_versions_create_and_restore_round_trip_the_story(turn_env):
+def test_complete_metadata_carries_the_html_it_flags(turn_env):
+    meta = turn_env.complete_turn(intent="build", htmlit_saved=True, story=POV)
+    assert meta["htmlit_deck"] is True and meta["htmlit_saved"] is True
+
+def test_versions_create_reports_the_topic_count_and_restore_round_trips(turn_env):
     turn_env.store(POV)
-    n = turn_env.client.post(f"/api/sessions/{turn_env.sid}/versions/create", json={"description": "mine"}).json()["version_number"]
+    r = turn_env.client.post("/api/slides/versions/create", json={"session_id": turn_env.sid, "description": "mine"})
+    assert r.status_code == 200 and r.json()["slide_count"] == htmlit_deck.topic_count(POV)
+    n = r.json()["version_number"]
     turn_env.store(dict(POV, title="later"))
-    assert turn_env.client.post(f"/api/sessions/{turn_env.sid}/versions/{n}/restore").status_code == 200
+    assert turn_env.client.post(f"/api/slides/versions/{n}/restore", json={"session_id": turn_env.sid}).status_code == 200
     assert htmlit_deck.load(turn_env.sid)["story"]["title"] == POV["title"]
 
-def test_restore_without_story_keeps_the_current_story(turn_env):
-    """Review Focus 5: a save point minted before any story."""
-    n = turn_env.client.post(f"/api/sessions/{turn_env.sid}/versions/create", json={"description": "empty"}).json()["version_number"]
+def test_a_restore_that_has_no_story_leaves_the_current_one(turn_env):
     turn_env.store(POV)
-    assert turn_env.client.post(f"/api/sessions/{turn_env.sid}/versions/{n}/restore").status_code == 200
+    turn_env.client.post("/api/slides/versions/create", json={"session_id": turn_env.sid, "description": "a"})
+    n = turn_env.mint_raw_version(deck_json={"title": "no story", "slides": []})   # a save point with no htmlit_story
+    assert turn_env.client.post(f"/api/slides/versions/{n}/restore", json={"session_id": turn_env.sid}).status_code == 200
     assert htmlit_deck.load(turn_env.sid)["story"] == POV
 
 def test_duplicate_live_and_from_a_version(turn_env):
     turn_env.store(POV)
     live = turn_env.duplicate()
     assert htmlit_deck.load(live)["story"] == POV and htmlit_deck.load(live)["version"] == 1
-    assert turn_env.deck_row(live).slide_count == htmlit_deck.topic_count(POV)
-    n = turn_env.mint_version()
+    assert turn_env.deck_row(live)["slide_count"] == htmlit_deck.topic_count(POV)
+    n = turn_env.client.post("/api/slides/versions/create", json={"session_id": turn_env.sid, "description": "v"}).json()["version_number"]
     turn_env.store(dict(POV, title="later"))
     old = turn_env.duplicate(version_number=n)
     assert htmlit_deck.load(old)["story"]["title"] == POV["title"]
     assert htmlit_deck.session_kind(old) == "htmlit"
 
-def test_mcp_deck_changed_follows_htmlit_saved(mcp_complete):
-    assert mcp_complete(intent="build", htmlit_saved=True)["deck_changed"] is True
-    assert mcp_complete(intent="build", htmlit_saved=None, htmlit=True)["deck_changed"] is False
-    assert mcp_complete(intent="discuss", htmlit_saved=None, htmlit=True)["deck_changed"] is False
+def test_create_version_and_duplicate_answer_503_when_the_kind_cannot_be_read(turn_env, monkeypatch):
+    turn_env.store(POV)
+    def boom(*a, **k):
+        raise htmlit_deck.HtmlitKindUnavailableError("db down")
+    monkeypatch.setattr(htmlit_deck, "session_kind", boom)
+    r = turn_env.client.post("/api/slides/versions/create", json={"session_id": turn_env.sid, "description": "v"})
+    assert r.status_code == 503 and r.json()["detail"] == htmlit_deck.KIND_UNAVAILABLE_DETAIL
+    assert turn_env.client.post(f"/api/sessions/{turn_env.sid}/duplicate", json={}).status_code == 503
 ```
 
-`turn_env` and `mcp_complete` are fixtures in this file built on the existing save-point tests (the
-`create_version` and duplicate tests in `tests/unit/`; the pre-pass names them). `complete_turn` drives the
-post-seal minting code at `chat_service.py:2187`-`:2229` with a faked graph result carrying the intent and
-`htmlit_saved`.
+`turn_env` is a fixture in this file: the `env` of `tests/unit/test_generation_rollback.py` (it routes every
+`get_db_session` onto one engine) plus `TestClient(app)` with `_check_deck_permission_for_session` and the
+duplicate route's current-user lookup patched to the session's owner. Its helpers:
+- `store(story)`: `htmlit_deck._write` on the owner, outside any turn;
+- `complete_turn(intent, htmlit_saved, story=None)`: stores `story` when given, then runs
+  `ChatService._send_message_streaming_graph` with `invoke_graph` patched to return
+  `{"architect_intent": intent, "htmlit_deck": scoped(t, True), "htmlit_saved": scoped(t, htmlit_saved), "turn_id": t}`
+  and `seal_generation` patched to `True`, as `tests/unit/test_job_queue_rollback.py` drives a completed turn;
+  returns the `COMPLETE` event's metadata;
+- `save_points()`: the owner's `slide_deck_versions` rows, oldest first;
+- `mint_raw_version(deck_json)`: `SessionManager().create_version(sid, "raw", deck_json)` with `htmlit_deck.load`
+  patched to `None` for that one call, so the row has no `htmlit_story`;
+- `duplicate(version_number=None)`: `POST /api/sessions/{sid}/duplicate`, returning the new session id;
+- `deck_row(sid)`: the deck row as a dict.
+
+In `tests/unit/test_mcp_server.py`, beside `test_status_of_an_agent_build_reports_the_reply_and_a_changed_deck`
+(`:2305`), add three cases built the same way, with `_agent_status(fake_request, identity,
+result_metadata={**_graph_metadata("build"), "htmlit_deck": ..., "htmlit_saved": ...}, turn=turn)`:
+`htmlit_deck` true with `htmlit_saved` true → `deck_changed` true; `htmlit_deck` true with `htmlit_saved` false on a
+`build` → false; `htmlit_deck` absent (a slides turn) on a `build` → true, as today.
 
 - [ ] **Step 2: Run them to confirm red**
 
@@ -2122,29 +2710,59 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement**
 
-- Minting (`chat_service.py:2187`-`:2229`): when the session's kind is `htmlit`, mint only when the final
-  state's `scoped_vals(state, "htmlit_saved")` is true, with the description
-  `"html-it deck: wrote the story"` when the turn's story version is 1, else `"html-it deck: revised the story"`.
-  Put `htmlit_saved` in the `COMPLETE` metadata.
-- `create_version`: after `deck_dict` is built, if `htmlit_deck.load(session_id)` returns a story, set
-  `deck_dict[htmlit_deck.STORY_KEY] = story` and `deck_dict["slide_count"] = htmlit_deck.topic_count(story)`.
-- `restore_version`: inside its transaction, `htmlit_deck.restore_from_save_point(db, owner.id, deck_dict)`
-  (already a no-op without the key, which Review Focus 5 pins).
-- `duplicate_session`: after the new session and its deck row exist, copy the story (live, or the save
-  point's `htmlit_story` when `version_number` is given) with a direct `HtmlitDeck` insert at `version=1`,
-  and set the new deck row's `slide_count` to the topic count.
-- `mcp_server.py:941`: `deck_changed = intent in ("build", "edit") and (not is_htmlit or metadata.get("htmlit_saved") is True)`,
-  where `is_htmlit` is `session_kind_quietly(session_id) == "htmlit"`.
+- `chat_service.py`, the save point (`:2219`-`:2241`): read the final state once,
+  `final = state_container.get("state") or {}`, and branch:
+
+```python
+            if scoped_vals(final, "htmlit_deck"):
+                if scoped_vals(final, "htmlit_saved"):
+                    loaded = htmlit_deck.load(session_id)
+                    if loaded is not None:
+                        get_session_manager().create_version(
+                            session_id=session_id,
+                            description=("html-it deck: wrote the story" if loaded["version"] == 1
+                                         else "html-it deck: revised the story"),
+                            deck_dict=htmlit_deck.save_point_snapshot(loaded["story"]),
+                            verification_map={},
+                            request_id=request_id,
+                        )
+            else:
+                deck_for_save_point = self._get_or_load_deck(session_id)
+                ...  # unchanged
+```
+
+  It stays inside the existing `try` (a failure logs and never fails the turn, `TurnFencedError` included).
+  `create_save_point` (`:3340`) is not used for an html-it deck, because it needs a `SlideDeck`.
+- The `COMPLETE` metadata (`:2246`-`:2251`): add
+  `"htmlit_deck": bool(scoped_vals(final, "htmlit_deck"))` and `"htmlit_saved": bool(scoped_vals(final, "htmlit_saved"))`.
+- `create_version`: after `deck_dict` is final and before the row is written, when
+  `htmlit_deck.session_kind(session_id) == "htmlit"` and `htmlit_deck.load(session_id)` returns a story, set
+  `deck_dict = {**deck_dict, htmlit_deck.STORY_KEY: story, "slide_count": htmlit_deck.topic_count(story)}`.
+  The returned `slide_count` (`:3647`) then reads it.
+- `restore_version`: inside its transaction, after the owner is resolved,
+  `htmlit_deck.restore_from_save_point(db, owner.id, deck_dict)` (a no-op without the key).
+- `duplicate_session`: after the new session and its deck row exist, when the source's kind is `htmlit`, copy the
+  story (the live row, or the version's `deck_dict[STORY_KEY]` when `version_number` is set) with an `HtmlitDeck`
+  insert at `version=1`, and set the new deck row's `slide_count` to `topic_count(story)`.
+- `mcp_server.py:941`-`:944`:
+
+```python
+                deck_changed = result_metadata.get("architect_intent") in ("build", "edit") and (
+                    not result_metadata.get("htmlit_deck") or result_metadata.get("htmlit_saved") is True
+                )
+```
+
+  This reads the turn's own result, so it needs no kind lookup.
 
 - [ ] **Step 4: Run the tests to confirm green**
 
-Run: `uv run --no-sync pytest tests/unit/test_htmlit_versions.py tests/unit -k "version or duplicate or save_point" -q`
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_versions.py tests/unit/test_mcp_server.py tests/unit -k "version or duplicate or save_point or deck_changed" -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src tests/unit/test_htmlit_versions.py
+git add src tests/unit
 git -c commit.gpgSign=false commit -m "feat(htmlit): save points, restore, and duplicate carry the story
 
 Co-authored-by: Isaac <no-reply@databricks.com>"
@@ -2155,6 +2773,8 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 ### Task 11: The three file routes, their headers, and the deck view block
 
 **Models:** `test=opus impl=opus`
+
+**Depends on:** 1, 3.
 
 **Files:**
 - Modify: `src/api/middleware/security_headers.py` (marker and policies from the prototype, tightened),
@@ -2221,9 +2841,19 @@ def test_htmlit_route_404s_without_a_story_or_for_an_unknown_file(app_client):
     for bad in ("../secrets.html", "deck.htm", "index.html"):
         assert app_client.get_file(bad).status_code == 404
 
-def test_view_permission_is_required(app_client):
+def test_view_permission_is_required(app_client, monkeypatch):
+    from fastapi import HTTPException
     app_client.store(POV)
-    assert app_client.get_file("deck.html", as_user="stranger@x").status_code in (403, 404)
+    def deny(session_id, min_permission):
+        raise HTTPException(status_code=403, detail="no")
+    monkeypatch.setattr("src.api.routes.sessions._check_deck_permission_for_session", deny)
+    assert app_client.get_file("deck.html").status_code == 403
+
+def test_a_failed_story_read_answers_503(app_client, monkeypatch):
+    app_client.store(POV)
+    monkeypatch.setattr(htmlit_deck, "load", lambda s: (_ for _ in ()).throw(RuntimeError("db")))
+    r = app_client.get_file("deck.html")
+    assert r.status_code == 503 and r.json()["detail"] == htmlit_deck.KIND_UNAVAILABLE_DETAIL
 
 def test_a_story_the_kit_no_longer_builds_gets_the_fallback_page(app_client, monkeypatch):
     app_client.store(POV)
@@ -2247,10 +2877,12 @@ def test_session_lists_show_the_topic_count(app_client):
     assert item["has_slide_deck"] is True and item["slide_count"] == htmlit_deck.topic_count(POV)
 ```
 
-`app_client` is a fixture in this file: the real FastAPI app (with `SecurityHeadersMiddleware`) on an
-in-memory engine, an owner user, and helpers `store` (direct `_write`), `store_via_save_story` (Task 7's
-`save_story` inside a fake turn), `get_file(name, as_user=owner)`, and `list_item` (from `GET /api/sessions`).
-Copy the auth patching from the existing sessions route tests.
+`app_client` is a fixture in this file: `TestClient(app)` on the `env` engine of
+`tests/unit/test_generation_rollback.py` (it routes every `get_db_session` there), with
+`src.api.routes.sessions._check_deck_permission_for_session` patched to a no-op unless a test replaces it. Helpers:
+`store(story)` (a direct `_write` on the owner), `store_via_save_story(story)` (Task 7's `save_story` outside a turn),
+`get_file(name)` (`GET /api/sessions/{sid}/htmlit/{name}`), and `list_item()` (this session's item from
+`GET /api/sessions`, with `get_current_user` patched to the owner).
 
 - [ ] **Step 2: Run them to confirm red**
 
@@ -2269,11 +2901,14 @@ Port the prototype's route from its `sessions.py` (`/htmlit/{file_name}`), with:
 
 ```python
 @router.get("/{session_id}/htmlit/{file_name}", response_class=HTMLResponse)
-def get_htmlit_file(session_id: str, file_name: str, user=Depends(current_user)):
+async def get_htmlit_file(session_id: str, file_name: str):
     if file_name not in htmlit_deck.FILES:
         raise HTTPException(status_code=404)
-    _check_deck_permission_for_session(session_id, user, PermissionLevel.CAN_VIEW)
-    loaded = htmlit_deck.load(session_id)
+    await asyncio.to_thread(_check_deck_permission_for_session, session_id, PermissionLevel.CAN_VIEW)
+    try:
+        loaded = await asyncio.to_thread(htmlit_deck.load, session_id)
+    except Exception as exc:          # fail closed: the app's handler answers 503
+        raise htmlit_deck.HtmlitKindUnavailableError(str(exc)) from exc
     if loaded is None:
         raise HTTPException(status_code=404)
     marker = "deck" if file_name == "deck.html" else "page"
@@ -2285,7 +2920,10 @@ def get_htmlit_file(session_id: str, file_name: str, user=Depends(current_user))
 ```
 
 `_FALLBACK_PAGE` is a small self-contained HTML page with one paragraph carrying the exact fallback
-sentence. Use the permission helper's real signature (`_authz.py:187`). The 404 for a missing story must
+sentence. The permission call is the one `get_session_slides` makes (`sessions.py:1086`-`:1088`):
+`_check_deck_permission_for_session(session_id, min_permission)` (`_authz.py:187`), which reads the current user
+itself, already imported in `sessions.py` (`:21`, `:38`). The render runs in `asyncio.to_thread` too when it misses
+the cache. The 404 for a missing story must
 also go through the middleware without the marker (a plain JSON 404 is fine).
 
 In `GET /{id}/slides`, add `"htmlit": _htmlit_block(session_id)` where `_htmlit_block` uses
@@ -2311,84 +2949,112 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=sonnet`
 
+**Depends on:** 3.
+
 **Files:**
 - Create: `src/api/routes/_htmlit_guard.py`
 - Modify: `src/api/routes/slides.py` (`:190`, `:278`, `:348`, `:418`, `:476`, `:546`, `:623`, `:787`, `:842`),
-  `src/api/routes/verification.py` (`:111`, `:298`), `src/api/routes/export.py` (`:541`, `:725`, `:948`,
-  `:1015`, `:1065`, `:1399`), `src/api/routes/google_slides.py` (`:361`, `:547`, `:619`)
+  `src/api/routes/verification.py` (`:111`, `:298`), `src/api/routes/export.py` (`:541`, `:725`, `:948`, `:1015`,
+  `:1065`, `:1399`), `src/api/routes/google_slides.py` (`:361`, `:547`, `:619`)
 - Test: `tests/unit/test_htmlit_refused_routes.py`
 
 **Interfaces:**
-- Consumes: `session_kind_quietly` (Task 3).
-- Produces: `refuse_if_htmlit(session_id: str | None, *, export: bool = False) -> None` (raises
-  `HTTPException(409, ...)` with the exact strings).
+- Consumes: `session_kind`, `HtmlitKindUnavailableError` (Task 3).
+- Produces: `refuse_if_htmlit(session_id: str | None, *, export: bool = False) -> None`: raises
+  `HTTPException(409, EDIT_DETAIL or EXPORT_DETAIL)` on an html-it deck; a failed lookup raises
+  `HtmlitKindUnavailableError`, which the app answers 503 (Task 3). Nothing for `None`.
+
+Every route reads `session_id` from its request body or query, never its path. The mounts are `/api/slides`
+(`slides.py:66`), `/api/verification` (`verification.py:22`), `/api/export` (`export.py:32`), and
+`/api/export/google-slides` (`google_slides.py:39`). Two export bodies make `session_id` optional:
+`ExportPPTXFromRecordsRequest` (`export.py:942`) and `ExportPPTXFromImagesRequest` (`:1007`). Both refuse only when
+it is given.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
 import pytest
+from src.services import htmlit_deck
 
 EDIT = "This is an html-it deck. Change it through the chat."
 EXPORT = "This is an html-it deck. Export it from the deck's Print menu."
 
-ROUTES = [
-    ("post", "/api/sessions/{sid}/slides", EDIT),
-    ("put", "/api/sessions/{sid}/slides/reorder", EDIT),
-    ("patch", "/api/sessions/{sid}/slides/0", EDIT),
-    ("patch", "/api/sessions/{sid}/slides/0/notes", EDIT),
-    ("post", "/api/sessions/{sid}/slides/0/duplicate", EDIT),
-    ("delete", "/api/sessions/{sid}/slides/0", EDIT),
-    ("patch", "/api/sessions/{sid}/slides/0/verification", EDIT),
-    ("patch", "/api/sessions/{sid}/slides/versions/1/verification", EDIT),
-    ("post", "/api/sessions/{sid}/slides/versions/sync-verification", EDIT),
-    ("post", "/api/verification/0", EDIT),
-    ("post", "/api/verification/0/feedback", EDIT),
-    ("post", "/api/export/pptx", EXPORT),
-    ("post", "/api/export/pptx/async", EXPORT),
-    ("post", "/api/export/pptx/editable/from-records", EXPORT),
-    ("post", "/api/export/pptx/editable", EXPORT),
-    ("post", "/api/export/pptx/editable/huashu/from-html", EXPORT),
-    ("post", "/api/export/pptx/editable/from-images", EXPORT),
-    ("post", "/api/export/google-slides", EXPORT),
-    ("post", "/api/export/google-slides/from-records", EXPORT),
-    ("post", "/api/export/google-slides/from-huashu", EXPORT),
-]
+def _routes(sid):
+    return [
+        ("post", "/api/slides", {"json": {"session_id": sid, "position": 0}}, EDIT),
+        ("put", "/api/slides/reorder", {"json": {"session_id": sid, "new_order": [0]}}, EDIT),
+        ("patch", "/api/slides/0", {"json": {"session_id": sid, "html": "<div/>"}}, EDIT),
+        ("patch", "/api/slides/0/notes", {"json": {"session_id": sid, "speaker_notes": "x"}}, EDIT),
+        ("post", "/api/slides/0/duplicate", {"json": {"session_id": sid}}, EDIT),
+        ("delete", "/api/slides/0", {"params": {"session_id": sid}}, EDIT),
+        ("patch", "/api/slides/0/verification", {"json": {"session_id": sid, "verification": None}}, EDIT),
+        ("patch", "/api/slides/versions/1/verification", {"json": {"session_id": sid, "verification_map": {}}}, EDIT),
+        ("post", "/api/slides/versions/sync-verification", {"json": {"session_id": sid}}, EDIT),
+        ("post", "/api/verification/0", {"json": {"session_id": sid}}, EDIT),
+        ("post", "/api/verification/0/feedback", {"json": {"session_id": sid, "slide_index": 0, "is_positive": True}}, EDIT),
+        ("post", "/api/export/pptx", {"json": {"session_id": sid}}, EXPORT),
+        ("post", "/api/export/pptx/async", {"json": {"session_id": sid}}, EXPORT),
+        ("post", "/api/export/pptx/editable/from-records", {"json": {"session_id": sid, "slides": []}}, EXPORT),
+        ("post", "/api/export/pptx/editable", {"json": {"session_id": sid}}, EXPORT),
+        ("post", "/api/export/pptx/editable/huashu/from-html", {"json": {"session_id": sid}}, EXPORT),
+        ("post", "/api/export/pptx/editable/from-images", {"json": {"session_id": sid, "images": []}}, EXPORT),
+        ("post", "/api/export/google-slides", {"json": {"session_id": sid}}, EXPORT),
+        ("post", "/api/export/google-slides/from-records", {"json": {"session_id": sid, "title": "t", "slides": []}}, EXPORT),
+        ("post", "/api/export/google-slides/from-huashu", {"json": {"session_id": sid}}, EXPORT),
+    ]
 
-@pytest.mark.parametrize("method,path,detail", ROUTES)
-def test_every_refused_route_returns_its_409(htmlit_client, method, path, detail):
-    r = htmlit_client.call(method, path.format(sid=htmlit_client.sid))
-    assert r.status_code == 409 and r.json()["detail"] == detail
+@pytest.mark.parametrize("index", range(20))
+def test_every_refused_route_returns_its_409(guard_client, index):
+    method, path, kwargs, detail = _routes(guard_client.htmlit_sid)[index]
+    r = getattr(guard_client.client, method)(path, **kwargs)
+    assert r.status_code == 409, (path, r.status_code, r.text)
+    assert r.json()["detail"] == detail
 
-def test_from_images_refuses_only_with_an_htmlit_session_id(htmlit_client):
-    assert htmlit_client.call("post", "/api/export/pptx/editable/from-images", with_session=False).status_code != 409
-
-@pytest.mark.parametrize("method,path", [
-    ("post", "/api/sessions/{sid}/slides/versions/create"), ("get", "/api/sessions/{sid}/slides/versions"),
-    ("get", "/api/sessions/{sid}/slides/versions/current"),
+@pytest.mark.parametrize("path,body", [
+    ("/api/export/pptx/editable/from-images", {"images": []}),
+    ("/api/export/pptx/editable/from-records", {"slides": []}),
 ])
-def test_version_routes_keep_working(htmlit_client, method, path):
-    assert htmlit_client.call(method, path.format(sid=htmlit_client.sid)).status_code != 409
+def test_an_optional_session_id_refuses_only_when_given(guard_client, path, body):
+    assert guard_client.client.post(path, json=body).status_code != 409
 
-def test_a_slides_deck_is_never_refused(slides_client):
-    assert slides_client.call("patch", f"/api/sessions/{slides_client.sid}/slides/0/notes").status_code != 409
+@pytest.mark.parametrize("index", range(20))
+def test_a_slides_deck_is_never_refused(guard_client, index):
+    method, path, kwargs, _ = _routes(guard_client.slides_sid)[index]
+    assert getattr(guard_client.client, method)(path, **kwargs).status_code != 409
+
+def test_the_version_routes_keep_working(guard_client):
+    sid = guard_client.htmlit_sid
+    c = guard_client.client
+    assert c.post("/api/slides/versions/create", json={"session_id": sid, "description": "d"}).status_code != 409
+    assert c.get("/api/slides/versions", params={"session_id": sid}).status_code != 409
+    assert c.get("/api/slides/versions/current", params={"session_id": sid}).status_code != 409
+
+def test_a_failed_kind_lookup_answers_503(guard_client, monkeypatch):
+    def boom(*a, **k):
+        raise htmlit_deck.HtmlitKindUnavailableError("db down")
+    monkeypatch.setattr(htmlit_deck, "session_kind", boom)
+    r = guard_client.client.patch("/api/slides/0/notes", json={"session_id": guard_client.htmlit_sid, "speaker_notes": "x"})
+    assert r.status_code == 503 and r.json()["detail"] == htmlit_deck.KIND_UNAVAILABLE_DETAIL
 ```
 
-`htmlit_client.call` sends each route the minimal valid body it needs (the session id goes in the path or
-in the body, whichever that route reads; for the export routes, the body field the route already uses).
-Take each body from the route's request model. Copy the prefixes from how the routers are mounted
-(`src/api/main.py` or the app factory); the paths above are the spec's, and the pre-pass corrects any
-mounted prefix that differs.
+`guard_client` is a fixture in this file: `TestClient(app, raise_server_exceptions=False)` on the `env` engine of
+`tests/unit/test_generation_rollback.py`, with every `_check_deck_permission_for_session` and
+`_require_slide_permission` the four route modules import patched to a no-op, and two sessions: `htmlit_sid` (with a
+stored story) and `slides_sid` (with one `session_slides` row). Each refusal runs **after** the permission check
+and **before** any other work, so these bodies need only pass request validation. On the slides session a route may
+answer anything but 409 (a 404 or 422 from its own logic is fine).
 
 - [ ] **Step 2: Run them to confirm red**
 
 Run: `uv run --no-sync pytest tests/unit/test_htmlit_refused_routes.py -q`
-Expected: FAIL.
+Expected: FAIL (no 409s).
 
 - [ ] **Step 3: Implement**
 
 ```python
 """One refusal for every per-slide and export route on an html-it deck."""
 from fastapi import HTTPException
+
 from src.services import htmlit_deck
 
 EDIT_DETAIL = "This is an html-it deck. Change it through the chat."
@@ -2396,12 +3062,17 @@ EXPORT_DETAIL = "This is an html-it deck. Export it from the deck's Print menu."
 
 
 def refuse_if_htmlit(session_id, *, export: bool = False) -> None:
-    if session_id and htmlit_deck.session_kind_quietly(session_id) == "htmlit":
+    """409 on an html-it deck. A failed lookup raises HtmlitKindUnavailableError (503), never a quiet pass."""
+    if session_id and htmlit_deck.session_kind(session_id) == "htmlit":
         raise HTTPException(status_code=409, detail=EXPORT_DETAIL if export else EDIT_DETAIL)
 ```
 
-Call it first in each listed handler, after the permission check, with the session id that handler
-already reads. For `from-images` (`:1015`), call it only when `session_id` is given (`:1020`).
+Call it first in each listed handler, right after its permission check, with the `session_id` that handler
+already reads (`request.session_id`, `request_body.session_id`, or the `session_id` query parameter of
+`delete_slide`, `:546`-`:549`), and `export=True` in `export.py` and `google_slides.py`. Where a handler runs its
+blocking work off the event loop, call it through `asyncio.to_thread` the same way. An async handler that holds an
+`HTTPException` handler around its body must re-raise `HTTPException` and `HtmlitKindUnavailableError` untouched;
+check each handler's `except` clauses.
 
 - [ ] **Step 4: Run the tests to confirm green**
 
@@ -2423,77 +3094,100 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=sonnet`
 
+**Depends on:** 3, 11.
+
 **Files:**
-- Modify: `src/api/mcp_server.py` (`_build_deck_reply`, `:624`), `src/services/mcp_deck_preview.py`
-  (`build_htmlit_preview`)
-- Test: `tests/unit/test_mcp_server.py` (add beside `test_get_deck_reply_keeps_speaker_notes_out`, `:4039`)
+- Modify: `src/api/mcp_server.py` (`_build_deck_reply`, `:624`-`:705`), `src/services/mcp_deck_preview.py`
+  (`build_htmlit_preview`, beside `build_deck_preview` at `:125`)
+- Test: `tests/unit/test_mcp_server.py` (beside `test_get_deck_reply_keeps_speaker_notes_out`, `:4039`),
+  `tests/unit/test_htmlit_mcp_preview.py`
 
 **Interfaces:**
-- Consumes: `topics`, `render`, `load_quietly`, `session_kind_quietly`.
-- Produces: `build_htmlit_preview(deck_html: str, deck_url: str) -> str`; html-it replies with
-  `slide_count` = topic count.
+- Consumes: `topics`, `render`, `load`, `session_kind` (Tasks 1, 3).
+- Produces: `build_htmlit_preview(deck_html: str, *, title: str | None, deck_url: str) -> DeckPreview`
+  (`mcp_deck_preview.py:63`: `html`, `slides_shown`, `slides_total`, `images_hidden`, `note`). On an html-it deck
+  `_build_deck_reply` sets `slide_count` to the topic count and uses this preview. The JSON part keeps its shape.
+
+`_build_deck_reply` reads the kind with `session_kind`, so a failed lookup raises `HtmlitKindUnavailableError`.
+The tool implementations wrap unexpected errors as `MCPToolError(f"Internal error: {e}")` (for `get_deck`,
+`mcp_server.py:1224`-`:1226`). Add, before that `except Exception` in both `_get_deck_impl` and
+`_get_deck_status_impl`:
+`except htmlit_deck.HtmlitKindUnavailableError as e: raise MCPToolError(htmlit_deck.KIND_UNAVAILABLE_DETAIL) from e`,
+and a test that a patched `session_kind` raising gives that message.
 
 - [ ] **Step 1: Write the failing tests**
 
-```python
-def test_htmlit_preview_lists_topics_and_links_the_deck():
-    from src.services.mcp_deck_preview import build_htmlit_preview, MCP_RESULT_BUDGET_BYTES
-    from src.services import htmlit_deck
-    import json, pathlib
-    story = json.loads((pathlib.Path(__file__).parent / "fixtures/htmlit_stories/pov_example.json").read_text())
-    deck = htmlit_deck.render(story, "deck.html")
-    out = build_htmlit_preview(deck, "https://tellr.example/sessions/s1")
-    labels = [t.label for t in htmlit_deck.topics(story)]
-    positions = [out.index(l) for l in labels]
-    assert positions == sorted(positions)
-    assert "Preview: open the full html-it deck in tellr" in out and "https://tellr.example/sessions/s1" in out
-    assert len(out.encode()) < MCP_RESULT_BUDGET_BYTES
+`tests/unit/test_htmlit_mcp_preview.py`:
 
-def test_get_deck_reply_keeps_scripts_out_for_an_htmlit_deck(mcp_htmlit_deck):
-    reply = mcp_htmlit_deck.get_deck()
-    text = json.dumps(reply)
-    for t in mcp_htmlit_deck.topics:
-        for script in (t.whole_say, t.settled_say):
+```python
+import json, pathlib
+from src.services import htmlit_deck
+from src.services.mcp_deck_preview import MCP_RESULT_BUDGET_BYTES, build_htmlit_preview
+
+STORY = json.loads((pathlib.Path(__file__).parent / "fixtures/htmlit_stories/demo_example.json").read_text())
+
+def test_the_preview_lists_the_topics_in_order_and_links_the_deck():
+    preview = build_htmlit_preview(htmlit_deck.render(STORY, "deck.html"), title=STORY["title"],
+                                   deck_url="https://tellr.example/sessions/s1")
+    labels = [t.label for t in htmlit_deck.topics(STORY)]
+    positions = [preview.html.index(label) for label in labels]
+    assert positions == sorted(positions)
+    assert "Preview: open the full html-it deck in tellr" in preview.html
+    assert 'href="https://tellr.example/sessions/s1"' in preview.html
+    assert preview.slides_shown == preview.slides_total == len(labels) and preview.images_hidden == 0
+    assert len(preview.html.encode()) < MCP_RESULT_BUDGET_BYTES
+
+def test_the_preview_never_carries_a_script():
+    preview = build_htmlit_preview(htmlit_deck.render(STORY, "deck.html"), title=STORY["title"], deck_url="https://x")
+    for topic in htmlit_deck.topics(STORY):
+        for script in (topic.whole_say, topic.settled_say):
             if script:
-                assert script not in text
-    assert reply["slide_count"] == len(mcp_htmlit_deck.topics)
+                assert script not in preview.html
 ```
 
-`mcp_htmlit_deck` mirrors the fixture `test_get_deck_reply_keeps_speaker_notes_out` uses, with a stored
-html-it story in place of slide rows.
+In `tests/unit/test_mcp_server.py`, add `test_get_deck_reply_keeps_scripts_out_for_an_htmlit_deck`, a copy of
+`test_get_deck_reply_keeps_speaker_notes_out` (`:4039`) whose session has a stored html-it story (patch
+`htmlit_deck.session_kind` to `"htmlit"` and `htmlit_deck.load` to return the story); assert `slide_count` is the topic
+count, and that no topic's `whole_say` or `settled_say` appears in the JSON part or the preview HTML.
 
 - [ ] **Step 2: Run them to confirm red**
 
-Run: `uv run --no-sync pytest tests/unit/test_mcp_server.py -q -k htmlit`
-Expected: FAIL.
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_mcp_preview.py tests/unit/test_mcp_server.py -q -k "htmlit or html_it or preview"`
+Expected: FAIL (`ImportError: build_htmlit_preview`).
 
 - [ ] **Step 3: Implement**
 
 ```python
-def build_htmlit_preview(deck_html: str, deck_url: str) -> str:
-    import html as _h, re
-    title = re.search(r"<title>(.*?)</title>", deck_html, re.S)
-    labels = [_h.unescape(m.group(1)) for m in re.finditer(r'<section\b[^>]*\saria-label="([^"]*)"', deck_html)]
-    items = "".join(f"<li>{_h.escape(l)}</li>" for l in labels)
-    return (f"<h1>{_h.escape(_h.unescape(title.group(1).strip())) if title else 'html-it deck'}</h1>"
-            f"<ol>{items}</ol><p><a href=\"{_h.escape(deck_url)}\">Preview: open the full html-it deck in tellr</a></p>")
+def build_htmlit_preview(deck_html: str, *, title: Optional[str], deck_url: str) -> DeckPreview:
+    """An html-it deck's preview: its title, its topics in order, and a link. No slide HTML, no scripts."""
+    labels = [html_lib.unescape(m.group(1))
+              for m in re.finditer(r'<section\b[^>]*\sdata-slide-id="[^"]*"[^>]*\saria-label="([^"]*)"', deck_html)]
+    items = "".join(f"<li>{html_lib.escape(label)}</li>" for label in labels)
+    body = (f"<h1>{html_lib.escape(title or 'html-it deck')}</h1><ol>{items}</ol>"
+            + _link_div(deck_url, "Preview: open the full html-it deck in tellr"))
+    return DeckPreview(html=body, slides_shown=len(labels), slides_total=len(labels), images_hidden=0,
+                       note=f"Showing the {len(labels)} topics of this html-it deck. Open the full deck in tellr.")
 ```
 
-Match the output format the existing preview builder returns (HTML or Markdown); if it is Markdown, emit
-`# title`, a numbered list, and `[Preview: open the full html-it deck in tellr](url)` instead. In
-`_build_deck_reply`, when `session_kind_quietly(session_id) == "htmlit"` and a story loads, set
-`slide_count = topic_count(story)` and the preview to `build_htmlit_preview(render(story, "deck.html"), deck_url)`,
-keeping the JSON part's shape.
+Add `import re` at the top of the module. `_link_div` (`:87`) escapes the URL. The pattern must match the order of attributes the builder writes
+(`data-slide-id` then `aria-label`, as in the built deck's `<section class="slide" data-slide-id="title" ...
+aria-label="Title" ...>`); match `htmlit_deck.topics`' parse instead if simpler, by passing the labels in.
+
+In `_build_deck_reply`, before the slides preview (`:676`): when `htmlit_deck.session_kind(session_id) == "htmlit"`
+and `loaded := htmlit_deck.load(session_id)`, set `slide_count = htmlit_deck.topic_count(loaded["story"])`, build
+`preview = build_htmlit_preview(htmlit_deck.render(loaded["story"], "deck.html"), title=title, deck_url=head["deck_url"])`,
+and return `McpToolReply(payload_with(preview.as_payload()), preview.html)`. Compute `slide_count` before
+`payload_with` sizes the placeholder, so the JSON part's size is right.
 
 - [ ] **Step 4: Run the tests to confirm green**
 
-Run: `uv run --no-sync pytest tests/unit/test_mcp_server.py -q`
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_mcp_preview.py tests/unit/test_mcp_server.py -q`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/api/mcp_server.py src/services/mcp_deck_preview.py tests/unit/test_mcp_server.py
+git add src/api/mcp_server.py src/services/mcp_deck_preview.py tests/unit
 git -c commit.gpgSign=false commit -m "feat(htmlit): MCP replies and previews for html-it decks
 
 Co-authored-by: Isaac <no-reply@databricks.com>"
@@ -2504,6 +3198,8 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 ### Task 14: The deck frame, Present, hidden tools, and the Export lines
 
 **Models:** `test=opus impl=sonnet`
+
+**Depends on:** 11.
 
 **Files:**
 - Create: `frontend/src/components/HtmlitDeck/HtmlitDeckFrame.tsx` (from the prototype),
@@ -2622,9 +3318,13 @@ export async function openHtmlitPresenter(frame: HTMLIFrameElement): Promise<Win
 }
 ```
 
-Read the field name the deck uses for the presenter link in `htmlit:host-state` from the vendored
-`src/vendor/html_it/examples/demo-package/DEMO_DECK.html` (around `:2490`); if it is not `presenter`, use
-the real name in both the code and the test.
+The deck's host protocol is in the vendored `examples/demo-package/DEMO_DECK.html` (`:2467`-`:2493` on html-it
+0.5.3): the deck answers only when it is framed, on an `http:` or `https:` URL, and not in `embed` mode; it starts
+reporting after the first `{type: "htmlit:host-cmd", cmd: "state"}` from its parent; its report is
+`{type: "htmlit:host-state", version: 1, theme, notes, edit, present, builds, frame, presenter}`, posted to its own
+URL's origin (`location.origin`, which is Tellr's even inside the opaque sandbox). `presenter` is the relative link
+`deck_presenter.html?htmlit=<token>&deck=htmlit-deck`; the `deck=` part is added only when the frame's name is
+exactly `htmlit-deck`.
 
 Port `HtmlitDeckFrame.tsx` from the prototype, with `name={HTMLIT_FRAME_NAME}`, `sandbox={HTMLIT_FRAME_SANDBOX}`,
 `allow="clipboard-write"`, and a `ref` forwarded so `AppLayout` can pass it to `openHtmlitPresenter`.
@@ -2655,18 +3355,26 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=sonnet`
 
+**Depends on:** 2, 8, 11.
+
 **Files:**
 - Modify: `frontend/src/components/AgentConfigBar/AgentConfigBar.tsx` (list `:785`; mutual clear `:826`),
   `frontend/src/contexts/AgentConfigContext.tsx` (re-read after the first Legacy send), `frontend/src/services/api.ts`
-  (`deck_kind` on design-system items), `frontend/src/types/turnProgress.ts` (`TURN_PHASES` and labels),
-  `frontend/src/components/ChatPanel/stopGenerationCopy.ts`, `frontend/src/components/config/DesignSystemDetailPanel.tsx`
-- Test: `AgentConfigBar.htmlit.test.tsx`, `AgentConfigContext.legacy.test.tsx`, `stopGenerationCopy.test.ts`
-  (extend), `turnProgress.conformance.test.ts` (it reads `progress.py`; update its expectations),
-  `DesignSystemDetailPanel.test.tsx` (extend)
+  (`deck_kind` on design-system items), `frontend/src/types/turnProgress.ts` (`TURN_PHASES`, `:7`),
+  `frontend/src/utils/turnProgress.ts` (`PHASE_LABELS`, `:11`-`:16`),
+  `frontend/src/components/ChatPanel/stopGenerationCopy.ts` (`:24`-`:32`), `frontend/src/components/ChatPanel/ChatPanel.tsx`
+  (the `stopDialogMessage(...)` call, `:1005`), `frontend/src/components/config/DesignSystemDetailPanel.tsx`
+- Test: create `frontend/src/components/AgentConfigBar/AgentConfigBar.htmlit.test.tsx`,
+  `frontend/src/contexts/AgentConfigContext.legacy.test.tsx`, and
+  `frontend/src/components/config/DesignSystemDetailPanel.test.tsx` (none exists today); extend
+  `frontend/src/components/ChatPanel/stopGenerationCopy.test.ts`, `test_stopNeedsConfirmation_by_phase` in
+  `frontend/src/components/ChatPanel/ChatPanel.stop.test.tsx` (`:423`), `frontend/src/utils/turnProgress.test.ts`, and
+  `frontend/src/utils/turnProgress.conformance.test.ts` (it reads `progress.py` as text; it passes once Task 8's
+  enum lines and `TURN_PHASES` agree)
 
 **Interfaces:**
 - Consumes: `deck_kind` (Task 2), the slides read's `htmlit` block (Task 11), `TurnPhase` values (Task 8).
-- Produces: `stopDialogMessage(done: number, total: number, phase?: TurnPhase): string`;
+- Produces: `stopDialogMessage(done: number, total: number, phase?: string): string`;
   `stopNeedsConfirmation` true for `writing_story` and `building_deck`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -2683,8 +3391,8 @@ it('asks before stopping an html-it deck being written', () => {
 });
 ```
 
-`turnProgress` test: `TURN_PHASES` ends with `'writing_story', 'building_deck'`, and the labels are
-`Writing the story` and `Building the deck`.
+`frontend/src/utils/turnProgress.test.ts`: `TURN_PHASES` ends with `'writing_story', 'building_deck'`, and the labels
+for those phases are `Writing the story…` and `Building the deck…`.
 
 `AgentConfigBar.htmlit.test.tsx`:
 - the design-system list shows the `deck_kind: 'htmlit'` entry first;
@@ -2699,7 +3407,7 @@ it('asks before stopping an html-it deck being written', () => {
 context calls `GET /api/sessions/{id}/agent-config` once and adopts its config, so the next send carries no
 html-it design system.
 
-`DesignSystemDetailPanel.test.tsx`: for an item with `deck_kind: 'htmlit'`, the panel shows
+`DesignSystemDetailPanel.test.tsx` (new): for an item with `deck_kind: 'htmlit'`, the panel shows
 `Built in. html-it builds these decks with its own Databricks look.` in place of the colors, fonts, and
 templates, and still shows Rename, set default, clear default, and delete.
 
@@ -2729,8 +3437,16 @@ export function stopNeedsConfirmation(progress: TurnProgress | null): boolean {
 }
 ```
 
-Pass `progress?.phase` to `stopDialogMessage` at its call site in `ChatPanel.tsx`. `turnProgress.ts`: add
-the two phases to `TURN_PHASES` and their labels where the existing labels live. The selector rules and the
+At `ChatPanel.tsx:1005`, pass `turnProgress?.phase` as the third argument. Add the two phases to `TURN_PHASES`
+(`types/turnProgress.ts:7`) and to `PHASE_LABELS` (`utils/turnProgress.ts:11`):
+
+
+```ts
+  writing_story: `Writing the story${ELLIPSIS}`,
+  building_deck: `Building the deck${ELLIPSIS}`,
+```
+
+The selector rules and the
 re-read follow the tests; the backend stays the authority, the UI only explains it.
 
 - [ ] **Step 4: Run the tests to confirm green**
@@ -2753,55 +3469,74 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Models:** `test=opus impl=sonnet`
 
+**Depends on:** 11, 14.
+
 **Files:**
 - Create: `tests/unit/test_htmlit_browser.py`
 - Test: the same file
 
 **Interfaces:**
-- Consumes: the route and headers (Task 11), the kit (Task 1).
-- Produces: nothing new. This task is its tests; the implementer fixes only defects they expose, in the
-  owning code, and reports each one.
+- Consumes: the headers (Task 11), the kit (Task 1).
+- Produces: nothing new. This task is its tests; the implementer fixes only defects they expose, in the owning
+  code, and reports each one.
 
-**Browser rule.** The tests never launch a browser on a developer machine. When `SHARED_BROWSER_CDP` is
-set (run `/Users/morgan.williams/Vibe/bin/vibe-browser.sh start`, then
-`export SHARED_BROWSER_CDP=http://127.0.0.1:9555`), they attach with `connect_over_cdp`, open one new
-context, and close only that context. Without it, they launch headless Chromium, which is what CI does.
-They open no tab, window, or viewer outside that context.
+**Browser rule.** The tests never launch a browser on a developer machine. The whole module skips unless
+`SHARED_BROWSER_CDP` or `CI` is set. With `SHARED_BROWSER_CDP` (Task 18 sets it to `http://127.0.0.1:9555` after
+`/Users/morgan.williams/Vibe/bin/vibe-browser.sh start`) they attach with `connect_over_cdp`, open one new context,
+and close only that context. With `CI` they launch headless Chromium, as the existing export tests do in CI. So the
+chained build writes and commits this task with every test skipped, and Task 18 runs them for real.
+
+The element ids are html-it's own (0.5.3): the deck's buttons are `#btnPresent`, `#btnBuilds`, `#btnPrint`,
+`#btnNotes`, `#btnTheme`, `#btnEdit`, `#btnFull` (`DEMO_DECK.html`); the presenter's read-aloud box is `#say`, and its
+previews are the frames `#nowFrame` and `#nextFrame` (`template-present-notes.html:156`, `:225`). The export
+libraries load on demand from the `EXPORT_LIBS` list (`DEMO_DECK.html:863`-`:866`), each a `<script>` with its
+`integrity` hash.
 
 - [ ] **Step 1: Write the tests**
 
 ```python
 """html-it decks in a real browser: the CSP, the presenter's previews, and Builds off."""
-import json, os, pathlib, socket, threading, time
+import json, os, pathlib, re, socket, threading, time
 import pytest
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
-from src.api.middleware.security_headers import SecurityHeadersMiddleware, HTMLIT_DECK_MARKER
+from src.api.middleware.security_headers import HTMLIT_DECK_MARKER, SecurityHeadersMiddleware
 from src.services import htmlit_deck
 
-pytestmark = pytest.mark.network
-FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
-STORY = json.loads((FIX / "demo_example.json").read_text())
+CDP = os.environ.get("SHARED_BROWSER_CDP")
+pytestmark = [
+    pytest.mark.network,
+    pytest.mark.skipif(not (CDP or os.environ.get("CI")),
+                       reason="browser checks run only on the shared browser (SHARED_BROWSER_CDP) or in CI"),
+]
+STORY = json.loads((pathlib.Path(__file__).parent / "fixtures/htmlit_stories/demo_example.json").read_text())
+SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
 
 def _free_port():
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close(); return port
 
 @pytest.fixture(scope="module")
 def server():
-    app = FastAPI(); app.add_middleware(SecurityHeadersMiddleware)
+    app = FastAPI()
+    app.add_middleware(SecurityHeadersMiddleware)
+
     @app.get("/s/htmlit/{name}", response_class=HTMLResponse)
-    def f(name: str):
+    def files(name: str):
         return HTMLResponse(htmlit_deck.render(STORY, name),
-                            headers={HTMLIT_DECK_MARKER: "deck" if name == "deck.html" else "page", "Cache-Control": "no-store"})
+                            headers={HTMLIT_DECK_MARKER: "deck" if name == "deck.html" else "page",
+                                     "Cache-Control": "no-store"})
+
     @app.get("/host", response_class=HTMLResponse)
     def host():
-        return HTMLResponse('<iframe name="htmlit-deck" src="/s/htmlit/deck.html" sandbox="allow-scripts allow-popups '
-                            'allow-popups-to-escape-sandbox allow-modals allow-downloads" style="width:1360px;height:765px"></iframe>')
+        return HTMLResponse(f'<iframe name="htmlit-deck" src="/s/htmlit/deck.html" sandbox="{SANDBOX}" '
+                            'allow="clipboard-write" style="width:1360px;height:765px"></iframe>')
+
     port = _free_port()
     srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    t = threading.Thread(target=srv.run, daemon=True); t.start()
-    while not srv.started: time.sleep(0.05)
+    threading.Thread(target=srv.run, daemon=True).start()
+    while not srv.started:
+        time.sleep(0.05)
     yield f"http://127.0.0.1:{port}"
     srv.should_exit = True
 
@@ -2809,71 +3544,81 @@ def server():
 def page():
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
-        cdp = os.environ.get("SHARED_BROWSER_CDP")
-        browser = p.chromium.connect_over_cdp(cdp) if cdp else p.chromium.launch(headless=True)
+        browser = p.chromium.connect_over_cdp(CDP) if CDP else p.chromium.launch(headless=True)
         context = browser.new_context()
         try:
             yield context.new_page()
         finally:
             context.close()
-            if not cdp:
+            if not CDP:
                 browser.close()
 
+def _csp_violations(page):
+    seen = []
+    page.on("console", lambda m: "Content Security Policy" in m.text and seen.append(m.text))
+    return seen
+
+def _open_presenter(server, page):
+    """Open the presenter the way a user does: the deck's own Present button, inside the sandboxed frame."""
+    page.goto(server + "/host")
+    deck = page.frame(name="htmlit-deck")
+    deck.wait_for_selector("#btnPresent")
+    with page.context.expect_page() as popup:
+        deck.click("#btnPresent")
+    presenter = popup.value
+    presenter.wait_for_load_state("load")
+    return deck, presenter
+
 def test_the_deck_csp_lets_the_export_libraries_and_fonts_load(server, page):
-    violations = []
-    page.on("console", lambda m: "Content Security Policy" in m.text and violations.append(m.text))
+    violations = _csp_violations(page)
     page.goto(server + "/s/htmlit/deck.html")
-    page.wait_for_load_state("networkidle")
-    # open the Print menu's PowerPoint export far enough to load its libraries
-    loaded = page.evaluate("""async () => {
-        const btn = [...document.querySelectorAll('button')].find(b => /print/i.test(b.textContent || ''));
-        if (btn) btn.click();
-        await new Promise(r => setTimeout(r, 1500));
-        return { fonts: document.fonts.status, pptx: typeof window.PptxGenJS !== 'undefined' || !!document.querySelector('script[src*="pptxgenjs"]') };
-    }""")
+    page.wait_for_load_state("load")
+    html = page.content()
+    libs = re.findall(r"src:'(https://cdn\.jsdelivr\.net/[^']+)', sri:'([^']+)'", html)
+    assert len(libs) == 2
+    loaded = page.evaluate("""async (libs) => {
+        for (const [src, sri] of libs) {
+          await new Promise((ok, fail) => { const s = document.createElement('script');
+            s.src = src; s.integrity = sri; s.crossOrigin = 'anonymous'; s.onload = ok; s.onerror = fail;
+            document.head.appendChild(s); });
+        }
+        await document.fonts.ready;
+        const css = await fetch('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400&display=swap').then(r => r.ok);
+        return { pptx: typeof window.PptxGenJS === 'function', h2i: !!window.htmlToImage, css };
+    }""", libs)
+    assert loaded == {"pptx": True, "h2i": True, "css": True}
     assert not violations, violations
-    assert loaded["fonts"] == "loaded"
 
 def test_the_presenter_shows_the_deck_in_its_previews_from_an_opaque_origin(server, page):
-    page.goto(server + "/s/htmlit/deck_presenter.html")
-    page.wait_for_load_state("networkidle")
-    frames = page.frames
-    assert any(f.url.endswith("/s/htmlit/deck.html") or "deck.html" in f.url for f in frames)
-    preview = next(f for f in frames if "deck.html" in f.url)
-    assert preview.evaluate("document.querySelectorAll('section').length") > 0
+    violations = _csp_violations(page)
+    _, presenter = _open_presenter(server, page)
+    presenter.wait_for_function("document.getElementById('nowFrame').src.includes('deck.html')")
+    now = next(f for f in presenter.frames if "embed=1&live=1" in f.url)
+    now.wait_for_selector("section.slide")
+    assert now.evaluate("document.querySelectorAll('section.slide').length") == htmlit_deck.topic_count(STORY)
+    assert not violations, violations
 
-def test_builds_off_reads_each_topics_whole_slide_script(server, page):
-    page.goto(server + "/host")
-    page.wait_for_load_state("networkidle")
-    with page.expect_popup() as pop:
-        page.frame(name="htmlit-deck").evaluate("""() => {
-            const b = [...document.querySelectorAll('button')].find(x => /present/i.test(x.textContent || ''));
-            b && b.click();
-        }""")
-    presenter = pop.value
-    presenter.wait_for_load_state("networkidle")
-    scripts = presenter.evaluate("""async () => {
-        const toggle = [...document.querySelectorAll('button,input')].find(x => /builds/i.test(x.textContent || x.getAttribute('aria-label') || ''));
-        toggle && toggle.click();
-        await new Promise(r => setTimeout(r, 300));
-        return document.querySelector('[data-role="say"], .say, #say')?.textContent || '';
-    }""")
-    whole = STORY["deck"]["whole_say"]
-    assert any(v[:40] in scripts for v in whole.values())
+def test_builds_off_reads_each_topic_s_whole_slide_script(server, page):
+    deck, presenter = _open_presenter(server, page)
+    deck.click("#btnBuilds")                      # Builds off
+    assert deck.get_attribute("#btnBuilds", "aria-pressed") == "false"
+    topics = htmlit_deck.topics(STORY)
+    index = next(i for i, t in enumerate(topics) if t.whole_say)   # the title topic has none
+    for _ in range(index):
+        deck.press("body", "ArrowDown")           # with Builds off, Down moves one whole topic
+    expected = topics[index].whole_say[:40]
+    presenter.wait_for_function("(text) => document.getElementById('say').textContent.includes(text)", arg=expected)
 ```
 
-The selectors above (the Print and Present buttons, the Builds toggle, the read-aloud box) are guesses at
-html-it's markup. Before running, read the vendored `template-present-notes.html` and
-`examples/demo-package/DEMO_DECK.html` and replace each with the element html-it really uses (its ids or
-`data-` hooks). The assertions stay: no CSP violation and fonts loaded; a preview frame showing the deck's
-sections; with Builds off, the read-aloud box shows a topic's `deck.whole_say` text.
+The deck binds ArrowDown to `moveTopic(1)` (`DEMO_DECK.html:1925` on 0.5.3).
 
-- [ ] **Step 2: Run them**
+- [ ] **Step 2: Run them (they skip here)**
 
-Run: `/Users/morgan.williams/Vibe/bin/vibe-browser.sh start && SHARED_BROWSER_CDP=http://127.0.0.1:9555 uv run --no-sync pytest tests/unit/test_htmlit_browser.py -q`
-Expected: PASS. A failure is a real defect in the CSP, the headers, or the frame sandbox: fix it in the
-owning code (Task 11 or 14), rerun, and report it. Never relax a header to make a test pass without
-recording why in the commit message.
+Run: `uv run --no-sync pytest tests/unit/test_htmlit_browser.py -q -rs`
+Expected: 3 skipped, with the reason "browser checks run only on the shared browser (SHARED_BROWSER_CDP) or in CI".
+Task 18 runs them against port 9555. If the implementer has the shared browser running already, run Task 18's
+command once and fix any real defect (the CSP, the headers, or the frame sandbox) in its owning code. Never relax a
+header to make a test pass without recording why in the commit message.
 
 - [ ] **Step 3: Commit**
 
@@ -2889,6 +3634,8 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 ### Task 17: The story-writer eval
 
 **Models:** `test=opus impl=sonnet`
+
+**Depends on:** 8.
 
 **Files:**
 - Create: `evals/story_writer/__init__.py`, `evals/story_writer/run.py`, `evals/story_writer/cases/source_with_figures.json`,
@@ -2953,10 +3700,17 @@ Expected: FAIL.
   and every number-with-unit token (`\d[\d.,]*\s?(%|x|k|M|B)?`) in the story's strings that is not in the
   case's `request`, `analyst_synthesis`, `analyst_figures`, or the current story is listed in
   `unsourced_figures`; `size_bytes = len(json.dumps(story).encode())`.
-- `main`: for each case, build the payload, call the real model through the Databricks profile the way
-  `evals/harness/auth.py` sets up a live call (its `DEFAULT_PROFILE`), using the builder endpoint from the
-  v1 baseline config, with `StoryAnswer` as the structured output; print one JSON line per case with the
-  scores; exit non-zero if any case does not build. No judge.
+- `main`: `evals.harness.auth.apply_profile(args.profile)` (`evals/harness/auth.py:33`, default `tellr-dev`, the
+  harness's `DEFAULT_PROFILE`), then for each case build the payload and the prompt with `htmlit_deck.build_prompt`,
+  take the builder's model settings from the frozen v1 manifest,
+  `saved_model_configuration(evals.harness.config.v1_baseline("builder").content.model)`
+  (`evals/harness/config.py:59`), and call
+  `DatabricksModelAdapter().invoke(agent_key="builder", configuration=..., schema=htmlit_deck.StoryAnswer, prompt=...)`
+  (`src/services/agent_runtime.py:609`, `:649`). Print one JSON line per case with the scores, and exit non-zero only
+  if a case does not build. `unsourced_figures` is reported for a person to read, never a pass or fail: a live model
+  can phrase a sourced figure differently. No judge. Use a token-less (OAuth) profile; if `tellr-dev` turns out to
+  be a personal-access-token profile, stop and ask Morgan before running, because `apply_profile` would put that
+  token in the environment.
 - `run_eval.main`: at the top, `if argv and argv[0] == "story_writer": from evals.story_writer.run import main as sw; return sw(argv[1:])`.
 
 - [ ] **Step 4: Run the tests to confirm green**
@@ -2977,7 +3731,9 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 ### Task 18: Full verification and the PR body draft
 
-**Models:** `test=— impl=opus`
+**Models:** `test=n/a impl=opus`
+
+**Depends on:** 1 to 17.
 
 Run by the final agent, after the whole-branch review (§7). It pushes nothing and opens no PR.
 
@@ -3004,8 +3760,9 @@ Expected: PASS.
 
 Run, from the worktree root:
 `uv run --no-sync python /Users/morgan.williams/Vibe/tellr_conversation/eval_scripts/run_eval_shared_browser.py story_writer --profile tellr-dev`
-Expected: two JSON lines, each with `"builds": true`, `"gaps": 0`, and `"unsourced_figures": []`. Record each
-`size_bytes` in the ledger. If the profile is not signed in, stop this step and record it as waiting on Morgan:
+Expected: two JSON lines, each with `"builds": true` and `"gaps": 0`, and exit status 0. Record each
+`size_bytes` and every `unsourced_figures` entry in the ledger for Morgan to read; a non-empty list is not a
+failure. If the profile is not signed in, stop this step and record it as waiting on Morgan:
 he runs `! databricks auth login --profile tellr-dev`. Never run a sign-in.
 
 - [ ] **Step 5: Draft the PR body**
