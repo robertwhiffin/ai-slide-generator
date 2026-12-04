@@ -178,6 +178,7 @@ To change one part of a slide, point at it and say what you want. Click the titl
 - **If the slide changed:** if the slide changed before Tellr got to your request, Tellr tells you it could not find what you pointed at and treats your request as being about the whole slide.
 - **Other changes:** if Tellr fixes something else on the slide while making your change, it tells you what.
 - **When you cannot ask:** the button is not shown while the assistant is working on the deck, if you can only view the deck, or in a deck started in Legacy mode.
+- **Older versions:** Ask Tellr appears only on decks that use the latest version.
 
 ## Review Feedback
 

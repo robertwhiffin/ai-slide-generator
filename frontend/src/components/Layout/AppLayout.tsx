@@ -1393,7 +1393,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                         setSlideDeckGated(deck, deck.version);
                       }}
                       onSendMessage={isReadOnly ? undefined : handleSendMessage}
-                      onAskTellr={isReadOnly || isLegacyDeck ? undefined : handleAskTellr}
+                      // A conversation pinned to an older Graph Version runs prompts that
+                      // predate edit mode, so a pointed request would rebuild the slide.
+                      onAskTellr={isReadOnly || isLegacyDeck || isGraphVersionOlder ? undefined : handleAskTellr}
                       readOnly={isReadOnly}
                       lockedBy={!isLockHolder ? editingLockHolder : null}
                       onVerificationComplete={handleVerificationComplete}

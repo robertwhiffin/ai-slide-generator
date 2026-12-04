@@ -74,6 +74,11 @@ The edit-mode instructions live in the architect's and builder's Agent Definitio
 
 Until a release carries the new prompt, an existing install keeps its persisted prompts: it gets the code path (pointers, edit mode, the notices) at once but its architect never sets `instruction`, so its updates rebuild from the plan.
 
+A new Graph Version does not move existing conversations. Each conversation keeps the Graph Version it was pinned to (`src/services/conversation_pins.py`); **Start latest** opens a new conversation on the active version and leaves the old one as it is. So every conversation that existed before the edit-mode prompts shipped still runs the older prompts.
+
+- **Ask Tellr is shown only on a conversation on the active Graph Version.** `AppLayout` passes the viewer no `onAskTellr` when SessionContext's `isGraphVersionOlder` is true, as it does for a read-only or Legacy deck. On an older conversation, pointing would send pointers to an architect that never sets `instruction`, and the pointed slide would be rebuilt from its plan. The Graph Version status above the chat already tells the user the conversation is on an older version.
+- **Known limit: deck-level review fixes on an older conversation.** The server does not check the pinned version. On an edit turn in an older conversation, a slide the deck-level re-review fails still gets a revise instruction, so its builder is handed the stored slide (`current_html`, `current_scripts`) and `edit_instruction` under that release's builder prompt, which predates edit mode. The builder's answer still goes through the per-slide review and fix like any other build.
+
 ---
 
 ## Cross-references
