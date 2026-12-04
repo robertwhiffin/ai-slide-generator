@@ -1,0 +1,31 @@
+{
+  "should_fail": {
+    "intent": "edit",
+    "message": "I'll rebuild slide 5 from scratch, keeping its point: a repeatable evaluate-and-iterate loop is the engine of prompt quality.",
+    "deck_spec": null,
+    "data_request": null,
+    "target_positions": [],
+    "proposed_design_contract": null,
+    "operations": [
+      {
+        "op": "update",
+        "position": 4,
+        "after_position": null,
+        "slides": [
+          {
+            "purpose": "Provide the workflow: show how to evaluate and iterate on prompts systematically",
+            "content_brief": "Two-column slide with a prompt evaluation loop (define criteria → build test set → score outputs → refine prompt → repeat) on one side and commentary bullets on the other explaining why each step matters",
+            "assumes": "Audience is convinced of the value and wants to know how to operationalise it",
+            "hands_off": "A repeatable evaluate-and-iterate loop is the engine of prompt quality",
+            "data_references": [],
+            "slide_type": null,
+            "template_section_index": null,
+            "look": null
+          }
+        ],
+        "instruction": "Rewrite the title from scratch."
+      }
+    ],
+    "deck_changes": null
+  }
+}

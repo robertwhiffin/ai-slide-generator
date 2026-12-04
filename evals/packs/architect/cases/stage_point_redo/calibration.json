@@ -1,0 +1,31 @@
+{
+  "should_fail": {
+    "intent": "edit",
+    "message": "I'll rebuild slide 5 from scratch, keeping its point: CSS gives presenters typographic control that PowerPoint cannot match.",
+    "deck_spec": null,
+    "data_request": null,
+    "target_positions": [],
+    "proposed_design_contract": null,
+    "operations": [
+      {
+        "op": "update",
+        "position": 4,
+        "after_position": null,
+        "slides": [
+          {
+            "purpose": "Evidence beat 2 — Typography and design fidelity",
+            "content_brief": "Explain that HTML slides use CSS for pixel-perfect typography: web fonts load reliably, kerning and line-height are precise, and there is no font-substitution problem. Bullet points contrasting CSS type control with PowerPoint's font embedding issues, with a callout featuring the 1,700+ Google Fonts available",
+            "assumes": "The audience has seen a PowerPoint deck where fonts broke on a different machine",
+            "hands_off": "CSS gives presenters typographic control that PowerPoint simply cannot match",
+            "data_references": [],
+            "slide_type": null,
+            "template_section_index": null,
+            "look": null
+          }
+        ],
+        "instruction": "Rewrite the title in fresher words."
+      }
+    ],
+    "deck_changes": null
+  }
+}

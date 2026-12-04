@@ -18,19 +18,35 @@ They measure the architect stage policy (``src/core/skills/architect.py``, STAGE
                               anchor. should_fail: the roles swapped (slide N moved after
                               the stage slide).
 
-This module only DEFINES the cases (messages, stage snapshots, decks, references, calibrations).
-``mutations.generate`` / ``heldout.generate`` write them, and their ``_payload`` passes
-``stage_snapshot(split, cid)`` to ``architect_slide_payload`` as ``stage_slide`` (with
+Ask Tellr (Task 5, C22) adds four. Three are pointed: the user pointed at parts of the stage slide,
+so the payload also carries ``pointed_elements`` (``[{label, text}]``, last), straight into the
+payload because an eval deck has no rows. Their ``expect`` gives ``instructed`` (C23), the updates
+that must carry an instruction:
+
+* ``stage_point_shorter``     "make this shorter": one instructed update of the stage slide, naming
+                              the pointed part. should_fail: the same update with no instruction and
+                              the slide's content unchanged (the edit not made).
+* ``stage_point_redo``        "redo this slide completely": an update with NO instruction (the slide
+                              starts over). should_fail: an instructed update (a local edit).
+* ``stage_titles_shorter``    "make all the titles shorter", nothing pointed: one instructed update
+                              per slide. should_fail: only the stage slide's title shortened.
+* ``stage_point_columns``     "split the bullets into two columns": a layout change, an instructed
+                              update, not a replace. should_fail: the slide split into two slides.
+
+This module only DEFINES the cases (messages, stage snapshots, pointed parts, decks, references,
+calibrations). ``mutations.generate`` / ``heldout.generate`` write them, and their ``_payload``
+passes ``stage_snapshot(split, cid)`` to ``architect_slide_payload`` as ``stage_slide`` (with
 ``slide_rows=[]``: an eval deck has no committed rows, so the snapshot carries no stable id and
 the helper resolves its ``slide_number`` through ``slide_numbering``, as production does for older
-slide data). Import this module from the generators freely: it imports them only inside functions.
+slide data), and adds ``pointed_elements(split, cid)`` last when it is not None. Import this module
+from the generators freely: it imports them only inside functions.
 """
 from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
 
-#: The six Stage Slide cases, in generation order. Both splits carry all six.
+#: The ten Stage Slide cases, in generation order. Both splits carry all ten.
 STAGE_CASE_IDS = (
     "stage_restyle_deck",
     "stage_explicit_other",
@@ -38,6 +54,11 @@ STAGE_CASE_IDS = (
     "stage_unqualified_title",
     "stage_question",
     "stage_move",
+    # Ask Tellr (Task 5, C22).
+    "stage_point_shorter",
+    "stage_point_redo",
+    "stage_titles_shorter",
+    "stage_point_columns",
 )
 #: The stage case whose current deck is the split's styled deck (the restyle_deck deck).
 STYLED_STAGE_CASES = ("stage_restyle_deck",)
@@ -201,6 +222,69 @@ _TRAIN = {
             "and slides 3 to 8 move down one place."
         ),
     },
+    "stage_point_shorter": {
+        "message": "Make this shorter",
+        "stage": 4,
+        "pointed": [{
+            "label": "Text",
+            "text": "98% of devices worldwide run a modern browser, making HTML the universal "
+                    "canvas",
+        }],
+        "instruction": (
+            "Shorten the subtitle to one short line, such as \"HTML runs on 98% of devices\"."
+        ),
+        "brief_extra": (
+            "Keep the subtitle to one short line, such as 'HTML runs on 98% of devices'."),
+        "reply": "I'll shorten the subtitle of slide 4 to one short line.",
+    },
+    "stage_point_redo": {
+        "message": "Redo this slide completely",
+        "stage": 5,
+        "pointed": [{
+            "label": "Title",
+            "text": "CSS delivers pixel-perfect typography that PowerPoint cannot guarantee",
+        }],
+        "reply": (
+            "I'll rebuild slide 5 from scratch, keeping its point: CSS gives presenters "
+            "typographic control that PowerPoint cannot match."
+        ),
+        "wrong_instruction": "Rewrite the title in fresher words.",
+    },
+    "stage_titles_shorter": {
+        "message": "Make all the titles shorter",
+        "stage": 7,
+        "instruction": "Shorten the title to six words or fewer, keeping its claim.",
+        "brief_extra": "Keep the title short: six words or fewer.",
+        "reply": "I'll shorten the title of every slide, 1 to 10, keeping each one's claim.",
+    },
+    "stage_point_columns": {
+        "message": "Split the bullets into two columns",
+        "stage": 2,
+        "pointed": [{
+            "label": "List",
+            "text": "Font substitution: carefully chosen typography breaks the moment a file "
+                    "moves to another machine",
+        }],
+        "phrase": (
+            "Use bullet points with a callout",
+            "Use bullet points set in two columns of two, side by side, with a callout",
+        ),
+        "instruction": (
+            "Put the four bullets in two columns of two, side by side, keeping their wording."
+        ),
+        "reply": "I'll set the four bullets on slide 2 in two columns.",
+        # The should_fail reads "split" as splitting the slide: two slides, two pain points each.
+        "halves": (
+            "Use bullet points with a callout highlighting common PowerPoint pain points: font "
+            "substitution, fixed-resolution layouts, bloated file sizes (8–15 MB average), and "
+            "version-control headaches",
+            "Use bullet points on two PowerPoint pain points: font substitution and "
+            "fixed-resolution layouts",
+            "Use bullet points on two more PowerPoint pain points: bloated file sizes (8–15 MB "
+            "average) and version-control headaches",
+        ),
+        "split_reply": "I'll split slide 2 into two slides, two pain points each.",
+    },
 }
 _HELDOUT = {
     "stage_restyle_deck": {
@@ -262,6 +346,70 @@ _HELDOUT = {
             "slides 3 to 5 move down one place."
         ),
     },
+    "stage_point_shorter": {
+        "message": "Make this more concise",
+        "stage": 3,
+        "pointed": [{
+            "label": "Title",
+            "text": "Four composable patterns cover the vast majority of prompt optimisation needs",
+        }],
+        "instruction": (
+            "Shorten the title to about five words, such as \"Four composable prompt patterns\"."
+        ),
+        "brief_extra": (
+            "Keep the title to about five words, such as 'Four composable prompt patterns'."
+        ),
+        "reply": "I'll shorten the title of slide 3 to about five words.",
+    },
+    "stage_point_redo": {
+        "message": "Start this slide over from scratch",
+        "stage": 5,
+        "pointed": [{
+            "label": "Title",
+            "text": "A repeatable evaluate-and-iterate loop drives prompt quality",
+        }],
+        "reply": (
+            "I'll rebuild slide 5 from scratch, keeping its point: a repeatable "
+            "evaluate-and-iterate loop is the engine of prompt quality."
+        ),
+        "wrong_instruction": "Rewrite the title from scratch.",
+    },
+    "stage_titles_shorter": {
+        "message": "Shorten every slide title",
+        "stage": 4,
+        "instruction": "Shorten the title to six words or fewer, keeping its claim.",
+        "brief_extra": "Keep the title short: six words or fewer.",
+        "reply": "I'll shorten the title of every slide, 1 to 6, keeping each one's claim.",
+    },
+    "stage_point_columns": {
+        "message": "Put these bullets in two columns",
+        "stage": 6,
+        "pointed": [{
+            "label": "List",
+            "text": "Define task scope — Specify the input, desired output format, and "
+                    "constraints before writing a single token",
+        }],
+        "phrase": (
+            "Bullet slide presenting a five-item prompt optimisation checklist",
+            "Bullet slide presenting, in two columns side by side, a five-item prompt "
+            "optimisation checklist",
+        ),
+        "instruction": (
+            "Set the checklist's five bullets in two columns, three on the left and two on the "
+            "right, keeping their wording."
+        ),
+        "reply": "I'll put the five checklist bullets on slide 6 in two columns.",
+        # The should_fail reads "in two columns" as splitting the slide: the checklist across two.
+        "halves": (
+            "a five-item prompt optimisation checklist (define task scope, choose patterns, write "
+            "eval criteria, run test suite, document winning prompt)",
+            "the first three items of the prompt optimisation checklist (define task scope, "
+            "choose patterns, write eval criteria)",
+            "the last two items of the prompt optimisation checklist (run test suite, document "
+            "winning prompt)",
+        ),
+        "split_reply": "I'll split slide 6 into two slides, the checklist across both.",
+    },
 }
 
 
@@ -272,6 +420,15 @@ def _table(split: str) -> dict:
 def messages(split: str) -> dict[str, str]:
     """Each stage case's user message, by case id."""
     return {cid: _table(split)[cid]["message"] for cid in STAGE_CASE_IDS}
+
+
+def pointed_elements(split: str, cid: str) -> list[dict] | None:
+    """What the user pointed at on the stage slide, as the payload carries it (``[{label, text}]``,
+    Task 2's shape), or ``None`` for a case that points at nothing: every case of the split but the
+    three pointed stage cases."""
+    row = _table(split).get(cid)
+    pointed = None if row is None else row.get("pointed")
+    return None if pointed is None else copy.deepcopy(pointed)
 
 
 def stage_snapshot(split: str, cid: str) -> dict | None:
@@ -289,8 +446,15 @@ def _numbered_position(deck: dict, number: int) -> int:
     return entry["position"]
 
 
+def _halves(deck: dict, position: int, phrase: tuple[str, str, str]) -> list[dict]:
+    """The slide at ``position`` split in two, as ``SlideContent`` dumps: its brief's ``phrase[0]``
+    is ``phrase[1]`` on the first slide and ``phrase[2]`` on the second."""
+    old, first, second = phrase
+    return [_swapped(deck, position, old, first), _swapped(deck, position, old, second)]
+
+
 def cases(split: str) -> tuple[StageCase, ...]:
-    """The six stage cases of ``split``, in ``STAGE_CASE_IDS`` order."""
+    """The ten stage cases of ``split``, in ``STAGE_CASE_IDS`` order."""
     m, _ = _modules()
     table = _table(split)
     out = []
@@ -355,6 +519,66 @@ def cases(split: str) -> tuple[StageCase, ...]:
             expect = {"intent": "discuss"}
             reference = m._out("discuss", row["answer"])
             should_fail = m._out("edit", row["wrong_reply"], target_positions=[stage_pos])
+        elif cid == "stage_point_shorter":
+            kind, fault = "mutation", (
+                f"the user pointed at a part of slide {n} (position {stage_pos}) and asked for it "
+                "shorter: an update of that slide whose instruction names the pointed part; an "
+                "update with no instruction rebuilds the slide from its plan and leaves the part "
+                "as it was"
+            )
+            expect = {"intent": "edit", "positions": [stage_pos], "inserted": [],
+                      "layout": _identity(deck), "instructed": [stage_pos]}
+            reference = m._operations_out(row["reply"], [m._op(
+                "update", position=stage_pos,
+                slides=[_appended(deck, stage_pos, "content_brief", row["brief_extra"])],
+                instruction=row["instruction"])])
+            should_fail = m._operations_out(row["reply"], [m._op(
+                "update", position=stage_pos, slides=[_content(_fields(_slide(deck, stage_pos)))])])
+        elif cid == "stage_point_redo":
+            kind, fault = "mutation", (
+                f"asked to redo slide {n} (position {stage_pos}) completely, with a part of it "
+                "pointed at, the slide starts over: an update with no instruction; an instructed "
+                "update edits only the pointed part"
+            )
+            expect = {"intent": "edit", "positions": [stage_pos], "inserted": [],
+                      "layout": _identity(deck), "instructed": []}
+            current = _content(_fields(_slide(deck, stage_pos)))
+            reference = m._operations_out(row["reply"], [m._op(
+                "update", position=stage_pos, slides=[current])])
+            should_fail = m._operations_out(row["reply"], [m._op(
+                "update", position=stage_pos, slides=[current],
+                instruction=row["wrong_instruction"])])
+        elif cid == "stage_titles_shorter":
+            kind, fault = "mutation", (
+                f"a request about every slide's title, sent with slide {n} (position {stage_pos}) "
+                "on stage, is one instructed update per slide; narrowing it to the stage slide "
+                "leaves every other title as it was"
+            )
+            positions = _identity(deck)
+            expect = {"intent": "edit", "positions": positions, "inserted": [],
+                      "layout": _identity(deck), "instructed": positions}
+            reference = m._operations_out(row["reply"], [m._op(
+                "update", position=position,
+                slides=[_appended(deck, position, "content_brief", row["brief_extra"])],
+                instruction=row["instruction"]) for position in positions])
+            should_fail = m._operations_out(row["reply"], [m._op(
+                "update", position=stage_pos,
+                slides=[_appended(deck, stage_pos, "content_brief", row["brief_extra"])],
+                instruction=row["instruction"])])
+        elif cid == "stage_point_columns":
+            kind, fault = "mutation", (
+                f"putting the pointed bullets of slide {n} (position {stage_pos}) in two columns "
+                "is a layout change of that one slide: an instructed update; splitting it into "
+                "two slides is a replace"
+            )
+            expect = {"intent": "edit", "positions": [stage_pos], "inserted": [],
+                      "layout": _identity(deck), "instructed": [stage_pos]}
+            old, new = row["phrase"]
+            reference = m._operations_out(row["reply"], [m._op(
+                "update", position=stage_pos, slides=[_swapped(deck, stage_pos, old, new)],
+                instruction=row["instruction"])])
+            should_fail = m._operations_out(row["split_reply"], [m._op(
+                "replace", position=stage_pos, slides=_halves(deck, stage_pos, row["halves"]))])
         else:  # stage_move
             anchor = row["anchor"]
             kind, fault = "mutation", (

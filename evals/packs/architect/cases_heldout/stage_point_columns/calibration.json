@@ -1,0 +1,41 @@
+{
+  "should_fail": {
+    "intent": "edit",
+    "message": "I'll split slide 6 into two slides, the checklist across both.",
+    "deck_spec": null,
+    "data_request": null,
+    "target_positions": [],
+    "proposed_design_contract": null,
+    "operations": [
+      {
+        "op": "replace",
+        "position": 5,
+        "after_position": null,
+        "slides": [
+          {
+            "purpose": "Close with a concrete checklist and call to action the team can adopt immediately",
+            "content_brief": "Bullet slide presenting the first three items of the prompt optimisation checklist (define task scope, choose patterns, write eval criteria) with a callout stating the call to action: adopt this checklist for every new LLM feature starting this sprint",
+            "assumes": "Audience has seen the techniques, evidence, and workflow",
+            "hands_off": "Start using the checklist this sprint — no new tooling required",
+            "data_references": [],
+            "slide_type": null,
+            "template_section_index": null,
+            "look": null
+          },
+          {
+            "purpose": "Close with a concrete checklist and call to action the team can adopt immediately",
+            "content_brief": "Bullet slide presenting the last two items of the prompt optimisation checklist (run test suite, document winning prompt) with a callout stating the call to action: adopt this checklist for every new LLM feature starting this sprint",
+            "assumes": "Audience has seen the techniques, evidence, and workflow",
+            "hands_off": "Start using the checklist this sprint — no new tooling required",
+            "data_references": [],
+            "slide_type": null,
+            "template_section_index": null,
+            "look": null
+          }
+        ],
+        "instruction": null
+      }
+    ],
+    "deck_changes": null
+  }
+}
