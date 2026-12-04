@@ -3221,3 +3221,73 @@ describe('Ask Tellr', () => {
     });
   });
 });
+
+// ── final review I4 (fix F4 b): an id two elements share points at neither ──
+//
+// Enter and Add bullet copy the source bullet's point id onto the new bullet (M4), and the frame
+// copy keeps the raw commit (Y3). describePoint takes the FIRST element with an id, so a point at
+// the new bullet was sent as its source bullet (the review's probe 10). The stage now ignores an
+// edit-point whose id more than one element of the frame copy carries, as it ignores an unknown id.
+
+describe('Ask Tellr: a point id two elements share (I4)', () => {
+  /** Commits the list with Enter's copy: "Two and a half" carries Two's id. */
+  async function commitCopiedBullet(win: Window, ids: string[]) {
+    const [one, two, three] = ids;
+    await start(ASK_LIST, 'list', win);
+    await commit(
+      ASK_LIST,
+      `<li ${POINT_ID_ATTR}="${one}">One</li><li ${POINT_ID_ATTR}="${two}">Two</li>` +
+        `<li ${POINT_ID_ATTR}="${two}">Two and a half</li><li ${POINT_ID_ATTR}="${three}">Three</li>`,
+      win,
+    );
+    await end(ASK_LIST, win);
+  }
+
+  it('a point at the shared id is ignored: no set, no button, no activity, no outline post', async () => {
+    const onActivity = vi.fn<() => void>();
+    const { onAsk } = renderAsk({ onActivity });
+    const win = frameWin();
+    const ids = [1, 2, 3].map((n) => frameId(`li:nth-child(${n})`));
+    await commitCopiedBullet(win, ids);
+    const postSpy = vi.spyOn(win, 'postMessage');
+    onActivity.mockClear();
+
+    await point(ids[1], win);
+    expect(askButton()).toBeNull();
+    expect(onActivity).not.toHaveBeenCalled();
+    expect(pointedPosts(postSpy)).toEqual([]);
+    expect(onAsk).not.toHaveBeenCalled();
+
+    // Control: a point at a bullet whose id is its own is accepted.
+    await point(ids[2], win);
+    expect(onActivity).toHaveBeenCalledTimes(1);
+    ask('Shorten it');
+    expect(onAsk.mock.calls).toStrictEqual([
+      ['Shorten it', [{ path: '0.2.3', tag: 'li', label: 'Text', text: 'Three' }]],
+    ]);
+  });
+
+  it('the probe: a point at the second of two bullets sharing an id never describes the first', async () => {
+    const { onAsk } = renderAsk();
+    const win = frameWin();
+    const ids = [1, 2, 3].map((n) => frameId(`li:nth-child(${n})`));
+    await point(ids[2], win);
+    await commitCopiedBullet(win, ids);
+
+    // A plain point at the shared id leaves the set as it was: "Three" alone.
+    await point(ids[1], win);
+    ask('Expand this');
+    // An additive point at it adds nothing either.
+    await point(ids[2], win);
+    await additive(ids[1], win);
+    ask('And this');
+    const three = { path: '0.2.3', tag: 'li', label: 'Text', text: 'Three' };
+    expect(onAsk.mock.calls).toStrictEqual([
+      ['Expand this', [three]],
+      ['And this', [three]],
+    ]);
+    const sent = JSON.stringify(onAsk.mock.calls);
+    expect(sent).not.toContain('"path":"0.2.1"');
+    expect(sent).not.toContain('Two');
+  });
+});

@@ -97,7 +97,9 @@ export const KEY_BRIDGE_SCRIPT = `
  * without an open unit) sets POINTED_ON_ATTR, the pointed outline, on exactly the listed ids.
  * That attribute is live DOM only: the open unit's original HTML, its commit and the "did it
  * change" check all leave it out, and it is put back after a revert, undo or redo restores the
- * unit's HTML.
+ * unit's HTML. A bullet that Enter or Add bullet makes copies its source's POINT_ID_ATTR; after
+ * any input in the open unit, every element whose id an earlier element already carries loses
+ * that id and its outline, so no two elements share one (it then points at its list).
  */
 export const EDIT_BRIDGE_SCRIPT = `
 <script id="tellr-edit-bridge">
@@ -142,6 +144,24 @@ export const EDIT_BRIDGE_SCRIPT = `
     for (var i = 0; i < els.length; i++) {
       if (pointed.indexOf(els[i].getAttribute(POINT_ATTR)) === -1) els[i].removeAttribute(POINTED_ON);
       else if (els[i].getAttribute(POINTED_ON) !== '') els[i].setAttribute(POINTED_ON, '');
+    }
+  }
+
+  // Enter and Add bullet copy the source bullet's attributes onto the new one, its point id and
+  // outline included, and an id two elements share would point at the wrong one. Every element
+  // whose id an earlier element in document order already carries loses both, so the new bullet
+  // points at its nearest pointable ancestor. Annotations only: nothing a commit saves changes.
+  function dropCopiedPoints() {
+    var els = document.querySelectorAll(POINTABLE);
+    var seen = Object.create(null);
+    for (var i = 0; i < els.length; i++) {
+      var id = els[i].getAttribute(POINT_ATTR);
+      if (seen[id]) {
+        els[i].removeAttribute(POINT_ATTR);
+        els[i].removeAttribute(POINTED_ON);
+      } else {
+        seen[id] = true;
+      }
     }
   }
 
@@ -475,6 +495,7 @@ export const EDIT_BRIDGE_SCRIPT = `
     sel.removeAllRanges();
     sel.addRange(range);
     document.execCommand('insertParagraph');
+    dropCopiedPoints();
   }
 
   // Runs a format command on the open unit's selection, then reports the new marks (with a
@@ -585,6 +606,13 @@ export const EDIT_BRIDGE_SCRIPT = `
       return;
     }
     if (e.inputType.indexOf('insert') === 0 || e.inputType.indexOf('delete') === 0) record('typing');
+  }, true);
+
+  // After any change in the open unit (Enter in a list, a paste's new bullets, execCommand's
+  // insertParagraph): no copied point id survives it.
+  document.addEventListener('input', function (e) {
+    var s = session;
+    if (s && s.el.contains(e.target)) dropCopiedPoints();
   }, true);
 
   document.addEventListener('wheel', function (e) {

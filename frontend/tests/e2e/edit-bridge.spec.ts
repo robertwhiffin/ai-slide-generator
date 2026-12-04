@@ -2109,3 +2109,79 @@ test.describe('edit bridge: a pointed element inside the open box (Ask Tellr, X1
     await expect.poll(() => pointedOn(frame)).toEqual(asPointed([twoId]));
   });
 });
+
+// Final review I4 (fix F4 a): Enter and Add bullet copy the source li's attributes, its
+// data-tellr-point included, so two bullets shared an id and a point at the new one was sent as
+// its source. After any input in the open box the bridge takes the id (and the outline) off
+// every element whose id an earlier element already carries. The new bullet then points at its
+// nearest pointable ancestor, the list. Live DOM only: nothing else in a commit changes (X1).
+
+/** Every data-tellr-point value two or more elements in the frame carry, sorted. */
+async function sharedPointIds(frame: FrameLocator): Promise<string[]> {
+  return frame.locator('body').evaluate(() => {
+    const seen = new Map<string, number>();
+    for (const el of Array.from(document.querySelectorAll('[data-tellr-point]'))) {
+      const id = el.getAttribute('data-tellr-point')!;
+      seen.set(id, (seen.get(id) ?? 0) + 1);
+    }
+    return Array.from(seen).filter(([, n]) => n > 1).map(([id]) => id).sort();
+  });
+}
+
+test.describe('edit bridge: a bullet added in a pointed list carries no copied point id (Ask Tellr, I4)', () => {
+  test('Enter in a pointed bullet: no two elements share a point id, the new li has none, and a point at it names the list', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const ulId = await pointIdOf(frame, 'ul');
+    const twoId = await openListOnPointedBullet(page, frame);
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Two and a half');
+    await expect(frame.locator('li')).toHaveText(['One', 'Two', 'Two and a half']);
+
+    await expect.poll(() => sharedPointIds(frame)).toEqual([]);
+    expect(await frame.locator('li').nth(2).getAttribute('data-tellr-point')).toBeNull();
+    expect(await frame.locator('li').nth(1).getAttribute('data-tellr-point')).toBe(twoId);
+    // The source bullet keeps its outline; the new one has none.
+    expect(await pointedOn(frame)).toEqual(asPointed([twoId]));
+
+    // A click on the new bullet points at the list around it, and the box stays open.
+    const from = (await msgs(page)).length;
+    await frame.locator('li').nth(2).click();
+    const { msg } = await waitForMsg(page, 'edit-point for the new bullet', isType('point'), from);
+    expect(msg).toMatchObject({ pointId: ulId, additive: false });
+
+    await clickOutsideUnits(frame);
+    await waitForMsg(page, 'edit-end for the list', isType('end', '4'));
+    const commit = (await msgs(page)).find(isType('commit', '4'));
+    expect(commit, 'a commit for the list').toBeDefined();
+    expect(commit!.html).toContain('Two and a half');
+    expect(commit!.html).not.toContain(POINTED_ON);
+    expect(commit!.html!.split(`data-tellr-point="${twoId}"`)).toHaveLength(2);
+    // Exactly the unit's HTML with the outline attribute taken off (X1): nothing else differs.
+    const expected = await frame.locator('ul').evaluate((ul, attr) => {
+      const copy = ul.cloneNode(true) as Element;
+      copy.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
+      return copy.innerHTML;
+    }, POINTED_ON);
+    expect(commit!.html).toBe(expected);
+  });
+
+  test('Add bullet in a pointed list: the new li has no point id and no id is shared', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const oneId = await pointIdOf(frame, 'li:nth-child(1)');
+    await frame.locator('li', { hasText: 'One' }).click();
+    await waitForMsg(page, 'edit-start for the list', isType('start', '4'));
+    const from = (await msgs(page)).length;
+    await postFromParent(page, { type: 'tellr:edit-format', command: 'addBullet' });
+    await expect(frame.locator('li')).toHaveText(['One', '', 'Two']);
+    await waitForMsg(page, 'edit-selection after addBullet', isType('selection', '4'), from);
+
+    await expect.poll(() => sharedPointIds(frame)).toEqual([]);
+    expect(await frame.locator('li').nth(0).getAttribute('data-tellr-point')).toBe(oneId);
+    expect(await frame.locator('li').nth(1).getAttribute('data-tellr-point')).toBeNull();
+
+    await page.keyboard.type('New');
+    await expect(frame.locator('li')).toHaveText(['One', 'New', 'Two']);
+    expect(await sharedPointIds(frame)).toEqual([]);
+  });
+});

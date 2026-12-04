@@ -6,7 +6,9 @@
  *   - annotatePointables marks each pointable element with data-tellr-point="<id>". Ids are
  *     document-order indices over pointables only. It runs on a slide annotateEditableUnits has
  *     already annotated, and leaves those annotations as they are.
- *   - describePoint gives a pointed element's { path, tag, label, text }.
+ *   - describePoint gives a pointed element's { path, tag, label, text }; describeUniquePoint
+ *     does the same only for an id exactly one element carries (what the stage accepts a
+ *     point at).
  *   - pointIdAt finds the id of the pointable at a path, if it has the given tag.
  *   - chipLabel is the chip copy for what was pointed at ("Slide 3 · Title").
  *
@@ -121,14 +123,32 @@ function labelOf(el: Element, text: string): PointLabel {
   return 'Box';
 }
 
-export function describePoint(annotatedHtml: string, pointId: string): PointedElement | null {
-  const body = parseBody(annotatedHtml);
-  const el = Array.from(body.querySelectorAll(`[${POINT_ID_ATTR}]`)).find(
-    (candidate) => candidate.getAttribute(POINT_ID_ATTR) === pointId,
-  );
-  if (!el) return null;
+function describeElement(el: Element, body: HTMLElement): PointedElement {
   const text = renderedText(el);
   return { path: pathOf(el, body), tag: tag(el), label: labelOf(el, text), text: shortText(text) };
+}
+
+function elementsWithId(body: HTMLElement, pointId: string): Element[] {
+  return Array.from(body.querySelectorAll(`[${POINT_ID_ATTR}]`)).filter(
+    (candidate) => candidate.getAttribute(POINT_ID_ATTR) === pointId,
+  );
+}
+
+export function describePoint(annotatedHtml: string, pointId: string): PointedElement | null {
+  const body = parseBody(annotatedHtml);
+  const el = elementsWithId(body, pointId)[0];
+  return el ? describeElement(el, body) : null;
+}
+
+/**
+ * describePoint for an id exactly one element carries, else null. Enter and Add bullet copy a
+ * bullet's id onto the new bullet, and an id two elements share names neither of them: taking
+ * the first would describe the source bullet for a point at the new one.
+ */
+export function describeUniquePoint(annotatedHtml: string, pointId: string): PointedElement | null {
+  const body = parseBody(annotatedHtml);
+  const els = elementsWithId(body, pointId);
+  return els.length === 1 ? describeElement(els[0], body) : null;
 }
 
 /**

@@ -24,6 +24,7 @@ import {
   annotatePointables,
   chipLabel,
   describePoint,
+  describeUniquePoint,
   pointIdAt,
   type PointedElement,
 } from '../../services/pointing';
@@ -942,8 +943,10 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       if (!additive && items.length > 0) setPointedItems(live, []);
       return;
     }
-    // Only ids the frame copy has: the slide's own scripts can post anything (spec §7).
-    const d = describePoint(live.frameHtml, id);
+    // Only ids the frame copy has: the slide's own scripts can post anything (spec §7). And only
+    // an id one element has: Enter and Add bullet copy a bullet's id onto the new bullet, and the
+    // first match would be the source bullet (final review I4).
+    const d = describeUniquePoint(live.frameHtml, id);
     if (!d || rect === null) return;
     onActivityRef.current?.();
     const item: PointItem = { ...d, id, rect };
