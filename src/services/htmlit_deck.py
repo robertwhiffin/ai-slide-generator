@@ -61,6 +61,14 @@ _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):(?=\S)")
 # Browsers drop tab, newline and carriage return anywhere in a URL, and leading C0 controls and spaces,
 # so the check reads the value the way the browser will.
 _URL_IGNORED = re.compile(r"[\t\n\r]")
+_URL_LEADING = "".join(chr(c) for c in range(0x21))
+# The kit writes some story strings into the page as markup, unescaped ("keep_straight" items go
+# raw into the runbook), so a link can also sit inside a string. Each link-bearing attribute value
+# is read the way the browser will (entities decoded), and any scheme in it counts, space or not.
+_LINK_ATTR = re.compile(
+    r"""\b(?:href|src|action|formaction|poster|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
+    re.I)
+_ANY_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):")
 _SECTION = re.compile(r"<section\b([^>]*)>(.*?)</section>", re.S)
 _H1 = re.compile(r"<h1\b[^>]*>(.*?)</h1>", re.S)
 _TAG = re.compile(r"<[^>]+>")
@@ -214,13 +222,24 @@ def _url_errors(value, path=()) -> list:
     if isinstance(value, list):
         return [e for i, v in enumerate(value) for e in _url_errors(v, path + (i,))]
     if isinstance(value, str):
-        seen = _URL_IGNORED.sub("", value).lstrip("".join(chr(c) for c in range(0x21)))
-        m = _SCHEME.match(seen)
-        if m and m.group(1).lower() not in ("http", "https"):
-            return [f"{'/'.join(map(str, path))}: only https: and http: links are allowed, not {m.group(1)}:"]
-        if m and not re.match(r"^https?://[^\s/]+", seen, re.I):
-            return [f"{'/'.join(map(str, path))}: a link must be an absolute https: or http: URL"]
+        where = "/".join(map(str, path))
+        found = [_link_error(value, where, _SCHEME)]
+        if "<" in value:
+            for m in _LINK_ATTR.finditer(value):
+                attr = next(g for g in m.groups() if g is not None)
+                found.append(_link_error(_html.unescape(attr), where, _ANY_SCHEME))
+        return [f for f in dict.fromkeys(found) if f]
     return []
+
+
+def _link_error(value: str, where: str, scheme: "re.Pattern[str]") -> Optional[str]:
+    seen = _URL_IGNORED.sub("", value).lstrip(_URL_LEADING)
+    m = scheme.match(seen)
+    if m and m.group(1).lower() not in ("http", "https"):
+        return f"{where}: only https: and http: links are allowed, not {m.group(1)}:"
+    if m and not re.match(r"^https?://[^\s/]+", seen, re.I):
+        return f"{where}: a link must be an absolute https: or http: URL"
+    return None
 
 
 def check_story(story: Any) -> StoryCheck:

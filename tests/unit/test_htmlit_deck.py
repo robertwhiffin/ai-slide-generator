@@ -585,6 +585,48 @@ def test_words_ending_in_a_colon_are_not_links():
     assert htmlit_deck.check_story(story).ok
 
 
+@pytest.mark.parametrize("item", [
+    '<b>Note.</b> See <a href="javascript:alert(1)" target="_blank">this</a>.',
+    '<a href="javascript: alert(1)">a space after the colon still runs</a>',
+    "<a href='java&#x09;script:alert(1)'>an entity tab inside the scheme</a>",
+    "<a href=javascript&colon;alert(1)>unquoted, with an entity colon</a>",
+    '<img src="data:text/html,x">',
+    '<a href="https:no-host">not absolute</a>',
+])
+def test_a_link_inside_story_markup_is_checked_too(item):
+    """The kit writes keep_straight items into the runbook as raw markup, so a link inside one
+    would escape the sandbox unchecked. The check reads each href and src as the browser will."""
+    for name in ("demo_example.json", "pov_example.json"):
+        story = _load(name)
+        story["keep_straight"] = [item]
+        check = htmlit_deck.check_story(story)
+        assert not check.ok, (name, item)
+        assert any(e.startswith("keep_straight/0:") for e in check.errors), check.errors
+
+
+def test_markup_with_https_and_in_page_links_passes():
+    story = _load("demo_example.json")
+    story["keep_straight"] = [
+        '<b>Check.</b> See the <a href="https://docs.databricks.com/aws/en/" target="_blank" rel="noopener">docs</a>.',
+        '<a href="#s1">back to the start</a>, and a plain 3 < 4 comparison: fine.',
+    ]
+    assert htmlit_deck.check_story(story).ok
+
+
+def test_script_markup_is_escaped_and_reads_back_as_text():
+    """Review Focus 1 for the scripts: a topic's whole-slide script lands in an attribute."""
+    story = _load("pov_example.json")
+    ids_before = [t.id for t in htmlit_deck.topics(story)]
+    bad = 'Say <script>alert("x")</script> & </section> "quoted"'
+    topic_id = next(iter(story["deck"]["whole_say"]))
+    story["deck"]["whole_say"][topic_id] = bad
+    assert htmlit_deck.check_story(story).ok
+    deck = htmlit_deck.render(story, "deck.html")
+    assert '<script>alert("x")</script>' not in deck
+    assert [t.id for t in htmlit_deck.topics(story)] == ids_before
+    assert next(t for t in htmlit_deck.topics(story) if t.id == topic_id).whole_say == bad
+
+
 def test_story_markup_is_escaped_and_never_splits_a_topic():
     """Review Focus 1."""
     story = _load("pov_example.json")
