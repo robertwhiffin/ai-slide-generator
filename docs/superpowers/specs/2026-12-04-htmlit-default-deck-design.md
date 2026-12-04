@@ -1,9 +1,9 @@
 # html-it decks as Tellr's default deck: design
 
-Status: draft for review, 2026-12-04. Decisions made without Morgan are marked **[call]**. Two sets of
-fixes are unreviewed: the EGM round-3 code fixes (listed in "Review history" at the end), and the
-round-3 prose fix that moves the 503 from `create_version` to the `POST /versions/create` route, and
-the follow-on fix that has that route save an html-it story without a slide deck.
+Status: draft for review, 2026-12-04. Decisions made without Morgan are marked **[call]**. Three fixes
+have had prose checks but no design review: the Elephant-Goldfish Model (EGM) round-3 code fixes
+(listed in "Review history"), the move of the 503 to the `POST /versions/create` route, and both save
+points calling `create_version` directly on an html-it deck.
 
 ## Intent
 
@@ -570,13 +570,18 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
   node (`chat_service.py:2187` to `:2229`).
   - **When.** On an html-it deck, it is minted only when `htmlit_saved` is true, and described as
     "html-it deck: wrote the story" or "html-it deck: revised the story".
+  - **How.** Today's block loads the slide deck and calls `create_save_point`. An html-it deck has no
+    slides, so `_get_or_load_deck` returns `None` (`chat_service.py:3176`) and no save point would be
+    made. So on an html-it deck the block skips both. It calls `create_version` directly, with
+    `htmlit_deck.save_point_snapshot(story)` as the `deck_dict` (`{"title", "slides": [],
+    "htmlit_story"}`) and an empty verification map.
   - **The story goes in.** `SessionManager.create_version` (`src/api/services/session_manager.py:3529`)
     adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story. It does no kind
     lookup: it reads the owner's story row for every caller.
   - **The manual save point.** `POST /versions/create` (`src/api/routes/slides.py:742`) checks the kind
-    first and answers 503 when the lookup fails. Today it saves through `create_save_point`, which needs
-    slides, so on an html-it deck it calls `create_version` with the story instead, as the turn's save
-    point does.
+    after its `CAN_EDIT` check and before its `try`, whose `except Exception` would turn a 503 into a 500.
+    A failed lookup answers 503. On an html-it deck it then saves the same way as the turn's save point,
+    with `save_point_snapshot`, because `create_save_point` needs slides.
   - **The count.** `create_version` also sets that `deck_json`'s `slide_count` to the topic count. It
     reports that count (`session_manager.py:3647`), and the save-point list shows it
     (`SavePointDropdown.tsx:153`), so an html-it save point reads "10 slides", not "0 slides".
@@ -671,7 +676,7 @@ exports, 409 "This is an html-it deck. Export it from the deck's Print menu.":
 - **Google Slides** (`src/api/routes/google_slides.py`): `POST /api/export/google-slides` (`:361`),
   `/from-records` (`:547`), `/from-huashu` (`:619`).
 
-These routes keep working: `POST /versions/create` (`:742`, covered by `create_version` above),
+These routes keep working: `POST /versions/create` (`:742`, covered by "The manual save point" above),
 `GET /versions`, `GET /versions/current`, `GET /versions/{n}`, and `POST /versions/{n}/restore`.
 
 ## Exports
