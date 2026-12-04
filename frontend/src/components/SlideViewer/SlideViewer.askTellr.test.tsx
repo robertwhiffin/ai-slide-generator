@@ -232,3 +232,70 @@ describe('SlideViewer onAskTellr (Y9)', () => {
     expect(askButton()).toBeNull();
   });
 });
+
+// Final review m8 (fix F5): an ask sent right after a text edit would take the session lock while
+// the text save is still in flight, and the save (or the send) would 409. The viewer holds the
+// ask until the save settles, through the same wait Optimize layout and the image dialog use.
+describe('SlideViewer holds an Ask Tellr send until a pending text save settles (m8)', () => {
+  /** A PATCH that stays pending until the test settles it; getSlides answers the deck. */
+  async function pendingSave() {
+    const { api } = await import('../../services/api');
+    const settles: Array<() => void> = [];
+    vi.mocked(api.updateSlide).mockImplementation(
+      (index: number, html: string) =>
+        new Promise((resolve) => {
+          settles.push(() => resolve({ index, slide_id: 's1', html } as never));
+        }),
+    );
+    vi.mocked(api.getSlides).mockImplementation(async (sessionId: string) => ({
+      session_id: sessionId,
+      slide_deck: DECK(),
+    }));
+    return { api, settles };
+  }
+
+  /** The h1's text box, typed and left: start, commit, end, as the bridge posts them. */
+  async function retitle(html: string) {
+    const unit = frameDoc().querySelector('h1')?.getAttribute('data-tellr-edit');
+    if (unit == null) throw new Error('the frame document has no unit on the h1');
+    await post({ type: 'tellr:edit-start', id: unit, kind: 'text' }, frameWin());
+    await post({ type: 'tellr:edit-commit', id: unit, html }, frameWin());
+    await post({ type: 'tellr:edit-end', id: unit }, frameWin());
+  }
+
+  function sendAsk(text: string) {
+    const input = openAsk();
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+  }
+
+  it('the ask reaches onAskTellr only once the save settles, then a later ask goes at once', async () => {
+    const { api, settles } = await pendingSave();
+    const onAskTellr = vi.fn<AskTellr>();
+    mount({ onAskTellr });
+    await retitle('New title');
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
+
+    await pointAtTitle();
+    sendAsk('Make it punchier');
+    await act(async () => {
+      await flush();
+    });
+    expect(onAskTellr).not.toHaveBeenCalled();
+
+    await act(async () => {
+      settles[0]();
+      await flush();
+    });
+    const title = { path: '0.0', tag: 'h1', label: 'Title', text: 'New title' };
+    expect(onAskTellr.mock.calls).toStrictEqual([['Make it punchier', [title]]]);
+
+    // Control: nothing is pending now, so the next ask is handed on at once.
+    await pointAtTitle();
+    sendAsk('And shorter');
+    expect(onAskTellr.mock.calls).toStrictEqual([
+      ['Make it punchier', [title]],
+      ['And shorter', [title]],
+    ]);
+  });
+});

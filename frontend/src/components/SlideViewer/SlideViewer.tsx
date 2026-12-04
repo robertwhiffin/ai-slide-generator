@@ -184,8 +184,8 @@ const ViewerBody = forwardRef<
   slideDeckRef.current = slideDeck;
 
   // Latest props for the async text-save and wait paths, which outlive the render that made them.
-  const latestRef = useRef({ sessionId, onSlideChange, onVerificationComplete, onSendMessage, insertDisabled, deckKey, showToast });
-  latestRef.current = { sessionId, onSlideChange, onVerificationComplete, onSendMessage, insertDisabled, deckKey, showToast };
+  const latestRef = useRef({ sessionId, onSlideChange, onVerificationComplete, onSendMessage, onAskTellr, insertDisabled, deckKey, showToast });
+  latestRef.current = { sessionId, onSlideChange, onVerificationComplete, onSendMessage, onAskTellr, insertDisabled, deckKey, showToast };
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -758,6 +758,23 @@ const ViewerBody = forwardRef<
     });
   };
 
+  // Ask Tellr waits the same way (final review m8): the turn takes the session lock, so an ask
+  // sent while a text box is open or its save is in flight would 409 the save or the send. What
+  // was pointed at is described when the user sends, so the wait changes nothing in the ask.
+  const handleAskTellr = (message: string, elements: StageElementRef[]) => {
+    if (textEditIdle()) {
+      onAskTellr?.(message, elements);
+      return;
+    }
+    const startedKey = deckKey;
+    void waitForTextEdits().then(() => {
+      if (!mountedRef.current || latestRef.current.deckKey !== startedKey) return;
+      const { onAskTellr: ask, insertDisabled: busy } = latestRef.current;
+      if (!ask || busy) return;
+      ask(message, elements);
+    });
+  };
+
   // Finding 2: auto-verify newly-generated slides on the viewer path.
   useAutoVerification({
     slideDeck,
@@ -951,7 +968,7 @@ const ViewerBody = forwardRef<
             css={slideDeck.css}
             externalScripts={slideDeck.external_scripts}
             editable={stageEditable}
-            onAsk={stageEditable ? onAskTellr : undefined}
+            onAsk={stageEditable && onAskTellr ? handleAskTellr : undefined}
             onCommitText={handleCommitText}
             onEditingChange={handleEditingChange}
             onHoldChange={(held) => {
