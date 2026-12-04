@@ -200,6 +200,7 @@ def fake_graph(monkeypatch):
         return _PinnedSession()
 
     monkeypatch.setattr(builder_module, "get_session_local", lambda: factory)
+    monkeypatch.setattr(builder_module, "load_deck_kind", lambda factory, sid: "slides")
     monkeypatch.setattr(builder_module, "_compiled_graph", fake)
     yield fake
     set_event_emitter(None)
