@@ -376,6 +376,18 @@ def test_architect_view_of_a_minimal_story():
     assert spec.model_dump() == _expected_view(story, 7).model_dump()
 
 
+def test_the_deck_headline_is_the_argument():
+    """The spec's table: ``argument`` is ``deck.headline`` when the story has one. No fixture
+    story sets it, so without this test only the title fallback is exercised."""
+    story = _story("pov_example.json")
+    story["deck"]["headline"] = "Stop the leak before it reaches the forecast"
+    assert story["deck"]["headline"] != story["title"]
+    assert htmlit_deck.check_story(story).ok
+    spec = htmlit_deck.architect_view(story, 7)
+    assert spec.argument == "Stop the leak before it reaches the forecast"
+    assert spec.title == story["title"]
+
+
 def test_a_key_number_without_a_source_is_attributed_to_the_story():
     story = _story("demo_example.json")
     first = next(k for k in story["key_numbers"] if not k.get("source"))
