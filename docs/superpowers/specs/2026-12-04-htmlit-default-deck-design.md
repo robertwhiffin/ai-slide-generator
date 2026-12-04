@@ -8,14 +8,13 @@ round of review fixes is unreviewed (see "Review history" at the end).
 Robert asked on the 2026-11-30 call for the next pull request (PR) to give Tellr "that HTML like look
 to it", and said "we probably set this as the new
 default because I think these look like nicer slides." This design does
-that. New decks become html-it decks: one whole HTML deck with step-by-step builds, a presenter view
-with a read-aloud script, and a talk-track runbook, all built by html-it's own builder from one JSON
+that. New decks become html-it decks: one whole HyperText Markup Language (HTML) deck with step-by-step builds, a presenter view
+with a read-aloud script, and a talk-track runbook, all built by html-it's own builder from one JavaScript Object Notation (JSON)
 story. Tellr keeps everything before the slides: the architect, the data analyst, and the user's
 data tools. Tellr's slide builder stays for anyone who picks another design system.
 
 Robert also asked whether this is "just a different prompt to the builders", or "rebuilding like the
-whole ribbon, the whole presentation". Neither. html-it replaces the slide-by-slide stages and keeps
-everything before them:
+whole ribbon, the whole presentation". Neither. html-it replaces only the slide-by-slide stages:
 
 ```
 today:    message → architect ─┬─ needs data → data analyst ─┐
@@ -107,7 +106,8 @@ once. The migration's docstring says so plainly, and so does the PR body (see [T
   soft-deleted one. After it runs, it records itself in `data_migrations` (`_data_migration_applied`
   at `:2336`, `_record_data_migration` at `:2353`), so it never runs again.
 - **One exception.** `_data_migration_applied` returns None when the `data_migrations` table does not
-  exist (`:2346`), so only the row check guards the seed. On such an install, an admin's **hard**
+  exist (`:2346`), so only the row check guards the seed. On such an install (a hand-built schema; `create_all` always makes the table, `database.py:2339`),
+  an admin's **hard**
   delete of the row (`delete_design_system` with `hard_delete`,
   `src/api/routes/settings/design_systems.py:776`, the `db.delete` at `:798`) means the next boot
   seeds it again, as the default. A soft delete does not.
@@ -118,7 +118,7 @@ once. The migration's docstring says so plainly, and so does the PR body (see [T
   2. the org default, the way `set_default_design_system` does it (`design_systems.py:821`): clear
      `is_default` on every other row, then set it on this one.
 - **Name clash.** The live-name partial unique index `uq_design_system_name_active`
-  (`src/database/models/design_system.py:226`) rejects a second live "html-it deck". The step tries
+  (`src/database/models/design_system.py:228`) rejects a second live "html-it deck". The step tries
   "html-it deck", then "html-it deck (built in)", then "html-it deck (built in 2)". Any other error
   rolls back the savepoint and is logged. Startup carries on, and the next boot tries again. A failed
   seed never aborts `_run_migrations`' transaction (`src/core/database.py:462`).
@@ -165,10 +165,19 @@ deck owner's session (the `_get_deck_owner_session` hop that `resolve_engine_mod
 A deck's kind is fixed once its first deck is built. Because html-it turns never write
 `session_slides` (see "The architect on an html-it deck"), rule 2 cannot capture an html-it deck.
 
-**Fail closed.** On a chat or MCP turn, a lookup error fails the turn: `invoke_graph` raises, and the
-turn ends with Tellr's usual failure message. This follows `resolve_engine_mode`'s rule that a
-database error "is not an answer" (`chat_service.py:178`, #271 C24). Only two readers fall back
-quietly, logging the error: `GET /slides` (it answers "no html-it deck") and the dropdown.
+**Fail closed.** A lookup error raises `HtmlitKindUnavailableError`. This follows
+`resolve_engine_mode`'s rule that a database error "is not an answer" (`chat_service.py:178`, #271 C24).
+
+- **A chat or MCP turn fails.** `invoke_graph` raises, and the turn ends with Tellr's usual failure
+  message.
+- **Every other reader answers 503.** The refused routes, the `/htmlit/{file}` route, `create_version`,
+  and duplicate answer 503 with "Tellr couldn't check this deck right now. Try again in a minute.", so a
+  slide write never slips through. The MCP reply (`get_deck`, `get_deck_status`) returns the same text as
+  its tool error.
+- **Two readers fall back quietly,** logging the error: `GET /slides` (it answers "no html-it deck") and,
+  through it, the dropdown.
+- **Two readers need no lookup.** The save point after a turn and MCP's `deck_changed` read the turn's
+  own state.
 
 ### Legacy decks never keep the html-it design system
 
@@ -385,9 +394,12 @@ Ported from the prototype's `story_for_turn` (`src/services/htmlit_deck.py` on `
   question; and use only names and figures from `data` and `request`, never invented ones.
 - **The checks.** `check_story` runs four checks:
   - the schema;
-  - URL schemes: **every** string value in the story, under any key, that parses as a URL with a
-    scheme (`scheme:` followed by anything, for example `javascript:alert(1)`) must be an absolute
-    `https:` or `http:` URL. That covers the kit's link fields, `acts[].url`, `resources[].url`, and
+  - URL schemes: **every** string value in the story, under any key, that reads as a uniform resource
+    locator (URL) with a scheme must be an absolute `https:` or `http:` URL. The check reads a value as
+    a browser reads a link: it removes tabs, newlines, and carriage returns, and drops leading control
+    characters and spaces. A value with `scheme:` followed straight away by a non-space character is a
+    link, for example `javascript:alert(1)` or the same with a tab inside `javascript`. "Ratio: 3 to 1"
+    and a headline ending "Leakage:" are words, not links. That covers the kit's link fields, `acts[].url`, `resources[].url`, and
     `products[].docs` (`demo_story.schema.json:211`, written into `<a href>` at
     `build_demo_deck.py:804`), and any field the kit adds later. The kit uses no `mailto:`. This
     matters because the deck's links open through the sandbox's `allow-popups-to-escape-sandbox`, and
@@ -418,8 +430,8 @@ Ported from the prototype's `story_for_turn` (`src/services/htmlit_deck.py` on `
 
   Phases only move forward (`progress.py:118` to `:120`), so a retry never shows "Writing the story"
   again after "Building the deck", and it does not need to, because no retry happens after that point.
-  `frontend/src/types/turnProgress.ts` gains both values and their labels, "Writing the story" and
-  "Building the deck". The conformance test (`frontend/src/utils/turnProgress.conformance.test.ts`)
+  `frontend/src/types/turnProgress.ts` gains both values and their labels, "Writing the story…" and
+  "Building the deck…", with the ellipsis every existing label carries. The conformance test (`frontend/src/utils/turnProgress.conformance.test.ts`)
   is updated. `stopNeedsConfirmation` (`frontend/src/components/ChatPanel/stopGenerationCopy.ts:30`),
   a boolean, returns true for both. `stopDialogMessage` (`:24` to `:27`) gets an html-it variant for
   them: "Your deck is being written. If you stop now, the deck goes back to how it was before you
@@ -435,10 +447,16 @@ because the chat's own notice already says so.
 - **The chat.** `_send_message_streaming_graph`'s failure branch (`chat_service.py:2060` to `:2081`)
   today keeps a `SessionNotFoundError` unwrapped (`:2070`), wraps everything else in
   `GraphTurnFailedError`, and always emits an `ERROR` event with `GRAPH_TURN_FAILED_MESSAGE`
-  (`:265`). It gains one case: an `HtmlitStoryNotBuiltError` is kept unwrapped, and its `ERROR` event
-  carries the html-it message.
+  (`:265`). It gains one case: an `HtmlitStoryNotBuiltError` is kept unwrapped, and the `ERROR` event
+  it puts on the event queue carries the html-it message (`error=str(e)`).
+- **The one exception to "never `str(e)`".** The branch's comment says the client gets the code-owned
+  message, never `str(e)` (`chat_service.py:2063` to `:2064`), because exception text can carry model
+  output. `HtmlitStoryNotBuiltError` is the one exception, and it is safe. Tellr's code builds its text
+  from html-it's schema and build errors, at most eight, each cut to 300 characters. The only story text
+  it can quote is the story's own values, which are the deck content the user asked for. The code
+  comment says so.
 - **What the user sees.** No frontend change. On the polling path a request in `error` becomes a
-  `ChatTurnError` (`frontend/src/services/api.ts:1360`). The rollback deletes the turn's messages
+  `ChatTurnError` (`frontend/src/services/api.ts:1361`). The rollback deletes the turn's messages
   (`src/services/generation_rollback.py:554`), and `finishAfterRollback` shows the notice "Generation
   failed. Nothing was changed." (`FAILED_NOTICE`, `stopGenerationCopy.ts:12`) with the server's
   message as its muted second line (`frontend/src/components/ChatPanel/ChatPanel.tsx:152` to `:155`,
@@ -496,7 +514,7 @@ Graph Releases are built around exactly seven roles:
 - the code-ship comparison of "the active release's seven definitions" with "the packaged manifest's
   seven" (`src/services/graph_configuration_shipping.py:1`);
 - a frozen manifest that "has no generator since #271";
-- 64 files that reference the keys.
+- about 65 files that reference the keys.
 
 An eighth role would change every persisted release's validation. On an install where an admin has
 hand-edited a role, the code-ship would publish nothing until an admin adopted it.
@@ -534,7 +552,7 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
   (`src/services/generation_rollback.py:384`) sees it.
 - **Stop and rollback.**
   - **Where the story is kept.** `GenerationSnapshot` (`src/database/models/generation_snapshot.py:24`
-    to `:38`) gains a nullable column, `htmlit_deck_json`, added by a `_migrate_*` step beside
+    to `:38`) gains a nullable text column, `htmlit_deck_json` (JSON text, like its sibling columns), added by a `_migrate_*` step beside
     `_migrate_generation_snapshots` (`src/core/database.py:1526`). NULL means the owner had no
     `session_htmlit_decks` row; otherwise it holds `{"story_json", "version"}`.
   - **Taking it.** `take_generation_snapshot` (`generation_rollback.py:183`) fills the column.
@@ -612,7 +630,7 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
 - **Pane sizes.** html-it keeps the presenter's pane sizes in `localStorage`. The presenter is served
   sandboxed, with no storage, so a resized layout lasts until the presenter window closes, then
   returns to the default. html-it already handles the blocked storage without errors (the `PANES_KEY`
-  block in `template-present-notes.html`) (see [The PR body discloses](#the-pr-body-discloses)).
+  block in `template-present-notes.html`; see [The PR body discloses](#the-pr-body-discloses)).
 - **Editing.** Chat edits revise the story and rebuild the whole deck. Tellr's per-slide tools are
   hidden for an html-it deck: "Edit slide HTML" and `HTMLEditorModal`, reorder, duplicate slide,
   delete, insert, the notes editor, and verification.
@@ -640,10 +658,9 @@ exports, 409 "This is an html-it deck. Export it from the deck's Print menu.":
   `POST /api/verification/{slide_index}/feedback` (`:298`).
 - **Export** (`src/api/routes/export.py`):
   - `POST /api/export/pptx` (`:541`), `/pptx/async` (`:725`);
-  - `/pptx/editable/from-records` (`:948`), `/pptx/editable` (`:1065`),
-    `/pptx/editable/huashu/from-html` (`:1399`);
-  - `/pptx/editable/from-images` (`:1015`), whose `session_id` is optional (`:1020`), so it refuses
-    only when one is sent and names an html-it deck.
+  - `/pptx/editable` (`:1065`), `/pptx/editable/huashu/from-html` (`:1399`);
+  - `/pptx/editable/from-records` (`:948`) and `/pptx/editable/from-images` (`:1015`). Their `session_id`
+    is optional (`:942`, `:1007`), so each refuses only when one is sent and names an html-it deck.
 - **Google Slides** (`src/api/routes/google_slides.py`): `POST /api/export/google-slides` (`:361`),
   `/from-records` (`:547`), `/from-huashu` (`:619`).
 
@@ -654,7 +671,7 @@ These routes keep working: `POST /versions/create` (`:742`, covered by `create_v
 
 An html-it deck exports through its own Print menu. That menu builds a `.pptx` in the browser with one
 picture per settled topic, the whole-slide script as speaker notes, and live link hot spots (html-it
-`CAPABILITIES.md`, "Export to PowerPoint"), or prints a PDF. The slide text is a picture, so it cannot
+`CAPABILITIES.md`, "Export to PowerPoint"), or prints a Portable Document Format (PDF) file. The slide text is a picture, so it cannot
 be edited in PowerPoint or Google Slides (see [The PR body discloses](#the-pr-body-discloses)).
 
 - **PowerPoint and PDF.** The deck's Print menu does both inside the frame, which allows downloads and
@@ -786,7 +803,7 @@ Each rule lives in its own section. This is the checklist:
   and MCP all reach `send_message_streaming`, so the branch in [Routing](#routing) and
   [The architect on an html-it deck](#the-architect-on-an-html-it-deck) covers all three. A test
   covers each.
-- [ ] **The slides read** never fails because of html-it ([Which sessions are html-it decks](#which-sessions-are-html-it-decks), fail closed).
+- [ ] **The slides read** never fails because of html-it ([Which sessions are html-it decks](#which-sessions-are-html-it-decks), quiet fallback).
 - [ ] **Kind drift**: rules 1 and 2 of `session_kind` decide, not the dropdown ([Which sessions are html-it decks](#which-sessions-are-html-it-decks)).
 - [ ] **Describe-only** turns never reach the story writer ([Routing](#routing)).
 - [ ] **Release pin**: the story writer reads the session's pinned release, never the active one ([The model call](#the-model-call)).
@@ -842,7 +859,8 @@ Each rule lives in its own section. This is the checklist:
   - **Save points:** exactly one per turn that saved a story, carrying `htmlit_story`, and none on a
     `discuss` turn. `POST /versions/create` and restore round-trip the story. Duplicate, live and from
     a version, copies it.
-  - Every refused route returns its 409, and `from-images` only with an html-it `session_id`.
+  - Every refused route returns its 409, and `from-records` and `from-images` only with an html-it
+    `session_id`. A failed kind lookup on any of them answers 503.
   - The three file routes: their headers (the table above), and the fallback page.
   - The cache, the kit-compatibility fixtures, and the vendored hashes.
   - The MCP reply, its notes-out test, and `deck_changed`.
@@ -892,7 +910,7 @@ Not in this PR. Morgan has not decided. If he approves, this folds in:
     today's routes because the bytes come from the browser, while they build from the stored deck
     (`google_slides.py:574`, `:684`).
   - **Google auth:** the same checks as `/from-huashu` (`google_slides.py:652` to `:661`).
-  - **Size and file checks:** a 50 MB cap enforced while streaming, before buffering. The bytes must
+  - **Size and file checks:** a 50 megabyte (MB) cap enforced while streaming, before buffering. The bytes must
     be a PowerPoint file: a zip whose `[Content_Types].xml` names `presentationml`, read with a bound
     on entry count and uncompressed size, as a zip-bomb guard.
   - **Upload:** `_upload_session_deck` (`google_slides.py:512`), as the huashu route does (`:738`).
@@ -900,14 +918,7 @@ Not in this PR. Morgan has not decided. If he approves, this folds in:
 
 ## The PR body discloses
 
-- The seed makes the built-in html-it design system the org default, once, in place of the install's
-  current default. An admin's later set-default or clear-default sticks.
-- The story writer uses the builder role's endpoint and limits, and its calls are recorded under the
-  builder definition, marked `prompt_owner="htmlit"`. Robert has nothing to publish or adopt.
-- `deck.html` can be framed by any page, because the sandboxed presenter frames it. The framed deck has
-  no access to Tellr.
-- Exports are one picture per topic, so slide text cannot be edited in PowerPoint or Google Slides.
-  Google Slides takes the downloaded `.pptx`.
+- The five items in [What we are asking you to accept](#what-we-are-asking-you-to-accept).
 - The presenter's resized panes last until its window closes, because the sandbox has no storage.
 - Merging the existing design system's logos and icons into html-it decks is the next PR.
 
@@ -919,8 +930,8 @@ Not in this PR. Morgan has not decided. If he approves, this folds in:
 - **New decks are html-it decks.** Describe your story in the chat, and Tellr builds a whole deck with step-by-step builds.
 - **A presenter view you can read aloud.** Click Present for a script per build, live previews, and panes you can resize.
 - **Builds off reads the whole slide.** Turn Builds off, and the presenter reads one script for each whole slide.
-- **Export from the deck's Print menu.** Save a PDF or a PowerPoint file; open the PowerPoint file in Google Slides.
-- **Tellr slides are still there.** Pick another design system in the Design System menu to build Tellr slides.
+- **Export from the deck's Print menu.** Save a PDF or a PowerPoint file that opens in Google Slides.
+- **Tellr slides are still there.** In a new deck, pick another design system in the Design System menu to build Tellr slides.
 ```
 
 ## Constraints
@@ -960,4 +971,7 @@ which was never pushed. Cold reviewers from the Elephant-Goldfish Model (EGM) re
 zoom-out, design, and codebase details; then design and codebase details; then codebase details. The
 round-3 fixes (the URL check on every string, the failed-turn wording, the load-profile writer, the edit
 fields passed to the story writer, `prompt_owner`, and the nits) were applied after it and are
-**unreviewed**. A prose review followed, and its fixes changed wording only.
+**unreviewed**. A prose review followed, and its fixes changed wording only. A second prose review
+(round 2) and a plan-readiness review followed. Their fixes state each trade-off once, name the one
+exception to the never-`str(e)` rule, make every reader but `GET /slides` and the dropdown fail closed,
+and correct three anchors.
