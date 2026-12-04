@@ -142,6 +142,28 @@ test.describe('Did you know?: a due tip', () => {
   });
 });
 
+// ── two tabs ──────────────────────────────────────────────────────────────────
+
+test.describe('Did you know?: two tabs', () => {
+  // As "a due tip": the clock started 8 days ago and no tip has ever opened.
+  test.use({ storageState: seeded([at(CLOCK_START, EIGHT_DAYS_AGO)]) });
+
+  test('two tabs loaded together show the tip in one of them only', async ({ page, context }) => {
+    const other = await context.newPage();
+    await setupMocks(other);
+    await Promise.all([page.goto('/'), other.goto('/')]);
+
+    // Both tabs are past their timers.
+    await Promise.all([waitPastAutoOpen(page), waitPastAutoOpen(other)]);
+    const counts = [await tip(page).count(), await tip(other).count()];
+    expect(counts.sort()).toEqual([0, 1]);
+
+    // One record, for the first tip.
+    const lastShown = await expectRecordedNow(page, LAST_SHOWN);
+    expect(JSON.parse((await read(page, HISTORY)) ?? 'null')).toEqual({ [TIPS[0].id]: lastShown });
+  });
+});
+
 // ── rotation ──────────────────────────────────────────────────────────────────
 
 test.describe('Did you know?: rotation', () => {
