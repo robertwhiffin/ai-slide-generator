@@ -511,7 +511,7 @@ def test_make_this_shorter_is_one_instructed_update_naming_the_part(split):
     # The should_fail: the same update with no instruction and the slide's content unchanged.
     (bad,) = _ops(c.should_fail)
     assert (bad.op, bad.position) == ("update", stage) and not _instructed(bad)
-    assert bad.slides[0].model_dump() == _current_content(split, cid, stage)
+    assert _changed_fields(bad, split, cid) == set(), "the should_fail keeps the slide's content"
 
 
 @pytest.mark.parametrize("split", SPLITS)
