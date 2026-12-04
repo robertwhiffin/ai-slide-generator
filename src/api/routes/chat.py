@@ -216,6 +216,30 @@ def _reject_if_injection(message: str) -> None:
         )
 
 
+def _blank_injected_stage_text(request: ChatRequest) -> None:
+    """AISEC-248 for what the user pointed at: scan each element's ``text``.
+
+    The text is the slide's own words, not something the user typed, so a match
+    does not reject the turn (a block would make pointing at such a slide
+    impossible): that element's ``text`` becomes ``""`` and its path, tag and
+    label stay.  Runs once, before the elements are used, so the chip, the graph
+    seed and the job payload all see the cleaned list.
+    """
+    if not request.stage_elements:
+        return
+    cleaned = []
+    for element in request.stage_elements:
+        matches = scan_for_injection(element.text)
+        if matches:
+            logger.warning(
+                "Blanked a pointed element's text (injection patterns)",
+                extra={"patterns": matches},
+            )
+            element = element.model_copy(update={"text": ""})
+        cleaned.append(element)
+    request.stage_elements = cleaned
+
+
 def _check_chat_permission(
     session_id: str, db: DBSession, *, gate_owner_on_generation: bool = False
 ) -> None:
@@ -633,6 +657,7 @@ async def send_message_streaming(
 
     # AISEC-248: block prompt-injection attempts in inbound user input
     _reject_if_injection(request.message)
+    _blank_injected_stage_text(request)
 
     session_manager = get_session_manager()
     current_user = get_current_user()
@@ -1118,6 +1143,7 @@ async def submit_chat_async(
         _check_chat_permission, request.session_id, db, gate_owner_on_generation=True
     )
     _reject_if_injection(request.message)
+    _blank_injected_stage_text(request)
 
     session_manager = get_session_manager()
 
