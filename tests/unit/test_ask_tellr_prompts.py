@@ -126,6 +126,26 @@ def test_the_builder_edit_mode_block_states_the_rule(phrase):
     assert phrase in _plain(_block(BUILDER, "EDIT MODE")), f"EDIT MODE block lacks {phrase!r}"
 
 
+#: Rules the promoted EDIT MODE block carries beyond the brief's list, each measured with it
+#: (Task 5 review): pinned so that a later revision cannot drop one unnoticed.
+PROMOTED_EDIT_MODE_PHRASES = (
+    # Edit mode wins where the blocks differ; the other blocks still say how to build the change.
+    "in edit mode these rules take precedence over every other block where they differ",
+    # An unmarked current_html (a deck-level review edit, Task 3) is about the whole slide.
+    "when no element is marked, the instruction is about the whole slide",
+    # Ruling W16: no asides on an edit; the stored talk track and notes stay.
+    "presenter text and source line do not apply: write no asides",
+    "the slide keeps its own talk track and speaker notes",
+    # Revision R1: a shortening keeps every point.
+    "keep every point it makes and cut words, not points",
+)
+
+
+@pytest.mark.parametrize("phrase", PROMOTED_EDIT_MODE_PHRASES)
+def test_the_builder_edit_mode_block_keeps_its_promoted_rules(phrase):
+    assert phrase in _plain(_block(BUILDER, "EDIT MODE")), f"EDIT MODE block lacks {phrase!r}"
+
+
 def test_edit_mode_is_its_own_block():
     blocks = [b for b in BUILDER.split("\n\n") if "edit mode" in _plain(b.splitlines()[0])]
     assert len(blocks) == 1, f"expected one block headed EDIT MODE, found {len(blocks)}"

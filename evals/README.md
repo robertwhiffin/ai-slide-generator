@@ -2387,7 +2387,9 @@ makes five pointed builder edits of one gold slide in a row, through the harness
 with no MLflow run, judge or render. The edits are: the title, the subtitle, a bullet added to the
 list, the callout's border, the eyebrow. Each step's input is the previous output, its marks
 stripped and re-marked at the step's own pointer, and each step is scored with `edit_scope`. It
-prints `edit_sequence: k/5` and exits 0 only at 5/5.
+prints `edit_sequence: k/5` and exits 0 only at 5/5. A step that returns the slide unchanged also
+passes `edit_scope`, so a 5/5 alone does not show that the edits were made: read each step's
+output for that, as this pass did.
 
 **Setup.**
 - Architect `system.ai.claude-opus-5-5`, builder `system.ai.claude-sonnet-5-5`, judge
@@ -2398,11 +2400,11 @@ prints `edit_sequence: k/5` and exits 0 only at 5/5.
   - all 16 builder train cases, then the two reworded below: 15/16 trusted. The one miss is
     `deck_style_icons`, untrusted since 2026-10-30 (decided by `contract` and `render_measures`);
   - the 4 new architect train cases: trusted.
-- Before any sweep, two train references were fixed: `edit_chart_type` (a real line-chart config)
-  and `stage_point_redo` (a should_fail the judge can see). Two train instructions were reworded
-  to name their part (the owner's ruling): `edit_colour_box` ("in place of the red" while the label
-  is red too) and `edit_text_in_box` ("this caption", which the judge pinned to the wrong card).
-  No held-out case was changed.
+- Before any sweep, two train cases were fixed: `edit_chart_type`'s reference (a real line-chart
+  config) and `stage_point_redo`'s should_fail (one the judge can see). Two train instructions
+  were reworded to name their part (the owner's ruling): `edit_colour_box` ("in place of the red"
+  while the label is red too) and `edit_text_in_box` ("this caption", which the judge pinned to the
+  wrong card). No held-out case was changed.
 - Held-out calibration:
   - builder 8/12 trusted. `deck_style_code` and `deck_style_table` (the judge failed the
     reference) and `deck_style_icons` (it passed the should_fail) are as on 2026-11-18, and
