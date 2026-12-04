@@ -88,6 +88,24 @@ def reset_singleton_client():
 
 
 @pytest.fixture(autouse=True)
+def no_real_tellr_config(tmp_path, monkeypatch):
+    """Point the Tellr config at an empty per-test path, never the developer's own.
+
+    ``get_system_client`` reads ``~/.tellr/config.yaml``, and a local Tellr setup writes
+    ``auth_type: external-browser`` there.  A test that reached the system client
+    without patching the path built a real browser sign-in client: under ``-n auto``
+    the workers opened Databricks sign-in tabs again and again, and the suite still
+    passed, because the callers log and swallow the failure.  Tests about the config
+    file patch ``TELLR_CONFIG_PATH`` themselves, which overrides this.
+    """
+    monkeypatch.setattr(
+        "src.core.databricks_client.TELLR_CONFIG_PATH",
+        tmp_path / "tellr-home" / "config.yaml",
+    )
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _image_generation_off_unless_marked(request, monkeypatch):
     """The architect's ``generate_image`` tool is unbound unless a test opts in.
 
