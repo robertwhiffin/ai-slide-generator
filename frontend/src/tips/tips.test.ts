@@ -19,12 +19,14 @@
  *
  * Tip copy is not pinned: Step 3 may reword any tip (C7 rewords tips 1 and 5
  * and may drop tip 5). What is pinned is structure the spec and plan fix: the
- * tips start with external-tools, paste-image, deck-prompts ("Tips 1-3 must
- * ship"); the spec's starter ids that remain come first and in spec order
- * (order means order added); later tips (appended by release-tellr) may
- * follow; and there are more than three tips (spec: "a starter set of more
- * than three tips"). Retiring one of tips 1-3 later is an owner decision that
- * edits this list along with tips.json.
+ * tips start with external-tools, paste-image (the spec's "Tips 1-3 must
+ * ship", less tip 3, deck-prompts, which the owner dropped on 2026-12-04
+ * because Agent decks ignore the deck prompt, pending a Deck Prompts rework);
+ * the spec's starter ids that remain come first and in spec order (order
+ * means order added); later tips (appended by release-tellr) may follow; and
+ * there are more than three tips (spec: "a starter set of more than three
+ * tips"). Retiring tip 1 or 2 later is an owner decision that edits this list
+ * along with tips.json.
  *
  * TIPS is also checked against a stand-in tips.json (vi.doMock of the JSON
  * module, then a fresh import of ./tips), so TIPS has to follow the file:
@@ -55,9 +57,9 @@
  *    both stand-in cases.
  *  - TIPS sorted by id -> "is parseTips of the bundled tips.json", "follows
  *    the file" and the starter-structure test.
- *  - In tips.json: drop paste-image, move deck-prompts first, swap
+ *  - In tips.json: drop paste-image, move agent-profiles first, swap
  *    save-points and presenter-view, or put a new tip before a starter tip ->
- *    the starter-structure test. Keep only tips 1-3 -> "ships more than three
+ *    the starter-structure test. Keep only the first three -> "ships more than three
  *    tips". (Dropping image-library, or appending a new tip, stays green.)
  *  - A two-sentence body, or "(#402)" in a title -> the copy-rules test.
  *  - tipImageUrl returning `/src/tips/images/${tip.id}.png` without checking
@@ -79,18 +81,17 @@ import { parseTips, type Tip } from './tipModel';
 
 const IMAGE_FILES = import.meta.glob('./images/*.png');
 
-/** './images/deck-prompts.png' -> 'deck-prompts' */
+/** './images/save-points.png' -> 'save-points' */
 function stemOf(path: string): string {
   return (path.split('/').pop() ?? '').replace(/\.png$/, '');
 }
 
 const IMAGE_STEMS = Object.keys(IMAGE_FILES).map(stemOf);
 
-/** The spec's starter tips, in the spec's order. */
+/** The spec's starter tips that ship, in the spec's order (deck-prompts dropped by the owner). */
 const STARTER_IDS = [
   'external-tools',
   'paste-image',
-  'deck-prompts',
   'agent-profiles',
   'image-library',
   'save-points',
@@ -111,9 +112,9 @@ describe('TIPS', () => {
     expect(TIPS.length).toBeGreaterThan(3);
   });
 
-  it('starts with tips 1-3, then the remaining starter tips in spec order, then any later tips', () => {
+  it('starts with tips 1-2, then the remaining starter tips in spec order, then any later tips', () => {
     const ids = TIPS.map((t) => t.id);
-    expect(ids.slice(0, 3)).toEqual(['external-tools', 'paste-image', 'deck-prompts']);
+    expect(ids.slice(0, 2)).toEqual(['external-tools', 'paste-image']);
     const starters = ids.filter((id) => STARTER_IDS.includes(id));
     // Starter tips come before any tip added later (new tips are appended).
     expect(ids.slice(0, starters.length)).toEqual(starters);

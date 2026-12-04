@@ -12,15 +12,9 @@
     "screenshot": false
   },
   {
-    "id": "deck-prompts",
-    "title": "You can give every deck the same structure",
-    "body": "Save an outline as a Deck Prompt, then pick it in the agent config for any new deck.",
-    "screenshot": false
-  },
-  {
     "id": "agent-profiles",
     "title": "You can save your setup",
-    "body": "Save as Profile keeps your tools, style and deck prompt, so a new deck can start the same way.",
+    "body": "Save as Profile keeps your tools and style, so a new deck can start the same way.",
     "screenshot": false
   },
   {

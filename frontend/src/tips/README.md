@@ -24,7 +24,7 @@ run that test before you push.
 - Write for users: say what they can now do. No internal terms and no PR numbers.
 - The body is one sentence of about 20 words. It must never go over 25 words; `parseTips`
   rejects anything longer.
-- Use the labels the app shows (for example "Save as Profile", "Deck Prompt").
+- Use the labels the app shows (for example "Save as Profile", "Images").
 - Describe what a new (Agent) deck offers.
 
 ## Order and ids
