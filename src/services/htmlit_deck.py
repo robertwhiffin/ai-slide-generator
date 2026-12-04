@@ -313,6 +313,117 @@ def _owner(db, session_id: str):
     return get_session_manager()._get_deck_owner_session(db, session)
 
 
+# ---------------------------------------------------------------------------
+# Which kind of deck a session holds
+# ---------------------------------------------------------------------------
+KIND_UNAVAILABLE_DETAIL = "Tellr couldn't check this deck right now. Try again in a minute."
+
+
+class HtmlitKindUnavailableError(RuntimeError):
+    """The deck's kind could not be read. Turns fail; routes answer 503."""
+
+
+def htmlit_design_system_id(db=None) -> Optional[int]:
+    """The id of the active built-in html-it design system, or None.
+
+    The row is identified by ``created_by == CREATED_BY`` alone. Pass the caller's
+    ``db`` on any existing path, so no second session is opened."""
+    from src.database.models.design_system import DesignSystem
+
+    def _query(s):
+        row = (
+            s.query(DesignSystem.id)
+            .filter(DesignSystem.created_by == CREATED_BY, DesignSystem.is_active.is_(True))
+            .first()
+        )
+        return row[0] if row else None
+
+    if db is not None:
+        return _query(db)
+    from src.core.database import get_db_session
+
+    with get_db_session() as s:
+        return _query(s)
+
+
+def _kind(db, session_id: str) -> str:
+    from src.database.models import HtmlitDeck
+    from src.database.models.session import SessionSlide
+
+    owner = _owner(db, session_id)
+    if owner is None:
+        return "slides"
+    # 1. A story row means an html-it deck.
+    if db.query(HtmlitDeck.id).filter(HtmlitDeck.session_id == owner.id).first():
+        return "htmlit"
+    # 2. Slide rows mean a Tellr slides deck.
+    if db.query(SessionSlide.session_id).filter(SessionSlide.session_id == owner.id).first():
+        return "slides"
+    # 3. The owner selects the active built-in row, off Legacy.
+    ds_id = (owner.agent_config or {}).get("design_system_id")
+    if ds_id and owner.deck_mode != "legacy" and ds_id == htmlit_design_system_id(db):
+        return "htmlit"
+    # 4. Otherwise a Tellr slides deck.
+    return "slides"
+
+
+def session_kind(session_id: str, db=None) -> str:
+    """``"htmlit"`` or ``"slides"`` for *session_id*, read from the deck owner.
+
+    Fails closed: any lookup error is raised as :class:`HtmlitKindUnavailableError`."""
+    try:
+        if db is not None:
+            return _kind(db, session_id)
+        from src.core.database import get_db_session
+
+        with get_db_session() as s:
+            return _kind(s, session_id)
+    except HtmlitKindUnavailableError:
+        raise
+    except Exception as exc:
+        raise HtmlitKindUnavailableError(str(exc)) from exc
+
+
+def load_deck_kind(session_factory, session_id: str) -> str:
+    """The ``invoke_graph`` loader: :func:`session_kind` on a session from *session_factory*."""
+    with session_factory() as db:
+        return session_kind(session_id, db=db)
+
+
+def session_kind_quietly(session_id: Optional[str]) -> str:
+    """:func:`session_kind` for ``GET /api/sessions/{id}/slides`` only: a lookup error
+    is logged and answers ``"slides"``."""
+    if not session_id:
+        return "slides"
+    try:
+        return session_kind(session_id)
+    except HtmlitKindUnavailableError:
+        logger.warning("html-it kind lookup failed; showing a Tellr slides deck", exc_info=True)
+        return "slides"
+
+
+def strip_for_legacy(
+    agent_config: Optional[dict], deck_mode: Optional[str], db=None
+) -> Optional[dict]:
+    """A Legacy deck never keeps the html-it row.
+
+    On ``deck_mode == "legacy"``, a config that selects the active built-in row gets
+    ``design_system_id`` None and, when it has none, the default slide style. Any
+    other config is returned unchanged. The caller's dict is never edited."""
+    if deck_mode != "legacy" or not isinstance(agent_config, dict):
+        return agent_config
+    ds_id = agent_config.get("design_system_id")
+    if not ds_id or ds_id != htmlit_design_system_id(db):
+        return agent_config
+    out = dict(agent_config)
+    out["design_system_id"] = None
+    if not out.get("slide_style_id"):
+        from src.core import settings_db
+
+        out["slide_style_id"] = settings_db.get_default_slide_style_id()
+    return out
+
+
 def load(session_id: str) -> Optional[Dict[str, Any]]:
     from src.core.database import get_db_session
     from src.database.models import HtmlitDeck

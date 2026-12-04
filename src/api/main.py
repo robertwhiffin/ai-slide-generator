@@ -562,6 +562,21 @@ async def user_client_required_handler(request: Request, exc: UserClientRequired
         },
     )
 
+
+# A deck's kind (html-it or Tellr slides) could not be read: the lookup fails
+# closed, and the route answers 503 rather than guessing.
+from src.services import htmlit_deck  # noqa: E402
+
+
+@app.exception_handler(htmlit_deck.HtmlitKindUnavailableError)
+async def htmlit_kind_unavailable_handler(
+    request: Request, exc: htmlit_deck.HtmlitKindUnavailableError
+):
+    logger.warning("html-it kind lookup failed: %s", exc)
+    return JSONResponse(
+        status_code=503, content={"detail": htmlit_deck.KIND_UNAVAILABLE_DETAIL}
+    )
+
 # Include API routers
 app.include_router(admin.router)
 app.include_router(admin_usage.router)

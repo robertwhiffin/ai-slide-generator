@@ -181,7 +181,13 @@ def _check_new_gateway_entries(
 
 
 def _save_agent_config(session_id: str, config: AgentConfig) -> dict:
-    """Persist *config* onto the session row and return its dict representation."""
+    """Persist *config* onto the session row and return the dict that was stored.
+
+    Shared by the PUT, the GET's heal and ``PATCH /tools``. A Legacy deck never
+    keeps the html-it row, so the config is stripped against the deck owner's
+    mode before it is written."""
+    from src.services import htmlit_deck
+
     with get_db_session() as db:
         session = (
             db.query(UserSession)
@@ -190,8 +196,10 @@ def _save_agent_config(session_id: str, config: AgentConfig) -> dict:
         )
         if not session:
             raise SessionNotFoundError(f"Session not found: {session_id}")
-        session.agent_config = config.model_dump()
-    return config.model_dump()
+        owner = get_session_manager()._get_deck_owner_session(db, session)
+        stored = htmlit_deck.strip_for_legacy(config.model_dump(), owner.deck_mode, db)
+        session.agent_config = stored
+    return stored
 
 
 # ── request schemas ──────────────────────────────────────────────────────

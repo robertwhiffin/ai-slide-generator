@@ -2180,6 +2180,17 @@ class SessionManager:
                             )
                             .values(graph_release_id=None)
                         )
+                        # A Legacy deck never keeps the html-it row: strip the
+                        # owner's config and, for a contributor, its own.
+                        from src.services import htmlit_deck
+
+                        owner.agent_config = htmlit_deck.strip_for_legacy(
+                            owner.agent_config, DECK_MODE_LEGACY, db
+                        )
+                        if session is not owner:
+                            session.agent_config = htmlit_deck.strip_for_legacy(
+                                session.agent_config, DECK_MODE_LEGACY, db
+                            )
                     elif owner.graph_release_id is None:
                         owner.graph_release_id = lock_active_graph_release(db).release_id
                         db.flush()
