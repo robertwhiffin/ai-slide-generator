@@ -1,10 +1,10 @@
 # html-it decks as Tellr's default deck: design
 
-Status: revised 2026-12-04 by Morgan Williams's Claude Code session, after three cold reviews by the
-Elephant-Goldfish Model (EGM) reviewers (zoom-out, design, codebase details). It carries decisions
-Morgan made in conversation on 2026-12-02 and 2026-12-03. Calls made while writing, without Morgan,
-are marked **[call]**. It ports the local prototype branch `proto/htmlit-faithful`, which was never
-pushed.
+Status: revised 2026-12-04 by Morgan Williams's Claude Code session, after two rounds of cold reviews
+by the Elephant-Goldfish Model (EGM) reviewers (round 1: zoom-out, design, codebase details; round 2:
+design, codebase details). It carries decisions Morgan made in conversation on 2026-12-02 and
+2026-12-03. Calls made while writing, without Morgan, are marked **[call]**. It ports the local
+prototype branch `proto/htmlit-faithful`, which was never pushed.
 
 ## Intent
 
@@ -30,7 +30,8 @@ Questions and discussion end at the architect in both, so a question never rebui
 
 ## Goals
 
-- A new session is an html-it deck unless the user picks another design system or slide style.
+- A new session is an html-it deck unless the user picks another design system or slide style, or
+  has a personal default that says otherwise.
 - The user's data reaches the story: Genie Agents, Genie One, MCP connections, and AI Gateway
   services, through the architect and data analyst as today.
 - The architect sees the html-it deck as it is on screen, so "topic 3" means the third topic.
@@ -40,7 +41,8 @@ Questions and discussion end at the architect in both, so a question never rebui
 - The story writer asks for a whole-slide script on every topic with builds, retries once when any
   is missing, and lists any still missing in its chat reply.
 - Stop, timeout, and restore undo an html-it turn exactly as they undo a slides turn.
-- MCP callers (`create_deck`, `get_deck_status`, `edit_deck`, `get_deck`) work on html-it decks.
+- MCP callers (`create_deck`, `get_deck_status`, `edit_deck`, `get_deck`) work on html-it decks, and
+  a failed html-it turn reports as failed.
 - An admin can make another design system the default again with Tellr's existing controls.
 
 ## Non-goals
@@ -52,6 +54,8 @@ Questions and discussion end at the architect in both, so a question never rebui
 - Merging the existing design system's logos and icons into html-it decks. That is the next PR, and
   this PR's body says so. An html-it deck carries the official Databricks lockup and Lucide icons,
   as html-it builds it today.
+- Images in html-it decks. html-it stories have no image field, so the architect's image tool is not
+  offered on an html-it deck.
 - Editable text in exported slides. An html-it export is one picture per topic.
 - A one-click Google Slides export (see "Follow-up if Morgan approves html-it 0.5.4").
 - Click-to-rewrite editing, and Tellr's per-slide editing tools, on html-it decks.
@@ -80,24 +84,26 @@ and the live-name index it relies on exist.
 
 - **Identity.** The html-it row is the one with `created_by = "system:htmlit"`. Nothing else makes a
   design system an html-it deck. An imported bundle whose manifest happens to carry
-  `"x-tellr-deck-kind"` is an ordinary design system, and an admin's edit cannot turn the built-in row
-  into one (see "Admin actions").
-- **Run once.** The step does nothing if any row with that `created_by` exists, active or deleted. It
-  is also recorded in `data_migrations` (`_data_migration_applied` at `src/core/database.py:2336`,
-  `_record_data_migration` at `:2353`). `_data_migration_applied` returns None when that table does
-  not exist (`:2345`), and the step then relies on the `created_by` check alone, so it still runs only
-  once.
+  `"x-tellr-deck-kind"` is an ordinary design system, and an edit to the built-in row's manifest
+  cannot change what it is.
+- **When it runs.** The step does nothing if any row with that `created_by` exists, active or
+  soft-deleted, and it is recorded in `data_migrations` (`_data_migration_applied` at
+  `src/core/database.py:2336`, `_record_data_migration` at `:2353`). With the `data_migrations` row
+  present, it never runs again. `_data_migration_applied` returns None when that table does not
+  exist (`:2345`); the step then relies on the `created_by` check alone. So on an install with no
+  `data_migrations` table, an admin's **hard** delete of the row (`delete_design_system` with
+  `hard_delete`, `src/api/routes/settings/design_systems.py:776`, the `db.delete` at `:797`) means the
+  next boot seeds it again, and makes it the default again. A soft delete does not.
 - **What it writes, in one savepoint** (`conn.begin_nested()`), when no such row exists:
   1. a `design_system` row (`src/database/models/design_system.py:109`) with `created_by =
      "system:htmlit"`, `published = True`, a one-line description, and `manifest_json = {"name":
      <name>, "x-tellr-deck-kind": "htmlit"}`;
-  2. the org default, the way `set_default_design_system` does it
-     (`src/api/routes/settings/design_systems.py:821`): clear `is_default` on every other row, then
-     set it on this one.
+  2. the org default, the way `set_default_design_system` does it (`design_systems.py:821`): clear
+     `is_default` on every other row, then set it on this one.
 - **Name clash.** The live-name partial unique index `uq_design_system_name_active`
   (`src/database/models/design_system.py:226`) rejects a second live "html-it deck". The step tries
   "html-it deck", then "html-it deck (built in)", then "html-it deck (built in 2)". Any other error
-  rolls back the savepoint and is logged; startup carries on, and the next boot tries again. A failed
+  rolls back the savepoint and is logged. Startup carries on, and the next boot tries again. A failed
   seed never aborts `_run_migrations`' transaction (`src/core/database.py:462`).
 - **Survives the existing readers.** The minimal manifest must pass the style compiler
   (`ensure_compiled_style_content_current`, reached from `src/services/agent_resolution.py:144`) and
@@ -112,18 +118,26 @@ not change.
 ### The off switch, and admin actions on the row
 
 - **Off switch.** An admin makes another design system the default (`set-default`,
-  `design_systems.py:821`), or clears the default (`clear-default`, `:865`), for example on an
-  install whose old default was a slide style. Because the seed runs once, either choice sticks.
-  Deleting the row also works.
-- **Admin actions.** Settings hides Edit, Replace bundle, Templates, and Assets for the html-it row,
-  and the API refuses them for it with 409 "The html-it design system is built in": `PUT /{ds_id}`
-  (`:694`), template and asset writes, and the import that replaces a bundle. Set default, clear
-  default, and delete stay.
+  `design_systems.py:821`), or clears the default (`clear-default`, `:865`), for example on an install
+  whose old default was a slide style. Either choice sticks. Deleting the row also works (see the
+  hard-delete note above).
+- **What an admin can change.** The Settings detail panel's only edit control is Rename
+  (`frontend/src/components/config/DesignSystemDetailPanel.tsx`, `ds-rename-button`). It stays, and
+  so do set default, clear default, and delete. `PUT /{ds_id}` (`design_systems.py:694`) can also
+  replace `manifest_json` and the tokens. For the html-it row it accepts only `name` and
+  `description`, and answers 409 "The html-it design system is built in" to anything else.
+- **What is not there.** There is no Replace-bundle control and no asset write route: an import
+  always creates a new row (`design_systems.py:537`), and `import_bundle` refuses a live name with a
+  409 (`src/services/design_system_service.py:719` to `:726`). The only template writes are set and
+  clear default template (`design_systems.py:990`, `:1030`), which find no template on the html-it
+  row and answer 404 as today.
+- **The panel.** For the html-it row, the panel shows one line in place of its empty colors, fonts,
+  and templates: "Built in. html-it builds these decks with its own Databricks look."
 
 ### Which sessions are html-it decks
 
 `htmlit_deck.session_kind(session_id)` answers `"htmlit"` or `"slides"` from stored facts, read on the
-deck owner's session (the `_get_deck_owner_session` hop `resolve_engine_mode` uses,
+deck owner's session (the `_get_deck_owner_session` hop that `resolve_engine_mode` uses,
 `src/api/services/chat_service.py:152`):
 
 1. the owner has a `session_htmlit_decks` row → `"htmlit"`;
@@ -140,22 +154,44 @@ turn ends with Tellr's usual failure message. This follows `resolve_engine_mode`
 database error "is not an answer" (`chat_service.py:178`, #271 C24). Only two readers fall back
 quietly, logging the error: `GET /slides` (it answers "no html-it deck") and the dropdown.
 
-### Legacy decks never get the html-it design system
+### Legacy decks never keep the html-it design system
 
-`deck_mode` is NULL when a session is created, and locks at the first message, in
-`SessionManager.add_user_message` (`src/api/services/session_manager.py:2101`; the lock at `:2156` to
-`:2171`). The browser seeds the default design system itself (`frontend/src/contexts/AgentConfigContext.tsx:276`),
-so a Legacy session can be created holding the html-it row. The fix sits where the lock happens: when
-the lock chooses `'legacy'` and the owner's `agent_config.design_system_id` is the html-it row, the
-same transaction clears `design_system_id` and seeds the default slide style
-(`get_default_slide_style_id`), as `_apply_org_default_style_source` (`src/api/routes/chat.py:326`)
-would have with no default design system. Rule 3's `deck_mode` check is the backstop.
+The server is the authority. One helper, `htmlit_deck.strip_for_legacy(agent_config, deck_mode)`,
+removes the html-it row from a config when `deck_mode = 'legacy'`. When that leaves no style source,
+it seeds the default slide style (`get_default_slide_style_id`), as `_apply_org_default_style_source`
+(`src/api/routes/chat.py:326`) would with no default design system. Three writers call it:
+
+- **The lock.** `deck_mode` is NULL at creation and locks at the first message, in
+  `SessionManager.add_user_message` (`src/api/services/session_manager.py:2101`; the lock at `:2156`
+  to `:2171`). When the lock chooses `'legacy'`, the same transaction applies the helper to the
+  owner's stored config.
+- **The chat config sync.** Every browser chat request carries `agent_config`
+  (`frontend/src/services/api.ts:1050`, `:1143`). `_maybe_create_session` writes it over the stored
+  config on an existing session (`chat.py:537` to `:548`). It applies the helper first, using the
+  owner's `deck_mode`.
+- **The agent-config PUT** (`src/api/routes/agent_config.py:270`), the same way.
+
+The browser follows the server:
+
+- the browser sends the Deck Mode it wants with each chat request (`deck_mode`,
+  `frontend/src/services/api.ts:1051`, `:1144`). After the first message it sends with `'legacy'`, it
+  re-reads the session's config (`GET /api/sessions/{id}/agent-config`, `agent_config.py:208`), so it
+  stops resending the html-it row;
+- the dropdown disables the html-it entry on a Legacy deck, with the tooltip "html-it decks run on
+  Agent mode."
+
+Rule 3's `deck_mode` check stays as a backstop. A test sends two messages on a Legacy session whose
+browser config still names the html-it row, and asserts that the stored config after each holds no
+html-it row and holds the default slide style.
 
 ### New sessions and the dropdown
 
 - New sessions take the org default through the paths that exist: `_apply_org_default_style_source`
-  (`chat.py:326`), the browser mirror (`AgentConfigContext.tsx:276`), and MCP `create_deck`
-  (`src/api/mcp_server.py:452`, default seeded at `:507`). None of them changes.
+  (`chat.py:326`), the browser's seeding (`frontend/src/contexts/AgentConfigContext.tsx:441` to `:450`,
+  with the resolver at `:276`), and MCP `create_deck` (`src/api/mcp_server.py:452`, the default
+  seeded at `:507`). None of them changes.
+- A user's own preferred design system or slide style still outranks the org default
+  (`AgentConfigContext.tsx:420` to `:438`), as today. Such a user gets their own choice, not html-it.
 - The design-system list response gains `deck_kind: "htmlit" | null`, set from `created_by`. The
   dropdown (`frontend/src/components/AgentConfigBar/AgentConfigBar.tsx:785`) lists the html-it entry
   first.
@@ -164,10 +200,10 @@ would have with no default design system. Rule 3's `deck_mode` check is the back
   style clear each other (`AgentConfigBar.tsx:826`), so this covers both selectors and "None":
   - on an html-it deck: every other design system, every slide style, and "None";
   - on a slides deck: the html-it entry.
-  
+
   The backend rule decides; the tooltip explains it.
 - The architect's `design_system_library` payload (`_design_system_library`,
-  `src/services/graph/nodes.py:1019`, used at `:4910`) leaves out the html-it row on a slides deck and
+  `src/services/graph/nodes.py:1019`, used at `:4910`) leaves out the html-it row on a slides deck, and
   is empty on an html-it deck, so the architect never proposes a design-contract change that would
   switch a deck's kind.
 
@@ -175,64 +211,106 @@ would have with no default design system. Rule 3's `deck_mode` check is the back
 
 ### Turn state
 
-`invoke_graph` (`src/services/graph/builder.py:255`) writes three keys on every invocation, next to
-`describe_only` (`:369`), and `GraphState` (`src/services/graph/state.py`) declares them:
+`invoke_graph` (`src/services/graph/builder.py:255`) writes these keys on every invocation, after the
+pin load (`:345`) and next to `describe_only` (`:369`). `GraphState` (`src/services/graph/state.py`)
+declares each, and each is registered in the closed `_EMPTY_FOR` map (`state.py:59`), because
+`scoped_vals` raises `KeyError` for any key not in it.
 
-- `htmlit_deck`: `scoped(turn_id, session_kind(session_id) == "htmlit")`, read with `scoped_vals`, as
-  `describe_only` is read (`src/services/graph/routers.py:83`).
-- `user_request`: `scoped(turn_id, message)`, the user's message this turn. Neither the architect nor
-  the analyst writes it. Today the message rides on `architect_message`, which the architect
-  overwrites (`nodes.py:5168`) and the analyst overwrites (`nodes.py:6487`).
-- `htmlit_saved`: `scoped(turn_id, None)`. The story writer sets it to `True` or `False`.
+| Key | Written | `_EMPTY_FOR` |
+|---|---|---|
+| `htmlit_deck` | `scoped(turn_id, session_kind(session_id) == "htmlit")` by `invoke_graph` | `False` |
+| `user_request` | `scoped(turn_id, initial["architect_message"])` by `invoke_graph`, the user's message as `_send_message_streaming_graph` seeds it (`chat_service.py:2024`). Neither the architect nor the analyst writes it; both overwrite `architect_message` (`nodes.py:5168`, `:6487`). | `""` |
+| `htmlit_saved` | `scoped(turn_id, None)` by `invoke_graph`; the story writer sets `True` | `None` |
+| `analyst_synthesis` | by `data_analyst_node` (below), with the `turn_scoped_concat` reducer, like `analyst_figures` | `[]` |
 
-`data_analyst_node` also writes `analyst_synthesis: scoped(turn_id, synthesis)` beside
-`analyst_figures` (`nodes.py:6488`), so the story writer has the analyst's answer after the architect
-has replaced `architect_message`.
+`htmlit_deck` is read with `scoped_vals`, as `describe_only` is read (`src/services/graph/routers.py:83`).
+
+**`analyst_synthesis`.** `data_analyst_node` writes `scoped(turn_id, [architect_message])` beside
+`analyst_figures` (`nodes.py:6488`). This is the spotlighted copy the architect already gets
+(`nodes.py:6424` to `:6457`): the analyst's message with its delimiters neutralized and its Genie block
+inside the prompt-injection wrapper. It is not the raw `out.synthesis`. Each analyst run in a turn
+appends one entry, and the story writer joins them in order. The rounds-cap return (`nodes.py:6309`)
+writes `[]`. So a turn with no analyst run, or only the capped one, has none.
 
 ### The architect on an html-it deck
 
 When `scoped_vals(state, "htmlit_deck")` is true, `architect_node` (`nodes.py:4687`) runs in html-it
 mode. It calls the model with the same prompt and payload fields. What changes is what goes into the
-fields, and what it does with the answer.
+fields, how the answer is planned, and where the node returns.
 
 **What it sees.** The story is read once, and the payload's existing fields describe the deck as it
 is on screen:
 
-- `current_deck_spec`: a `DeckSpec` (`src/domain/deck_spec.py:158`) built in memory from the story by
-  `htmlit_deck.architect_view(story)`. It has one `SlideSpec` per topic, in deck order: `position` is
-  the topic's index, `purpose` is its headline, and `content_brief` is its whole-slide script (else its
-  settled script). Title, audience, argument, and call to action come from the story, and
-  `resolved_data.figures` from its key numbers. Nothing is written.
-- `committed_slide_count`: the topic count.
-- `slide_numbering` and `slide_references`: `architect_slide_payload`
-  (`src/domain/slide_numbering.py:366`) over positions `0..n-1`, so "topic 3" and "slide 3" both
-  resolve to the third topic. `slide_numbering` carries ints only (`slide_numbering.py:301`), so the
+- **`current_deck_spec`**: a `DeckSpec` built in memory from the story by
+  `htmlit_deck.architect_view(story)`. Nothing is written. Every required field has a defined value
+  (`src/domain/deck_spec.py:75` to `:110`, `:158` to `:178`):
+
+  | Field | Value |
+  |---|---|
+  | `title` | the story's `title` (required by html-it's schema) |
+  | `audience` | the story's `audience` (required) |
+  | `purpose` | the story's `decision` (required) |
+  | `argument` | the deck's headline (`deck.headline`), else the story's `title` |
+  | `call_to_action` | the story's `next_step` (required) |
+  | `narrative_arc` | the topics' headlines, in deck order |
+  | `design_contract` | `DesignContractRef` naming the html-it row's id, no template, no slide style |
+  | `resolved_data` | `synthesis` "" ; `figures`, one `ResolvedFigure` per story key number (`key` its `label`, `value` its `value`, `source` its `source`, else "html-it story") ; `gaps` [] |
+  | `slides` | one `SlideSpec` per topic, in deck order: `position` the topic's index; `purpose` its headline; `content_brief` its whole-slide script, else its settled script; `assumes` ""; `hands_off` ""; `data_references` []; the optional fields unset |
+
+  A test asserts that `architect_view` validates (`DeckSpec.model_validate`) for both worked examples,
+  the fixture stories, and a first build with no story (which gives no `current_deck_spec`, as today).
+- **`committed_slide_count`**: the topic count.
+- **`slide_numbering` and `slide_references`**: `architect_slide_payload`
+  (`src/domain/slide_numbering.py:357`) over positions `0..n-1`, so "topic 3" and "slide 3" both
+  resolve to the third topic. `slide_numbering` carries only ints (`slide_numbering.py:301`), so the
   headlines travel in `current_deck_spec`.
-- `stage_slide`: always null (the deck frame has no Tellr stage).
+- **`stage_slide`**: always null. The deck frame has no Tellr stage.
 
 No architect prompt change is needed. The prompt already reasons about slides by number and by the
-spec's slides, and a topic is a slide to it. Had a change been needed, it would go through the eval
+spec's slides, and to it a topic is a slide. Had a change been needed, it would go through the eval
 harness and `evals.harness.promote`, per Tellr's rules.
 
-**What it skips.** In html-it mode the node keeps the model call, the answer's sanitising and parse
-retry, the analyst's figures (`_code_owned_genie_figures`, `nodes.py:3580`), its chat message, and its
-gateway and image bookkeeping. It skips everything that plans or writes Tellr slides:
+**What still runs, and why.** Everything from the start of the node to the say, with two changes:
 
-- the build and edit guards in `_plan_answer` (`nodes.py:3156`): the persisted-spec guards, the
-  operations plan (`_plan_operations_edit`, `:2628`), the position-set guard, the template bindings,
-  and the alignment;
-- every refusal they can raise, and `_degrade_edit` (`:2422`);
-- `_apply_edit_plan` and `apply_slide_layout` (`:2772`, `:2819`; `:5241`);
-- `SlideWriter().insert_pending_slides` (`:5380`);
-- `rereview_committed_slides` (`:5526`);
-- `write_deck_level_columns` (`:5732`), and the `title` writes (`:5658`, `:5714`).
+- the payload reads above;
+- the Gateway tool pass (`_architect_toolset`, `nodes.py:4532`), so architect-bound MCP and Gateway
+  services still reach the turn. **Change:** the `generate_image` tool (`_ImageToolPass`,
+  `nodes.py:4958`) is not bound, because a story cannot place an image;
+- the model call and its parse retry (`nodes.py:4987` and below), and the deck-style sanitiser
+  (`nodes.py:5096`);
+- `_plan_answer` (`nodes.py:3156`), so its operations-ignored rule and its §L4 confirmation note
+  still apply. **Change:** with `htmlit=True` it returns for every intent at the point where it
+  already returns for a non-build intent (`nodes.py:3223`). That point has no persisted-spec guard,
+  operations plan, position-set guard, template binding, alignment, or refusal. A planned html-it
+  answer is therefore never refused, and the node's ask-again loop never fires on one.
+- the Gateway failure notices (`nodes.py:5142`) and the `updates` dict (`:5166` to `:5184`).
 
-It returns `architect_intent`, `architect_message`, and, on a build, the answer's `deck_spec` as the
-story writer's outline.
+**The one early return.** At `nodes.py:5186`, the branch `if intent not in ("build", "edit"):` says
+the architect's message straight away and returns. In html-it mode the node takes that branch for
+every intent: the condition becomes `if intent not in ("build", "edit") or htmlit:`. On a build or an
+edit, before the return, the branch also:
 
-**A pasted story.** When `user_request` already is a whole html-it story (`story_in_message`, kept
-from the prototype), the architect in html-it mode makes no model call. It returns intent `build`
-with the message "Building the deck from the story you gave."
+- merges the code-owned Genie figures into the answer's spec, with the same pure helpers used at
+  `nodes.py:5221` (`_code_owned_genie_figures`, `:3581`, and `_with_genie_figures`);
+- puts the spec into `updates["deck_spec"]`. On a build that is the answer's `deck_spec`; on an edit
+  with none, it is the in-memory `architect_view`.
+
+Every step after that return is skipped by construction, not by a list. That includes:
+
+- the refusal path and `_degrade_edit` (`:5209`);
+- the operations landing and the insert shift;
+- the build or edit say (`:5437`);
+- the blank-slide notices;
+- `classify_spec_change`;
+- the re-review;
+- `_resanitise_committed_deck_style`;
+- the `brand` and `title` state writes (`:5649` to `:5673`);
+- `write_deck_level_columns` (`:5732`).
+
+**A pasted story.** When `scoped_vals(state, "user_request")` already is a whole html-it story
+(`story_in_message`, kept from the prototype), html-it mode makes no model call at all. The architect
+returns intent `build`, says "Building the deck from the story you gave.", and returns through the
+same branch.
 
 ### Routing
 
@@ -241,7 +319,8 @@ with the message "Building the deck from the story you gave."
   runs first and still ends the turn, so the arc-review sweeper never rebuilds an html-it deck.
 - `build_graph` (`builder.py`) adds the `story_writer` node, adds `"story_writer"` to the architect's
   conditional-edge map, and a static edge `story_writer → END`. The router rules in `routers.py`'s
-  docstring hold: one conditional-edge set per node, and no payload key read.
+  docstring hold: one conditional-edge set per node, and no payload key read. The module docstring
+  (`builder.py:18`, "Six nodes") is updated to seven.
 
 | Architect intent | Today | html-it deck |
 |---|---|---|
@@ -256,9 +335,11 @@ with the message "Building the deck from the story you gave."
 A payload built in code from state:
 
 - `request`: `scoped_vals(state, "user_request")`.
-- `outline`: the architect's `deck_spec` on a build, else `architect_view(current_story)`.
-- `data`: this turn's analyst figures (`_turn_analyst_figures`, `nodes.py:3605`),
-  `scoped_vals(state, "analyst_synthesis")`, and the outline's `resolved_data`.
+- `outline`: `state["deck_spec"]`, as the architect's html-it branch wrote it. On a first build that
+  is always the answer's spec, because a build answer must carry a `deck_spec`, and a pasted story
+  needs no outline.
+- `data`: this turn's analyst figures (`_turn_analyst_figures`, `nodes.py:3605`); the joined
+  `scoped_vals(state, "analyst_synthesis")`; and the outline's `resolved_data`.
 - `architect_message`: what the architect told the user this turn.
 - `current_story`: the stored story, or absent on a first build.
 
@@ -270,57 +351,102 @@ Ported from the prototype's `story_for_turn` (`src/services/htmlit_deck.py` on `
   examples, all vendored, plus Tellr's short rules block. The rules add, from 0.5.3: write
   `deck.whole_say` for every topic with builds, in two to four short beats ending on the settled
   question; and use only names and figures from `data` and `request`, never invented ones.
-- **The checks.** `check_story` (schema, then both builds: deck and runbook) and the whole-slide
-  check. The whole-slide check uses `build_demo_deck.whole_say_gaps(deck_html)` (html-it 0.5.3),
-  plus any `deck.whole_say` key that names no topic in the deck. The builder only prints those to
-  stderr (`build_demo_deck.py:184`), so Tellr compares the keys with the deck's topic ids itself.
-- **One retry.** Any check failure, gaps and stray keys included, gets one retry with the problems
-  fed back.
-- **After the retry:**
-  - Schema or build errors block the save. The stored deck is unchanged. The node persists a chat
-    reply, "I could not build an html-it deck from that, so the deck is unchanged:", followed by up
-    to eight of html-it's errors. It sets `htmlit_saved` to `False` and ends the turn normally. It
-    does not raise, so the reply is not replaced by `GRAPH_TURN_FAILED_MESSAGE`
-    (`chat_service.py:265`; the replacement happens at `:2060` to `:2081`).
-  - Gaps or stray keys do not block the save. The chat reply lists them. The presenter then reads
-    that topic's build lines in order, as html-it does.
-- **The save.** One transaction (see "Storage, stop, and save points"), then `htmlit_saved` is set to
-  `True`. The node never renames the session and never makes a save point.
-- **Progress.** Two new `TurnPhase` values, `WRITING_STORY = "writing_story"` and `BUILDING_DECK =
-  "building_deck"` (`src/services/graph/progress.py:65`), ranked after `GATHERING_DATA` in
-  `PHASE_RANK`. Their labels and `frontend/src/types/turnProgress.ts` are added, and the frontend
-  conformance test (`frontend/src/utils/turnProgress.conformance.test.ts`) is updated, so polling
-  clients show "Writing the story" and "Building the deck".
+- **The checks.** `check_story` runs four checks:
+  - the schema;
+  - URL schemes: every string under a key named `url` or `href`, anywhere in the story, must be an
+    absolute `https:` or `http:` URL. The kit's URL fields are `acts[].url` and `resources[].url`,
+    and the kit uses no `mailto:`. This matters because the deck's links open through the sandbox's
+    `allow-popups-to-escape-sandbox`, and the builder does not check schemes;
+  - both builds (deck and runbook);
+  - the whole-slide check: `build_demo_deck.whole_say_gaps(deck_html)` (html-it 0.5.3), plus any
+    `deck.whole_say` key that names no topic in the deck. The builder only prints those stray keys to
+    stderr (`build_demo_deck.py:184`), so Tellr compares the keys with the deck's topic ids itself.
+- **A pasted story.** No model call: `check_story`, then save. If any of the first three checks fails,
+  nothing is saved and the turn fails as below, with the builder's errors listed. Gaps are listed in
+  the reply, as for a written story.
+- **One retry.** For a written or revised story, any check failure, gaps and stray keys included,
+  gets one retry with the problems fed back.
+- **After the retry.** Gaps or stray keys do not block the save. The reply lists them, and the
+  presenter reads that topic's build lines in order, as html-it does. Schema, URL, or build errors
+  block the save and fail the turn (next section).
+- **The save.** One transaction (see "Storage, stop, and save points"). Then `htmlit_saved` is set to
+  `True`, and the node persists its reply as an assistant `llm_response` message, tagged with the
+  turn's request id, after the architect's message. The reply is "Wrote the story and built the
+  html-it deck: N topics." (or "Revised the story and rebuilt…"), plus any gaps listed. The node never
+  renames the session and never makes a save point.
+- **Progress.** Two new `TurnPhase` values (`src/services/graph/progress.py:65`), each with an explicit
+  `PHASE_RANK` after the existing ones (`progress.py:78`):
+  - `WRITING_STORY = "writing_story"`, rank 3: reported when the node starts. The model call, the
+    checks, and the retry all run inside this phase.
+  - `BUILDING_DECK = "building_deck"`, rank 4: reported once the final story has passed its checks,
+    for the save and the final build.
+
+  Phases only move forward (`progress.py:80` to `:86`), so a retry never shows "Writing the story"
+  again after "Building the deck", and it does not need to, because no retry happens after that point.
+  `frontend/src/types/turnProgress.ts` gains both values and their labels, "Writing the story" and
+  "Building the deck". The conformance test (`frontend/src/utils/turnProgress.conformance.test.ts`)
+  is updated. `stopNeedsConfirmation`
+  (`frontend/src/components/ChatPanel/stopGenerationCopy.ts:30`) returns true for both, with the copy
+  "Your deck is being written. If you stop now, the deck goes back to how it was before you sent this
+  message."
+
+### When the story writer fails
+
+A story that still fails its schema, URL, or build checks after the retry fails the turn. The node
+raises `HtmlitStoryNotBuiltError(message)`. Its message is "I could not build an html-it deck from
+that, so the deck is unchanged:", followed by up to eight of html-it's errors, each cut to 300
+characters.
+
+- **The chat.** `_send_message_streaming_graph`'s failure branch (`chat_service.py:2060` to `:2081`)
+  today keeps a `SessionNotFoundError` unwrapped (`:2070`), wraps everything else in
+  `GraphTurnFailedError`, and always emits an `ERROR` event with `GRAPH_TURN_FAILED_MESSAGE`
+  (`:265`). It gains one case: an `HtmlitStoryNotBuiltError` is kept unwrapped, and its `ERROR` event
+  carries the html-it message. So the chat shows that message as the failed turn's reply.
+- **The request.** The job queue's failure path (`src/api/services/job_queue.py:392` to `:407`) rolls
+  the turn back with `error_message=str(e)`, so the request's status is `error` with the html-it
+  message. Nothing was saved, so the rollback changes nothing in the deck.
+- **MCP.** `get_deck_status` reports a request in `error` as `"status": "failed"` with that message,
+  as it does for every failed turn. It is never a clarification.
 
 ### The model call
 
-The story writer uses Tellr's own adapter, so it gets the Gateway tag, the retry policy, the process
-limiter, the system client, and token usage like every graph call:
+The story writer goes through Tellr's runtime, so the call is resolved, recorded, and attributed like
+every other agent call:
 
-- `DatabricksModelAdapter().invoke(agent_key="builder", configuration=..., schema=StoryAnswer,
-  prompt=...)` (`src/services/agent_runtime.py:601`). The adapter builds its client with
-  `gateway_chat_model(component="generation", ...)` (`:641`), so usage counts in
-  `system.ai_gateway.usage` (PR #396). `StoryAnswer` is a one-field model, `story: dict[str, Any]`.
-  The adapter binds it as the output tool, and `check_story` validates what comes back.
-- `configuration` is `saved_model_configuration(definition.content.model)` (`agent_runtime.py:228`)
-  of the `builder` definition in **the session's pinned release**. It is resolved through a small new
-  `AgentRuntime.resolve_definition(graph_release_id, agent_key)`, which has `run`'s exact error mapping
-  (`agent_runtime.py:1061` to `:1087`). The pinned release's endpoint and its own `max_tokens` apply,
-  with no override. A story cut short by a low `max_tokens` fails the schema check; it is retried once,
-  then reported as above. The eval logs each story's size, so a tight limit shows up there.
-- A `ModelProviderUnavailableError` becomes `PinnedInvocationEndpointError` (`src/services/persisted_graph_release.py:105`),
-  as `_run_resolved` does (`agent_runtime.py:1353`), so `_send_message_streaming_graph` shows its
-  pinned-configuration error, as for every other node.
-- The runtime's agent-key check (`MODEL_DRIVEN_AGENT_KEYS`) is not touched. If an existing AST test
-  pins every resolve path to `run`'s, `resolve_definition` is added to it.
+- **A new runtime entry point.** `AgentRuntime.run_code_owned_prompt(agent_key, graph_release_id,
+  prompt, schema, assembly_context)` (`src/services/agent_runtime.py`).
+  - It resolves the definition with `run`'s exact role check and loader try/except
+    (`agent_runtime.py:1061` to `:1087`).
+  - It takes the definition's model configuration (`saved_model_configuration`, `:228`): the pinned
+    release's endpoint and its own `max_tokens`, with no override.
+  - It records the call through the same identity sink `_run_resolved` uses (`:1306` to `:1375`):
+    release, definition revision, `content_hash`, and the root and actor sessions from the assembly
+    context.
+  - It invokes the model adapter with the code-owned prompt and schema, in place of the assembled
+    ones.
+  - It maps `ModelProviderUnavailableError` to `PinnedInvocationEndpointError`
+    (`src/services/persisted_graph_release.py:105`), as `_run_resolved` does (`:1353`), so
+    `_send_message_streaming_graph` shows its pinned-configuration error, as for every other node.
+- **The call.** The story writer passes `agent_key="builder"`, the session's pinned
+  `graph_release_id`, and `StoryAnswer`, a one-field schema `story: dict[str, Any]`. `check_story`
+  validates what comes back.
+- **The client.** `DatabricksModelAdapter` builds its client with `gateway_chat_model(component=
+  "generation", ...)` (`agent_runtime.py:641`), so usage counts in `system.ai_gateway.usage` (PR #396).
+  Its `call_model` retries and limiter apply, and their log lines name `builder`. That is acceptable,
+  because the endpoint and limits are the builder's.
+- **Tests.** `test_run_published_baseline_resolves_exactly_as_run_does`
+  (`tests/unit/test_agent_runtime.py:1679`) is extended to assert that `run_code_owned_prompt`'s
+  resolution matches `run`'s, statement for statement.
+- **Limits.** A story cut short by a low `max_tokens` fails the schema check, is retried once, then
+  fails the turn as above. The eval logs each story's size, so a tight limit shows up there.
 
 ### Why the story writer is not a Graph Release role
 
 Graph Releases are built around exactly seven roles:
 
 - `AgentKey` and `GRAPH_V1_AGENT_KEYS` (`src/services/graph_definition_manifest.py:61`, `:70`);
-- the bootstrap's `_EXPECTED_AGENT_KEYS` (`src/services/graph_configuration_bootstrap.py:41`), which
-  is checked against every persisted release (`:132`);
+- the bootstrap's `_EXPECTED_AGENT_KEYS` (`src/services/graph_configuration_bootstrap.py:41`), checked
+  against every persisted release (`:132`);
 - the code-ship comparison of "the active release's seven definitions" with "the packaged manifest's
   seven" (`src/services/graph_configuration_shipping.py:1`);
 - a frozen manifest that "has no generator since #271";
@@ -331,9 +457,9 @@ hand-edited a role, the code-ship would publish nothing until an admin adopted i
 
 So in this PR the story writer's prompt is code-owned and versioned with the vendored kit: it is
 html-it's own guide, schema, and examples, and html-it's releases are where it changes. It borrows
-the builder role's endpoint and limits. **Robert has nothing to do beyond review and merge:** no
-release to publish, and no admin step after deploy. Making the story writer a tunable Graph Release
-role is a follow-up if Robert wants one.
+the builder role's endpoint and limits, and its calls are recorded under that role's definition.
+**Robert has nothing to do beyond review and merge:** no release to publish, and no admin step after
+deploy. Making the story writer a tunable Graph Release role is a follow-up if Robert wants one.
 
 ## Storage, stop, and save points
 
@@ -345,32 +471,54 @@ role is a follow-up if Robert wants one.
   `src/core/database.py:1574`).
 - **The deck row.** The mutation log needs a `session_slide_decks` row: `record_shared_deck_mutation`
   requires one (`src/services/shared_deck_attribution.py:64`), and the event table's check constraint
-  allows only the existing operation names (`src/database/models/session.py:501`). So the save creates
-  the owner's deck row if there is none, with the story's title and no slides, and records
-  `operation="save_deck", object_type="deck"`. This is the only `session_slide_decks` write on an
-  html-it turn. The architect's deck-level write stays skipped.
+  allows only the existing operation names (`src/database/models/session.py:505` to `:511`). So the
+  save creates the owner's deck row if there is none, and sets its `title` to the story's title and
+  its `slide_count` to the topic count, with no slides. It records `operation="save_deck",
+  object_type="deck"`. This is the only `session_slide_decks` write on an html-it turn; the
+  architect's deck-level write stays skipped.
+  - **What readers show.** The session lists read the deck row: `has_slide_deck` and `slide_count`
+    (`src/api/services/session_manager.py:1575`, `:1576`; `src/api/routes/sessions.py:275`, `:276`).
+    So an html-it deck lists as a deck with its topic count. Neither list renders slide thumbnails. The
+    MCP preview has its own html-it builder (see "MCP").
 - **The save transaction.** `fence_turn_write(db)` (`src/services/generation_fence.py:63`), then the
-  story upsert (version + 1), the deck row if needed, and the mutation record, in one transaction, as
-  `SlideWriter` does (`src/api/services/slide_repository.py:214`, `:279`). A stopped turn's write is
-  refused by the fence. A contributor's save is attributed to the contributor, so `_foreign_change_since`
+  story upsert (version + 1), the deck row, and the mutation record, all in one transaction, as
+  `SlideWriter` does (`src/api/services/slide_repository.py:214`, `:279`). The fence refuses a stopped
+  turn's write. A contributor's save is attributed to the contributor, so `_foreign_change_since`
   (`src/services/generation_rollback.py:384`) sees it.
-- **Stop and rollback.** `take_generation_snapshot` (`generation_rollback.py:183`) also records the
-  owner's `session_htmlit_decks` row, or "no row". `_restore_deck` (`:436`) puts it back, or deletes
-  a row the turn created, in the same restore. So a Stop, a timeout, or an orphan recovery undoes the
-  story with everything else, and the seal (`seal_generation`, `:305`) is the commit point as today.
+- **Stop and rollback.**
+  - **Where the story is kept.** `GenerationSnapshot` (`src/database/models/generation_snapshot.py:24`
+    to `:38`) gains a nullable column, `htmlit_deck_json`, added by a `_migrate_*` step beside
+    `_migrate_generation_snapshots` (`src/core/database.py:1526`). NULL means the owner had no
+    `session_htmlit_decks` row; otherwise it holds `{"story_json", "version"}`.
+  - **Taking it.** `take_generation_snapshot` (`generation_rollback.py:183`) fills the column.
+  - **Restoring it.** `_restore_deck` (`:436`) restores the story **first**, before its
+    `if not snapshot.deck_present:` early return (`:453` to `:460`). It deletes a row the turn created,
+    or puts the old story and version back. So a Stop, a timeout, or an orphan recovery undoes the
+    story with everything else, on a first build too. The seal (`seal_generation`, `:305`) is the
+    commit point, as today.
+  - **Tests.** Stop after the save on a first build (the story row and the deck row both go), and Stop
+    after the save on an edit (the previous story and version return).
 - **Save points.** There is still one save point per completed turn, minted after the seal, never in a
-  node (`chat_service.py:2187` to `:2229`). On an html-it deck it is minted only when `htmlit_saved`
-  is true, and is described as "html-it deck: wrote the story" or "html-it deck: revised the story".
-  `SessionManager.create_version` (`src/api/services/session_manager.py:3529`) adds `htmlit_story` to
-  the save point's `deck_json` whenever the owner has a story. So `POST /versions/create`
-  (`src/api/routes/slides.py:742`) on an html-it deck saves the story too. `restore_version`
-  (`session_manager.py:3816`) writes it back inside its own transaction, as the prototype does.
+  node (`chat_service.py:2187` to `:2229`).
+  - **When.** On an html-it deck, it is minted only when `htmlit_saved` is true, and described as
+    "html-it deck: wrote the story" or "html-it deck: revised the story".
+  - **The story goes in.** `SessionManager.create_version` (`src/api/services/session_manager.py:3529`)
+    adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story. So
+    `POST /versions/create` (`src/api/routes/slides.py:742`) on an html-it deck saves the story too.
+  - **Restore.** `restore_version` (`session_manager.py:3816`) writes the story back inside its own
+    transaction, as the prototype does.
+- **Duplicate.** `SessionManager.duplicate_session` (`session_manager.py:1693`), behind `POST
+  /{session_id}/duplicate` (`src/api/routes/sessions.py:676`), copies the story into the new session:
+  - from the live deck, it copies the owner's current story;
+  - with `version_number`, it copies that save point's `htmlit_story`.
+
+  So a copy of an html-it deck is an html-it deck.
 - **Title.** One writer: the existing first-message title generation (`run_title_gen`,
-  `chat_service.py:2086`). The story writer does not rename the session, and the architect's title
-  write is skipped in html-it mode.
-- **MCP.** The turn's `COMPLETE` metadata carries `htmlit_saved`. `deck_changed`
-  (`src/api/mcp_server.py:941`) is true only when the intent is `build` or `edit` **and**
-  `htmlit_saved` is not `False`.
+  `chat_service.py:2086`). The story writer does not rename the session. In html-it mode the
+  architect returns before its `title` state write, and before `write_deck_level_columns`.
+- **MCP.** The turn's `COMPLETE` metadata carries `htmlit_saved`. On a completed turn, `deck_changed`
+  (`src/api/mcp_server.py:941`) is true only when the intent is `build` or `edit` **and** `htmlit_saved`
+  is true. A failed save never completes the turn (see "When the story writer fails").
 
 ## Building and serving the deck
 
@@ -380,8 +528,8 @@ role is a follow-up if Robert wants one.
   - `deck_presenter.html`, which is the vendored `template-present-notes.html` as is.
 - **Cache [call].** Built HTML is cached in process, keyed by the SHA-256 of the story JSON and the
   vendored kit version, with a small bound (64 entries). Opening Present loads the deck three times
-  (the deck, then the presenter's two previews), so this keeps it to one build. `topic_count`,
-  `whole_say_gaps`, and the MCP preview read the same cached deck.
+  (the deck, then the presenter's two previews), so the cache keeps it to one build. `topic_count`,
+  `whole_say_gaps`, `architect_view`'s headlines, and the MCP preview read the same cached deck.
 - **Kit upgrades.** A newer vendored kit rebuilds every deck in its current template. If a stored
   story no longer builds, the deck route returns a 200 page, under the same headers, saying "This deck
   was made with an earlier html-it. Send any message in the chat to rebuild it." The next build or
@@ -396,13 +544,15 @@ role is a follow-up if Robert wants one.
   `HtmlitDeckFrame` in place of `SlideViewer`
   (`frontend/src/components/SlideViewer/SlideViewer.tsx`, mounted from
   `frontend/src/components/Layout/AppLayout.tsx`). The frame is named `htmlit-deck`, which html-it's
-  host protocol needs.
+  presenter needs to find the deck.
 - **Present.** It is html-it's own presenter (`template-present-notes.html`, 0.5.3), opened in one of
   two ways:
   - the deck's own Present button;
   - Tellr's Present button, through html-it's host protocol. Tellr sends `{type: "htmlit:host-cmd",
-    cmd: "state"}` and reads the `presenter` link from `htmlit:host-state`. That link is relative, so
-    Tellr resolves it against the deck frame's URL.
+    cmd: "state"}` and reads the `presenter` link from `htmlit:host-state`.
+    - The link is relative, so Tellr resolves it against the deck frame's URL.
+    - Tellr opens it with `window.open` **without** `noopener`. The presenter finds the deck through
+      `window.opener` and the frame named `htmlit-deck` (`template-present-notes.html:195` to `:221`).
 
   Tellr's own presenter window (`/sessions/:id/present`,
   `frontend/src/components/Presenter/PresenterPage.tsx`) is not used for an html-it deck. Opened
@@ -412,8 +562,8 @@ role is a follow-up if Robert wants one.
   returns to the default. html-it already handles the blocked storage without errors (the `PANES_KEY`
   block in `template-present-notes.html`). The PR body says so.
 - **Editing.** Chat edits revise the story and rebuild the whole deck. Tellr's per-slide tools are
-  hidden for an html-it deck: "Edit slide HTML" and `HTMLEditorModal`, reorder, duplicate, delete,
-  insert, the notes editor, and verification.
+  hidden for an html-it deck: "Edit slide HTML" and `HTMLEditorModal`, reorder, duplicate slide,
+  delete, insert, the notes editor, and verification.
 - **The deck's own Edit button** stays. It lets the user pick part of a slide and write what should
   change. With no host unlocking Send (`htmlit:edit-host`, in `examples/demo-package/DEMO_DECK.html`),
   Send copies the request to the clipboard (the frame allows `clipboard-write`). The user then pastes
@@ -429,21 +579,24 @@ role is a follow-up if Robert wants one.
 For an html-it deck these return 409 "This is an html-it deck. Change it through the chat.", or, for
 exports, 409 "This is an html-it deck. Export it from the deck's Print menu.":
 
-- slides (`src/api/routes/slides.py`): `POST ""` (`:190`), `PUT /reorder` (`:278`), `PATCH /{index}`
-  (`:348`), `PATCH /{index}/notes` (`:418`), `POST /{index}/duplicate` (`:476`), `DELETE /{index}`
-  (`:546`), `PATCH /{index}/verification` (`:623`), `PATCH /versions/{n}/verification` (`:787`),
-  `POST /versions/sync-verification` (`:842`);
-- verification (`src/api/routes/verification.py`): `POST /api/verification/{slide_index}` (`:111`),
-  `POST /api/verification/{slide_index}/feedback` (`:298`);
-- export (`src/api/routes/export.py`): `POST /api/export/pptx` (`:541`), `/pptx/async` (`:725`),
-  `/pptx/editable/from-records` (`:948`), `/pptx/editable/from-images` (`:1015`), `/pptx/editable`
-  (`:1065`), `/pptx/editable/huashu/from-html` (`:1399`);
-- Google Slides (`src/api/routes/google_slides.py`): `POST /api/export/google-slides` (`:361`),
+- **Slides** (`src/api/routes/slides.py`):
+  - `POST ""` (`:190`), `PUT /reorder` (`:278`);
+  - `PATCH /{index}` (`:348`), `PATCH /{index}/notes` (`:418`), `POST /{index}/duplicate` (`:476`),
+    `DELETE /{index}` (`:546`), `PATCH /{index}/verification` (`:623`);
+  - `PATCH /versions/{n}/verification` (`:787`), `POST /versions/sync-verification` (`:842`).
+- **Verification** (`src/api/routes/verification.py`): `POST /api/verification/{slide_index}` (`:111`),
+  `POST /api/verification/{slide_index}/feedback` (`:298`).
+- **Export** (`src/api/routes/export.py`):
+  - `POST /api/export/pptx` (`:541`), `/pptx/async` (`:725`);
+  - `/pptx/editable/from-records` (`:948`), `/pptx/editable` (`:1065`),
+    `/pptx/editable/huashu/from-html` (`:1399`);
+  - `/pptx/editable/from-images` (`:1015`), whose `session_id` is optional (`:1020`), so it refuses
+    only when one is sent and names an html-it deck.
+- **Google Slides** (`src/api/routes/google_slides.py`): `POST /api/export/google-slides` (`:361`),
   `/from-records` (`:547`), `/from-huashu` (`:619`).
 
-The version routes `POST /versions/create` (`:742`, covered by `create_version` above), `GET
-/versions`, `GET /versions/current`, `GET /versions/{n}`, and `POST /versions/{n}/restore` keep
-working.
+These routes keep working: `POST /versions/create` (`:742`, covered by `create_version` above),
+`GET /versions`, `GET /versions/current`, `GET /versions/{n}`, and `POST /versions/{n}/restore`.
 
 ## Exports
 
@@ -464,16 +617,22 @@ be edited in PowerPoint or Google Slides. The PR body says so.
 
 ## MCP
 
-- `create_deck` and `edit_deck` need no change: both run on the graph engine (`src/api/mcp_server.py:559`,
-  `deck_mode="agent"`), so they reach the story writer.
-- `get_deck_status` (when ready) and `get_deck` build their reply in `_build_deck_reply`
-  (`src/api/mcp_server.py:624`). For an html-it deck it sets `slide_count` to the topic count and calls
-  a new `build_htmlit_preview(deck_html, deck_url)` in `src/services/mcp_deck_preview.py`. The preview
-  is the deck title, an ordered list of the topics' headlines read from the built deck's topic
-  headers, and the line "Preview: open the full html-it deck in tellr", with the link. It is a few
-  kilobytes, well under `MCP_RESULT_BUDGET_BYTES` (`mcp_deck_preview.py:32`). The JSON part keeps
-  its shape.
-- `deck_changed` follows `htmlit_saved` (see "Storage, stop, and save points").
+- `create_deck` and `edit_deck` need no change: both run on the graph engine
+  (`src/api/mcp_server.py:559`, `deck_mode="agent"`), so they reach the story writer.
+- `get_deck_status` and `get_deck` read `reply` from the turn's last assistant `llm_response` row
+  (`mcp_server.py:924` to `:931`). That is the story writer's reply on a saved turn, and the
+  architect's on a `discuss` or `ask_data` turn.
+- When ready, both build their reply in `_build_deck_reply` (`mcp_server.py:624`). For an html-it deck
+  it sets `slide_count` to the topic count and calls a new `build_htmlit_preview(deck_html, deck_url)`
+  in `src/services/mcp_deck_preview.py`. The preview is:
+  - the deck title;
+  - an ordered list of the topics' headlines, read from the built deck's topic headers;
+  - the line "Preview: open the full html-it deck in tellr", with the link.
+
+  It is a few kilobytes, well under `MCP_RESULT_BUDGET_BYTES` (`mcp_deck_preview.py:32`). The JSON
+  part keeps its shape.
+- `deck_changed` follows `htmlit_saved`. A failed save is a failed request (see "When the story writer
+  fails").
 - Speaker notes and read-aloud scripts never appear in the reply. A new test mirrors
   `test_get_deck_reply_keeps_speaker_notes_out` (`tests/unit/test_mcp_server.py:4039`) for an html-it
   deck.
@@ -514,6 +673,8 @@ The prototype's design, with tighter resource limits.
   - `frame-src 'self'` lets the presenter show the deck in its previews. A browser test proves it holds
     inside an opaque origin.
   - The editor's frame carries the same sandbox list.
+  - Links the deck opens escape the sandbox, which is why `check_story` allows only `https:` and
+    `http:` URLs in the story.
 - **Framing.** The presenter and runbook allow framing only by Tellr's own pages. `deck.html` allows
   any framer, for a reason. The presenter frames the deck in its "On screen now" and "Up next"
   previews, and the presenter is itself sandboxed, so its origin is opaque. An opaque origin never
@@ -521,21 +682,26 @@ The prototype's design, with tighter resource limits.
   The trade-off, as in Enrich: any page can frame a deck the user can already open. The framed deck is
   still an opaque origin with no access to Tellr, and it has no action that changes anything, so
   framing it gains a page nothing.
-- **`postMessage`.** Tellr acts only on messages whose `event.source` is the deck frame's window and
-  whose `type` it expects (`htmlit:host-state`). It sends commands to the frame with `targetOrigin`
-  `"*"`, because an opaque origin cannot be named, and they carry nothing secret (`state`). The deck
-  acts on host commands only from its parent on its own web origin (html-it's rule, in the vendored
-  `examples/demo-package/DEMO_DECK.html` host listener).
+- **`postMessage`.**
+  - Tellr acts only on messages whose `event.source` is the deck frame's window and whose `type` it
+    expects (`htmlit:host-state`).
+  - Tellr sends `htmlit:host-cmd` with `targetOrigin` `"*"`, because an opaque origin cannot be named.
+    The command carries nothing secret (`state`).
+  - The deck answers `state` from whichever window is its parent, and acts on `builds` only from its
+    parent on its own web origin (`examples/demo-package/DEMO_DECK.html:2490` to `:2492`).
+  - The deck posts `htmlit:host-state`, which carries the presenter's link token, only to its own web
+    origin, which is Tellr's.
 
 ## The vendored kit
 
 - html-it 0.5.3, from Morgan's installed release `/Users/morgan.williams/.claude/plugins/marketplaces/html-it`
   (`plugin.json` 0.5.3, commit `32c31cf`), vendored with the prototype's `scripts/sync_html_it_kit.sh`.
-  The script copies the twelve files the builders and story writer read, and rewrites
-  `src/vendor/html_it/PROVENANCE.md` with the version, commit, and a SHA-256 hash per file.
-  `tests/unit/test_htmlit_deck.py` checks the hashes. 0.5.3's builders read no file outside that list.
-  The built deck's chrome and engine come from `examples/demo-package/DEMO_DECK.html`
-  (`build_demo_deck.py:23`), which is in the list. `template-present-deck.html` is not vendored.
+  - The script copies the twelve files the builders and story writer read, and rewrites
+    `src/vendor/html_it/PROVENANCE.md` with the version, the commit, and a SHA-256 hash per file.
+    `tests/unit/test_htmlit_deck.py` checks the hashes.
+  - 0.5.3's builders read no file outside that list.
+  - The built deck's chrome and engine come from `examples/demo-package/DEMO_DECK.html`
+    (`build_demo_deck.py:23`), which is in the list. `template-present-deck.html` is not vendored.
 - Never vendor from the field copy (`fe-html-it@fe-vibe`, 0.4.1), or from a working clone on another
   branch.
 - 0.5.3 is what carries Morgan's presenter work into Tellr:
@@ -550,11 +716,11 @@ commits ahead of its base `b11fde3`.
 
 | Prototype piece | Here |
 |---|---|
-| `src/services/htmlit_deck.py`: kit loading, render, `check_story`, warnings, storage, `story_in_message`, the prompt | Kept. `session_is_htmlit` becomes `session_kind`, which fails closed on turns. `check_story` adds the whole-slide and stray-key checks. The prompt takes the story-writer payload. The build cache and `architect_view` are new. |
+| `src/services/htmlit_deck.py`: kit loading, render, `check_story`, warnings, storage, `story_in_message`, the prompt | Kept. `session_is_htmlit` becomes `session_kind`, which fails closed on turns. `check_story` adds the URL, whole-slide, and stray-key checks. The prompt takes the story-writer payload. The build cache, `architect_view`, and `strip_for_legacy` are new. |
 | `_send_message_streaming_htmlit` in `chat_service.py`, a side path that skipped the graph | Dropped. Its work moves into the `story_writer` node, and its save point and rename are dropped (see "Storage, stop, and save points"). |
 | `src/database/models/htmlit_deck.py` | Kept without `kit_version`, plus its `_migrate_*` step. |
-| `restore_version` hook in `session_manager.py` | Kept. `create_version` gains the story. |
-| `/htmlit/{file}` route and the `htmlit` block in `sessions.py` | Kept, plus the cache and the fallback page instead of a 500 (prototype `sessions.py:1271`). |
+| `restore_version` hook in `session_manager.py` | Kept. `create_version` and `duplicate_session` gain the story. |
+| `/htmlit/{file}` route and the `htmlit` block in `sessions.py` | Kept, plus the cache, and the fallback page in place of a 500 (prototype `sessions.py:1271`). |
 | `security_headers.py` marker and policies | Kept, plus the resource limits, without `allow-forms`. |
 | `HtmlitDeckFrame.tsx`, the `AppLayout.tsx` switch, the `api.ts` helpers | Kept. The frame gains its name and the Present bridge. |
 | `scripts/sync_html_it_kit.sh`, `src/vendor/html_it/` | Kept, re-vendored at 0.5.3. |
@@ -580,36 +746,58 @@ commits ahead of its base `b11fde3`.
 - **Backend unit tests** (`uv run --no-sync pytest tests/unit`):
   - `session_kind`: its four rules, inactive and imported rows, and fail closed on turns but quiet on
     `GET /slides`.
-  - The seed: runs once; sets the default; survives a later set-default, clear-default, or deletion;
-    takes a suffixed name on a clash; never aborts startup; runs once without `data_migrations`; and
-    the seeded row passes the compiler and the list endpoint.
-  - The admin-action 409s on the html-it row.
-  - The Legacy lock clears the html-it design system and seeds the default slide style.
+  - **The seed:**
+    - it runs once and sets the default;
+    - it survives a later set-default, clear-default, or soft delete;
+    - it takes a suffixed name on a clash, and never aborts startup;
+    - with no `data_migrations` table, it runs once and seeds again after a hard delete;
+    - the seeded row passes the compiler and the list endpoint.
+  - The html-it row's `PUT` accepts a rename, and answers 409 to manifest or token changes.
+  - **Legacy:** the lock clears the html-it design system and seeds the default slide style. The
+    two-message test covers the chat sync and the agent-config PUT.
   - The router: each intent, describe-only, html-it versus slides.
-  - The architect in html-it mode: `architect_view` and the payload fields ("topic 3" resolves to
-    position 2), and an edit with operations and inserts reaches the story writer. Assert that no
-    `session_slides` row is written, and that `write_deck_level_columns` and the title write never
-    run.
-  - A pasted story: no architect model call.
-  - The story writer, with a fake adapter: write; revise; retry on a schema error; retry on gaps and
-    stray keys; gaps after the retry saved and listed; a build error keeps the stored deck, persists
-    the html-it reply, and sets `htmlit_saved` to `False`.
-  - The payload carries `user_request`, the analyst's figures, and `analyst_synthesis`.
-  - The adapter call: `agent_key="builder"`, the pinned release's configuration, and
-    `PinnedInvocationEndpointError` mapped.
-  - Stop after the save rolls the story back; a foreign contributor's save refuses a stop.
-  - Exactly one save point per turn that saved a story, carrying `htmlit_story`, and none on a
-    `discuss` turn. `POST /versions/create` and restore round-trip the story.
-  - Every refused route returns its 409.
-  - The three file routes: their headers (the table above) and the fallback page.
-  - The cache and the kit-compatibility fixtures; the vendored hashes.
-  - The MCP reply, its notes-out test, and `deck_changed` after a failed save.
+  - **The architect in html-it mode:**
+    - `architect_view` validates, and the payload fields resolve "topic 3" to position 2;
+    - `_plan_answer(htmlit=True)` never refuses;
+    - the image tool is not bound;
+    - an edit with operations and inserts reaches the story writer, with no `session_slides` row
+      written, and no `write_deck_level_columns`, no title write, and no say at `:5437`;
+    - a pasted story makes no architect model call.
+  - **State:** the four new keys are in `_EMPTY_FOR`; `user_request` comes from
+    `initial["architect_message"]`; `analyst_synthesis` holds the spotlighted copy, concatenates
+    across two rounds, and is empty after the rounds cap.
+  - **The story writer, with a fake adapter:**
+    - write, and revise;
+    - retry on a schema error, and on gaps and stray keys;
+    - gaps after the retry are saved and listed;
+    - a non-https URL is refused;
+    - a build error keeps the stored deck and raises `HtmlitStoryNotBuiltError`;
+    - a pasted story makes no model call, and a bad one saves nothing;
+    - the reply is an `llm_response` after the architect's message.
+  - **The failure path:** the chat's `ERROR` event carries the html-it message, not
+    `GRAPH_TURN_FAILED_MESSAGE`; the request ends in `error` with that message; MCP reports it as
+    `failed`.
+  - **The runtime entry point:** its resolution matches `run`'s (the extended AST test), the identity
+    sink records the builder definition, the pinned configuration is used, and
+    `PinnedInvocationEndpointError` is mapped.
+  - **Stop:** after the save on a first build and on an edit; a foreign contributor's save refuses a
+    stop.
+  - **Save points:** exactly one per turn that saved a story, carrying `htmlit_story`, and none on a
+    `discuss` turn. `POST /versions/create` and restore round-trip the story. Duplicate, live and from
+    a version, copies it.
+  - Every refused route returns its 409, and `from-images` only with an html-it `session_id`.
+  - The three file routes: their headers (the table above), and the fallback page.
+  - The cache, the kit-compatibility fixtures, and the vendored hashes.
+  - The MCP reply, its notes-out test, and `deck_changed`.
+  - The session lists show an html-it deck with its topic count.
 - **Frontend unit tests** (`npm run test:unit`, Vitest):
   - the frame and its name;
-  - the dropdown's order and its disabled choices (design system, slide style, "None");
-  - the hidden per-slide controls and the Export menu's two lines;
-  - the Present bridge, including the `event.source` check and the relative link;
-  - the new `TurnPhase` labels and the conformance test.
+  - the dropdown's order and its disabled choices (design system, slide style, "None"), including the
+    html-it entry on a Legacy deck, and the config re-read after a Legacy lock;
+  - the hidden per-slide controls, and the Export menu's two lines;
+  - the Present bridge: the `event.source` check, the relative link, and no `noopener`;
+  - the new `TurnPhase` labels, `stopNeedsConfirmation`, and the conformance test;
+  - the html-it row's panel line.
 - **Browser tests**, on the shared headless browser (port 9555):
   - the deck route's CSP lets the deck load its export libraries and fonts;
   - the presenter shows the deck in its previews from an opaque origin;
@@ -634,16 +822,17 @@ commits ahead of its base `b11fde3`.
 Not in this PR. Morgan has not decided. If he approves, this folds in:
 
 - **html-it 0.5.4.** The deck's host listener (`examples/demo-package/DEMO_DECK.html`, the
-  `htmlit:host-cmd` handler, which today acts only on `state` and `builds`) gains `{cmd: "export",
-  format: "pptx", to: "host"}`. The deck then builds the `.pptx` and posts `{type: "htmlit:host-export",
-  version: 1, name, bytes}` to its parent, with `targetOrigin` set to its own web origin, as
-  `htmlit:host-state` does. Like `builds`, it acts only on its parent on its own origin. Released on
-  html-it's `main`, then re-vendored, with the hash check covering `DEMO_DECK.html`.
+  `htmlit:host-cmd` handler at `:2490`, which today acts on `state` and `builds`) gains `{cmd: "export",
+  format: "pptx", to: "host"}`.
+  - The deck builds the `.pptx` and posts `{type: "htmlit:host-export", version: 1, name, bytes}` to
+    its parent, with `targetOrigin` set to its own web origin, as `htmlit:host-state` does.
+  - Like `builds`, it acts only on its parent on its own origin.
+  - Released on html-it's `main`, then re-vendored, with the hash check covering `DEMO_DECK.html`.
 - **`POST /api/export/google-slides/from-pptx`.** Tellr posts the bytes here after checking
   `event.source`.
-  - **Who:** the deck's owner only, because the bytes come from the browser, unlike today's routes,
-    which build from the stored deck (`google_slides.py:574`, `:684`). The session must also be an
-    html-it deck.
+  - **Who:** the deck's owner only, and the session must be an html-it deck. This is stricter than
+    today's routes because the bytes come from the browser, while they build from the stored deck
+    (`google_slides.py:574`, `:684`).
   - **Google auth:** the same checks as `/from-huashu` (`google_slides.py:652` to `:661`).
   - **Size and file checks:** a 50 MB cap enforced while streaming, before buffering. The bytes must
     be a PowerPoint file: a zip whose `[Content_Types].xml` names `presentationml`, read with a bound
@@ -673,7 +862,6 @@ Not in this PR. Morgan has not decided. If he approves, this folds in:
 ## Left to the builder
 
 - The wording of the chat replies and progress labels, in Tellr's existing style.
-- How `architect_view` fills `audience` and `argument` when a story leaves them out (plain defaults).
 - The exact eval sources, within the shape above.
 
 ## How we'll know it works
@@ -688,6 +876,7 @@ Not in this PR. Morgan has not decided. If he approves, this folds in:
 - The PowerPoint file from the Print menu opens in PowerPoint and in Google Slides, one picture per
   topic, with the scripts as notes.
 - An MCP `create_deck`, then `get_deck`, returns an html-it deck, the topic-list preview, and no
-  notes.
-- An existing slides session, and a new Legacy session, behave exactly as before.
+  notes. A story that cannot be built reports as `failed`.
+- An existing slides session, and a new Legacy session, behave exactly as before, over several
+  messages.
 - After an admin sets another default, or clears it, new sessions get Tellr slides.
