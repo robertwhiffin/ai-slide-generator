@@ -20,21 +20,45 @@ import { apiPathMatching } from '../tests/helpers/api-route';
 import { mockSessionWithSlides, TEST_SESSION_ID } from '../tests/helpers/session-helpers';
 
 const VIEWPORT = { width: 1280, height: 800 };
-test.use({ viewport: VIEWPORT, deviceScaleFactor: 2 });
+// A fixed locale and time zone keep the save-points dates, and so the PNG, the
+// same on every machine and every run.
+test.use({ viewport: VIEWPORT, deviceScaleFactor: 2, locale: 'en-US', timezoneId: 'UTC' });
 
 const PADDING = 16;
 const OUT_DIR = resolve(process.env.TIPS_CAPTURE_OUT ?? 'src/tips/images');
 
 type Recipe = (page: Page) => Promise<{ outline: Locator[]; clip: Locator[] }>;
 
-/** Fixture save points for the `save-points` recipe (mock data, not UI). */
-function savePoint(versionNumber: number, description: string, slideCount: number, minutesAgo: number) {
+/**
+ * Fixture save points for the `save-points` recipe (mock data, not UI). Fixed
+ * timestamps, not ones relative to now, so a recapture with no UI change gives
+ * the same PNG; descriptions use the wording the backend writes.
+ */
+function savePoint(versionNumber: number, description: string, slideCount: number, createdAt: string) {
   return {
     version_number: versionNumber,
     description,
-    created_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+    created_at: createdAt,
     slide_count: slideCount,
   };
+}
+
+/**
+ * Waits until nothing on the page is still scrolling. The chat scrolls to its
+ * last message smoothly, so a capture taken too soon catches it part-way and
+ * differs from run to run.
+ */
+async function waitForScrollToSettle(page: Page) {
+  const scrollState = () =>
+    page.evaluate(() => Array.from(document.querySelectorAll('*'), (el) => el.scrollTop).join());
+  let previous = await scrollState();
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(250);
+    const current = await scrollState();
+    if (current === previous) return;
+    previous = current;
+  }
+  throw new Error('the page was still scrolling after 5 s');
 }
 
 /** Opens a saved session that has a deck (mock data). */
@@ -52,9 +76,9 @@ async function openDeckWithSavePoints(page: Page) {
       contentType: 'application/json',
       body: JSON.stringify({
         versions: [
-          savePoint(3, 'Added a summary slide', 4, 5),
-          savePoint(2, 'Edited text on slide 2', 3, 25),
-          savePoint(1, 'Generated 3 slide(s)', 3, 55),
+          savePoint(3, 'Inserted slide 4', 4, '2026-11-20T10:20:00Z'),
+          savePoint(2, 'Edited text on slide 2', 3, '2026-11-20T10:00:00Z'),
+          savePoint(1, 'Generated 3 slide(s)', 3, '2026-11-20T09:30:00Z'),
         ],
         current_version: 3,
       }),
@@ -78,6 +102,9 @@ export const RECIPES: Record<string, Recipe> = {
     await page.getByTestId('toggle-other-tools').click();
     const tools = page.locator('[data-tour="agent-tools"]');
     await expect(tools).toBeVisible();
+    // The tip names these two; fail rather than capture a row without them.
+    await expect(tools.getByTestId('add-tool-genie')).toBeVisible();
+    await expect(tools.getByTestId('add-tool-mcp')).toBeVisible();
     return { outline: [tools], clip: [tools] };
   },
 
@@ -122,7 +149,7 @@ test.describe.configure({ mode: 'serial' });
 test('every screenshot tip has a recipe, and every recipe a tip', () => {
   const tips = bundledTips();
   const ids = new Set(tips.map((t) => t.id));
-  const missing = tips.filter((t) => t.screenshot && !(t.id in RECIPES)).map((t) => t.id);
+  const missing = tips.filter((t) => t.screenshot && !Object.hasOwn(RECIPES, t.id)).map((t) => t.id);
   const stale = Object.keys(RECIPES).filter((id) => !ids.has(id));
   expect(missing, `screenshot: true tips with no recipe: ${missing.join(', ')}`).toEqual([]);
   expect(stale, `recipes for tips that are not bundled (delete them): ${stale.join(', ')}`).toEqual([]);
@@ -141,6 +168,7 @@ for (const [id, recipe] of Object.entries(RECIPES)) {
       });
     }
 
+    await waitForScrollToSettle(page);
     const boxes = [];
     for (const locator of clip) {
       const box = await locator.boundingBox();
