@@ -666,10 +666,18 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   const onScreen = recordRef.current;
   const cached = inputs ? (recordsRef.current.get(inputs.slideId) ?? null) : null;
   if (inputs) {
-    const reusable = cached !== null && canReuse(cached, inputs, pointing);
     if (canEdit) {
+      const reusable = cached !== null && canReuse(cached, inputs, pointing);
       record = reusable ? cached : buildRecord(inputs, pointing);
-    } else if (reusable && cached === onScreen && isBoxOpen(session, cached)) {
+    } else if (
+      cached !== null &&
+      cached === onScreen &&
+      // The grace keeps the document on screen as it was built: SlideViewer drops onAsk together
+      // with editability, so the record's own pointing setting is the one compared (Y2 rebuilds
+      // only an editable stage's records).
+      canReuse(cached, inputs, cached.pointed) &&
+      isBoxOpen(session, cached)
+    ) {
       // C5: editing was switched off with a box open. Keep its document until that box ends
       // (it saves first) or EDIT_GRACE_MS pass. No new box can open meanwhile (S2).
       record = cached;

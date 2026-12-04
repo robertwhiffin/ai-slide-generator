@@ -2922,6 +2922,32 @@ describe('Ask Tellr', () => {
     expect(onActivity).not.toHaveBeenCalled();
   });
 
+  // Task 7 review: SlideViewer passes onAsk only to an editable stage (Y9), so in the app editable
+  // and onAsk switch off in the same render. C5's grace must still keep the open box's document.
+  it('Y7 / C5: editable and onAsk switching off together keep the open box document until it ends, and its commit saves', async () => {
+    useClock();
+    const s = saves();
+    const { update } = renderAsk({ onCommitText: s.fn });
+    const win = frameWin();
+    const editableSrc = srcdoc();
+    expect(editableSrc).toBe(pointedDoc(ASK_0, SCRIPTS_0));
+    frame().focus();
+    await point(frameId('h1'), win);
+    await start(ASK_TITLE, 'text', win);
+
+    update({ editable: false, onAsk: undefined });
+    expect(document.activeElement).toBe(stage());
+    expect(srcdoc()).toBe(editableSrc);
+    expect(askButton()).toBeNull();
+
+    await commit(ASK_TITLE, 'New title', win);
+    expect(s.fn.mock.calls).toEqual([['slide-0', ASK_0.replace('Quarterly review', 'New title')]]);
+    expect(srcdoc()).toBe(editableSrc);
+
+    await end(ASK_TITLE, win);
+    expect(srcdoc()).toBe(todayDoc(ASK_0, SCRIPTS_0));
+  });
+
   // ── Y7: the button and the input ──
 
   it('Y7: the input is a real focused input with its chip, its placeholder and a Send button, in place of the button', async () => {
@@ -3054,6 +3080,17 @@ describe('Ask Tellr', () => {
     fireEvent.keyDown(stage(), { key: 'Escape' });
     expect(askButton()).toBeNull();
     expect(pointedPosts(postSpy).at(-1)).toEqual([]);
+  });
+
+  // Task 7 review (sabotage R3): only a keydown whose target is the stage root itself clears it.
+  it('Y8: Escape on a control inside the stage (the Ask Tellr button) does not clear the set', async () => {
+    renderAsk();
+    await point(frameId('h1'), frameWin());
+    const button = askButton()!;
+    act(() => button.focus());
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(askButton()).not.toBeNull();
+    expect(askInput()).toBeNull();
   });
 
   it('Y8: an edit-key Escape from the frame clears the set only while no box is open, and only from the frame', async () => {

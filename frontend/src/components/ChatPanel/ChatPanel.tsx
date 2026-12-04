@@ -115,7 +115,6 @@ const MESSAGE_ID_READ_LIMIT = 200;
 const readSignInUrl = (value: unknown): string | undefined =>
   typeof value === 'string' && value ? value : undefined;
 
-/** A stored row as the chat shows it. */
 /** Ask Tellr's chip data (metadata.pointed): only a well-formed shape is shown, else nothing. */
 const readPointed = (value: unknown): Message['pointed'] => {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -133,6 +132,7 @@ const readPointed = (value: unknown): Message['pointed'] => {
   return { slide_number: slideNumber, labels: [...(labels as string[])] };
 };
 
+/** A stored row as the chat shows it. */
 const toUiMessage = (msg: SessionMessage): Message => ({
   id: msg.id,
   role: msg.role,

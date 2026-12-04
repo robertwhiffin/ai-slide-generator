@@ -197,4 +197,38 @@ describe('SlideViewer onAskTellr (Y9)', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowRight' });
     expect(position()).toHaveTextContent('2 / 3');
   });
+
+  // Task 7 review (sabotage R6): the stage gets onAsk only while it is editable, so a turn
+  // (insertDisabled) toggles it, and the toggle clears every pointed set (Y2, Y4, Y9).
+  it('a turn clears the pointed set: no button once editing comes back', async () => {
+    const onAskTellr = vi.fn<AskTellr>();
+    const deck = DECK();
+    const viewer = (insertDisabled: boolean) => (
+      <ToastProvider>
+        <textarea aria-label="Chat input" />
+        <SlideViewer
+          slideDeck={deck}
+          deckKey="sess-1"
+          findings={[]}
+          callbacks={callbacks}
+          onReorder={noop}
+          onSlideChange={noop}
+          onSendMessage={noop}
+          sessionId="sess-1"
+          insertDisabled={insertDisabled}
+          onAskTellr={onAskTellr}
+        />
+      </ToastProvider>
+    );
+    const { rerender } = render(viewer(false));
+    await pointAtTitle();
+    expect(askButton()).not.toBeNull();
+
+    rerender(viewer(true));
+    expect(askButton()).toBeNull();
+    rerender(viewer(false));
+    await post({ type: 'tellr:edit-ready', unitCount: 2 }, frameWin());
+    expect(pointIds().length).toBeGreaterThan(0);
+    expect(askButton()).toBeNull();
+  });
 });
