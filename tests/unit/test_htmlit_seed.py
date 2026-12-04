@@ -286,6 +286,22 @@ def test_a_failure_after_the_insert_rolls_back_the_row_and_the_default_switch(mo
     assert inspect(engine).has_table("deck_reviews")
 
 
+def test_with_data_migrations_a_hard_delete_never_reseeds():
+    """The record, not the row, keeps the seed from running again: after an
+    admin's hard delete the next boot seeds nothing and leaves the default alone."""
+    engine = _engine()
+    assert _migration_recorded(engine)
+    with engine.begin() as c:
+        c.execute(DesignSystem.__table__.delete().where(
+            DesignSystem.created_by == htmlit_deck.CREATED_BY))
+    _add_ds(engine, name="Brand", is_default=True)
+    before = _rows(engine)
+    db_mod._run_migrations(engine)
+    assert _rows(engine) == before
+    assert _htmlit(engine) == []
+    assert _defaults(engine) == ["Brand"]
+
+
 def test_without_data_migrations_a_hard_delete_reseeds():
     engine = _engine()
     with engine.begin() as c:
