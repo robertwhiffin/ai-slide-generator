@@ -125,5 +125,6 @@ setup(
     package_data={
         "databricks_tellr_app": ["_assets/**"],
         "src.api": ["fixtures/*.json"],
+        "src": ["vendor/html_it/*", "vendor/html_it/examples/*/*"],
     },
 )

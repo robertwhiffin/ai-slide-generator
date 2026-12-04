@@ -1,0 +1,440 @@
+"""html-it decks in Tellr: html-it's own builder, template, runtime and presenter.
+
+A design system whose manifest sets ``"x-tellr-deck-kind": "htmlit"`` turns a
+session into an html-it deck. Tellr's slide agent does not run for it, and
+Tellr writes no slide HTML. Instead:
+
+1. **The story.** A chat turn yields ONE html-it ``demo_story.json``
+   (``demo_story.schema.json``). A message that already is a story (a tool such
+   as Solution Builder hands one over) is used as is, with no model call.
+   Otherwise one model call writes the story from the message, or revises the
+   current story, following html-it's own story guide (``DEMO_PACKAGE.md``),
+   its schema and its worked example. A story that fails the schema or the
+   builder gets one retry with the errors fed back.
+2. **The build.** html-it's ``build_demo_deck.py`` builds the whole deck from
+   the story, and ``build_demo_runbook.py`` its talk-track runbook. The
+   presenter view is html-it's ``template-present-notes.html``. All three are
+   vendored unchanged in ``src/vendor/html_it`` (see its PROVENANCE.md),
+   loaded in process the way Enrich loads them (``modules/pov_deck.py``).
+3. **The platform.** Tellr stores the story (``HtmlitDeck``), versions it in
+   its save points, checks access with its session permissions, and serves
+   the three built files from one folder path, so the deck opens its
+   presenter by the relative name html-it writes into ``data-notes-url``.
+
+Tellr never edits the built HTML. Changing the deck means changing the story
+and building again, as html-it's guide requires.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import html as _html
+import importlib.util
+import json
+import logging
+import pathlib
+import re
+import sys
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+KIT = pathlib.Path(__file__).resolve().parent.parent / "vendor" / "html_it"
+DECK_KIND_KEY = "x-tellr-deck-kind"
+DECK_KIND = "htmlit"
+FILES = ("deck.html", "deck_presenter.html", "runbook.html")
+PRESENTER_NAME = "deck_presenter.html"
+STORY_KEY = "htmlit_story"  # where a save point's deck_json carries the story
+CREATED_BY = "system:htmlit"
+MAX_FAIL_ERRORS = 8
+MAX_ERROR_CHARS = 300
+_CACHE_MAX = 64
+_cache: "OrderedDict[str, dict[str, str]]" = OrderedDict()
+_cache_lock = threading.Lock()
+# A URL candidate is "scheme:" at the start, followed straight away by a non-space character.
+# "Ratio: 3 to 1" and "Leakage:" are words, not links; "javascript:alert(1)" is a link.
+_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):(?=\S)")
+# Browsers drop tab, newline and carriage return anywhere in a URL, and leading C0 controls and spaces,
+# so the check reads the value the way the browser will.
+_URL_IGNORED = re.compile(r"[\t\n\r]")
+_SECTION = re.compile(r"<section\b([^>]*)>(.*?)</section>", re.S)
+_H1 = re.compile(r"<h1\b[^>]*>(.*?)</h1>", re.S)
+_TAG = re.compile(r"<[^>]+>")
+_ATTR = lambda name: re.compile(rf'\s{name}="([^"]*)"')
+
+
+class HtmlitStoryNotBuiltError(Exception):
+    def __init__(self, errors):
+        self.errors = [str(e)[:MAX_ERROR_CHARS] for e in errors][:MAX_FAIL_ERRORS]
+        super().__init__("html-it's builder reported: " + "; ".join(self.errors))
+
+
+@dataclass(frozen=True)
+class Topic:
+    id: str
+    label: str
+    whole_say: Optional[str]
+    settled_say: Optional[str]
+
+
+@dataclass(frozen=True)
+class StoryCheck:
+    errors: list
+    gaps: list
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+# ---------------------------------------------------------------------------
+# The vendored kit
+# ---------------------------------------------------------------------------
+_kit_lock = threading.Lock()
+_kit: Dict[str, Any] = {}
+
+
+def kit() -> Dict[str, Any]:
+    """html-it's builders as modules: ``deck``, ``runbook``, ``lint``.
+
+    Loaded once per process under their own file names, because
+    ``build_demo_runbook`` imports ``build_demo_deck`` by name."""
+    if _kit:
+        return _kit
+    with _kit_lock:
+        if not _kit:
+            mods = {}
+            for key, name in (("deck", "build_demo_deck"),
+                              ("runbook", "build_demo_runbook"),
+                              ("lint", "prose_lint")):
+                spec = importlib.util.spec_from_file_location(name, KIT / f"{name}.py")
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules[name] = mod
+                spec.loader.exec_module(mod)
+                mods[key] = mod
+            _kit.update(mods)
+    return _kit
+
+
+def kit_version() -> str:
+    m = re.search(r"^\| Version \| ([^|]+?) \|", (KIT / "PROVENANCE.md").read_text(encoding="utf-8"), re.M)
+    return m.group(1) if m else "unknown"
+
+
+def _schema() -> dict:
+    return json.loads((KIT / "demo_story.schema.json").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Build and check
+# ---------------------------------------------------------------------------
+def _key(story: dict) -> str:
+    body = json.dumps(story, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(body).hexdigest() + ":" + kit_version()
+
+
+def _build_all(story: dict) -> dict:
+    k = kit()
+    try:
+        return {"deck.html": k["deck"].build(story, PRESENTER_NAME),
+                "runbook.html": k["runbook"].render(story, "deck.html")}
+    except SystemExit as exc:  # the builders report a bad story this way
+        raise ValueError(str(exc)) from None
+    except (KeyError, TypeError, IndexError, AttributeError, ValueError) as exc:
+        raise ValueError(f"the story is missing or misshapes a field the deck needs: {exc!r}") from None
+
+
+def _built(story: dict) -> dict:
+    key = _key(story)
+    with _cache_lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return _cache[key]
+    files = _build_all(story)
+    with _cache_lock:
+        _cache[key] = files
+        _cache.move_to_end(key)
+        while len(_cache) > _CACHE_MAX:
+            _cache.popitem(last=False)
+    return files
+
+
+def clear_build_cache() -> None:
+    with _cache_lock:
+        _cache.clear()
+
+
+def render(story: dict, which: str) -> str:
+    """One of ``FILES`` built from a story (cached). Raises ValueError when
+    html-it's builders reject the story or ``which`` is unknown."""
+    if which == PRESENTER_NAME:
+        return (KIT / "template-present-notes.html").read_text(encoding="utf-8")
+    if which not in ("deck.html", "runbook.html"):
+        raise ValueError(f"unknown file {which!r}")
+    return _built(story)[which]
+
+
+def topics_from_deck(deck_html: str) -> List[Topic]:
+    """Each topic of a built deck: its id, its headline (the first ``<h1>``
+    in the section, else the aria-label, else the id) and its scripts."""
+    out = []
+    for m in _SECTION.finditer(deck_html):
+        attrs, body = m.group(1), m.group(2)
+        sid = _ATTR("data-slide-id").search(attrs)
+        if not sid:
+            continue
+
+        def get(name):
+            x = _ATTR(name).search(attrs)
+            return _html.unescape(x.group(1)) if x else None
+
+        h1 = _H1.search(body)
+        headline = ""
+        if h1:
+            headline = " ".join(_html.unescape(_TAG.sub("", h1.group(1))).split())
+        out.append(Topic(id=sid.group(1), label=headline or get("aria-label") or sid.group(1),
+                         whole_say=get("data-whole-say"), settled_say=get("data-settled-say")))
+    return out
+
+
+def topics(story: dict) -> List[Topic]:
+    return topics_from_deck(render(story, "deck.html"))
+
+
+def topic_count(story: dict) -> int:
+    return len(topics(story))
+
+
+def _url_errors(value, path=()) -> list:
+    if isinstance(value, dict):
+        return [e for k, v in value.items() for e in _url_errors(v, path + (k,))]
+    if isinstance(value, list):
+        return [e for i, v in enumerate(value) for e in _url_errors(v, path + (i,))]
+    if isinstance(value, str):
+        seen = _URL_IGNORED.sub("", value).lstrip("".join(chr(c) for c in range(0x21)))
+        m = _SCHEME.match(seen)
+        if m and m.group(1).lower() not in ("http", "https"):
+            return [f"{'/'.join(map(str, path))}: only https: and http: links are allowed, not {m.group(1)}:"]
+        if m and not re.match(r"^https?://[^\s/]+", seen, re.I):
+            return [f"{'/'.join(map(str, path))}: a link must be an absolute https: or http: URL"]
+    return []
+
+
+def check_story(story: Any) -> StoryCheck:
+    """Schema, link schemes and both builds make ``errors``; whole-slide
+    script gaps and stray ``deck.whole_say`` keys make ``gaps``."""
+    if not isinstance(story, dict):
+        return StoryCheck(["the story must be one JSON object"], [])
+    import jsonschema
+
+    validator = jsonschema.Draft202012Validator(_schema())
+    errors = []
+    for err in sorted(validator.iter_errors(story), key=lambda e: list(e.absolute_path)):
+        where = "/".join(str(p) for p in err.absolute_path) or "(top level)"
+        errors.append(f"{where}: {err.message[:MAX_ERROR_CHARS]}")
+    errors += _url_errors(story)
+    if errors:
+        return StoryCheck(errors, [])
+    try:
+        deck = render(story, "deck.html")
+        render(story, "runbook.html")
+    except ValueError as exc:
+        return StoryCheck([f"build: {exc}"], [])
+    ids = [t.id for t in topics_from_deck(deck)]
+    gaps = [f"{sid}: no whole-slide script (deck.whole_say)" for sid in kit()["deck"].whole_say_gaps(deck)]
+    stray = sorted(set(((story.get("deck") or {}).get("whole_say") or {})) - set(ids))
+    gaps += [f"whole_say.{k}: names no topic in the deck" for k in stray]
+    return StoryCheck([], gaps)
+
+
+def warnings(story: dict) -> List[str]:
+    """html-it's own story warnings plus its prose lint's hard findings. Shown, never enforced."""
+    k = kit()
+    out = list(k["deck"].story_warnings(story))
+    for which in ("deck.html", "runbook.html"):
+        try:
+            text = k["lint"]._strip_html(render(story, which))
+        except ValueError:
+            continue
+        for f in k["lint"].lint_text(text):
+            if f.get("severity") == "hard":
+                out.append(f"{which.split('.')[0]}: {f['rule']} \"{f['match']}\"")
+    return list(dict.fromkeys(out))
+
+
+def load_quietly(session_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """:func:`load` for read paths that must not fail because of html-it (the slides
+    read): an error means "no html-it deck". The deck file route uses :func:`load`."""
+    if not session_id:
+        return None
+    try:
+        return load(session_id)
+    except Exception:
+        logger.warning("html-it deck read failed; showing the Tellr deck", exc_info=True)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------
+def _owner(db, session_id: str):
+    from src.api.services.session_manager import get_session_manager
+    from src.database.models import UserSession
+
+    session = db.query(UserSession).filter(UserSession.session_id == session_id).first()
+    if session is None:
+        return None
+    return get_session_manager()._get_deck_owner_session(db, session)
+
+
+def load(session_id: str) -> Optional[Dict[str, Any]]:
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+
+    with get_db_session() as db:
+        owner = _owner(db, session_id)
+        if owner is None:
+            return None
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None:
+            return None
+        return {
+            "story": json.loads(row.story_json),
+            "version": row.version,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        }
+
+
+def _write(db, owner_id: int, story: dict) -> int:
+    from src.database.models import HtmlitDeck
+
+    row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner_id).first()
+    now = datetime.utcnow()
+    if row is None:
+        row = HtmlitDeck(session_id=owner_id, story_json=json.dumps(story),
+                         version=1, created_at=now, updated_at=now)
+        db.add(row)
+    else:
+        row.story_json = json.dumps(story)
+        row.version = (row.version or 0) + 1
+        row.updated_at = now
+    db.flush()
+    return row.version
+
+
+def save(session_id: str, story: dict) -> int:
+    from src.core.database import get_db_session
+
+    with get_db_session() as db:
+        owner = _owner(db, session_id)
+        if owner is None:
+            raise ValueError(f"no session {session_id!r}")
+        return _write(db, owner.id, story)
+
+
+def restore_from_save_point(db, owner_id: int, deck_dict: dict) -> None:
+    """Called by ``SessionManager.restore_version`` inside its transaction."""
+    story = deck_dict.get(STORY_KEY) if isinstance(deck_dict, dict) else None
+    if isinstance(story, dict):
+        _write(db, owner_id, story)
+
+
+def save_point_snapshot(story: dict) -> dict:
+    """The ``deck_dict`` a Tellr save point stores for an html-it deck."""
+    return {"title": story.get("title"), "slides": [], STORY_KEY: story}
+
+
+# ---------------------------------------------------------------------------
+# The story from a chat turn
+# ---------------------------------------------------------------------------
+_FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S)
+
+
+def _parse_json(text: str) -> Optional[Any]:
+    text = (text or "").strip()
+    for candidate in (text, *(m.group(1) for m in _FENCE.finditer(text))):
+        try:
+            return json.loads(candidate)
+        except ValueError:
+            pass
+    a, z = text.find("{"), text.rfind("}")
+    if 0 <= a < z:
+        try:
+            return json.loads(text[a:z + 1])
+        except ValueError:
+            return None
+    return None
+
+
+def story_in_message(message: str) -> Optional[dict]:
+    """A message that carries a whole html-it story (for example one Solution
+    Builder wrote) is used as is. It must look like a story: title and story."""
+    found = _parse_json(message)
+    if isinstance(found, dict) and "title" in found and isinstance(found.get("story"), dict):
+        return found
+    return None
+
+
+def _positioning_names() -> Tuple[List[str], List[str]]:
+    pack = json.loads((KIT / "positioning_data.json").read_text(encoding="utf-8"))
+    verticals = [v["vertical"] for v in pack.get("verticals", [])]
+    layers = [f'{l["layer"]} (answers: {", ".join(l.get("answers") or [])})' for l in pack.get("layers", [])]
+    return verticals, layers
+
+
+WRITE_RULES = """\
+You write ONE html-it story file, demo_story.json, for a Databricks presenter.
+html-it's own builder turns it into the whole deck, its presenter view and a
+talk-track runbook. You write only the story: never HTML, never styles.
+
+Follow html-it's story guide, its JSON Schema, and its worked example below.
+- Choose "mode": "demo" only when the source describes a live demo with acts
+  (what is clicked and shown). Otherwise choose "mode": "pov", a point of view
+  with no live demo, and leave out "acts".
+- Use only names, figures and dates that are in the SOURCE. Mark synthetic or
+  example figures "illustrative": true. Never invent a customer figure.
+- "vertical" is exactly one of the VERTICALS below, or left out in POV mode
+  when none fits. Each product's "layer" is one of the LAYERS below, and its
+  "c" one of the C's that layer answers.
+- Write the optional "deck" block: a "title_lead" and "title_accent" for each
+  topic, as a conclusion about this story, short spoken lines, and a
+  "glossary" for every domain acronym the story uses.
+- Short plain sentences, no dashes, no hype words. Never name a person's pay.
+
+Return ONLY the JSON object. No prose, no code fences.
+"""
+
+REVISE_RULES = """\
+Revise the html-it story below to do what the REQUEST asks. Keep everything
+the request does not touch exactly as it is, and keep every rule above.
+Return ONLY the full revised JSON object, in the same shape. No prose, no code
+fences.
+"""
+
+
+def build_prompt(message: str, current: Optional[dict] = None, errors: Optional[List[str]] = None) -> str:
+    verticals, layers = _positioning_names()
+    parts = [
+        WRITE_RULES,
+        "VERTICALS:\n" + "\n".join(f"- {v}" for v in verticals),
+        "LAYERS:\n" + "\n".join(f"- {l}" for l in layers),
+        "HTML-IT STORY GUIDE (DEMO_PACKAGE.md):\n" + (KIT / "DEMO_PACKAGE.md").read_text(encoding="utf-8"),
+        "JSON SCHEMA (demo_story.schema.json):\n" + (KIT / "demo_story.schema.json").read_text(encoding="utf-8"),
+        "WORKED EXAMPLE, POV MODE (examples/pov-package/pov_story.json), for a deck with no live demo."
+        " Copy its shape, never its facts:\n"
+        + (KIT / "examples" / "pov-package" / "pov_story.json").read_text(encoding="utf-8"),
+        "WORKED EXAMPLE, DEMO MODE (examples/demo-package/demo_story.json), only for a source that describes"
+        " a live demo with acts. Copy its shape, never its facts:\n"
+        + (KIT / "examples" / "demo-package" / "demo_story.json").read_text(encoding="utf-8"),
+    ]
+    if current is not None:
+        parts += [REVISE_RULES, "CURRENT STORY:\n" + json.dumps(current, indent=1), "REQUEST:\n" + message]
+    else:
+        parts += ["SOURCE:\n" + message]
+    if errors:
+        parts.append("Your last answer did not build. Fix every one of these and return the whole story again:\n"
+                     + "\n".join(f"- {e}" for e in errors))
+    return "\n\n".join(parts)

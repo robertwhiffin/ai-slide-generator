@@ -669,6 +669,7 @@ def _run_migrations(engine, schema: str | None = None):
         # ORDERING: before _reassign_new_objects_to_shared_owner (below) so the new
         # table is re-homed onto the shared owner in the same boot.
         _migrate_generation_snapshots(conn, schema)
+        _migrate_session_htmlit_decks(conn, schema)
         _migrate_generation_rollback_columns(conn, inspector, schema, _qual, is_sqlite)
 
         # --- session_slides: per-slide speaker notes and their source ---
@@ -1542,6 +1543,21 @@ def _migrate_generation_snapshots(conn, schema: str | None = None) -> None:
     table.create(bind=conn, checkfirst=True)
 
     logger.info("Migration: generation_snapshots table ensured")
+
+
+def _migrate_session_htmlit_decks(conn, schema: str | None = None) -> None:
+    """Ensure the ``session_htmlit_decks`` table exists (idempotent, dialect-safe).
+
+    ``create_all`` makes it on a fresh install; this earns its keep on databases
+    provisioned before html-it decks.
+    """
+    from src.database.models.htmlit_deck import HtmlitDeck
+
+    table = HtmlitDeck.__table__
+    if schema and table.schema is None:
+        table.schema = schema
+    table.create(bind=conn, checkfirst=True)
+    logger.info("Migration: session_htmlit_decks table ensured")
 
 
 def _migrate_generation_rollback_columns(

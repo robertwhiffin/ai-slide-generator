@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="warm">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading Doc Template</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #F9F7F4; --paper: #ffffff; --ink: #1B3139; --ink-2: #303F47; --muted: #5A6F77;
+    --line: #DCE0E2; --line-strong: #C4CCD6;
+    --db-red: #ff3621; --db-navy: #1b3139;
+    --db-coral: #FABFBA; --db-mint: #9ED6C4; --db-sky: #BAE1FC; --db-sand: #EEEDE9;
+    --amber: #BA7B23; --amber-bg: #FFF3D6; --amber-line: #FFDB96;
+    --green: #00875C; --accent:#FF3621; --accent-ink:#BD2B26; --accent-fill:#BD2B26; --green-ink:#095A35; --amber-ink:#7D5319;
+  }
+  html[data-theme="dark"] {
+    --bg: #0B2026; --paper: #1B3139; --ink: #FFFFFF; --ink-2: #C4CCD6; --muted: #90A5B1;
+    --line: #143D4A; --line-strong: #1B5162;
+    --db-coral: #4A121A; --db-sand: #143D4A; --db-sky: #143D4A; --db-mint: #095A35;
+    --amber: #FFAB00; --amber-bg: #2c2517; --amber-line: #5a4a24; --green: #42BA91; --accent:#FF5F46; --accent-ink:#FF9E94; --green-ink:#9ED6C4; --amber-ink:#FFDB96;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "DM Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 14px; line-height: 1.45; -webkit-font-smoothing: antialiased;
+  }
+  .code, code { font-family: "DM Mono", "SF Mono", Menlo, monospace; }
+  code { font-size: 0.9em; color: var(--accent-ink); background: color-mix(in oklab, var(--db-red) 8%, transparent); padding: 1px 5px; border-radius: 4px; }
+  html[data-theme="dark"] code { color: #ff6a52; }
+  a { color: var(--accent-ink); }
+  .page { max-width: 1180px; margin: 0 auto; padding: 40px 44px 72px; }
+
+  /* header */
+  .hdr { text-align: center; padding-bottom: 18px; border-bottom: 1px solid var(--line); margin-bottom: 30px; }
+  .hdr .eyebrow { font-family: "DM Sans", system-ui, sans-serif; font-weight: 600; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+  .hdr h1 { margin: 8px 0 0; font-size: 27px; font-weight: 700; letter-spacing: -0.015em; }
+  .hdr h1 .accent { color: var(--accent); }
+  .hdr .sub { margin: 8px auto 0; color: var(--ink-2); font-size: 14px; max-width: 880px; }
+
+  /* toolbar: centered under the subtitle; its look is the shared html-it toolbar block, the same in every format */
+  .toolbar { margin-top: 16px; }
+/* html-it toolbar: start. Solution Builder's order, labels, and icons, in house tokens. */
+.toolbar { display:inline-flex; align-items:center; gap:4px; padding:4px; background:var(--paper);
+  border:1px solid var(--line); border-radius:12px; box-shadow:0 6px 18px -10px rgba(0,0,0,.28); }
+.toolbar button { display:inline-flex; align-items:center; gap:4px; height:28px; padding:0 8px; margin:0; border:0;
+  border-radius:8px; background:transparent; color:var(--ink-2); font:500 12px/1 "DM Sans",system-ui,sans-serif;
+  letter-spacing:0; text-transform:none; white-space:nowrap; cursor:pointer; transition:background-color .14s ease, color .14s ease; }
+.toolbar button[hidden] { display:none; }
+.toolbar button svg { width:16px; height:16px; flex:none; pointer-events:none; }
+.toolbar button:hover, .toolbar button[aria-expanded="true"] { background:color-mix(in oklab, var(--ink) 7%, transparent); color:var(--ink); }
+.toolbar button[aria-pressed="true"] { background:color-mix(in oklab, var(--accent) 14%, var(--paper)); color:var(--accent-ink); box-shadow:0 1px 2px rgba(0,0,0,.06); }
+.toolbar button[aria-pressed="true"]:hover { background:color-mix(in oklab, var(--accent) 20%, var(--paper)); color:var(--accent-ink); }
+html[data-theme="dark"] .toolbar button[aria-pressed="true"] { background:color-mix(in oklab, var(--accent) 22%, var(--paper)); }
+html[data-theme="dark"] .toolbar button[aria-pressed="true"]:hover { background:color-mix(in oklab, var(--accent) 28%, var(--paper)); }
+.toolbar button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.toolbar .print-menu { gap:2px; padding:4px; }
+.toolbar .print-menu button { justify-content:flex-start; }
+/* html-it toolbar: end */
+
+  /* banner / key takeaway */
+  .banner { background: color-mix(in oklab, var(--db-mint) 40%, var(--paper)); border: 1px solid color-mix(in oklab, var(--green) 22%, var(--line)); border-radius: 11px; padding: 13px 16px; margin-bottom: 14px; font-size: 12px; color: var(--ink-2); line-height: 1.5; }
+  .banner b { color: var(--ink); }
+  .banner .lbl { font-family: "DM Sans", system-ui, sans-serif; font-weight: 600; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--green-ink); display: block; margin-bottom: 4px; }
+
+  /* discovery callouts (the give-and-get rhythm). "Good to know" states a mapping we already know, so
+     it gives value without asking. "Worth confirming" asks one genuine open question that also teaches
+     the reader something. Alternate them so client material captures discovery while still giving. */
+  .callout { border-radius: 11px; padding: 13px 16px; margin: 14px 0; font-size: 13px; color: var(--ink-2); line-height: 1.5; border: 1px solid var(--line); background: var(--paper); }
+  .callout .lbl { font-family: "DM Sans", system-ui, sans-serif; font-weight: 600; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; display: block; margin-bottom: 4px; }
+  .callout b { color: var(--ink); }
+  .callout.good-to-know { background: color-mix(in oklab, var(--db-mint) 40%, var(--paper)); border-color: color-mix(in oklab, var(--green) 22%, var(--line)); }
+  .callout.good-to-know .lbl { color: var(--green-ink); }
+  .callout.worth-confirming { background: var(--amber-bg); border-color: var(--amber-line); }
+  .callout.worth-confirming .lbl { color: var(--amber-ink); }
+
+  /* agenda (linked pill strip) */
+  .agenda { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 32px; }
+  .agenda a { font-family: "DM Sans", system-ui, sans-serif; font-weight: 600; font-size: 12px; text-decoration: none; color: var(--ink-2); background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; transition: all 140ms ease; }
+  .agenda a:hover { border-color: var(--accent-ink); color: var(--accent-ink); }
+  .agenda a .n { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; background: var(--accent-fill); color: #fff; font-size: 10px; font-weight: 700; margin-right: 6px; }
+
+  /* sections */
+  .sec { margin-bottom: 34px; scroll-margin-top: 20px; }
+  .sec-head .kicker { font-family: "DM Sans", system-ui, sans-serif; font-weight: 600; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent-ink); display: flex; align-items: center; gap: 9px; }
+  .sec-head .kicker .n { width: 20px; height: 20px; border-radius: 6px; background: var(--accent-fill); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+  .sec-head h2 { margin: 9px 0 3px; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+  .sec-head .lede { margin: 0 0 16px; color: var(--ink-2); font-size: 14px; max-width: 920px; }
+
+  /* two-column card grid */
+  .card-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .card { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 14px 15px; }
+  .card .ck { font-family: "DM Sans", system-ui, sans-serif; font-weight: 600; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .card h3 { margin: 0 0 6px; font-size: 13px; font-weight: 700; }
+  .card p { margin: 0; font-size: 12px; color: var(--ink-2); line-height: 1.45; }
+
+  /* footer */
+  .foot { margin-top: 30px; padding-top: 16px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-family: "DM Sans", system-ui, sans-serif; font-weight: 600; font-size: 10px; color: var(--muted); letter-spacing: 0.04em; }
+  .foot a { color: var(--muted); }
+
+  /* floating Top button (reading docs only, not present-deck) */
+
+  @media (max-width: 820px) {
+    .page { padding: 20px 18px 50px; }
+    .card-grid { grid-template-columns: 1fr; }
+  }
+  @media print { .toolbar, .agenda { display: none; } body { background: #fff; } .page { padding: 12px; } }
+</style>
+</head>
+<body>
+
+<div class="page">
+
+  <div class="intro">
+  <div class="hdr">
+    <div class="eyebrow">Topic area &middot; document type</div>
+    <h1>Your document <span class="accent">title here</span></h1>
+    <div class="sub">A concise subtitle that describes the scope and audience of this document. Keep it to one or two plain sentences. No em dashes and no jargon.</div>
+    <!-- Icons: Lucide v0.575.0 (lucide-react, the version Solution Builder renders), ISC License.
+         Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2026.
+         Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+         Full text: https://lucide.dev/license -->
+    <div class="toolbar" aria-label="Document tools">
+      <button type="button" id="btnTheme" aria-pressed="false" title="Switch the doc between light and dark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2v2"/><path d="M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715"/><path d="M16 12a4 4 0 0 0-4-4"/><path d="m19 5-1.256 1.256"/><path d="M20 12h2"/></svg><span>Theme</span></button>
+      <span class="print-wrap"><button type="button" id="btnPrint" aria-haspopup="menu" aria-expanded="false" aria-controls="printMenu" title="Save the doc as a Portable Document Format (PDF) file or a PowerPoint (.pptx) file"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg><span>Print</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button><span class="print-menu" id="printMenu" role="menu" hidden><button type="button" role="menuitem" data-export="pdf">Portable Document Format (PDF)</button><button type="button" role="menuitem" data-export="slides">PowerPoint (.pptx)</button></span></span>
+    </div>
+  </div>
+
+  <div class="banner" style="margin: 0 0 20px;">
+    <span class="lbl">Key takeaway</span>
+    <b>Lead with the main conclusion here.</b> State the most important finding or recommendation in plain language. Follow with one or two sentences that give the reader just enough context to understand why this matters.
+  </div>
+
+  <nav class="agenda" aria-label="On this page">
+    <a href="#s1"><span class="n">1</span>Section title</a>
+    <!-- add more: <a href="#s2"><span class="n">2</span>Next section</a> -->
+  </nav>
+  </div>
+
+  <section class="sec" id="s1">
+    <div class="sec-head">
+      <div class="kicker"><span class="n">1</span> Section name</div>
+      <h2>A clear, active headline that states the outcome</h2>
+      <p class="lede">This lede sentence names what the section covers and why it matters to the reader. Keep it to two sentences. Plain language, no jargon, no em dashes.</p>
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <div class="ck">First concept</div>
+        <h3>Card title in active voice</h3>
+        <p>Replace this with a concise explanation of the concept. One to three sentences. State what it is, then what it does for the reader.</p>
+      </div>
+      <div class="card">
+        <div class="ck">Second concept</div>
+        <h3>Card title in active voice</h3>
+        <p>Replace this with a concise explanation. Each card should stand on its own. Avoid back-references to content earlier on the page.</p>
+      </div>
+    </div>
+
+    <div class="callout good-to-know">
+      <span class="lbl">Good to know</span>
+      <b>State a mapping you already know.</b> Give the reader something useful without asking for anything. For example, name how a system they already run maps to the new approach, so they see the fit right away.
+    </div>
+    <div class="callout worth-confirming">
+      <span class="lbl">Worth confirming</span>
+      <b>Ask one genuine, open question that also gives value.</b> Reserve this for a decision that is still open for this customer. Frame it so the question itself teaches something, then invite their answer. Do not phrase a settled fact as a question.
+    </div>
+  </section>
+
+  <div class="foot">
+    <span>Document type &middot; topic</span>
+    <span>Add a source or date reference here</span>
+  </div>
+
+</div>
+
+<!-- html-it reader: start. Page scale, Up and Down section stepping, and the rail for reading docs.
+     One block, copied as is into every reading doc; see HOUSE_STYLE.md, "Reading docs open larger". -->
+<style id="htmlit-reader-css">
+  /* sections switch instantly: a key, a rail dot, or an agenda link jumps, never scrolls (house rule: step,
+     do not scroll). This also overrides an older page's own smooth scroll setting. */
+  html { scroll-behavior: auto !important; }
+  /* the page scales with zoom; it is also a size container, because @media sees the window, not the scaled
+     layout: write layout breakpoints inside a reading doc as @container (max-width: ...) */
+  .page { zoom: var(--z, 1); container-type: inline-size; }
+  .intro { margin-bottom: 40px; } .intro .agenda { margin-bottom: 0; }
+  /* grid and flex items may shrink below their content, so a code block scrolls inside its card */
+  .sec :is(div, figure, article, section, table) { min-width: 0; }
+  /* the text size control sits at the end of the toolbar, after a thin divider, drawn like the toolbar's buttons */
+  .toolbar .size { display: inline-flex; align-items: center; border: 0; border-left: 1px solid var(--line); border-radius: 0; background: none; margin-left: 2px; padding-left: 4px; vertical-align: middle; }
+  .toolbar .size button { padding: 0 8px; border-radius: 8px; margin: 0; }
+  .toolbar .size button:disabled { opacity: 0.4; cursor: default; }
+  .toolbar .size output { font: 500 12px/1 "DM Sans", system-ui, sans-serif; letter-spacing: 0; color: var(--ink-2); min-width: 40px; text-align: center; }
+  /* notes in a section show only while the toolbar's Notes button is pressed */
+  .page .notes { display: none; }
+  body.show-notes .page .notes { display: block; }
+  .keyhint { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 9998; font: 600 12px/1.4 "DM Sans", system-ui, sans-serif; letter-spacing: .04em; color: var(--ink-2); background: var(--paper); border: 1px solid var(--line-strong); border-radius: 999px; padding: 8px 16px; box-shadow: 0 6px 18px -6px rgba(0,0,0,.18); opacity: 0; pointer-events: none; transition: opacity 400ms ease; }
+  .keyhint.show { opacity: 1; }
+  .keyhint kbd { font: inherit; border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 6px; margin: 0 2px; }
+  .rail { position: fixed; z-index: 16; right: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 12px; align-items: flex-end; margin: 0; padding: 0; }
+  .rail button { position: relative; width: 12px; height: 12px; padding: 0; border: 0; border-radius: 50%; background: var(--muted); cursor: pointer; transition: transform .25s ease, background .25s ease; }
+  .rail button:hover { background: var(--ink-2); }
+  .rail button[aria-current="true"] { background: var(--db-red, var(--accent, #FF3621)); transform: scale(1.5); }
+  .rail .rl { position: absolute; right: 20px; top: 50%; transform: translateY(-50%) translateX(6px); white-space: nowrap; padding: 4px 10px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); color: var(--ink-2); font: 600 12px/1 "DM Sans", system-ui, sans-serif; letter-spacing: .03em; opacity: 0; pointer-events: none; box-shadow: 0 6px 18px -6px rgba(0,0,0,.18); transition: opacity .3s ease, transform .3s ease; }
+  .rail .rl .n { color: var(--muted); margin-right: 6px; }
+  .rail button:hover .rl, .rail button:focus-visible .rl { opacity: 1; transform: translateY(-50%) translateX(0); }
+  @media screen and (max-width: 820px) { .rail { display: none; } }
+  @media print { .keyhint, .rail, .toolbar { display: none !important; } .page { zoom: 1 !important; } .intro, .sec { min-height: 0 !important; } }
+</style>
+<script id="htmlit-reader-js">
+(function () {
+  var page = document.querySelector(".page");
+  // Theme: the toolbar's Theme button flips the theme, and it is pressed while the doc is dark, however it got there.
+  // A doc whose own theme button still runs its own onclick keeps that code.
+  var root = document.documentElement, btnTheme = document.getElementById("btnTheme");
+  if (btnTheme) {
+    if (!btnTheme.hasAttribute("onclick")) btnTheme.addEventListener("click", function () { root.dataset.theme = root.dataset.theme === "dark" ? "warm" : "dark"; });
+    var syncTheme = function () { btnTheme.setAttribute("aria-pressed", root.dataset.theme === "dark" ? "true" : "false"); };
+    new MutationObserver(syncTheme).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    syncTheme();
+  }
+  var secs = page ? [].slice.call(page.querySelectorAll(".sec")) : [];
+  if (!secs.length) return;
+  var old = document.querySelector(".to-top"); if (old) old.remove();   // the rail replaces the Top button
+
+  // The header area (eyebrow to agenda) is the first panel. Older docs get the wrapper here.
+  var intro = page.querySelector(".intro");
+  if (!intro) {
+    var anchor = secs[0]; while (anchor.parentElement !== page) anchor = anchor.parentElement;
+    intro = document.createElement("div"); intro.className = "intro";
+    while (page.firstChild && page.firstChild !== anchor) intro.appendChild(page.firstChild);
+    page.insertBefore(intro, anchor);
+  }
+
+  // Size: the page opens at a 1.5 scale, shown as 100%, and never lays out narrower than 900 CSS pixels.
+  // A− and A+ step from 70% to 130% of that default, and the reader's choice is remembered.
+  var toolbar = page.querySelector(".toolbar");
+  if (!toolbar) { toolbar = document.createElement("div"); toolbar.className = "toolbar"; intro.insertBefore(toolbar, intro.firstChild); }
+  if (!document.getElementById("size-val")) {
+    var size = document.createElement("span"); size.className = "size"; size.setAttribute("role", "group"); size.setAttribute("aria-label", "Text size");
+    size.innerHTML = '<button type="button" id="size-down" aria-label="Smaller">A&#8722;</button><output id="size-val">100%</output><button type="button" id="size-up" aria-label="Larger">A+</button>';
+    toolbar.appendChild(size);
+  }
+  // Notes: a doc with at least one .notes element gets a Notes button right after Theme; it shows and hides them all.
+  if (page.querySelector(".notes") && !document.getElementById("btnNotes")) {
+    var holder = document.createElement("span");
+    holder.innerHTML = '<button type="button" id="btnNotes" aria-pressed="false" title="Show the notes in each section"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 9a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2z"/><path d="M15 3v5a1 1 0 0 0 1 1h5"/></svg><span>Notes</span></button>';
+    var btnNotes = holder.firstChild;
+    if (btnTheme && btnTheme.parentNode === toolbar) toolbar.insertBefore(btnNotes, btnTheme.nextSibling); else toolbar.insertBefore(btnNotes, toolbar.firstChild);
+    btnNotes.addEventListener("click", function () {
+      var on = document.body.classList.toggle("show-notes");
+      btnNotes.setAttribute("aria-pressed", on ? "true" : "false");
+      sizePanels(); track(true);
+    });
+  }
+  var sizeVal = document.getElementById("size-val");
+  var BASE = 1.5, SIZES = [0.7, 0.85, 1, 1.15, 1.3], KEY = "htmlit:reading-scale", zoom = 1;
+  function store(v) { try { if (v === undefined) return localStorage.getItem(KEY); localStorage.setItem(KEY, v); } catch (e) { return null; } }
+  function chosen() { var v = parseFloat(store()); return SIZES.indexOf(v) >= 0 ? v : 1; }
+  function zoomFor(s) { return Math.max(1, Math.min(BASE * s, window.innerWidth / 900)); }
+  function applySize() {
+    var i = SIZES.indexOf(chosen());
+    zoom = zoomFor(chosen());
+    page.style.setProperty("--z", zoom);
+    sizeVal.textContent = Math.round(chosen() * 100) + "%";
+    // a step the window width caps would change nothing, so its button is disabled rather than silent
+    document.getElementById("size-up").disabled = i >= SIZES.length - 1 || zoomFor(SIZES[i + 1]) === zoom;
+    document.getElementById("size-down").disabled = i <= 0 || zoomFor(SIZES[i - 1]) === zoom;
+    sizePanels();
+  }
+  function stepSize(d) { var i = SIZES.indexOf(chosen()) + d; if (i < 0 || i >= SIZES.length) return; store(SIZES[i]); applySize(); track(true); }
+  document.getElementById("size-down").addEventListener("click", function () { stepSize(-1); });
+  document.getElementById("size-up").addEventListener("click", function () { stepSize(1); });
+
+  // Panels: the header area and each section. Each is made at least one screen tall, so a stop shows one
+  // panel only. A stop sits just above its panel, where an agenda link also lands (20px times the scale).
+  var panels = [intro].concat(secs);
+  function off() { return 20 * zoom; }
+  function stopOf(el, i) { return i === 0 ? 0 : Math.round(el.getBoundingClientRect().top + window.scrollY - off()); }
+  function stops() { return panels.map(stopOf); }
+  function sizePanels() {
+    panels.forEach(function (el) { el.style.minHeight = ""; });
+    if (window.innerWidth <= 820 || matchMedia("print").matches) return;
+    for (var i = 0; i < panels.length - 1; i++) {
+      var gap = stopOf(panels[i + 1], i + 1) - stopOf(panels[i], i), short = window.innerHeight - gap;
+      if (short > 0) panels[i].style.minHeight = (panels[i].getBoundingClientRect().height + short) / zoom + "px";
+    }
+    var last = panels.length - 1, missing = stopOf(panels[last], last) - (document.documentElement.scrollHeight - window.innerHeight);
+    if (missing > 0) panels[last].style.minHeight = (panels[last].getBoundingClientRect().height + missing) / zoom + "px";
+  }
+
+  // Keys: Up and Down, and Page Up and Page Down (what most presentation clickers send), move between panels.
+  // A panel taller than the screen is read 85% of a screen at a time, never showing the next panel early.
+  // Every move jumps instantly; a scroll animation between sections is never used (step, do not scroll).
+  function current(s, y) { var c = 0; s.forEach(function (t, i) { if (t <= y + 4) c = i; }); return c; }
+  function go(target) {
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    window.scrollTo({ top: Math.max(0, Math.min(max, Math.round(target))), behavior: "instant" });
+  }
+  function step(dir) {
+    var y = window.scrollY, h = window.innerHeight, screen = Math.round(h * 0.85);
+    var s = stops(), c = current(s, y);
+    if (dir > 0) {
+      var max = document.documentElement.scrollHeight - window.innerHeight;
+      if (c === s.length - 1) return go(max - (y + screen) < off() + 60 ? max : y + screen);   // never leave a sliver for one more press
+      var limit = s[c + 1] - h + off();
+      if (limit - y <= off() + 8) return go(s[c + 1]);                     // only the blank gap is left: move on
+      go(limit - (y + screen) < off() + 60 ? limit : y + screen);          // never leave a sliver for one more press
+    } else {
+      go(y > s[c] + 4 ? Math.max(s[c], y - screen) : s[Math.max(0, c - 1)]);
+    }
+  }
+  document.addEventListener("keydown", function (e) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;   // a diagram walk or the browser keeps its keys
+    if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
+    var dir = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1 }[e.key];
+    if (!dir) return;
+    e.preventDefault(); step(dir);
+  });
+
+  // Rail: one dot per panel, labeled from each section's kicker or heading. The active dot is red, and its
+  // a label shows on hover or keyboard focus only; a click jumps there.
+  var rail = document.getElementById("rail");
+  if (!rail) { rail = document.createElement("nav"); rail.id = "rail"; document.body.appendChild(rail); }
+  rail.className = "rail"; rail.setAttribute("aria-label", "Sections"); rail.innerHTML = "";
+  panels.forEach(function (el, i) {
+    var k = el.querySelector(".kicker"), h = el.querySelector("h2"), n = k && k.querySelector(".n");
+    // the kicker's words, or the heading when the kicker holds only a number
+    var kt = k ? k.textContent.replace(/^\s*\d+\s*/, "").trim() : "";
+    var text = (i === 0 ? "Overview" : (/[A-Za-z]/.test(kt) ? kt : (h ? h.textContent : "Section " + i))).replace(/\s+/g, " ").trim();
+    var b = document.createElement("button"); b.type = "button";
+    var rl = document.createElement("span"); rl.className = "rl";
+    if (n) { var ns = document.createElement("span"); ns.className = "n"; ns.textContent = n.textContent.trim(); rl.appendChild(ns); }
+    rl.appendChild(document.createTextNode(text.length > 40 ? text.slice(0, 39) + "…" : text));
+    b.appendChild(rl); b.setAttribute("aria-label", (n ? n.textContent.trim() + " " : "") + text);
+    b.addEventListener("click", function () { go(stops()[i]); });
+    rail.appendChild(b);
+  });
+  var dots = [].slice.call(rail.children), active = -1;
+  function track(force) {
+    var c = current(stops(), window.scrollY);
+    if (c === active && !force) return;
+    active = c; dots.forEach(function (d, i) { d.setAttribute("aria-current", String(i === c)); });
+  }
+  var hint = document.getElementById("keyhint");
+  if (!hint) { hint = document.createElement("div"); hint.id = "keyhint"; hint.className = "keyhint"; hint.setAttribute("aria-hidden", "true"); hint.innerHTML = "<kbd>&#8593;</kbd><kbd>&#8595;</kbd> move between sections"; document.body.appendChild(hint); }
+  window.addEventListener("scroll", function () { track(); }, { passive: true });
+  window.addEventListener("resize", function () { applySize(); track(); });
+  document.querySelectorAll("details").forEach(function (d) { d.addEventListener("toggle", sizePanels); });
+  applySize(); track();
+  if (document.fonts) document.fonts.ready.then(function () { sizePanels(); track(); });
+  hint.classList.add("show"); setTimeout(function () { hint.classList.remove("show"); }, 2000);
+  window.HTMLIT_READER = { zoom: function () { return zoom; }, stops: stops, step: step, panels: panels };
+})();
+</script>
+<!-- html-it reader: end -->
+
+<!-- html-it export: start. The print menu for every format: a Portable Document Format (PDF) file, or a .pptx
+     that PowerPoint or Google Slides opens. One block, copied as is into every deck and reading doc; see HOUSE_STYLE.md,
+     "Print and export". A deck drives it from its own engine; a reading doc gets its menu and slides here. -->
+<style id="htmlit-export-css">
+  .print-wrap { position: relative; display: inline-block; }
+  .print-menu { position: absolute; z-index: 60; top: calc(100% + 6px); right: 0; display: flex; flex-direction: column; gap: 5px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); box-shadow: var(--shadow, 0 10px 28px -10px rgba(0,0,0,.28)); }
+  .print-menu[hidden] { display: none; }
+  .print-menu button { white-space: nowrap; text-align: left; }
+  body > .export-status { position: fixed; z-index: 9999; left: 16px; bottom: 16px; max-width: 560px; padding: 7px 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink-2); font: 600 12px/1.4 "DM Sans", system-ui, sans-serif; letter-spacing: .03em; box-shadow: 0 6px 18px -6px rgba(0,0,0,.18); }
+  .export-status[hidden] { display: none; }
+  .export-status a { color: var(--accent-ink); }
+  /* a reading doc's slide capture: the 1360x765 slide at the reader's 1.5 scale, so a 906.667x510 frame drawn
+     1.5 times larger and text matches the doc on screen at 100%; light theme, no chrome */
+  html.htmlit-xdoc .page { zoom: 1 !important; width: 906.667px !important; max-width: none !important; margin: 0 !important; padding: 26.667px 37.333px !important; box-sizing: border-box !important; background: var(--bg) !important; }
+  html.htmlit-xdoc .page .htmlit-xcur { margin-top: 0 !important; margin-bottom: 0 !important; min-height: 0 !important; }
+  html.htmlit-xdoc .htmlit-xhide, html.htmlit-xdoc .htmlit-xpath, html.htmlit-xdoc .toolbar, html.htmlit-xdoc .rail, html.htmlit-xdoc .keyhint, html.htmlit-xdoc .edit-panel,
+  html.htmlit-xdoc .edit-pop, html.htmlit-xdoc .toast, html.htmlit-xdoc .print-menu, html.htmlit-xdoc .notes, html.htmlit-xdoc [data-htmlit-chrome] { display: none !important; }
+  html.htmlit-xdoc .edit-hover, html.htmlit-xdoc .edit-picked { outline: none !important; }
+  html.htmlit-xdoc .htmlit-xflow:not(.htmlit-xhide):not(.htmlit-xpath):not(.htmlit-xempty) { display: flow-root !important; }
+  html.htmlit-xdoc .htmlit-xstack:not(.htmlit-xhide):not(.htmlit-xpath):not(.htmlit-xempty) { display: flex !important; flex-direction: column !important; align-items: stretch !important; }
+  html.htmlit-xdoc .htmlit-xstack > * { width: auto !important; max-width: none !important; flex: none !important; grid-column: auto !important; }
+  html.htmlit-xdoc .htmlit-xempty { display: none !important; }
+  html.htmlit-xdoc .htmlit-xnat { flex-grow: 0 !important; align-self: flex-start !important; min-height: 0 !important; }
+  .htmlit-cont { color: var(--muted); font-weight: 600; }
+  @media print { .print-menu, .print-wrap, .export-status { display: none !important; } }
+</style>
+<script id="htmlit-export-js">
+(function () {
+  // The two libraries load from a content delivery network (CDN) only when someone exports, pinned by version
+  // and integrity hash, so the document stays a single file that works offline.
+  var EXPORT_LIBS = [
+    {test:function(){ return window.htmlToImage; }, src:'https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.js', sri:'sha384-Tha/42qsYmpYmQ07pX+nJzkKumO0BzKJxK/uzVc7xyBQxVCUgQBhQIG8L7vXK+9C'},
+    {test:function(){ return window.PptxGenJS; }, src:'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js', sri:'sha384-Cck14aA9cifjYolcnjebXRfWGkz5ltHMBiG4px/j8GS+xQcb7OhNQWZYyWjQ+UwQ'}
+  ];
+  var BLANK_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';   // one fully transparent pixel: the link hot spot must never show
+  var W = 13.333, H = 7.5, FW = 1360, FH = 765;   // a wide slide in inches, and the 16:9 frame in CSS pixels
+  function loadLib(lib){
+    if(lib.test()) return Promise.resolve();
+    return new Promise(function(resolve,reject){
+      var el = document.createElement('script'); el.src = lib.src; el.integrity = lib.sri; el.crossOrigin = 'anonymous';
+      el.onload = function(){ resolve(); }; el.onerror = function(){ reject(new Error('could not load '+lib.src)); };
+      document.head.appendChild(el);
+    });
+  }
+  function loadLibs(){ return Promise.all(EXPORT_LIBS.map(loadLib)); }
+  function frames(n){ return new Promise(function(resolve){ (function tick(){ if(n-- <= 0) resolve(); else requestAnimationFrame(tick); })(); }); }
+  // Export names: a saved file is named after the headline on the first slide, as a person would name it.
+  function titleName(){
+    var h = document.querySelector('.slide h1, .slide h2') || document.querySelector('h1');
+    var t = String((h ? h.textContent : document.title) || '');
+    t = t.replace(/\s*[:|\/\\]+\s*/g, ' - ').replace(/[*?"<>]+/g, '').replace(/\s+/g, ' ').trim();
+    if(t.length > 120) t = t.slice(0, 120).replace(/\s+\S*$/, '');
+    t = t.replace(/[.\s]+$/, '');   // a file name cannot end in a dot or a space
+    if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(t)) t += ' deck';   // reserved names on Windows
+    return t;
+  }
+  function exportName(){
+    var named = titleName();
+    if(named) return named + '.pptx';
+    var file = location.pathname.split('/').pop() || '';
+    try{ file = decodeURIComponent(file); }catch(e){}
+    var base = (file || document.title || 'deck').replace(/\.html?$/i,'');
+    return (base.replace(/[^\w.-]+/g,'_') || 'deck') + '.pptx';
+  }
+
+  // While a capture runs, every width and height media query answers as it would for the 1360x765 canvas (or the
+  // layout size given, a reading doc's frame), so a narrow window never puts the phone layout on a slide.
+  // canvasMedia(false) puts every query back. The size features are worked out here from the canvas size; every
+  // other feature (print, reduced motion) goes to the window. A hidden frame used to answer instead, and in one real
+  // Chrome session it reported a phone-sized width, which put the phone layout on every slide.
+  function cssLength(v){ var m = /^\s*(-?[\d.]+)\s*(px|r?em)?\s*$/.exec(v); return m ? parseFloat(m[1]) * (m[2] && m[2] !== 'px' ? 16 : 1) : NaN; }   // 1em = 16px in a media query
+  function cssRatio(v){ var m = /^\s*([\d.]+)\s*(?:\/\s*([\d.]+))?\s*$/.exec(v); return m ? parseFloat(m[1]) / (m[2] ? parseFloat(m[2]) : 1) : NaN; }
+  function sizeHolds(feature, op, value, width, height){
+    var ratio = /aspect-ratio/.test(feature), have = ratio ? width / height : /height/.test(feature) ? height : width;
+    var want = ratio ? cssRatio(value) : cssLength(value);
+    if(isNaN(want)) return null;
+    return op === '>=' ? have >= want : op === '<=' ? have <= want : op === '>' ? have > want : op === '<' ? have < want : Math.abs(have - want) < 0.01;
+  }
+  var FLIP = {'<':'>', '>':'<', '<=':'>=', '>=':'<=', '=':'='};
+  function matchesCanvas(text, width, height){
+    width = width || FW; height = height || FH;
+    var YES = '(min-width: 0px)', NO = '(max-width: 0px)';   // always true and always false in any real window
+    var swapped = text.replace(/\(([^()]*)\)/g, function(all, body){
+      var m, r;
+      if((m = /^\s*(min-|max-)?(?:device-)?(width|height|aspect-ratio)\s*:\s*(.+?)\s*$/.exec(body)))
+        r = sizeHolds(m[2], m[1] === 'min-' ? '>=' : m[1] === 'max-' ? '<=' : '=', m[3], width, height);
+      else if((m = /^\s*orientation\s*:\s*(portrait|landscape)\s*$/.exec(body)))
+        r = (m[1] === 'portrait') === (height >= width);
+      else if((m = /^\s*(?:(.+?)\s*(<=|>=|<|>|=)\s*)?(width|height|aspect-ratio)\s*(?:(<=|>=|<|>|=)\s*(.+?))?\s*$/.exec(body)) && (m[1] || m[5])){
+        r = true;
+        if(m[1]){ var left = sizeHolds(m[3], FLIP[m[2]], m[1], width, height); r = left === null ? null : r && left; }
+        if(m[5] && r !== null){ var right = sizeHolds(m[3], m[4], m[5], width, height); r = right === null ? null : r && right; }
+      } else return all;
+      return r === null ? all : (r ? YES : NO);
+    });
+    return window.matchMedia(swapped).matches;
+  }
+  var mediaSaved = null;
+  function canvasMedia(on, width, height){
+    if(!on){ (mediaSaved || []).forEach(function(m){ m[0].media.mediaText = m[1]; }); mediaSaved = null; return; }
+    if(mediaSaved) return;
+    mediaSaved = [];
+    var mm = function(text){ return {matches: matchesCanvas(text, width, height)}; };
+    [].forEach.call(document.styleSheets, function(sheet){
+      var rules; try{ rules = sheet.cssRules; }catch(e){ return; }   // a cross-origin sheet (web fonts) cannot be read
+      (function walk(list){
+        [].forEach.call(list || [], function(r){
+          if(r.media && r.cssRules && /(width|height|aspect-ratio|orientation)/.test(r.media.mediaText)){
+            var text = r.media.mediaText; mediaSaved.push([r, text]); r.media.mediaText = mm(text).matches ? 'all' : 'not all';
+          }
+          if(r.cssRules) walk(r.cssRules);
+        });
+      })(rules);
+    });
+  }
+
+  // The picture library cannot follow <use href="#id"> to a symbol elsewhere in the page, so a lockup would drop
+  // out. While a capture runs, each such <use> inside root gets a copy of its symbol's shapes in place;
+  // inlineUses(null, false) removes every copy.
+  var inlinedUses = [];
+  function inlineUses(root, on){
+    if(!on){ inlinedUses.forEach(function(m){ m.g.remove(); m.use.style.display = ''; if(m.box) m.svg.removeAttribute('viewBox'); }); inlinedUses = []; return; }
+    root.querySelectorAll('svg use').forEach(function(use){
+      var ref = use.getAttribute('href') || use.getAttribute('xlink:href') || '', sym = ref.charAt(0) === '#' ? document.getElementById(ref.slice(1)) : null;
+      if(!sym) return;
+      var svg = use.ownerSVGElement, g = document.createElementNS('http://www.w3.org/2000/svg', 'g'), box = !svg.hasAttribute('viewBox') && sym.getAttribute('viewBox');
+      [].forEach.call(sym.childNodes, function(n){ g.appendChild(n.cloneNode(true)); });
+      if(box) svg.setAttribute('viewBox', box);
+      use.parentNode.insertBefore(g, use); use.style.display = 'none';
+      inlinedUses.push({use:use, g:g, svg:svg, box:!!box});
+    });
+  }
+
+  // the status line is plain text, plus at most one link given as {href, label, after}
+  var statusTimer = null;
+  function statusEl(){
+    var el = document.getElementById('exportStatus');
+    if(!el){ el = document.createElement('div'); el.className = 'export-status'; el.id = 'exportStatus'; el.setAttribute('role','status');
+      el.setAttribute('aria-live','polite'); el.hidden = true; document.body.appendChild(el); }
+    return el;
+  }
+  function status(text, holdMs, link){
+    var el = statusEl(); clearTimeout(statusTimer); el.textContent = text;
+    if(link){ var a = document.createElement('a'); a.href = link.href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = link.label;
+      el.appendChild(a); el.appendChild(document.createTextNode(link.after || '')); }
+    el.hidden = false;
+    if(holdMs) statusTimer = setTimeout(function(){ el.hidden = true; }, holdMs);
+  }
+
+  // PDF name: a browser names a PDF after the top page's title. A deck in its own tab takes the first slide's
+  // headline as its title while it prints, then puts the old title back. A framed deck asks its host page to carry
+  // the title instead, with {type:'htmlit:host-print', version:1, phase:'before'|'after', title}. It posts only to
+  // window.parent: to the deck's own origin when hosted, and to '*' on file:// or a sandboxed page, where the
+  // message holds nothing but the title.
+  var printTitle = null, hostBefore = false;
+  function isFramed(){ return window.parent !== window && !document.documentElement.classList.contains('embed'); }
+  function hostPrint(phase){
+    if(!isFramed()) return false;
+    var target = /^https?:$/.test(location.protocol) ? location.origin : '*';
+    try{ window.parent.postMessage({type:'htmlit:host-print', version:1, phase:phase, title:titleName()}, target); }catch(e){}
+    return true;
+  }
+  // The PDF menu item: a framed deck tells its host first and prints a moment later, so the title is in place.
+  function printWith(print){
+    if(hostPrint('before')){ hostBefore = true; setTimeout(print, 150); } else print();
+  }
+  window.addEventListener('beforeprint',function(){
+    if(isFramed()){ if(!hostBefore) hostPrint('before'); return; }
+    var named = titleName();
+    if(printTitle === null && named){ printTitle = document.title; document.title = named; }
+  });
+  window.addEventListener('afterprint',function(){
+    if(printTitle !== null){ document.title = printTitle; printTitle = null; }
+    if(isFramed()) hostPrint('after');
+    hostBefore = false;
+  });
+
+  // Print opens a two-item menu: PDF (the browser's print dialog) or PowerPoint (a .pptx built in the browser).
+  function menu(onPdf, onSlides){
+    var btn = document.getElementById('btnPrint'), m = document.getElementById('printMenu');
+    if(!btn || !m) return function(){};
+    function set(open){ m.hidden = !open; btn.setAttribute('aria-expanded', open ? 'true' : 'false'); if(open) m.querySelector('button').focus(); }
+    btn.addEventListener('click',function(event){ event.stopPropagation(); set(m.hidden); });
+    m.addEventListener('click',function(event){
+      var item = event.target.closest('[data-export]'); if(!item) return;
+      event.stopPropagation(); set(false);
+      if(item.dataset.export==='pdf') onPdf(); else onSlides();
+    });
+    document.addEventListener('click',function(event){ if(!m.hidden && !event.target.closest('.print-wrap')) set(false); });
+    m.addEventListener('keydown',function(event){ if(event.key==='Escape'){ event.stopPropagation(); set(false); btn.focus(); } });
+    return set;
+  }
+
+  // every link inside root that leaves the page, as a rectangle on the frame (box is the frame on screen,
+  // scale is screen pixels per frame pixel)
+  function linksIn(root, box, scale){
+    var out = [];
+    root.querySelectorAll('a[href]').forEach(function(a){
+      if(/^(#|javascript:)/i.test(a.getAttribute('href'))) return;
+      var r = a.getBoundingClientRect(); if(!r.width || !r.height) return;
+      out.push({href:a.href, x:(r.left-box.left)/scale, y:(r.top-box.top)/scale, w:r.width/scale, h:r.height/scale});
+    });
+    return out;
+  }
+  // one slide: the picture, a clickable hot spot over each link, and the speaker notes. A frame taller than
+  // 16:9 shrinks to fit the slide, centered.
+  function addSlide(pptx, png, pg){
+    var s = pptx.addSlide(), k = Math.min(FW / pg.width, FH / pg.height);
+    var w = pg.width * k / FW * W, h = pg.height * k / FH * H, x = (W - w) / 2;
+    s.addImage({data:png, x:x, y:0, w:w, h:h});
+    (pg.links || []).forEach(function(l){
+      s.addImage({data:BLANK_PNG, x:x + l.x * k / FW * W, y:l.y * k / FH * H, w:l.w * k / FW * W, h:l.h * k / FH * H, hyperlink:{url:l.href}});
+    });
+    if(pg.notes) s.addNotes(pg.notes);
+    return {links:(pg.links || []).length};
+  }
+  // The export loop every format shares. job.before() runs at once; job.begin() enters the capture once the
+  // libraries load and returns the slide count; job.page(i) shows slide i and resolves {node, width, height,
+  // filter, style, background, links, notes}; job.end() always runs last and restores the document.
+  var busy = false;
+  function exportPptx(job){
+    if(busy) return Promise.resolve(null);
+    busy = true;
+    if(job.before) job.before();
+    var name = exportName(), done = [];
+    status('Loading the export tools…');
+    return loadLibs().then(function(){ return document.fonts ? document.fonts.ready : null; }).then(function(){
+      var n = job.begin(), fontCSS = null, chain = Promise.resolve();
+      var pptx = new window.PptxGenJS(); pptx.layout = 'LAYOUT_WIDE'; pptx.title = document.title;
+      for(var i = 0; i < n; i++) (function(i){
+        chain = chain.then(function(){ status('Building slide '+(i+1)+' of '+n+'…'); return job.page(i); }).then(function(pg){
+          return (fontCSS != null ? Promise.resolve() : window.htmlToImage.getFontEmbedCSS(pg.node).then(function(css){ fontCSS = css; }, function(){ fontCSS = ''; }))
+            .then(function(){ return window.htmlToImage.toPng(pg.node, {width:pg.width, height:pg.height, pixelRatio:pg.pixelRatio || 2, imagePlaceholder:BLANK_PNG,
+              filter:pg.filter, style:pg.style, backgroundColor:pg.background, fontEmbedCSS:fontCSS}); })
+            .then(function(png){ done.push(addSlide(pptx, png, pg)); });
+        });
+      })(i);
+      return chain.then(function(){ return pptx.writeFile({fileName:name}); });
+    }).then(function(){
+      var note = job.note ? job.note() : '';
+      status('Saved '+name+'. '+(note ? note+' ' : '')+'Upload it to ', 14000, {href:'https://drive.google.com/drive/my-drive', label:'Google Drive', after:' and open it with Google Slides.'});
+      return {name:name, slides:done};
+    }, function(err){
+      var why = String(err && err.message || err);
+      status('Export did not finish: '+why+(/could not load/.test(why) ? '. The export needs a network connection the first time.' : '.'), 14000);
+      return null;
+    }).then(function(result){
+      busy = false;
+      job.end();
+      return result;
+    });
+  }
+
+  // Reading docs. The doc is laid out in a 906.667x510 frame, light theme, with no chrome, and drawn 1.5 times
+  // larger onto each 1360x765 slide: the reader module's own scale, so the text reads as it does on screen at
+  // 100%. Each panel (the header area and each section) becomes one or more slides. A slide breaks only between blocks: a
+  // panel's own parts, and inside a part taller than a slide its list items, table rows, cards, and callouts.
+  // A slide that continues a section repeats the kicker and heading, marked "continued". A block taller than a
+  // slide gets a slide of its own, shrunk to fit, and the export reports it.
+  var SCALE = 1.5, DW = FW / SCALE, DH = FH / SCALE, PAD = 40 / SCALE, live = null, pdfAction = null;   // matches the capture CSS
+  var NEVER_SPLIT = /^(P|H[1-6]|PRE|IMG|SVG|CANVAS|VIDEO|IFRAME|SELECT|TEXTAREA|INPUT|BUTTON|TR|SUMMARY|LABEL|PICTURE|OBJECT|EMBED|CODE)$/;
+  var STICKY = /^(THEAD|CAPTION|COLGROUP|SUMMARY)$/;
+  function isDoc(){ return !document.getElementById('deck') && !!document.querySelector('.page .sec'); }
+  function shown(el){ return el.getClientRects().length > 0; }
+  function words(el){ return el ? el.textContent.replace(/\s+/g, ' ').trim() : ''; }
+  function hasText(el){ for(var n = el.firstChild; n; n = n.nextSibling) if(n.nodeType === 3 && n.nodeValue.trim()) return true; return false; }
+  function splittable(el){
+    if(NEVER_SPLIT.test(el.tagName) || hasText(el)) return false;
+    if(el.tagName !== 'TABLE' && /^inline/.test(getComputedStyle(el).display)) return false;
+    // only parts that stack: splitting a row of inline words would give no new place to break
+    return el.children.length > 1 && [].some.call(el.children, function(c){ return !/^inline/.test(getComputedStyle(c).display); });
+  }
+  function docPanels(page){
+    var secs = [].slice.call(page.querySelectorAll('.sec')), intro = page.querySelector('.intro');
+    return (intro ? [intro] : []).concat(secs.filter(function(s){ return !(intro && intro.contains(s)); }));
+  }
+  // a panel and the parts that follow it before the next panel, such as the footer after the last section
+  function rootsOf(panel, panels){
+    var roots = [panel];
+    for(var n = panel.nextElementSibling; n; n = n.nextElementSibling){
+      if(panels.indexOf(n) >= 0 || panels.some(function(p){ return n.contains(p); })) break;
+      if(!/^(SCRIPT|STYLE|TEMPLATE|LINK|META)$/.test(n.tagName)) roots.push(n);
+    }
+    return roots;
+  }
+  function mark(el, cls){ if(!el.classList.contains(cls)){ el.classList.add(cls); live.marked.push([el, cls]); } }
+  function unmarkAll(cls){ live.marked = live.marked.filter(function(m){ if(m[1] !== cls) return true; m[0].classList.remove(cls); return false; }); }
+  // show only these roots: hide every sibling along the way up to the page
+  function showOnly(roots){
+    unmarkAll('htmlit-xcur'); unmarkAll('htmlit-xpath');
+    var keep = [];
+    roots.forEach(function(r){ mark(r, 'htmlit-xcur'); for(var n = r; n && n !== live.page; n = n.parentElement) keep.push(n); });
+    keep.forEach(function(n){
+      [].forEach.call(n.parentElement.children, function(sib){
+        if(keep.indexOf(sib) < 0 && !/^(SCRIPT|STYLE|TEMPLATE)$/.test(sib.tagName)) mark(sib, 'htmlit-xpath');
+      });
+    });
+  }
+  // a grid or flex row whose children sit side by side as columns (not a row of cards), with each column's own
+  // height; null otherwise
+  function columnsOf(el){
+    var cs = getComputedStyle(el);
+    if(!(cs.display === 'grid' || (cs.display === 'flex' && !/column/.test(cs.flexDirection)))) return null;
+    var kids = [].filter.call(el.children, function(k){ return shown(k) && getComputedStyle(k).position !== 'absolute'; });
+    if(kids.length < 2 || kids.some(function(k){ return k.matches('.card, .callout'); })) return null;
+    if(!kids.some(splittable)) return null;   // a row of words, a label, and a menu is one block, not columns
+    kids.forEach(function(k){ k.classList.add('htmlit-xnat'); });   // each column at its own height, not stretched to the row
+    var rs = kids.map(function(k){ return k.getBoundingClientRect(); });
+    kids.forEach(function(k){ k.classList.remove('htmlit-xnat'); });
+    var side = rs.some(function(a, i){ return rs.some(function(b, j){ return j > i && a.top < b.bottom && b.top < a.bottom && Math.abs(a.left - b.left) > 1; }); });
+    if(!side) return null;
+    var hs = rs.map(function(r){ return r.height; });
+    return {tall:Math.max.apply(null, hs), low:Math.min.apply(null, hs)};
+  }
+  // how much of the frame a slide's heading and blocks cover, by area
+  function cover(P){
+    var area = 0;
+    P.leaves.forEach(function(L){ if(L.on){ var r = L.el.getBoundingClientRect(); area += r.width * r.height; } });
+    var head = P.head && !P.head.classList.contains('htmlit-xhide') && P.head.getBoundingClientRect();
+    if(head) area += head.width * head.height;
+    var f = live.page.getBoundingClientRect();
+    return area / (f.width * f.height);
+  }
+  function headOf(panel){
+    var h = panel.querySelector(':scope > .sec-head');
+    if(h) return h;
+    var first = panel.firstElementChild;
+    return first && /^H[1-3]$/.test(first.tagName) ? first : null;
+  }
+  // the blocks of one panel: each part, and inside a part taller than a slide its children (rows of a table),
+  // until a block fits or cannot be split
+  function blocksOf(roots, head, limit){
+    var P = {leaves:[], containers:[]};
+    roots.forEach(function(r, i){
+      var at = P.leaves.length;
+      if(i === 0) walk(P, r, [], head, limit); else if(shown(r)) addBlock(P, r, [], head, limit);
+      if(i > 0) P.leaves.slice(at).forEach(function(L){ L.extra = true; });
+    });
+    return P;
+  }
+  function addBlock(P, c, chain, head, limit){
+    if(c.getBoundingClientRect().height > limit && splittable(c)) split(P, c, chain, head, limit);
+    else P.leaves.push({el:c, chain:chain});
+  }
+  function split(P, el, chain, head, limit){ var box = {el:el, leaves:[]}; P.containers.push(box); walk(P, el, chain.concat([box]), head, limit); }
+  function walk(P, el, chain, head, limit){
+    [].forEach.call(el.children, function(c){
+      if(c === head || /^(SCRIPT|STYLE|TEMPLATE)$/.test(c.tagName) || STICKY.test(c.tagName) || !shown(c)) return;
+      if(c.tagName === 'TBODY' || c.tagName === 'TFOOT') walk(P, c, chain, head, limit);
+      else addBlock(P, c, chain, head, limit);
+    });
+  }
+  // measure every block in the panel's full layout, top to bottom, at its own height: a box that stretches to
+  // fill its row or column (a notes box beside a long list) would otherwise span every break
+  function measure(P){
+    P.leaves.forEach(function(L){ L.el.classList.remove('htmlit-xhide'); L.el.classList.add('htmlit-xnat'); });
+    P.containers.forEach(function(b){ b.el.classList.remove('htmlit-xhide'); b.leaves = []; });
+    P.roots[0].classList.remove('htmlit-xhide');
+    if(P.lede) P.lede.classList.remove('htmlit-xhide');
+    if(P.cont) P.cont.classList.add('htmlit-xhide');
+    var top = live.page.getBoundingClientRect().top;
+    P.leaves.forEach(function(L){ var r = L.el.getBoundingClientRect(); L.top = r.top - top; L.bottom = r.bottom - top; L.chain.forEach(function(b){ b.leaves.push(L); }); });
+    P.leaves.forEach(function(L){ L.el.classList.remove('htmlit-xnat'); });
+    P.leaves.sort(function(a, b){ return a.top - b.top; });
+  }
+  // lay out one slide of a panel: blocks whose top falls in [from, to); on a continued slide the lede hides
+  // and the heading says "continued"
+  // A slide that holds only the parts after the panel (a footer that did not fit) shows them alone, with no
+  // panel and no repeated heading.
+  function layout(P, from, to, cont){
+    P.leaves.forEach(function(L){ var on = L.top >= from && L.top < to; L.el.classList.toggle('htmlit-xhide', !on); L.on = on; });
+    P.containers.forEach(function(b){ b.el.classList.toggle('htmlit-xhide', !b.leaves.some(function(L){ return L.on; })); });
+    var on = P.leaves.filter(function(L){ return L.on; });
+    P.bare = on.length > 0 && on.every(function(L){ return L.extra; });
+    P.roots[0].classList.toggle('htmlit-xhide', P.bare);
+    if(P.lede) P.lede.classList.toggle('htmlit-xhide', !!cont);
+    if(P.cont) P.cont.classList.toggle('htmlit-xhide', !cont);
+    return live.page.getBoundingClientRect().height;
+  }
+  function notesOf(panel, cont){
+    if(panel.dataset.say) return panel.dataset.say;
+    var h = panel.querySelector('h1, h2'), lede = panel.querySelector('.lede, .sub');
+    var t = (words(h) + (cont ? ' (continued)' : '') + (lede && !cont ? '. ' + words(lede) : '')).trim();
+    return t || document.title;
+  }
+  // A slide breaks at the top of a block that no other block spans, so a row of cards stays together. When
+  // that leaves a slide too tall (side-by-side columns of whole blocks), it may break at any block's top: a block
+  // that crosses the line stays whole on the slide it starts on. Each slide takes as many blocks as fit its
+  // frame; a block that fits on no slide gets one of its own.
+  function label(L){
+    return /^H[1-6]$/.test(L.el.tagName) || (L.bottom - L.top <= 32 && words(L.el).length <= 60 && !L.el.querySelector('a, select, textarea, input, img, svg'));
+  }
+  function slidesOf(P, panel){
+    var strict = [], loose = [];
+    P.leaves.forEach(function(L){
+      if(loose.indexOf(L.top) < 0) loose.push(L.top);
+      if(strict.indexOf(L.top) < 0 && !P.leaves.some(function(M){ return M.top < L.top - 0.5 && M.bottom > L.top + 0.5; })) strict.push(L.top);
+    });
+    [strict, loose].forEach(function(c){ c.sort(function(a, b){ return a - b; }); c.push(Infinity); });
+    var from = -Infinity, cont = false, out = [];
+    function any(a, z){ return P.leaves.some(function(L){ return L.top >= a && L.top < z; }); }
+    function search(cuts){
+      var best = null, tall = null;
+      for(var i = 0; i < cuts.length; i++){
+        var to = cuts[i]; if(to <= from || !any(from, to)) continue;
+        var h = layout(P, from, to, cont);
+        if(h <= DH + 0.5) best = {to:to, h:h}; else { if(!best) tall = {to:to, h:h}; break; }
+      }
+      return best || tall;
+    }
+    while(true){
+      var pick = search(strict);
+      if(pick && pick.h > DH + 0.5){ var other = search(loose); if(other && other.h <= DH + 0.5) pick = other; }
+      if(!pick) pick = {to:Infinity, h:layout(P, from, Infinity, cont)};   // a panel with no blocks
+      layout(P, from, pick.to, cont);
+      // a short label never ends a slide while its content starts the next one: it moves on with that content
+      if(pick.to !== Infinity){
+        var on = P.leaves.filter(function(L){ return L.on; }), lastL = on[on.length - 1];
+        if(lastL && on.length > 1 && label(lastL) && on.some(function(L){ return L.top < lastL.top - 0.5; })){ pick = {to:lastL.top, h:layout(P, from, lastL.top, cont)}; }
+      }
+      var on = P.leaves.filter(function(L){ return L.on; });
+      out.push({panel:panel.id || (panel.classList.contains('intro') ? 'intro' : ''), P:P, from:from, to:pick.to, cont:cont && !P.bare, bare:P.bare,
+        height:pick.h, oversize:pick.h > DH + 0.5, notes:P.bare ? words(on[0].el) || document.title : notesOf(panel, cont), on:on});
+      if(pick.to === Infinity || !any(pick.to, Infinity)) break;
+      from = pick.to; cont = true;
+    }
+    return out;
+  }
+  function planPanel(panel, roots){
+    showOnly(roots);
+    var head = headOf(panel), lede = head && head.querySelector('.lede'), heading = head && (head.matches('h1,h2,h3') ? head : head.querySelector('h2, h1, h3'));
+    var P = {panel:panel, roots:roots, lede:lede, cont:null, head:head};
+    if(heading && panel.classList.contains('sec')){
+      P.cont = document.createElement('span'); P.cont.className = 'htmlit-cont'; P.cont.textContent = ' (continued)';
+      heading.appendChild(P.cont); live.added.push(P.cont); P.cont.classList.add('htmlit-xhide');
+    }
+    var headH = 0;
+    if(head){ if(lede) lede.classList.add('htmlit-xhide'); if(P.cont) P.cont.classList.remove('htmlit-xhide');
+      headH = head.getBoundingClientRect().height; if(lede) lede.classList.remove('htmlit-xhide'); if(P.cont) P.cont.classList.add('htmlit-xhide'); }
+    var B = blocksOf(roots, head, DH - 2 * PAD - headH), out;
+    P.leaves = B.leaves; P.containers = B.containers;
+    // A slide too tall for its frame usually has a block beside it that spans every break, such as a side
+    // column: split the tallest such block. A slide left under 55% full, because the next block did not fit,
+    // splits that next block, so its rows can fill the space. Then plan the panel again. A list item, card, or
+    // callout stays whole.
+    function canSplit(L){ return splittable(L.el) && !/^(LI|DT|DD|FIGURE|BLOCKQUOTE|DETAILS)$/.test(L.el.tagName) && !L.el.matches('.card, .callout'); }
+    for(var round = 0; round < 24; round++){
+      measure(P);
+      out = slidesOf(P, panel);
+      if(out.length > 1 && !P.stacked){
+        layout(P, out[0].from, out[0].to, false);
+        if(cover(P) < 0.5){
+          P.stacked = true; measure(P);   // detect columns in the full layout
+          var stacked = 0;
+          [].forEach.call(panel.querySelectorAll('*'), function(el){ if(!el.classList.contains('htmlit-xstack') && columnsOf(el)){ mark(el, 'htmlit-xstack'); stacked++; } });
+          if(stacked) continue;
+        }
+      }
+      var worst = null;
+      out.forEach(function(sl, k){
+        if(sl.oversize) sl.on.forEach(function(L){ if(canSplit(L) && (!worst || L.bottom - L.top > worst.bottom - worst.top)) worst = L; });
+        var next = out[k + 1];
+        // (a short label that moved on with its content is passed over: the block after it is the one to split)
+        var cand = next && next.on.filter(function(L){ return !label(L); })[0];
+        if(!worst && cand && !sl.oversize && sl.height < DH * 0.6 && canSplit(cand)) worst = cand;
+      });
+      if(!worst) break;
+      measure(P);   // the full layout first: a block hidden by the last slide laid out would show no children to split
+      P.leaves.splice(P.leaves.indexOf(worst), 1);
+      var at = P.leaves.length; split(P, worst.el, worst.chain, head, Infinity);
+      P.leaves.slice(at).forEach(function(L){ L.extra = worst.extra; });
+    }
+    // last pass: a slide that still ends on a short label hands it to the next slide, when that slide still fits
+    for(var k = 0; k + 1 < out.length; k++){
+      var a = out[k], b = out[k + 1];
+      layout(P, a.from, a.to, a.cont);
+      var onA = P.leaves.filter(function(L){ return L.on; }), lastA = onA[onA.length - 1];
+      if(!lastA || onA.length < 2 || !label(lastA)) continue;
+      var hb = layout(P, lastA.top, b.to, true), c = out[k + 2], bTo = b.to, hc = null;
+      if(hb > DH + 0.5 && c){
+        // the next slide is full: its own last block moves on to the slide after, when both still fit
+        layout(P, b.from, b.to, true);
+        var onB = P.leaves.filter(function(L){ return L.on; }), lastB = onB[onB.length - 1];
+        if(lastB && onB.length > 1){ bTo = lastB.top; hb = layout(P, lastA.top, bTo, true); hc = layout(P, bTo, c.to, true); }
+        if(hc === null || hc > DH + 0.5) continue;
+      }
+      if(hb > DH + 0.5) continue;
+      var ha = layout(P, a.from, lastA.top, a.cont);
+      a.to = lastA.top; a.height = ha; a.on = onA.slice(0, -1);
+      if(hc !== null){ c.from = bTo; c.height = hc; layout(P, c.from, c.to, true); c.on = P.leaves.filter(function(L){ return L.on; }); }
+      b.from = lastA.top; b.to = bTo; b.height = hb; layout(P, b.from, b.to, true); b.on = P.leaves.filter(function(L){ return L.on; });
+    }
+    P.leaves.forEach(function(L){ L.id = live.count++; L.el.setAttribute('data-htmlit-leaf', L.id); live.leafEls.push(L.el); });
+    // a footer that did not fit on the panel's last slide would sit alone: leave it out of the export
+    if(out.length > 1 && out[out.length - 1].bare){ out.pop().on.forEach(function(L){ live.dropped.push(L.id); }); }
+    out.forEach(function(sl, k){
+      layout(P, sl.from, sl.to, sl.cont);
+      sl.leaves = sl.on.map(function(L){ return L.id; });
+      sl.texts = sl.on.map(function(L){ return words(L.el).slice(0, 80); });
+      sl.links = linksIn(live.page, live.page.getBoundingClientRect(), 1).length;
+      if(sl.oversize){ sl.scale = Math.round(DH / sl.height * 100) / 100;
+        live.oversize.push({slide:live.slides.length + k, panel:sl.panel, text:sl.texts.join(' ').slice(0, 80), height:Math.round(sl.height), scale:sl.scale}); }
+      delete sl.on;
+    });
+    return out;
+  }
+  // enter the capture and plan every slide; returns the plan (endDoc restores the doc)
+  function beginDoc(){
+    if(live) endDoc();
+    var page = document.querySelector('.page'), root = document.documentElement;
+    live = {page:page, marked:[], added:[], leafEls:[], slides:[], oversize:[], dropped:[], count:0,
+      saved:{theme:root.dataset.theme, x:window.scrollX, y:window.scrollY, min:[]}};
+    var panels = docPanels(page);
+    panels.forEach(function(p){ live.saved.min.push([p, p.style.minHeight]); p.style.minHeight = ''; });
+    root.classList.add('htmlit-xdoc'); root.dataset.theme = 'warm'; canvasMedia(true, DW, DH); inlineUses(page, true);
+    // the picture copies each element's computed height, so a child's margin can no longer collapse through its
+    // parent; keep every block's margins inside it, on screen and in the picture alike
+    [].forEach.call(page.querySelectorAll('*'), function(el){
+      if(el.firstElementChild && getComputedStyle(el).display === 'block') mark(el, 'htmlit-xflow');
+    });
+    // An editable box with nothing typed in it (empty, or only its placeholder) shows nothing on a slide, so it is
+    // left out, with its label when the two sit alone together. A box with typed text stays, captured as typed.
+    [].forEach.call(page.querySelectorAll('textarea, input[type="text"], [contenteditable]:not([contenteditable="false"])'), function(el){
+      var v = (/^(TEXTAREA|INPUT)$/.test(el.tagName) ? el.value : el.textContent).trim();
+      var ph = (el.getAttribute('placeholder') || el.getAttribute('data-ph') || el.getAttribute('data-placeholder') || '').trim();
+      if(v && v !== ph) return;
+      var wrap = el.parentElement, rest = wrap && wrap !== page ? [].filter.call(wrap.children, function(k){ return k !== el; }) : null;
+      var labelsOnly = rest && rest.every(function(k){ return words(k).length <= 40 && !k.querySelector('textarea, input, select, [contenteditable], img, svg, a'); });
+      mark(labelsOnly && !wrap.matches('.sec, .intro') ? wrap : el, 'htmlit-xempty');
+      if(el.id) [].forEach.call(document.querySelectorAll('label'), function(l){ if(l.htmlFor === el.id) mark(l, 'htmlit-xempty'); });
+    });
+    // A long main column beside a short side column (a worksheet: the list, and a box to discuss) would leave the
+    // side half of every later slide empty. On slides such columns stack, main then side, at full width. Columns
+    // of similar height, such as a before-and-after comparison, and columns that fit on one slide stay side by side.
+    [].forEach.call(page.querySelectorAll('*'), function(el){
+      var c = columnsOf(el);
+      if(c && el.getBoundingClientRect().height > DH - 2 * PAD && c.tall > 1.6 * c.low) mark(el, 'htmlit-xstack');
+    });
+    panels.forEach(function(p, i){ live.slides = live.slides.concat(planPanel(p, rootsOf(p, panels))); });
+    return {frame:{width:DW, height:DH, scale:SCALE}, slides:live.slides.map(function(s){ return {panel:s.panel, cont:s.cont, height:Math.round(s.height), oversize:s.oversize,
+      scale:s.scale || 1, leaves:s.leaves, texts:s.texts, links:s.links, notes:s.notes}; }), oversize:live.oversize, dropped:live.dropped, leafCount:live.count};
+  }
+  function showDocSlide(i){
+    var s = live.slides[i]; showOnly(s.P.roots); layout(s.P, s.from, s.to, s.cont);
+    return {height:live.page.getBoundingClientRect().height, oversize:s.oversize};
+  }
+  function endDoc(){
+    if(!live) return;
+    var root = document.documentElement, sv = live.saved;
+    live.marked.forEach(function(m){ m[0].classList.remove(m[1]); });
+    document.querySelectorAll('.htmlit-xhide').forEach(function(el){ el.classList.remove('htmlit-xhide'); });
+    live.leafEls.forEach(function(el){ el.removeAttribute('data-htmlit-leaf'); });
+    live.added.forEach(function(el){ el.remove(); });
+    sv.min.forEach(function(m){ m[0].style.minHeight = m[1]; });
+    root.classList.remove('htmlit-xdoc'); inlineUses(null, false); canvasMedia(false);
+    if(sv.theme === undefined) delete root.dataset.theme; else root.dataset.theme = sv.theme;
+    live = null;
+    window.dispatchEvent(new Event('resize'));   // the reader module sizes its panels again
+    window.scrollTo({left:sv.x, top:sv.y, behavior:'instant'});
+  }
+  function keepNode(node){
+    if(!node.classList) return true;
+    if(node.hasAttribute && node.hasAttribute('data-htmlit-chrome')) return false;
+    return !['toolbar','rail','keyhint','edit-panel','edit-pop','export-status','print-menu','toast','notes','htmlit-xhide','htmlit-xpath']
+      .some(function(c){ return node.classList.contains(c); });
+  }
+  function capture(i){
+    var s = live.slides[i]; showDocSlide(i);
+    return frames(2).then(function(){
+      var box = live.page.getBoundingClientRect();
+      return {node:live.page, width:DW, height:Math.max(DH, box.height), pixelRatio:2 * SCALE, filter:keepNode, style:{margin:'0'},
+        background:getComputedStyle(live.page).backgroundColor, links:linksIn(live.page, box, 1), notes:s.notes};
+    });
+  }
+  function docSlideSvg(i){
+    return capture(i).then(function(pg){ return window.htmlToImage.toSvg(pg.node, {width:pg.width, height:pg.height, filter:pg.filter, style:pg.style}); })
+      .then(function(url){ return decodeURIComponent(url.slice(url.indexOf(',') + 1)); });
+  }
+  function exportDoc(){
+    var plan = null;
+    return exportPptx({
+      begin:function(){ plan = beginDoc(); return plan.slides.length; },
+      page:capture,
+      note:function(){
+        var n = plan.oversize.length; if(!n) return '';
+        var nums = plan.oversize.map(function(o){ return o.slide + 1; }), list = nums.length < 2 ? String(nums[0]) : nums.slice(0, -1).join(', ') + ' and ' + nums[nums.length - 1];
+        return (n === 1 ? 'One block was taller than a slide, so slide ' + list + ' is' : n + ' blocks were taller than a slide, so slides ' + list + ' are') + ' shrunk to fit.';
+      },
+      end:endDoc
+    }).then(function(r){ if(r){ r.oversize = plan ? plan.oversize : []; } return r; });
+  }
+  // a reading doc gets the menu in its toolbar: a bare window.print() button becomes the menu, and a doc's own
+  // print button keeps working as the menu's PDF item
+  var MENU = '<button type="button" id="btnPrint" aria-haspopup="menu" aria-expanded="false" aria-controls="printMenu" title="Save the doc as a Portable Document Format (PDF) file or a PowerPoint (.pptx) file">'
+    + '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg><span>Print</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button>'
+    + '<span class="print-menu" id="printMenu" role="menu" hidden><button type="button" role="menuitem" data-export="pdf">Portable Document Format (PDF)</button>'
+    + '<button type="button" role="menuitem" data-export="slides">PowerPoint (.pptx)</button></span>';
+  function installDocMenu(){
+    if(document.getElementById('printMenu')) return;
+    var tb = document.querySelector('.page .toolbar') || document.querySelector('.toolbar'); if(!tb) return;
+    var bare = null, own = null;
+    tb.querySelectorAll('button').forEach(function(b){
+      var oc = (b.getAttribute('onclick') || '').replace(/\s+/g, '');
+      if(/^window\.print\(\);?$/.test(oc)) bare = bare || b;
+      else if(/print/i.test(b.textContent) || /print\(/.test(oc)) own = own || b;
+    });
+    var wrap = document.createElement('span'); wrap.className = 'print-wrap'; wrap.innerHTML = MENU;
+    if(bare) bare.replaceWith(wrap); else tb.appendChild(wrap);
+    if(!bare && own){ own.hidden = true; pdfAction = function(){ own.click(); }; }
+  }
+  window.HTMLIT_EXPORT = {titleName:titleName, printWith:printWith, loadLibs:loadLibs, frames:frames, status:status, menu:menu, linksIn:linksIn, exportPptx:exportPptx, canvasMedia:canvasMedia, matchesCanvas:matchesCanvas, inlineUses:inlineUses,
+    exportName:exportName, beginDoc:beginDoc, showDocSlide:showDocSlide, endDoc:endDoc, docSlideSvg:docSlideSvg, exportDoc:exportDoc};
+  if(isDoc()){
+    installDocMenu();
+    menu(function(){ printWith(function(){ if(pdfAction) pdfAction(); else window.print(); }); }, exportDoc);
+  }
+})();
+</script>
+<!-- html-it export: end -->
+
+</body>
+</html>

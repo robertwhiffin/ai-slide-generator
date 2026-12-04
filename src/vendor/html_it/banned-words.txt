@@ -1,0 +1,24 @@
+# Hard-fail banned words (severity: hard)
+honest
+honestly
+to be honest
+in all honesty
+spine
+throughline
+
+# context: words flagged as context-severity
+master
+legacy
+outdated
+bespoke
+collapse
+band-aid
+matters most
+the best
+challenge
+test
+buy
+purchase
+a bet
+single path
+the wedge

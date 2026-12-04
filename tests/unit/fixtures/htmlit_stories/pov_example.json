@@ -1,0 +1,125 @@
+{
+ "mode": "pov",
+ "title": "Leakage: from network data to the next repair",
+ "audience": "Water utility leaders: Chief Operating Officer, asset management, and network operations",
+ "vertical": "Energy and utilities",
+ "decision": "Which mains and districts should crews repair next to cut leakage fastest?",
+ "story": {
+  "company": "Brookfell Water, a regional water and wastewater utility (fictional)",
+  "protagonist": "The Chief Operating Officer",
+  "challenge": "The utility has committed to cut leakage by 20% by 2030 while demand grows across its region.",
+  "journey": [
+   "Smart meters and pressure sensors already report across the network.",
+   "Joining that telemetry with asset records shows which districts lose the most water.",
+   "Crews get a ranked repair list each week instead of a fixed inspection cycle."
+  ],
+  "resolution": "One governed view of meter, sensor, and asset data ranks the next repairs by water saved.",
+  "impact": "The team spends each repair where it saves the most water, on the way to its 2030 target."
+ },
+ "key_numbers": [
+  {
+   "label": "Leakage reduction target by 2030",
+   "value": "20%",
+   "illustrative": true,
+   "source": "Annual report 2025, p.12"
+  },
+  {
+   "label": "Homes with smart meters",
+   "value": "1.1 million",
+   "illustrative": true,
+   "source": "Annual report 2025, p.8"
+  },
+  {
+   "label": "Water lost to leakage each day",
+   "value": "180 megalitres",
+   "illustrative": true,
+   "source": "Annual report 2025, p.40"
+  }
+ ],
+ "products": [
+  {
+   "name": "Lakeflow pipelines",
+   "layer": "Agentic data",
+   "c": "Cost",
+   "shows": "Meter and sensor data lands once and refreshes only what changed."
+  },
+  {
+   "name": "Unity Catalog",
+   "layer": "Unified governance",
+   "c": "Control",
+   "shows": "One set of permissions and lineage covers the network and asset data."
+  },
+  {
+   "name": "AI/BI dashboard",
+   "layer": "Agentic work",
+   "c": "Context",
+   "shows": "Operations leaders see leakage by district beside the repair plan."
+  },
+  {
+   "name": "Genie Agent",
+   "layer": "Agentic work",
+   "c": "Context",
+   "shows": "A network manager asks which districts lost the most water last week."
+  }
+ ],
+ "discovery": [
+  "How does your team choose which mains to repair first today?",
+  "Which network and asset data would you want in one place first?",
+  "Who owns the leakage target day to day?"
+ ],
+ "next_step": "A one-day workshop to map the first leakage use case to your own data and teams.",
+ "sources": [
+  "Annual report 2025 (illustrative)"
+ ],
+ "deck": {
+  "title_lead": "Leakage:",
+  "title_accent": "from network data to the next repair",
+  "intro": {
+   "title_lead": "Today's conversation,",
+   "title_accent": "from target to plan",
+   "goals": [
+    {
+     "t": "Their commitment",
+     "s": "20% less leakage by 2030"
+    },
+    {
+     "t": "The use case",
+     "s": "Rank repairs by water saved"
+    },
+    {
+     "t": "A first step",
+     "s": "Agreed together"
+    }
+   ]
+  },
+  "story": {
+   "title_lead": "One network,",
+   "title_accent": "one ranked repair list"
+  },
+  "one_decision": {
+   "title_lead": "Four reasons",
+   "title_accent": "to trust the plan"
+  },
+  "platform": {
+   "title_lead": "One platform,",
+   "title_accent": "built up in layers"
+  },
+  "phases": {
+   "title_lead": "Pick a phase,",
+   "title_accent": "see where it leads"
+  },
+  "close": {
+   "title_lead": "Start with",
+   "title_accent": "one use case"
+  },
+  "whole_say": {
+   "big-picture": "Meet Brookfell Water, a regional water and wastewater utility (fictional). It has committed to cut leakage by 20% by 2030, while demand grows across its region.\n\nSo the team spends each repair where it saves the most water, on the way to that target. Now the details.",
+   "intro": "Today comes down to one question: which mains and districts should crews repair next to cut leakage fastest?\n\nWe walk through the story, show how it works and why you can trust it, then pick where to start together. By the end, we would like to agree on a first use case, who owns it, and a start date.\n\nBefore we start, is there a part you would like to spend the most time on? We can jump straight to it.",
+   "story": "Smart meters and pressure sensors already report across Brookfell's network. Joined with asset records, that telemetry shows which districts lose the most water.\n\nOne governed view of meter, sensor, and asset data ranks the next repairs by water saved. Crews get a ranked repair list each week instead of a fixed inspection cycle.\n\nThe numbers behind it: 180 megalitres lost to leakage each day, 1.1 million homes with smart meters, and a 20% leakage cut to reach by 2030.",
+   "one-decision": "The decision is which mains and districts crews should repair next to cut leakage fastest. Four reasons say you can trust AI to help with it.\n\nContext: the answer draws on all the relevant data, current enough to act on. Control: sensitive data stays protected by role, and every answer traces to its source.\n\nCost: routine questions go to efficient models, hard ones get deeper reasoning, and spend is tracked by program. Choice: you use the right model for each job, and switch as models improve, without moving your governed data.\n\nHow does your team choose which mains to repair first today?",
+   "platform": "The platform builds up in four layers. At the base, the data sits in open formats you own, ingested and served in one place. Above it, one catalog governs the data, the documents, and the agents.\n\nThen comes context, a layer of business meaning that grounds every answer. At the top is the work itself: AI coworkers for every team, and custom agents built on the same data.\n\nThe layers this use case uses are lit, and the rest are there when you need them.",
+   "phases": "The journey runs in three phases: 10x productivity, automate, and then re-imagine. Your team picks the one to begin with, and each runs on the same governed data.\n\nEach phase comes with its own use cases, and the measure it moves. Which phase would help your team most first: productivity, automation, or a new service?",
+   "close": "Here is what we propose: one use case to start with, an owner on your side who carries it forward, and a date for the next step.\n\nThat next step is a one-day workshop to map the first leakage use case to your own data and teams. Does that work for you?"
+  }
+ }
+}
