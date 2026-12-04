@@ -40,10 +40,11 @@ export function WhatsNewProvider({
   const [isOpen, setIsOpen] = useState(false);
   const [lastSeen, setLastSeen] = useState<string | null>(() => localStorage.getItem(WHATS_NEW_STORAGE_KEY));
 
-  // Live tour values for the one-shot timer, and the mount-time values for the one-shot decision.
+  // Live tour values for the one-shot timer, and its mount-time delay.
   const tourRef = useRef({ isTourActive, showWelcome });
   tourRef.current = { isTourActive, showWelcome };
-  const mountRef = useRef({ hasCompletedTour, lastSeen, allReleases, autoOpenDelayMs });
+  const mountRef = useRef({ autoOpenDelayMs });
+  // The one place the auto-open rule is written: the effect below and Did you know? both read it.
   const [autoOpensThisLoad] = useState(
     () => hasCompletedTour && unseenVersions(allReleases, lastSeen).size > 0,
   );
@@ -68,18 +69,16 @@ export function WhatsNewProvider({
     localStorage.setItem(WHATS_NEW_STORAGE_KEY, target);
   }, []);
 
-  // Auto-open is decided once, at mount.
+  // Auto-open is decided once, at mount (autoOpensThisLoad never changes).
   useEffect(() => {
-    const m = mountRef.current;
-    if (!m.hasCompletedTour) return;
-    if (unseenVersions(m.allReleases, m.lastSeen).size === 0) return;
+    if (!autoOpensThisLoad) return;
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       const { isTourActive: active, showWelcome: welcome } = tourRef.current;
       if (!active && !welcome) setIsOpen(true);
-    }, m.autoOpenDelayMs);
+    }, mountRef.current.autoOpenDelayMs);
     return cancelAutoOpen;
-  }, [cancelAutoOpen]);
+  }, [autoOpensThisLoad, cancelAutoOpen]);
 
   // A brand-new user finishing the welcome guide or tour has seen everything; never open for it.
   const prevCompleted = useRef(hasCompletedTour);

@@ -19,6 +19,13 @@
  *   - close() hides the tip and records nothing more. Unmount clears the timer.
  *   - Works under React.StrictMode (PLAN-CORRECTIONS C6): a "has already run" guard would leave the
  *     cleaned-up first timer as the only one, and no tip would ever open in the browser.
+ *   - More than one tab (spec "When a tip counts as shown": a second tab doesn't bring it back).
+ *     When the timer fires, storage is read again and the tip re-picked, so a tab that loaded
+ *     while another tab's tip was pending shows none. Tabs whose timers fire together are kept
+ *     apart by the Web Lock 'tellr-did-you-know' (ifAvailable): a tab that can't take it shows and
+ *     records nothing, and a tab with a tip open holds it until the tip closes or the tab goes.
+ *     Without navigator.locks (jsdom), or if the request fails, the storage re-check runs alone.
+ *   - A storage error (blocked or full storage) means no tip this load; it never escapes the hook.
  *
  * Harness: the REAL TourProvider (key 'tellr-app-tour-completed', welcome guide 800 ms after mount
  * when the tour is not completed) and the REAL WhatsNewProvider (releases passed in), a probe that
@@ -153,6 +160,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  // jsdom has no navigator.locks; drop any stub a test installed.
+  Reflect.deleteProperty(navigator, 'locks');
 });
 
 describe('useDidYouKnow: when a tip opens', () => {
@@ -412,6 +422,224 @@ describe('useDidYouKnow: decided once, at mount', () => {
     expect(tipId()).toBe('a');
     expect(get(LAST)).toBe(String(NOW + 300));
     expect(history()).toEqual({ a: NOW + 300 });
+  });
+});
+
+describe('useDidYouKnow: more than one tab', () => {
+  const LOCK = 'tellr-did-you-know';
+
+  /** One browser tab: its own provider tree, sharing the test's localStorage and navigator. */
+  function openTab() {
+    const tab = render(providers(<Probe opts={{ tips: TIPS3 }} />, []));
+    const inTab = within(tab.container);
+    return {
+      tip: () => inTab.getByTestId('tip').textContent,
+      closeTip: () => fireEvent.click(inTab.getByRole('button', { name: 'close tip' })),
+      unmount: tab.unmount,
+    };
+  }
+
+  /** Advance the fake clock and let promise callbacks (lock grants) run, inside act(). */
+  const advanceAsync = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  /**
+   * An in-memory navigator.locks, one per origin like the browser's, so every tab in a test shares
+   * it. It supports only what the hook uses: an exclusive request with ifAvailable. As in the
+   * browser, requests are granted in the order made, the callback runs in a later microtask, and
+   * a lock is held until the promise the callback returns settles.
+   */
+  function stubLocks() {
+    const held = new Set<string>();
+    const locks = {
+      request(
+        name: string,
+        options: { ifAvailable?: boolean },
+        callback: (lock: { name: string; mode: 'exclusive' } | null) => unknown,
+      ): Promise<unknown> {
+        if (options.ifAvailable !== true) throw new Error('stubLocks: only ifAvailable requests');
+        const granted = !held.has(name);
+        if (granted) held.add(name);
+        return Promise.resolve()
+          .then(() => callback(granted ? { name, mode: 'exclusive' } : null))
+          .finally(() => {
+            if (granted) held.delete(name);
+          });
+      },
+    };
+    Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+  }
+
+  /** Whether a request made now (by another tab, say) would get the lock. */
+  async function lockIsFree(): Promise<boolean> {
+    let free = false;
+    await act(async () => {
+      await navigator.locks.request(LOCK, { ifAvailable: true }, (lock) => {
+        free = lock !== null;
+      });
+    });
+    return free;
+  }
+
+  /**
+   * localStorage as two tabs see it when their timers fire together: a tab's write reaches the
+   * other tab a moment later (Chromium copies it across processes), so here a write stays out of
+   * sight until sync(). In that window both tabs read "due"; only the lock stops the second.
+   */
+  function laggingStorage() {
+    const visible = new Map<string, string>();
+    const pending = new Map<string, string | null>();
+    const storage = {
+      getItem: (key: string) => visible.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        pending.set(key, String(value));
+      },
+      removeItem: (key: string) => {
+        pending.set(key, null);
+      },
+      sync: () => {
+        for (const [key, value] of pending) {
+          if (value === null) visible.delete(key);
+          else visible.set(key, value);
+        }
+        pending.clear();
+      },
+    };
+    vi.stubGlobal('localStorage', storage);
+    return storage;
+  }
+
+  it('without Web Locks, a second tab loaded 400 ms later shows no tip: the first tab already recorded it', async () => {
+    dueUser();
+    const first = openTab();
+    await advanceAsync(400);
+    const second = openTab();
+
+    await advanceAsync(400); // t = 800 ms: the first tab's timer fires
+    expect([first.tip(), second.tip()]).toEqual(['a', NO_TIP]);
+
+    await advanceAsync(400); // t = 1200 ms: the second tab's timer fires
+    await advanceAsync(5000);
+    expect([first.tip(), second.tip()]).toEqual(['a', NO_TIP]);
+    expect(get(LAST)).toBe(String(NOW + 800));
+    expect(history()).toEqual({ a: NOW + 800 });
+  });
+
+  it('two tabs whose timers fire together, before either sees the other write: the lock lets one show the tip', async () => {
+    stubLocks();
+    const storage = laggingStorage();
+    dueUser();
+    storage.sync();
+    const first = openTab();
+    const second = openTab();
+
+    await advanceAsync(800); // both timers fire
+    await advanceAsync(5000);
+    storage.sync();
+    expect([first.tip(), second.tip()]).toEqual(['a', NO_TIP]);
+    expect(get(LAST)).toBe(String(NOW + 800));
+    expect(history()).toEqual({ a: NOW + 800 });
+  });
+
+  it('a tab holds the lock while its tip is open, and lets it go when the tip closes', async () => {
+    stubLocks();
+    dueUser();
+    expect(await lockIsFree()).toBe(true); // harness check
+
+    const tab = openTab();
+    await advanceAsync(800);
+    expect(tab.tip()).toBe('a');
+    expect(await lockIsFree()).toBe(false);
+
+    await act(async () => {
+      tab.closeTip();
+    });
+    expect(tab.tip()).toBe(NO_TIP);
+    expect(await lockIsFree()).toBe(true);
+  });
+
+  it('a tab with its tip open lets the lock go when it closes (unmounts)', async () => {
+    stubLocks();
+    dueUser();
+    const tab = openTab();
+    await advanceAsync(800);
+    expect(tab.tip()).toBe('a');
+    expect(await lockIsFree()).toBe(false);
+
+    await act(async () => {
+      tab.unmount();
+    });
+    expect(await lockIsFree()).toBe(true);
+  });
+
+  it('a tab that shows no tip never holds the lock', async () => {
+    stubLocks();
+    tourDone();
+    localStorage.setItem(CLOCK, String(NOW - 6 * DAY)); // not due
+    openTab();
+    await advanceAsync(2000);
+    expect(await lockIsFree()).toBe(true);
+  });
+
+  it.each([
+    ['rejects', () => Promise.reject(new Error('SecurityError'))],
+    [
+      'throws',
+      () => {
+        throw new Error('SecurityError');
+      },
+    ],
+  ])('when the lock request %s, the tip still opens once, on the storage check alone', async (_, request) => {
+    Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+    dueUser();
+    const tab = openTab();
+
+    await advanceAsync(800);
+    expect(tab.tip()).toBe('a');
+    await advanceAsync(5000);
+    expect(get(LAST)).toBe(String(NOW + 800));
+    expect(history()).toEqual({ a: NOW + 800 });
+  });
+});
+
+describe('useDidYouKnow: storage errors mean no tip, never a crash', () => {
+  const TIP_KEYS = [CLOCK, LAST, HISTORY, SURVEY];
+
+  /** The tip's keys throw on these methods (blocked or full storage); the providers' keys still work. */
+  function breakTipKeys(...methods: Array<'getItem' | 'setItem'>) {
+    for (const method of methods) {
+      const original = Storage.prototype[method] as (this: Storage, ...args: string[]) => unknown;
+      vi.spyOn(Storage.prototype, method).mockImplementation(function (this: Storage, ...args: string[]) {
+        if (TIP_KEYS.includes(args[0])) throw new DOMException('storage is unavailable', 'SecurityError');
+        return original.apply(this, args);
+      } as never);
+    }
+  }
+
+  it('every read and write of the tip keys throws: the app still renders, no tip, no throw', () => {
+    tourDone();
+    breakTipKeys('getItem', 'setItem');
+
+    expect(() => mount()).not.toThrow();
+    expect(() => advance(2000)).not.toThrow();
+    expect(tipId()).toBe(NO_TIP); // the tree is still mounted
+  });
+
+  it('storage is full when the tip is recorded at 800 ms: no tip, no throw', () => {
+    dueUser();
+    breakTipKeys('setItem');
+
+    mount();
+    expect(() => advance(2000)).not.toThrow();
+    expect(tipId()).toBe(NO_TIP);
+  });
+
+  it('storage is full when the clock would start: the app still renders, no throw', () => {
+    tourDone();
+    breakTipKeys('setItem');
+
+    expect(() => mount()).not.toThrow();
+    expect(() => advance(2000)).not.toThrow();
+    expect(tipId()).toBe(NO_TIP);
   });
 });
 
