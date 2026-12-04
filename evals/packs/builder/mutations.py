@@ -405,7 +405,8 @@ EDIT_CASES = (
     ),
     PointedEdit(
         "edit_colour_box", 5, (("0.3.0.1.1", "div"),),
-        "Make this box's left border amber, var(--brand-accents-amber), in place of the red.",
+        'Make the left border of this box, the "PowerPoint" card, amber: '
+        "var(--brand-accents-amber). Leave the rest of the box as it is.",
         html_changes=((
             '<div class="card" style="border-left: 4px solid var(--brand-accents-negative); '
             'flex: 1;">',
@@ -456,7 +457,8 @@ EDIT_CASES = (
     ),
     PointedEdit(
         "edit_text_in_box", 4, (("0.3.0.1.1.1.1", "div"),),
-        "Give the box this caption sits in more room: raise its padding to var(--space-lg).",
+        'Give the box that holds the caption "Increases file size, still fails across OS '
+        'versions…" more room: raise its padding to var(--space-lg).',
         html_changes=((
             '<div class="card" style="display:flex;align-items:flex-start;gap:var(--space-sm);'
             'padding:var(--space-md);">',
