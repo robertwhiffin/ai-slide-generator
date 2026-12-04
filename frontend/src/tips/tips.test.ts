@@ -7,15 +7,15 @@
  * every tip parses, every screenshot tip has its image, and no image is left
  * without a screenshot tip.
  *
- * Vacuous until Task 7 adds the first PNG (every starter tip ships with
- * `screenshot: false`, and images/ holds only .gitkeep):
+ * Task 7 adds the starter screenshots. Before it lands (every starter tip with
+ * `screenshot: false`, images/ holding only .gitkeep) these were vacuous; they
+ * bite once a PNG or a `screenshot: true` exists, and from Task 7 on they are
+ * real checks over real files:
  *  - "gives a URL ending in /<id>.png for every bundled screenshot tip"
  *  - "gives a URL for an image file only when screenshot is true"
  *  - "has no orphan images"
- * They are real checks: each bites as soon as a PNG or a `screenshot: true`
- * exists. Until then a `tipImageUrl` that always returns null passes this
- * file; the null cases below that bite today are the fabricated tip with no
- * image file and every bundled `screenshot: false` tip.
+ * Before Task 7 a `tipImageUrl` that always returns null passed this file; the
+ * "starter screenshots ship" block below is what ends that.
  *
  * Tip copy is not pinned: Step 3 may reword any tip (C7 rewords tips 1 and 5
  * and may drop tip 5). What is pinned is structure the spec and plan fix: the
@@ -73,7 +73,23 @@
  *    for an image file only when screenshot is true"; if the PNG belongs to a
  *    `screenshot: false` tip, also "gives null for every bundled tip without a
  *    screenshot" (and the orphan check).
+ *
+ * Task 7 tests (starter screenshots and image fitness):
+ *  - "starter screenshots ship": each of STARTER_SCREENSHOT_IDS is a tip with
+ *    `screenshot: true` and a URL ending /<id>.png. Red until Task 7 sets the
+ *    flags and adds the PNGs. Sabotage: set one of them back to
+ *    `screenshot: false`, or delete its PNG -> that tip's test goes red.
+ *  - "images/ screenshots fit the popup": every PNG on disk (read with
+ *    node:fs, found from import.meta.url) has the PNG signature and IHDR, is
+ *    under 300 KB, is 600-1600 px wide (a 300-800 CSS px clip at
+ *    deviceScaleFactor 2, shown at ~400 CSS px) and no taller than wide.
+ *    Vacuous with an empty folder. Sabotage: a too-narrow, too-wide, taller-
+ *    than-wide or over-300 KB PNG, or a non-PNG renamed .png -> the matching
+ *    test goes red. A last test checks the disk listing equals
+ *    import.meta.glob, so the disk read cannot silently find nothing.
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import raw from './tips.json';
 import { TIPS, tipImageUrl } from './tips';
@@ -201,4 +217,71 @@ describe('images/', () => {
       expect(tip?.screenshot, `images/${stem}.png needs a tip "${stem}" with screenshot: true`).toBe(true);
     }
   });
+});
+
+/**
+ * Tips that ship a starter screenshot. The plan's fifth, deck-prompts, was
+ * dropped by the owner (2026-12-04). paste-image and presenter-view have no
+ * picture and are deliberately not pinned either way. A later owner decision
+ * to drop a picture edits this list along with tips.json.
+ */
+const STARTER_SCREENSHOT_IDS = ['external-tools', 'agent-profiles', 'image-library', 'save-points'];
+
+describe('starter screenshots ship', () => {
+  for (const id of STARTER_SCREENSHOT_IDS) {
+    it(`${id} has screenshot: true and an image URL`, () => {
+      const tip = TIPS.find((t) => t.id === id);
+      expect(tip, `${id} is a bundled tip`).toBeDefined();
+      expect(tip?.screenshot, `${id}: screenshot flag`).toBe(true);
+      const url = tip ? tipImageUrl(tip) : null;
+      expect(url, `${id}: tipImageUrl`).not.toBeNull();
+      expect(url?.endsWith(`/${id}.png`), `${id}: ${url}`).toBe(true);
+    });
+  }
+});
+
+// jsdom rewrites import.meta.url to http://, so use the module's directory
+// (vitest sets import.meta.dirname); the glob-equality test guards against a bad path.
+const IMAGES_DIR = resolve(import.meta.dirname, 'images') + '/';
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const MAX_BYTES = 300 * 1024;
+const MIN_WIDTH = 600;
+const MAX_WIDTH = 1600;
+
+const DISK_PNGS = readdirSync(IMAGES_DIR)
+  .filter((f) => f.endsWith('.png'))
+  .sort();
+
+/** Dimensions from the IHDR chunk, or null when the bytes are not a PNG. */
+function pngSize(bytes: Buffer): { width: number; height: number } | null {
+  const sigOk = PNG_SIGNATURE.every((b, i) => bytes[i] === b);
+  const ihdr = bytes.length >= 24 && bytes.subarray(12, 16).toString('latin1') === 'IHDR';
+  if (!sigOk || !ihdr) return null;
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+describe('images/ screenshots fit the popup', () => {
+  it('finds on disk exactly the PNGs that import.meta.glob sees', () => {
+    expect(DISK_PNGS).toEqual(Object.keys(IMAGE_FILES).map((p) => p.split('/').pop()).sort());
+  });
+
+  for (const file of DISK_PNGS) {
+    const bytes = readFileSync(`${IMAGES_DIR}${file}`);
+    const size = pngSize(bytes);
+
+    it(`${file} is a real PNG`, () => {
+      expect(size, `${file}: PNG signature and IHDR chunk`).not.toBeNull();
+    });
+    it(`${file} is under 300 KB`, () => {
+      expect(bytes.length, `${file}: ${bytes.length} bytes`).toBeLessThan(MAX_BYTES);
+    });
+    it(`${file} is 600-1600 px wide`, () => {
+      expect(size?.width, `${file}: width`).toBeGreaterThanOrEqual(MIN_WIDTH);
+      expect(size?.width, `${file}: width`).toBeLessThanOrEqual(MAX_WIDTH);
+    });
+    it(`${file} is no taller than wide`, () => {
+      expect(size, `${file}: needs a readable PNG header`).not.toBeNull();
+      expect(size?.height, `${file}: height`).toBeLessThanOrEqual(size?.width ?? 0);
+    });
+  }
 });

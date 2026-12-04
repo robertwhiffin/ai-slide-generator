@@ -44,3 +44,30 @@ run that test before you push.
 Screenshots are PNGs in `images/`, made by `npm run capture:tips`, which writes `images/<id>.png`.
 It does not edit `tips.json`: set `screenshot: true` by hand on exactly the tips it captured. Every
 PNG must belong to a tip with `screenshot: true`.
+
+### Running a capture
+
+From `frontend/`, run `npm run capture:tips`. It drives the real app in Playwright with mocked API
+data (the same mocks as the E2E tests), outlines the control in Databricks red and writes the PNGs
+into `src/tips/images/`. It is not part of CI: the spec lives in `frontend/tips-capture/`, outside
+`tests/`, with its own config.
+
+- Check that nothing listens on port 3000 first (`lsof -nP -iTCP:3000 -sTCP:LISTEN`). Playwright
+  reuses a server it finds there, which may be another checkout's code.
+- Set `TIPS_CAPTURE_OUT` to write somewhere other than `src/tips/images/`.
+- Look at every PNG before you commit it: the outlined control is visible, the text is legible, and
+  no popup or stray control is in the picture.
+
+### Adding a recipe
+
+1. In `frontend/tips-capture/capture-tips.spec.ts`, add an entry to `RECIPES`, keyed by the tip's id.
+   A recipe takes the page (mocks are already set up), drives the real UI to the right state, and
+   returns `{ outline, clip }`: the locators to outline, and the locators whose union (plus 16 px)
+   is the picture. It must not change the page's DOM.
+2. Choose `clip` so the picture fits what `tips.test.ts` enforces: a real PNG under 300 KB, 600 to
+   1600 px wide (a 300 to 800 CSS px clip, captured at 2x and shown at about 400 CSS px) and no
+   taller than it is wide. Give a narrow control some context.
+3. Run `npm run capture:tips`, look at the PNG, then set `screenshot: true` on the tip by hand.
+
+The capture spec fails if a tip with `screenshot: true` has no recipe, or if a recipe's id is not a
+bundled tip. Deleting a tip therefore deletes its recipe and its image too.
