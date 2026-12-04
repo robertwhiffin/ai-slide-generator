@@ -1,19 +1,13 @@
 # html-it decks as Tellr's default deck: design
 
-Status: revised 2026-12-04 by Morgan Williams's Claude Code session, after two rounds of cold reviews
-by the Elephant-Goldfish Model (EGM) reviewers (round 1: zoom-out, design, codebase details; round 2:
-design, codebase details). It carries decisions Morgan made in conversation on 2026-12-02 and
-2026-12-03. Calls made while writing, without Morgan, are marked **[call]**. It ports the local
-prototype branch `proto/htmlit-faithful`, which was never pushed.
-
-Review note: round 3 (codebase details) closed the spec reviews. Its fixes (the URL check on every
-string, the failed-turn wording, the load-profile writer, the edit fields passed to the story writer,
-`prompt_owner`, and the nits) were applied after it and are **unreviewed**.
+Status: draft for review, 2026-12-04. Decisions made without Morgan are marked **[call]**. The last
+round of review fixes is unreviewed (see "Review history" at the end).
 
 ## Intent
 
-Robert asked on the 2026-11-30 call for the next PR to give Tellr "that HTML look", and said "we
-probably set this as the new default because I think these look like nicer slides." This design does
+Robert asked on the 2026-11-30 call for the next pull request (PR) to give Tellr "that HTML like look
+to it", and said "we probably set this as the new
+default because I think these look like nicer slides." This design does
 that. New decks become html-it decks: one whole HTML deck with step-by-step builds, a presenter view
 with a read-aloud script, and a talk-track runbook, all built by html-it's own builder from one JSON
 story. Tellr keeps everything before the slides: the architect, the data analyst, and the user's
@@ -32,11 +26,29 @@ html-it:  message → architect ─┬─ needs data → data analyst ─┐
 
 Questions and discussion end at the architect in both, so a question never rebuilds the deck.
 
+### What we are asking you to accept
+
+- **The default is replaced, once.** The first boot after this PR makes the built-in html-it design
+  system the org default, in place of whatever default the install had. An admin's later choice sticks
+  ([The html-it design system](#the-html-it-design-system-call)).
+- **The story writer borrows the builder role.** It uses the builder's endpoint and limits, and its
+  calls are recorded under the builder definition, marked `prompt_owner="htmlit"`. It is not an eighth
+  Graph Release role ([The model call](#the-model-call),
+  [Why the story writer is not a Graph Release role](#why-the-story-writer-is-not-a-graph-release-role)).
+- **Any page can frame `deck.html`.** The sandboxed presenter frames the deck in its previews, and a
+  Content Security Policy (CSP) cannot name an opaque origin. The framed deck has no access to Tellr ([Security](#security)).
+- **Exports are pictures.** An html-it export has one picture per topic, so slide text cannot be
+  edited in PowerPoint or Google Slides ([Exports](#exports)).
+- **Two new storage pieces.** A `session_htmlit_decks` table holds the story, and
+  `GenerationSnapshot` gains an `htmlit_deck_json` column so Stop can undo it
+  ([Storage, stop, and save points](#storage-stop-and-save-points)).
+
 ## Goals
 
 - A new session is an html-it deck unless the user picks another design system or slide style, or
   has a personal default that says otherwise.
-- The user's data reaches the story: Genie Agents, Genie One, MCP connections, and AI Gateway
+- The user's data reaches the story: Genie Agents, Genie One, Model Context Protocol (MCP)
+  connections, and AI Gateway
   services, through the architect and data analyst as today.
 - The architect sees the html-it deck as it is on screen, so "topic 3" means the third topic.
 - The presenter is html-it 0.5.3's own: adjustable panes (a drag bar and a corner grip), a fixed
@@ -55,8 +67,8 @@ Questions and discussion end at the architect in both, so a question never rebui
   exactly as today.
 - Changing Legacy decks (`deck_mode = 'legacy'`; Legacy is Tellr's own name for that Deck Mode,
   beside Agent). They keep Tellr's slide builder, and the html-it design system never reaches them.
-- Merging the existing design system's logos and icons into html-it decks. That is the next PR, and
-  this PR's body says so. An html-it deck carries the official Databricks lockup and Lucide icons,
+- Merging the existing design system's logos and icons into html-it decks. That is the next PR (see
+  [The PR body discloses](#the-pr-body-discloses)). An html-it deck carries the official Databricks lockup and Lucide icons,
   as html-it builds it today.
 - Images in html-it decks. html-it stories have no image field, so the architect's image tool is not
   offered on an html-it deck.
@@ -81,23 +93,24 @@ Questions and discussion end at the architect in both, so a question never rebui
 
 ### The html-it design system [call]
 
-A startup step, `_seed_htmlit_design_system`, runs from `_run_migrations` (`src/core/database.py:443`)
-**after** the design-system migrations (`_migrate_design_system_tables` through
-`_migrate_design_system_partial_name_index`, `src/core/database.py:571` to `:596`), so the columns
-and the live-name index it relies on exist.
+On first boot after this PR, Tellr adds a built-in html-it design system and makes it the org default,
+once. The migration's docstring says so plainly, and so does the PR body (see [The PR body discloses](#the-pr-body-discloses)).
 
 - **Identity.** The html-it row is the one with `created_by = "system:htmlit"`. Nothing else makes a
   design system an html-it deck. An imported bundle whose manifest happens to carry
   `"x-tellr-deck-kind"` is an ordinary design system, and an edit to the built-in row's manifest
   cannot change what it is.
-- **When it runs.** The step does nothing if any row with that `created_by` exists, active or
-  soft-deleted, and it is recorded in `data_migrations` (`_data_migration_applied` at
-  `src/core/database.py:2336`, `_record_data_migration` at `:2353`). With the `data_migrations` row
-  present, it never runs again. `_data_migration_applied` returns None when that table does not
-  exist (`:2346`); the step then relies on the `created_by` check alone. So on an install with no
-  `data_migrations` table, an admin's **hard** delete of the row (`delete_design_system` with
-  `hard_delete`, `src/api/routes/settings/design_systems.py:776`, the `db.delete` at `:798`) means the
-  next boot seeds it again, and makes it the default again. A soft delete does not.
+- **When it runs.** `_seed_htmlit_design_system` runs from `_run_migrations`
+  (`src/core/database.py:443`), after the design-system migrations (`_migrate_design_system_tables`
+  through `_migrate_design_system_partial_name_index`, `:571` to `:596`), so the columns and the
+  live-name index it needs exist. It skips if any `created_by = "system:htmlit"` row exists, even a
+  soft-deleted one. After it runs, it records itself in `data_migrations` (`_data_migration_applied`
+  at `:2336`, `_record_data_migration` at `:2353`), so it never runs again.
+- **One exception.** `_data_migration_applied` returns None when the `data_migrations` table does not
+  exist (`:2346`), so only the row check guards the seed. On such an install, an admin's **hard**
+  delete of the row (`delete_design_system` with `hard_delete`,
+  `src/api/routes/settings/design_systems.py:776`, the `db.delete` at `:798`) means the next boot
+  seeds it again, as the default. A soft delete does not.
 - **What it writes, in one savepoint** (`conn.begin_nested()`), when no such row exists:
   1. a `design_system` row (`src/database/models/design_system.py:109`) with `created_by =
      "system:htmlit"`, `published = True`, a one-line description, and `manifest_json = {"name":
@@ -114,8 +127,7 @@ and the live-name index it relies on exist.
   the list endpoint (`GET /design-systems`, `design_systems.py:494`). A unit test runs both on the
   seeded row.
 
-The default replaces whatever default the install had, once. The migration's docstring and the PR
-body say so plainly. `get_default_design_system_id`'s docstring (`src/core/settings_db.py:116`) says
+`get_default_design_system_id`'s docstring (`src/core/settings_db.py:116`) says
 design systems "are all user-uploaded"; it is updated to name the one built-in row. Its logic does
 not change.
 
@@ -219,7 +231,8 @@ row into a Legacy session.
 
 ### Turn state
 
-`invoke_graph` (`src/services/graph/builder.py:255`) writes the first three keys on every invocation, after the
+`invoke_graph` (`src/services/graph/builder.py:255`) writes `htmlit_deck`, `user_request`, and
+`htmlit_saved` on every invocation, after the
 pin load (`:345`) and next to `describe_only` (`:369`). `GraphState` (`src/services/graph/state.py`)
 declares each, and each is registered in the closed `_EMPTY_FOR` map (`state.py:59`), because
 `scoped_vals` raises `KeyError` for any key not in it.
@@ -353,8 +366,8 @@ A payload built in code from state:
   `outline` there.
 - `changes`: on an edit, the architect answer's structured fields (`src/domain/skill_io.py:96` to
   `:100`): `target_positions`, `operations`, and `deck_changes`, as the model gave them. html-it mode
-  skips the step that would turn them into a slide plan, so the html-it branch puts them in state
-  (`updates["htmlit_changes"]`, a turn-scoped key registered in `_EMPTY_FOR` as `None`). Positions mean
+  skips the step that would turn them into a slide plan, so the html-it branch puts them in
+  `htmlit_changes` (see "Turn state"). Positions mean
   topics, in deck order, because the architect saw the topics as slides. The prompt tells the model to
   change the named topics and keep every other topic as it is.
 - `data`: this turn's analyst figures (`_turn_analyst_figures`, `nodes.py:3605`); the joined
@@ -453,8 +466,8 @@ every other agent call:
     context.
   - The recorded identity also carries `prompt_owner="htmlit"`, a new optional field on
     `AgentInvocationIdentity` (`src/services/agent_runtime_identity.py:14`, `None` for every other
-    call). Without it the record would name the builder's prompt: the `content_hash` and revision are
-    the builder definition's, whose endpoint and limits the call uses, while the prompt is html-it's.
+    call). Without it, the record names the builder's prompt. The hash and revision are the builder's,
+    because the call uses its endpoint and limits. The prompt is html-it's.
   - It invokes the model adapter with the code-owned prompt and schema, in place of the assembled
     ones.
   - It maps `ModelProviderUnavailableError` to `PinnedInvocationEndpointError`
@@ -490,7 +503,8 @@ hand-edited a role, the code-ship would publish nothing until an admin adopted i
 
 So in this PR the story writer's prompt is code-owned and versioned with the vendored kit: it is
 html-it's own guide, schema, and examples, and html-it's releases are where it changes. It borrows
-the builder role's endpoint and limits, and its calls are recorded under that role's definition.
+the builder role's endpoint and limits, and its calls are recorded under that role's definition,
+marked `prompt_owner="htmlit"`.
 **Robert has nothing to do beyond review and merge:** no release to publish, and no admin step after
 deploy. Making the story writer a tunable Graph Release role is a follow-up if Robert wants one.
 
@@ -536,11 +550,11 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
   - **When.** On an html-it deck, it is minted only when `htmlit_saved` is true, and described as
     "html-it deck: wrote the story" or "html-it deck: revised the story".
   - **The story goes in.** `SessionManager.create_version` (`src/api/services/session_manager.py:3529`)
-    adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story, and sets that
-    `deck_json`'s `slide_count` to the topic count. `create_version` reports that count
-    (`session_manager.py:3647`), and the save-point list shows it (`SavePointDropdown.tsx:153`), so an
-    html-it save point reads "10 slides", not "0 slides". So
+    adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story. So
     `POST /versions/create` (`src/api/routes/slides.py:742`) on an html-it deck saves the story too.
+  - **The count.** `create_version` also sets that `deck_json`'s `slide_count` to the topic count. It
+    reports that count (`session_manager.py:3647`), and the save-point list shows it
+    (`SavePointDropdown.tsx:153`), so an html-it save point reads "10 slides", not "0 slides".
   - **Restore.** `restore_version` (`session_manager.py:3816`) writes the story back inside its own
     transaction, as the prototype does.
 - **Duplicate.** `SessionManager.duplicate_session` (`session_manager.py:1693`), behind `POST
@@ -598,7 +612,7 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
 - **Pane sizes.** html-it keeps the presenter's pane sizes in `localStorage`. The presenter is served
   sandboxed, with no storage, so a resized layout lasts until the presenter window closes, then
   returns to the default. html-it already handles the blocked storage without errors (the `PANES_KEY`
-  block in `template-present-notes.html`). The PR body says so.
+  block in `template-present-notes.html`) (see [The PR body discloses](#the-pr-body-discloses)).
 - **Editing.** Chat edits revise the story and rebuild the whole deck. Tellr's per-slide tools are
   hidden for an html-it deck: "Edit slide HTML" and `HTMLEditorModal`, reorder, duplicate slide,
   delete, insert, the notes editor, and verification.
@@ -641,7 +655,7 @@ These routes keep working: `POST /versions/create` (`:742`, covered by `create_v
 An html-it deck exports through its own Print menu. That menu builds a `.pptx` in the browser with one
 picture per settled topic, the whole-slide script as speaker notes, and live link hot spots (html-it
 `CAPABILITIES.md`, "Export to PowerPoint"), or prints a PDF. The slide text is a picture, so it cannot
-be edited in PowerPoint or Google Slides. The PR body says so.
+be edited in PowerPoint or Google Slides (see [The PR body discloses](#the-pr-body-discloses)).
 
 - **PowerPoint and PDF.** The deck's Print menu does both inside the frame, which allows downloads and
   modals.
@@ -651,7 +665,7 @@ be edited in PowerPoint or Google Slides. The PR body says so.
 - **Tellr's Export menu.** On an html-it deck, the menu shows these two lines in place of its export
   items, and starts nothing new.
 - The export block loads html-to-image and PptxGenJS from `cdn.jsdelivr.net`, pinned by version and
-  integrity hash, and embeds DM Sans from `fonts.googleapis.com` and `fonts.gstatic.com` (see the CSP).
+  integrity hash, and embeds DM Sans from `fonts.googleapis.com` and `fonts.gstatic.com` (see the CSP in "Security").
 
 ## MCP
 
@@ -669,8 +683,7 @@ be edited in PowerPoint or Google Slides. The PR body says so.
 
   It is a few kilobytes, well under `MCP_RESULT_BUDGET_BYTES` (`mcp_deck_preview.py:32`). The JSON
   part keeps its shape.
-- `deck_changed` follows `htmlit_saved`. A failed save is a failed request (see "When the story writer
-  fails").
+- `deck_changed` is set as "Storage, stop, and save points" describes (its MCP item).
 - Speaker notes and read-aloud scripts never appear in the reply. A new test mirrors
   `test_get_deck_reply_keeps_speaker_notes_out` (`tests/unit/test_mcp_server.py:4039`) for an html-it
   deck.
@@ -704,7 +717,7 @@ The prototype's design, with tighter resource limits.
   blob:; connect-src https://cdn.jsdelivr.net https://fonts.googleapis.com https://fonts.gstatic.com;
   frame-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'`.
   - The `sandbox` has no `allow-same-origin`, so the page runs in an opaque origin. Its script runs,
-    but it cannot read Tellr's cookies or storage, or call Tellr's API as the user.
+    but it cannot read Tellr's cookies or storage, or call Tellr's application programming interface (API) as the user.
   - The prototype's `allow-forms` is dropped. No vendored page has a `<form>`, and `form-action
     'none'` would block one anyway.
   - `connect-src` covers html-to-image's font fetch during export.
@@ -767,17 +780,17 @@ commits ahead of its base `b11fde3`.
 
 ## Hazards the builder must close
 
-- **Three entry points.** Browser chat (`POST /chat/stream`, `POST /chat/async`), the job queue, and
-  MCP all reach `send_message_streaming`. The html-it branch sits in the graph's router and the
-  architect node, so all three get it with no per-entry check. A test covers each.
-- **The slides read.** `GET /slides` must never fail because of html-it. Its html-it lookup uses the
-  quiet loader.
-- **Kind drift.** Changing the design system on a built deck must not change its kind. Rules 1 and 2
-  of `session_kind` decide, not the dropdown.
-- **Describe-only.** The arc-review sweeper's describe-only turns must never reach the story writer.
-- **Release pin.** The story writer reads the builder definition from the session's own pinned
-  release, never the active one.
-- **No slide rows.** No html-it turn may write `session_slides`, whatever the architect answers.
+Each rule lives in its own section. This is the checklist:
+
+- [ ] **Three entry points.** Browser chat (`POST /chat/stream`, `POST /chat/async`), the job queue,
+  and MCP all reach `send_message_streaming`, so the branch in [Routing](#routing) and
+  [The architect on an html-it deck](#the-architect-on-an-html-it-deck) covers all three. A test
+  covers each.
+- [ ] **The slides read** never fails because of html-it ([Which sessions are html-it decks](#which-sessions-are-html-it-decks), fail closed).
+- [ ] **Kind drift**: rules 1 and 2 of `session_kind` decide, not the dropdown ([Which sessions are html-it decks](#which-sessions-are-html-it-decks)).
+- [ ] **Describe-only** turns never reach the story writer ([Routing](#routing)).
+- [ ] **Release pin**: the story writer reads the session's pinned release, never the active one ([The model call](#the-model-call)).
+- [ ] **No slide rows** on an html-it turn ([Anti-goals](#anti-goals-a-failure-even-if-it-technically-works)).
 
 ## Testing
 
@@ -820,7 +833,7 @@ commits ahead of its base `b11fde3`.
     `GRAPH_TURN_FAILED_MESSAGE`; the request ends in `error` with that message; MCP reports it as
     `failed`. The existing ChatPanel rollback test is extended: the notice is `FAILED_NOTICE` and its
     detail is the html-it message.
-  - **The runtime entry point:** its resolution matches `run`'s (the extended AST test), the identity
+  - **The runtime entry point:** its resolution matches `run`'s (the extended abstract syntax tree (AST) test), the identity
     sink records the builder definition with `prompt_owner="htmlit"`, the pinned configuration is
     used, and
     `PinnedInvocationEndpointError` is mapped.
@@ -855,7 +868,7 @@ commits ahead of its base `b11fde3`.
   - deterministic scorers only: the story builds, there are no whole-slide gaps, and every figure in
     the story appears in the source or the analyst's figures;
   - each story's size is logged;
-  - no LLM judge yet; add one when someone tunes the prompt.
+  - no large language model (LLM) judge yet; add one when someone tunes the prompt.
 
   No step here renders in a browser. If one is added, it runs through
   `/Users/morgan.williams/Vibe/tellr_conversation/eval_scripts/run_eval_shared_browser.py`.
@@ -884,6 +897,19 @@ Not in this PR. Morgan has not decided. If he approves, this folds in:
     on entry count and uncompressed size, as a zip-bomb guard.
   - **Upload:** `_upload_session_deck` (`google_slides.py:512`), as the huashu route does (`:738`).
 - Tellr's Export menu then gets a Google Slides item for an html-it deck.
+
+## The PR body discloses
+
+- The seed makes the built-in html-it design system the org default, once, in place of the install's
+  current default. An admin's later set-default or clear-default sticks.
+- The story writer uses the builder role's endpoint and limits, and its calls are recorded under the
+  builder definition, marked `prompt_owner="htmlit"`. Robert has nothing to publish or adopt.
+- `deck.html` can be framed by any page, because the sandboxed presenter frames it. The framed deck has
+  no access to Tellr.
+- Exports are one picture per topic, so slide text cannot be edited in PowerPoint or Google Slides.
+  Google Slides takes the downloaded `.pptx`.
+- The presenter's resized panes last until its window closes, because the sandbox has no storage.
+- Merging the existing design system's logos and icons into html-it decks is the next PR.
 
 ## What's new (draft for the PR body)
 
@@ -925,3 +951,13 @@ Not in this PR. Morgan has not decided. If he approves, this folds in:
 - An existing slides session, and a new Legacy session, behave exactly as before, over several
   messages.
 - After an admin sets another default, or clears it, new sessions get Tellr slides.
+
+## Review history
+
+Morgan Williams's Claude Code session wrote this spec on 2026-12-04 from decisions Morgan made in
+conversation on 2026-12-02 and 2026-12-03. It ports the local prototype branch `proto/htmlit-faithful`,
+which was never pushed. Cold reviewers from the Elephant-Goldfish Model (EGM) reviewed it in three rounds:
+zoom-out, design, and codebase details; then design and codebase details; then codebase details. The
+round-3 fixes (the URL check on every string, the failed-turn wording, the load-profile writer, the edit
+fields passed to the story writer, `prompt_owner`, and the nits) were applied after it and are
+**unreviewed**. A prose review followed, and its fixes changed wording only.
