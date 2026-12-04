@@ -50,6 +50,10 @@ FILES = ("deck.html", "deck_presenter.html", "runbook.html")
 PRESENTER_NAME = "deck_presenter.html"
 STORY_KEY = "htmlit_story"  # where a save point's deck_json carries the story
 CREATED_BY = "system:htmlit"
+# The one-time seed of the built-in html-it design system (database._seed_htmlit_design_system).
+SEED_MIGRATION = "seed_htmlit_design_system_v1"
+# Names the seed tries in order; a live design system already holding one moves it to the next.
+SEED_NAMES = ("html-it deck", "html-it deck (built in)", "html-it deck (built in 2)")
 MAX_FAIL_ERRORS = 8
 MAX_ERROR_CHARS = 300
 _CACHE_MAX = 64
