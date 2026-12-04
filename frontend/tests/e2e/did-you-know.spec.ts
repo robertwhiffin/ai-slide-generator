@@ -217,6 +217,21 @@ test.describe('Did you know?: a screenshot tip', () => {
     await expect(img).toBeVisible();
     await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   });
+
+  test('on a short window the header and Got it stay on screen', async ({ page }) => {
+    // Shorter than the popup with its picture, so an unbounded popup runs off both edges.
+    await page.setViewportSize({ width: 1280, height: 300 });
+    await page.goto('/');
+
+    const dialog = tip(page);
+    await expect(dialog).toBeVisible({ timeout: 10_000 });
+    // The picture has loaded, so the popup is at its full height.
+    const img = dialog.locator('img');
+    await expect.poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(gotIt(dialog)).toBeInViewport({ ratio: 1 });
+  });
 });
 
 // ── not due ───────────────────────────────────────────────────────────────────

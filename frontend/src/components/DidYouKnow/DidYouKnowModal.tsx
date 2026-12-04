@@ -38,9 +38,10 @@ export function DidYouKnowModal({ tip, imageUrl, onClose }: DidYouKnowModalProps
         role="dialog"
         aria-modal="true"
         aria-label="Did you know?"
-        className="w-full max-w-md mx-4 rounded-2xl bg-white shadow-2xl overflow-hidden"
+        className="flex flex-col w-full max-w-md max-h-[calc(100vh-2rem)] mx-4 rounded-2xl bg-white shadow-2xl overflow-hidden"
       >
-        <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100">
+        {/* Capped to the window: the header and Got it stay on screen, and the body scrolls. */}
+        <div className="flex shrink-0 items-center justify-between px-6 py-5 border-b border-gray-100">
           <div className="flex items-center gap-3">
             <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-amber-500 text-white">
               <Lightbulb className="w-5 h-5" />
@@ -57,7 +58,7 @@ export function DidYouKnowModal({ tip, imageUrl, onClose }: DidYouKnowModalProps
           </button>
         </div>
 
-        <div className="px-6 py-5 space-y-4">
+        <div className="min-h-0 overflow-y-auto px-6 py-5 space-y-4">
           <div>
             <strong className="block text-base font-semibold text-gray-900">{tip.title}</strong>
             <p className="mt-2 text-sm leading-relaxed text-gray-700">{tip.body}</p>
@@ -71,7 +72,7 @@ export function DidYouKnowModal({ tip, imageUrl, onClose }: DidYouKnowModalProps
           )}
         </div>
 
-        <div className="flex items-center justify-end px-6 py-4 border-t border-gray-100 bg-gray-50/50">
+        <div className="flex shrink-0 items-center justify-end px-6 py-4 border-t border-gray-100 bg-gray-50/50">
           <button
             ref={gotItRef}
             type="button"
