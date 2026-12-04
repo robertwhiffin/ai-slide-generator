@@ -14,6 +14,7 @@
 // well-known hosts and are not an exfiltration channel (connect-src stays 'none').
 import type { SlideDeck } from '../types/slide';
 import { EDIT_ID_ATTR, EDIT_KIND_ATTR, STYLE_MARKER_ATTR } from './inlineEdit';
+import { POINTED_ON_ATTR, POINT_ID_ATTR } from './pointing';
 
 export const SLIDE_CSP =
   "default-src 'none'; " +
@@ -87,6 +88,16 @@ export const KEY_BRIDGE_SCRIPT = `
  * needs focus) restores it first. Escape in the frame while held posts `tellr:edit-dismiss` (the
  * parent closes its menu) instead of reverting the unit. resume ends the hold and gives the unit
  * focus and its selection back; exit ends the hold and closes the unit with a commit.
+ *
+ * Pointing (Ask Tellr, on a slide pointing.ts's annotatePointables also annotated): every
+ * mousedown first posts `tellr:edit-point` with the nearest pointable (POINT_ID_ATTR, or null for
+ * the slide background), its box and whether Cmd/Ctrl is held, before anything above. A Cmd/Ctrl
+ * mousedown (additive) then closes the open unit (commit), is default-prevented and opens none;
+ * any other mousedown goes on as described above. `tellr:edit-pointed` (parent-only, with or
+ * without an open unit) sets POINTED_ON_ATTR, the pointed outline, on exactly the listed ids.
+ * That attribute is live DOM only: the open unit's original HTML, its commit and the "did it
+ * change" check all leave it out, and it is put back after a revert, undo or redo restores the
+ * unit's HTML.
  */
 export const EDIT_BRIDGE_SCRIPT = `
 <script id="tellr-edit-bridge">
@@ -108,6 +119,9 @@ export const EDIT_BRIDGE_SCRIPT = `
     'text-decoration-style', 'text-decoration-color', 'text-decoration-thickness'
   ];
   var MARKER = '${STYLE_MARKER_ATTR}';
+  var POINT_ATTR = '${POINT_ID_ATTR}';
+  var POINTED_ON = '${POINTED_ON_ATTR}';
+  var POINTABLE = '[' + POINT_ATTR + ']';
   var PLAIN_MARKS = ['b', 'strong', 'i', 'em', 'u'];
   var SHORTCUTS = { b: 'bold', i: 'italic', u: 'underline' };
 
@@ -115,8 +129,29 @@ export const EDIT_BRIDGE_SCRIPT = `
   //   { el, id, kind, original, held, saved, past, future, lastStep, lastAt }
   var session = null;
 
+  // The point ids of the last tellr:edit-pointed obeyed: the elements that carry POINTED_ON.
+  var pointed = [];
+
   function post(msg) {
     window.parent.postMessage(msg, '*');
+  }
+
+  // Sets POINTED_ON on exactly the pointed elements and removes it from every other.
+  function applyPointed() {
+    var els = document.querySelectorAll(POINTABLE + ', [' + POINTED_ON + ']');
+    for (var i = 0; i < els.length; i++) {
+      if (pointed.indexOf(els[i].getAttribute(POINT_ATTR)) === -1) els[i].removeAttribute(POINTED_ON);
+      else if (els[i].getAttribute(POINTED_ON) !== '') els[i].setAttribute(POINTED_ON, '');
+    }
+  }
+
+  // The unit's innerHTML without POINTED_ON, which is never committed.
+  function cleanHtml(el) {
+    if (!el.querySelector('[' + POINTED_ON + ']')) return el.innerHTML;
+    var copy = el.cloneNode(true);
+    var marked = copy.querySelectorAll('[' + POINTED_ON + ']');
+    for (var i = 0; i < marked.length; i++) marked[i].removeAttribute(POINTED_ON);
+    return copy.innerHTML;
   }
 
   function unitOf(node) {
@@ -134,7 +169,7 @@ export const EDIT_BRIDGE_SCRIPT = `
       el: unit,
       id: unit.getAttribute(ID_ATTR),
       kind: unit.getAttribute(KIND_ATTR) === 'list' ? 'list' : 'text',
-      original: unit.innerHTML,
+      original: cleanHtml(unit),
       held: false,
       saved: null,
       past: [],
@@ -171,9 +206,11 @@ export const EDIT_BRIDGE_SCRIPT = `
     session = null;
     if (how === 'cancel') {
       s.el.innerHTML = s.original;
+      applyPointed();
       post({ type: 'tellr:edit-cancel', id: s.id });
-    } else if (s.el.innerHTML !== s.original) {
-      post({ type: 'tellr:edit-commit', id: s.id, html: s.el.innerHTML });
+    } else {
+      var html = cleanHtml(s.el);
+      if (html !== s.original) post({ type: 'tellr:edit-commit', id: s.id, html: html });
     }
     s.el.removeAttribute('contenteditable');
     if (selectionStartsIn(s.el)) getSelection().removeAllRanges();
@@ -237,6 +274,7 @@ export const EDIT_BRIDGE_SCRIPT = `
     if (from.length === 0) return;
     to.push(s.el.innerHTML);
     s.el.innerHTML = from.pop();
+    applyPointed();
     s.saved = null;
     s.lastStep = null;
     caretToEnd(s.el);
@@ -454,7 +492,28 @@ export const EDIT_BRIDGE_SCRIPT = `
     postSelection();
   }
 
+  // The nearest pointable at the mousedown and its box, posted before anything else it causes.
+  function postPoint(e, additive) {
+    var t = e.target;
+    var el = t && t.closest ? t.closest(POINTABLE) : null;
+    var r = el ? el.getBoundingClientRect() : null;
+    post({
+      type: 'tellr:edit-point',
+      pointId: el ? el.getAttribute(POINT_ATTR) : null,
+      rect: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null,
+      additive: additive
+    });
+  }
+
   document.addEventListener('mousedown', function (e) {
+    var additive = !!(e.metaKey || e.ctrlKey);
+    postPoint(e, additive);
+    if (additive) {
+      // Adds to what is pointed at: closes the open unit (even on its own text) and opens none.
+      exit('commit');
+      e.preventDefault();
+      return;
+    }
     var unit = unitOf(e.target);
     if (session && session.el === unit) return; // the caret moves within the open unit
     exit('commit');
@@ -561,10 +620,26 @@ export const EDIT_BRIDGE_SCRIPT = `
 
   document.addEventListener('selectionchange', postSelection);
 
+  function isStringArray(v) {
+    if (!Array.isArray(v)) return false;
+    for (var i = 0; i < v.length; i++) {
+      if (typeof v[i] !== 'string') return false;
+    }
+    return true;
+  }
+
   window.addEventListener('message', function (e) {
-    if (e.source !== window.parent || !session) return;
+    if (e.source !== window.parent) return;
     var data = e.data;
     if (!data) return;
+    // Obeyed with or without an open unit; the rest steer the open unit.
+    if (data.type === 'tellr:edit-pointed') {
+      if (!isStringArray(data.ids)) return;
+      pointed = data.ids.slice();
+      applyPointed();
+      return;
+    }
+    if (!session) return;
     if (data.type === 'tellr:edit-format') {
       if (FORMAT_COMMANDS.indexOf(data.command) !== -1) format(data.command);
     } else if (data.type === 'tellr:edit-style') {
@@ -596,11 +671,19 @@ export const EDIT_BRIDGE_SCRIPT = `
 /**
  * Unit outlines for the editable stage: a text cursor, a light outline on hover and the
  * editing outline on the open unit. Outlines only, so nothing moves (spec section 7).
+ *
+ * Ask Tellr adds two:
+ *   - A pointable that is not a unit gets the same light outline on hover, but only the
+ *     innermost hovered one (`:hover` matches every ancestor), so the outline shows what a click
+ *     there would point at.
+ *   - A pointed element (POINTED_ON_ATTR) gets the editing outline, over any hover outline.
  */
 export const EDIT_BRIDGE_STYLE = `
   [${EDIT_ID_ATTR}] { cursor: text; }
   [${EDIT_ID_ATTR}]:hover { outline: 1.5px solid rgba(59, 130, 246, 0.55); outline-offset: 2px; }
+  [${POINT_ID_ATTR}]:not([${EDIT_ID_ATTR}]):hover:not(:has([${POINT_ID_ATTR}]:hover)) { outline: 1.5px solid rgba(59, 130, 246, 0.55); outline-offset: 2px; }
   [${EDIT_ID_ATTR}][contenteditable="true"] { outline: 2px solid #2563eb; outline-offset: 2px; }
+  [${POINTED_ON_ATTR}] { outline: 2px solid #2563eb !important; outline-offset: 2px !important; }
 `;
 
 // Uniform root-slide reset shared by EVERY render/export surface (the slide

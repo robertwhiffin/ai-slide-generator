@@ -1125,3 +1125,84 @@ describe('test source hygiene', () => {
     expect(source.includes(String.fromCharCode(0xa0))).toBe(false);
   });
 });
+
+// ── Ask Tellr (Task 6): point annotations ─────────────────────────────────────
+//
+// The stage also marks pointable elements with data-tellr-point="<id>" (pointing.ts), and the
+// edit bridge outlines pointed ones with data-tellr-pointed-on="". Neither is ever saved:
+// stripEditAnnotations removes both, and the sanitiser rejects every data-tellr-point* name,
+// which also covers the server's data-tellr-pointed mark. A merge whose only difference from
+// the annotated unit is point annotations is no change. Sources: the task-6 brief (Files,
+// Step 1), supervisor rulings X2 and X9.
+//
+// pointing.ts is loaded through import.meta.glob rather than a plain import: while it does not
+// exist (Task 6 is written test-first) a plain import would stop this whole file from loading.
+
+const POINTING = Object.values(
+  import.meta.glob<typeof import('./pointing')>('./pointing.ts', { eager: true }),
+)[0];
+
+describe('point annotations are never saved (Task 6 brief, X2, X9)', () => {
+  it('stripEditAnnotations leaves no data-tellr-point or data-tellr-pointed-on, and changes nothing else (brief Step 1, X9)', () => {
+    const annotated =
+      '<div class="slide" data-tellr-point="9"><h1 data-tellr-edit="0" data-tellr-edit-kind="text" data-tellr-point="0" ' +
+      'data-tellr-pointed-on="">T</h1><ul data-tellr-edit="1" data-tellr-edit-kind="list" data-tellr-point="1">' +
+      '<li data-tellr-point="2" data-tellr-pointed-on="">a</li><li data-tellr-point="3">b</li></ul>' +
+      '<div class="card" data-tellr-point="4"><img src="data:," alt="" data-tellr-point="5"></div></div>';
+    const saved = stripEditAnnotations(annotated);
+    expect(saved).not.toContain('data-tellr-point');
+    expect(saved).not.toContain('data-tellr-pointed-on');
+    expect(saved).toBe(
+      canon('<div class="slide"><h1>T</h1><ul><li>a</li><li>b</li></ul><div class="card"><img src="data:," alt=""></div></div>'),
+    );
+  });
+
+  it('pasted data-tellr-point attributes are dropped, even on an li kept because its signature matches (brief Step 1, X9)', () => {
+    // A list unit annotated for pointing: each li carries its point id, so a pasted copy of an li
+    // matches that li's signature and is kept. Its data-tellr-point* attributes must still go,
+    // so no point id is duplicated.
+    const annotated =
+      '<div class="slide"><ul data-tellr-edit="0" data-tellr-edit-kind="list" data-tellr-point="0">' +
+      '<li class="hi" data-tellr-point="1">a</li><li data-tellr-point="2">b</li></ul></div>';
+    const result = mustMerge(
+      annotated,
+      '0',
+      '<li class="hi" data-tellr-point="1">a</li><li data-tellr-point="2">b</li><li class="hi" data-tellr-point="1">c</li>',
+    );
+    expect(result.changed).toBe(true);
+    const unit = parse(result.html).querySelector('ul')!;
+    expect(unit.querySelectorAll('[data-tellr-point], [data-tellr-pointed-on]')).toHaveLength(0);
+    expect(unit.innerHTML).toBe('<li class="hi">a</li><li>b</li><li class="hi">c</li>');
+  });
+
+  it('every data-tellr-point* name is rejected, the server mark data-tellr-pointed included (X9)', () => {
+    const annotated =
+      '<div class="slide"><h1 data-tellr-edit="0" data-tellr-edit-kind="text">A <span class="accent" data-tellr-pointed="">x</span></h1></div>';
+    const result = mustMerge(
+      annotated,
+      '0',
+      'A <span class="accent" data-tellr-pointed="">x</span>! <b data-tellr-pointed-on="" data-tellr-point="7">b</b>',
+    );
+    expect(parse(result.html).querySelector('h1')!.innerHTML).toBe('A <span class="accent">x</span>! <b>b</b>');
+  });
+
+  it('merging a unit with its own innerHTML, point ids included, is no change; one changed word is, and saves no point attribute (X2)', () => {
+    expect(POINTING, 'pointing.ts exists and exports annotatePointables').toBeDefined();
+    const slide = '<div class="slide"><h1>Title</h1><ul><li class="hi">One</li><li>Two</li></ul></div>';
+    const annotated = POINTING!.annotatePointables(annotateEditableUnits(slide).html).html;
+    const list = parse(annotated).querySelector('ul')!;
+    const id = list.getAttribute('data-tellr-edit')!;
+    expect(list.getAttribute('data-tellr-edit-kind')).toBe('list');
+    expect(Array.from(list.children).every((li) => li.hasAttribute('data-tellr-point'))).toBe(true);
+    const inner = list.innerHTML;
+    expect(inner).toContain('>Two<');
+
+    expect(mustMerge(annotated, id, inner)).toEqual({ html: annotated, changed: false });
+
+    const real = mustMerge(annotated, id, inner.replace('>Two<', '>Three<'));
+    expect(real.changed).toBe(true);
+    const saved = stripEditAnnotations(real.html);
+    expect(saved).toBe(canon('<div class="slide"><h1>Title</h1><ul><li class="hi">One</li><li>Three</li></ul></div>'));
+    expect(saved).not.toContain('data-tellr-point');
+  });
+});

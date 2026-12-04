@@ -96,7 +96,7 @@ describe('EDIT_BRIDGE_SCRIPT and EDIT_BRIDGE_STYLE (brief Interfaces)', () => {
     expect(EDIT_BRIDGE_SCRIPT).not.toContain('tellr:slide-key');
   });
 
-  it('the style only styles units, and only with cursor and outline (no layout properties)', () => {
+  it('the style only styles units and pointables, and only with cursor and outline (no layout properties)', () => {
     expectBridgeExports();
     const style = document.createElement('style');
     style.textContent = EDIT_BRIDGE_STYLE;
@@ -118,7 +118,12 @@ describe('EDIT_BRIDGE_SCRIPT and EDIT_BRIDGE_STYLE (brief Interfaces)', () => {
         expect(typeof styleRule.selectorText, `${rule.cssText} is a style rule`).toBe('string');
         selectors.push(styleRule.selectorText);
         for (const part of styleRule.selectorText.split(',')) {
-          expect(part).toContain('[data-tellr-edit');
+          // Ask Tellr (Task 6, ruling X4): the point outlines style [data-tellr-point] and
+          // [data-tellr-pointed-on] too.
+          expect(
+            part.includes('[data-tellr-edit') || part.includes('[data-tellr-point'),
+            `${part} styles a unit or a pointable`,
+          ).toBe(true);
         }
         for (let i = 0; i < styleRule.style.length; i++) {
           expect(allowed, `${styleRule.selectorText} sets ${styleRule.style[i]}`).toContain(
@@ -129,6 +134,9 @@ describe('EDIT_BRIDGE_SCRIPT and EDIT_BRIDGE_STYLE (brief Interfaces)', () => {
       // A hover outline and an editing outline (brief: the three EDIT_BRIDGE_STYLE rules).
       expect(selectors.some((s) => s.includes(':hover'))).toBe(true);
       expect(selectors.some((s) => /\[contenteditable=["']?true["']?\]/.test(s))).toBe(true);
+      // Task 6 brief: an outline for pointed elements, and a hover outline for pointables.
+      expect(selectors.some((s) => s.includes('[data-tellr-pointed-on'))).toBe(true);
+      expect(selectors.some((s) => s.includes('[data-tellr-point]') && s.includes(':hover'))).toBe(true);
     } finally {
       style.remove();
     }

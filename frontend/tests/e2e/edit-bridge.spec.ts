@@ -25,6 +25,10 @@
  *   - The viewport is 1600x900 so that two parent inputs sit beside the frame:
  *     #parent-focus-target (before the frame in DOM order, for T2-A2) and #after-frame (after
  *     it, so a Tab the bridge fails to cancel would move focus there).
+ *   - Ask Tellr (Task 6): `mountBridge(page, html, { points: true })` also runs pointing.ts's
+ *     annotatePointables over the annotated slide (supervisor ruling X15), so pointables carry
+ *     data-tellr-point. Every test written before Task 6 mounts without it, unchanged. The
+ *     pointing tests are at the end of the file; their header lists their sources.
  */
 import { test, expect, type FrameLocator, type Page } from '@playwright/test';
 import { setupMocks } from '../helpers/setup-mocks';
@@ -70,24 +74,35 @@ type Msg = {
   key?: string;
   shiftKey?: boolean;
   deltaY?: number;
+  pointId?: string | null;
+  additive?: boolean;
   [field: string]: unknown;
 };
 
 // ── harness ──────────────────────────────────────────────────────────────────
 
-/** Builds a slide document and mounts it in a frame over the app page. */
+/**
+ * Builds a slide document and mounts it in a frame over the app page. With `points`, the
+ * annotated slide also goes through pointing.ts's annotatePointables (X15).
+ */
 async function mountFrame(
   page: Page,
   frameId: string,
   slideHtml: string,
   withBridge: boolean,
   left: number,
+  points = false,
 ): Promise<void> {
   await page.evaluate(
-    async ({ frameId, slideHtml, withBridge, left }) => {
+    async ({ frameId, slideHtml, withBridge, left, points }) => {
       const sd = await import('/src/services/slideDocument.ts');
       const ie = await import('/src/services/inlineEdit.ts');
-      const srcdoc = sd.buildSlideDocument(ie.annotateEditableUnits(slideHtml).html, {
+      let annotated = ie.annotateEditableUnits(slideHtml).html;
+      if (points) {
+        const pt = await import('/src/services/pointing.ts');
+        annotated = pt.annotatePointables(annotated).html;
+      }
+      const srcdoc = sd.buildSlideDocument(annotated, {
         ...(withBridge ? { includeEditBridge: true } : {}),
         extraHeadStyle: sd.SLIDE_PREVIEW_RESET_STYLE,
       });
@@ -120,19 +135,27 @@ async function mountFrame(
         document.body.appendChild(after);
       }
     },
-    { frameId, slideHtml, withBridge, left },
+    { frameId, slideHtml, withBridge, left, points },
   );
 }
 
-/** Mounts the bridge frame and waits for the bridge to report ready. */
-async function mountBridge(page: Page, slideHtml: string = FIXTURE): Promise<FrameLocator> {
+/**
+ * Mounts the bridge frame and waits for the bridge to report ready. `points: true` annotates
+ * pointables too (Task 6); without it the mount is exactly as before.
+ */
+async function mountBridge(
+  page: Page,
+  slideHtml: string = FIXTURE,
+  opts: { points?: boolean } = {},
+): Promise<FrameLocator> {
   await setupMocks(page);
   await page.goto('/');
-  await mountFrame(page, FRAME_ID, slideHtml, true, 0);
+  await mountFrame(page, FRAME_ID, slideHtml, true, 0, opts.points ?? false);
   const frame = page.frameLocator(`#${FRAME_ID}`);
   // Harness check first: the frame rendered the annotated slide. A failure after this line is
   // about the bridge, not the harness.
   await expect(frame.locator('[data-tellr-edit]').first()).toBeAttached();
+  if (opts.points) await expect(frame.locator('[data-tellr-point]').first()).toBeAttached();
   await waitForMsg(page, 'tellr:edit-ready', isType('ready'));
   return frame;
 }
@@ -1090,6 +1113,7 @@ test.describe('edit bridge contract', () => {
         'tellr:edit-commit',
         'tellr:edit-end',
         'tellr:edit-key',
+        'tellr:edit-point',
         'tellr:edit-ready',
         'tellr:edit-selection',
         'tellr:edit-start',
@@ -1548,5 +1572,540 @@ test.describe('edit bridge: deck spans styled only inline, and other re-review c
     await postFromParent(page, { type: 'tellr:edit-style', property: 'color', value: '#ff3621' });
     await selectionAfter(page, '2', hasStyle('color', 'rgb(255, 54, 33)'));
     expect((await runs(frame, 'ul')).find((r) => r.text === 'Two')!.color).toBe('rgb(255, 54, 33)');
+  });
+});
+
+// ── Ask Tellr (Task 6): pointing at elements ──────────────────────────────────
+//
+// On every mousedown the bridge posts tellr:edit-point, before any edit-start: the nearest
+// pointable (closest('[data-tellr-point]'), or null for the slide background), its box in slide
+// px, and `additive` (Cmd/Ctrl held). An additive mousedown commits the open box, is
+// default-prevented and opens none; any other mousedown behaves as before. The parent outlines
+// pointed elements with tellr:edit-pointed { ids }: obeyed only from window.parent, with or
+// without a box open, setting data-tellr-pointed-on on exactly the listed ids. That attribute
+// never reaches a commit and survives a revert (X1).
+//
+// Sources, with later ones overriding earlier ones: the task-6 brief (Bridge mousedown,
+// tellr:edit-pointed, EDIT_BRIDGE_STYLE, Step 1), then PLAN-CORRECTIONS C29, C30, C35 and C36,
+// then supervisor rulings X1, X3, X4, X12, X13 and X15. Review Focus 4: a forged
+// tellr:edit-pointed from the slide's own script is ignored. Each test name ends with its source.
+
+/**
+ * Edit units, in document order: #title = '0', #lead = '1', .v = '2', .note = '3', ul = '4' (a
+ * list). Pointables, in document order: #title, #lead, .grid, .card, .v, .note, ul and both li;
+ * the tests read each point id from the frame rather than assume it. .grid and .card are boxes
+ * (not units) with padding, so a click 8px (4px for .grid) inside the top-left corner lands on
+ * the box itself. The slide background that clickOutsideUnits clicks is not pointable.
+ */
+const POINT_FIXTURE =
+  '<div class="slide"><h1 id="title">Old title</h1><p id="lead">Body text</p>' +
+  '<div class="grid" style="padding:24px;width:600px;">' +
+  '<div class="card" style="padding:32px;background:#f3f4f6;"><div class="v">42%</div>' +
+  '<p class="note">Card note</p></div></div>' +
+  '<ul><li>One</li><li>Two</li></ul></div>';
+
+const POINTED_ON = 'data-tellr-pointed-on';
+
+/** The point id the frame's element carries. A harness check: it must carry one. */
+async function pointIdOf(frame: FrameLocator, selector: string): Promise<string> {
+  const id = await frame.locator(selector).first().getAttribute('data-tellr-point');
+  expect(id, `${selector} should carry data-tellr-point`).not.toBeNull();
+  return id!;
+}
+
+/** The element's box in slide px (the frame's own viewport). */
+async function rectOf(frame: FrameLocator, selector: string): Promise<Rect> {
+  const rect = await frame
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    });
+  expect(rect.width * rect.height, `${selector} has an area`).toBeGreaterThan(0);
+  return rect;
+}
+
+/** X12: rect is exactly {x, y, width, height}, equal to the element's box. */
+function expectRect(actual: unknown, expected: Rect, what: string): void {
+  expect(actual, `${what}: rect`).not.toBeNull();
+  expect(typeof actual, `${what}: rect`).toBe('object');
+  const r = actual as Record<string, unknown>;
+  expect(Object.keys(r).sort(), `${what}: rect keys`).toEqual(['height', 'width', 'x', 'y']);
+  for (const key of ['x', 'y', 'width', 'height'] as const) {
+    const got = r[key] as number;
+    expect(Math.abs(got - expected[key]), `${what}: rect.${key} is ${got}, the box's is ${expected[key]}`).toBeLessThan(0.5);
+  }
+}
+
+/** point / start / commit / cancel / end, in posting order, as "point:<pointId>" or "kind:id". */
+function withPoints(all: Msg[]): string[] {
+  const kinds = ['start', 'commit', 'cancel', 'end'];
+  return all
+    .filter((m) => m.type === 'tellr:edit-point' || kinds.some((k) => m.type === `tellr:edit-${k}`))
+    .map((m) =>
+      m.type === 'tellr:edit-point' ? `point:${m.pointId}` : `${m.type.slice('tellr:edit-'.length)}:${m.id}`,
+    );
+}
+
+/** Every element carrying data-tellr-pointed-on, as "<its point id>=<attribute value>", sorted. */
+async function pointedOn(frame: FrameLocator): Promise<string[]> {
+  return frame.locator('body').evaluate(
+    (_body, attr) =>
+      Array.from(document.querySelectorAll(`[${attr}]`))
+        .map((el) => `${el.getAttribute('data-tellr-point')}=${el.getAttribute(attr)}`)
+        .sort(),
+    POINTED_ON,
+  );
+}
+
+/** What pointedOn gives when exactly `ids` are pointed (the attribute value is empty). */
+function asPointed(ids: string[]): string[] {
+  return ids.map((id) => `${id}=`).sort();
+}
+
+/** Every element in the slide that shows an outline, as its point id (or tag if it has none), sorted. */
+async function outlined(frame: FrameLocator): Promise<string[]> {
+  return frame.locator('body').evaluate(() =>
+    Array.from(document.querySelectorAll('.slide, .slide *'))
+      .filter((el) => getComputedStyle(el).outlineStyle !== 'none')
+      .map((el) => el.getAttribute('data-tellr-point') ?? el.localName)
+      .sort(),
+  );
+}
+
+/** Every element's box in the slide, for the outlines-never-move check. */
+async function slideBoxes(f: FrameLocator) {
+  return f.locator('body').evaluate(() =>
+    Array.from(document.querySelectorAll('.slide, .slide *')).map((el) => {
+      const r = el.getBoundingClientRect();
+      return [el.localName, r.x, r.y, r.width, r.height];
+    }),
+  );
+}
+
+/**
+ * Posts each message from the parent, then a sentinel, and waits until a listener added in the
+ * frame after the bridge's has seen the sentinel. Messages from one window arrive in order, so
+ * the bridge has then handled every message before it: for checking that one changed nothing.
+ */
+async function postFromParentAndSettle(page: Page, frame: FrameLocator, messages: unknown[]): Promise<void> {
+  const token = `settle-${Math.random().toString(36).slice(2)}`;
+  await frame.locator('body').evaluate((_body, t) => {
+    const w = window as unknown as { __settled?: Record<string, boolean> };
+    w.__settled = { ...(w.__settled ?? {}), [t]: false };
+    window.addEventListener('message', function seen(e) {
+      const d = e.data as { type?: string; token?: string } | null;
+      if (d?.type !== 'test:settle' || d.token !== t) return;
+      window.removeEventListener('message', seen);
+      w.__settled![t] = true;
+    });
+  }, token);
+  for (const m of messages) await postFromParent(page, m);
+  await postFromParent(page, { type: 'test:settle', token });
+  await expect
+    .poll(
+      () =>
+        frame
+          .locator('body')
+          .evaluate(
+            (_body, t) => (window as unknown as { __settled?: Record<string, boolean> }).__settled?.[t] === true,
+            token,
+          ),
+      { message: 'the frame should see the settle sentinel' },
+    )
+    .toBe(true);
+}
+
+/**
+ * Posts from inside the frame, as the slide's own script could (e.source is the frame's own
+ * window). Resolves once a listener added after the bridge's has seen it, so the bridge has too.
+ */
+async function postFromFrame(frame: FrameLocator, data: unknown): Promise<void> {
+  await frame.locator('body').evaluate(
+    (_body, d) =>
+      new Promise<void>((resolve) => {
+        window.addEventListener('message', function seen(e) {
+          if (e.source !== window) return;
+          window.removeEventListener('message', seen);
+          resolve();
+        });
+        window.postMessage(d, '*');
+      }),
+    data,
+  );
+}
+
+/** X13's malformed `ids`: none is an array of strings, so each is ignored. */
+function malformedPointed(someId: string): unknown[] {
+  return [
+    { type: 'tellr:edit-pointed', ids: someId },
+    { type: 'tellr:edit-pointed', ids: [Number(someId)] },
+    { type: 'tellr:edit-pointed', ids: [someId, 7] },
+    { type: 'tellr:edit-pointed', ids: null },
+    { type: 'tellr:edit-pointed' },
+    { type: 'tellr:edit-pointed', ids: { 0: someId, length: 1 } },
+  ];
+}
+
+test.describe('edit bridge: pointing (Ask Tellr)', () => {
+  test('every mousedown posts edit-point first; with no pointables it is null, null, not additive (X12, C30)', async ({ page }) => {
+    // The mount every older test uses: annotateEditableUnits only, so nothing is pointable.
+    const frame = await mountBridge(page);
+    await expect(frame.locator('[data-tellr-point]')).toHaveCount(0);
+    await frame.locator('h1').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await frame.locator('p').click();
+    await waitForMsg(page, 'edit-start for the p', isType('start', '1'));
+    await clickOutsideUnits(frame);
+    await waitForMsg(page, 'edit-end for the p', isType('end', '1'));
+    await flush(page);
+
+    const all = await msgs(page);
+    expect(withPoints(all)).toEqual([
+      'point:null',
+      'start:0',
+      'point:null',
+      'end:0',
+      'start:1',
+      'point:null',
+      'end:1',
+    ]);
+    for (const m of all.filter(isType('point'))) {
+      expect(m).toEqual({ type: 'tellr:edit-point', pointId: null, rect: null, additive: false });
+    }
+  });
+
+  test("a plain click on a card's padding posts edit-point with the card's id and box, and opens no box (brief Step 1, X12)", async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const cardId = await pointIdOf(frame, '.card');
+    const cardBox = await rectOf(frame, '.card');
+    await recordDefaultPrevented(frame, ['mousedown']);
+    const from = (await msgs(page)).length;
+    await frame.locator('.card').click({ position: { x: 8, y: 8 } });
+    const { msg } = await waitForMsg(page, 'edit-point for the card', isType('point'), from);
+    expect(msg).toMatchObject({ type: 'tellr:edit-point', pointId: cardId, additive: false });
+    expect(Object.keys(msg).sort()).toEqual(['additive', 'pointId', 'rect', 'type']);
+    expectRect(msg.rect, cardBox, 'the card');
+    expect(await editables(frame)).toEqual([]);
+    await flush(page);
+    expect(withPoints((await msgs(page)).slice(from))).toEqual([`point:${cardId}`]);
+    // As before Task 6: a mousedown outside every unit is default-prevented.
+    expect(await prevented(frame)).toEqual([['mousedown', '', true]]);
+  });
+
+  test('a click on text posts edit-point for it, then edit-start for its box (brief Step 1, C30)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const leadId = await pointIdOf(frame, '#lead');
+    const leadBox = await rectOf(frame, '#lead');
+    await recordDefaultPrevented(frame, ['mousedown']);
+    await frame.locator('#lead').click();
+    await waitForMsg(page, 'edit-start for the p', isType('start', '1'));
+    const all = await msgs(page);
+    expect(withPoints(all)).toEqual([`point:${leadId}`, 'start:1']);
+    const point = all.find(isType('point'))!;
+    expect(point).toMatchObject({ pointId: leadId, additive: false });
+    expectRect(point.rect, leadBox, 'the p');
+    expect(await editables(frame)).toEqual(['p=true']);
+    // As before Task 6: not default-prevented, so the browser puts the caret at the click.
+    expect(await prevented(frame)).toEqual([['mousedown', '', false]]);
+  });
+
+  test('a ⌘/Ctrl-click on text posts an additive edit-point, is default-prevented and opens no box (brief Step 1, X12)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const leadId = await pointIdOf(frame, '#lead');
+    const leadBox = await rectOf(frame, '#lead');
+    await recordDefaultPrevented(frame, ['mousedown']);
+    const from = (await msgs(page)).length;
+    await frame.locator('#lead').click({ modifiers: ['ControlOrMeta'] });
+    const { msg } = await waitForMsg(page, 'edit-point for the p', isType('point'), from);
+    expect(msg).toMatchObject({ type: 'tellr:edit-point', pointId: leadId, additive: true });
+    expectRect(msg.rect, leadBox, 'the p');
+    expect(await editables(frame)).toEqual([]);
+    await flush(page);
+    expect(withPoints((await msgs(page)).slice(from))).toEqual([`point:${leadId}`]);
+    expect(await prevented(frame)).toEqual([['mousedown', '', true]]);
+  });
+
+  test('a ⌘-click from the open h1 onto the p gives point, then the h1’s commit and end, and no start (X12, C30)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const leadId = await pointIdOf(frame, '#lead');
+    await frame.locator('#title').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+    await page.keyboard.type('XYZ');
+    await expect.poll(() => innerHtml(frame, '#title')).toContain('XYZ');
+
+    await recordDefaultPrevented(frame, ['mousedown']);
+    const from = (await msgs(page)).length;
+    await frame.locator('#lead').click({ modifiers: ['ControlOrMeta'] });
+    await waitForMsg(page, 'edit-end for the h1', isType('end', '0'), from);
+    expect(await editables(frame)).toEqual([]); // no box was opened on the p
+    await flush(page);
+
+    const after = (await msgs(page)).slice(from);
+    expect(withPoints(after)).toEqual([`point:${leadId}`, 'commit:0', 'end:0']);
+    expect(after.find(isType('point'))).toMatchObject({ pointId: leadId, additive: true });
+    expect(after.find(isType('commit', '0'))!.html).toContain('XYZ');
+    expect(await prevented(frame)).toEqual([['mousedown', '', true]]);
+  });
+
+  test('a ⌘-click on the open box’s own text closes it and opens no new box (X12, C30)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const titleId = await pointIdOf(frame, '#title');
+    await frame.locator('#title').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+
+    await recordDefaultPrevented(frame, ['mousedown']);
+    const from = (await msgs(page)).length;
+    await frame.locator('#title').click({ modifiers: ['ControlOrMeta'] });
+    await waitForMsg(page, 'edit-end for the h1', isType('end', '0'), from);
+    expect(await editables(frame)).toEqual([]);
+    await flush(page);
+
+    const after = (await msgs(page)).slice(from);
+    expect(withPoints(after)).toEqual([`point:${titleId}`, 'end:0']); // unchanged, so no commit
+    expect(after.find(isType('point'))).toMatchObject({ pointId: titleId, additive: true });
+    expect(await prevented(frame)).toEqual([['mousedown', '', true]]);
+  });
+
+  test('a click inside the open box still posts edit-point first, and the box stays open (C30, X12)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const oneId = await pointIdOf(frame, 'li:nth-child(1)');
+    const twoId = await pointIdOf(frame, 'li:nth-child(2)');
+    await frame.locator('li', { hasText: 'Two' }).click();
+    await waitForMsg(page, 'edit-start for the list', isType('start', '4'));
+
+    const from = (await msgs(page)).length;
+    await frame.locator('li', { hasText: 'One' }).click();
+    await waitForMsg(page, 'edit-point for the li One', (m) => isType('point')(m) && m.pointId === oneId, from);
+    expect(await editables(frame)).toEqual(['ul=true']);
+    // Escape's cancel and end come after anything that click posted.
+    await page.keyboard.press('Escape');
+    await waitForMsg(page, 'edit-end for the list', isType('end', '4'));
+    expect(withPoints(await msgs(page))).toEqual([
+      `point:${twoId}`,
+      'start:4',
+      `point:${oneId}`,
+      'cancel:4',
+      'end:4',
+    ]);
+  });
+
+  test('a click on the slide background posts edit-point null with rect null, plain or additive (X12)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    expect(await frame.locator('.slide').getAttribute('data-tellr-point')).toBeNull();
+    let from = (await msgs(page)).length;
+    await clickOutsideUnits(frame);
+    let { msg } = await waitForMsg(page, 'edit-point for the background', isType('point'), from);
+    expect(msg).toEqual({ type: 'tellr:edit-point', pointId: null, rect: null, additive: false });
+
+    from = (await msgs(page)).length;
+    await frame.locator('.slide').click({ position: { x: 1200, y: 690 }, modifiers: ['ControlOrMeta'] });
+    ({ msg } = await waitForMsg(page, 'additive edit-point for the background', isType('point'), from));
+    expect(msg).toEqual({ type: 'tellr:edit-point', pointId: null, rect: null, additive: true });
+    expect(await editables(frame)).toEqual([]);
+    await flush(page);
+    expect(lifecycle(await msgs(page))).toEqual([]);
+  });
+
+  test('tellr:edit-pointed outlines exactly the listed elements; the next one replaces them, and [] clears them (brief Step 1, X13)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const cardId = await pointIdOf(frame, '.card');
+    const leadId = await pointIdOf(frame, '#lead');
+    const twoId = await pointIdOf(frame, 'li:nth-child(2)');
+    const titleId = await pointIdOf(frame, '#title');
+    await page.mouse.move(1500, 850); // off the frame: no hover outline
+    expect(await outlined(frame)).toEqual([]);
+    expect(await pointedOn(frame)).toEqual([]);
+
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [cardId, leadId, twoId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([cardId, leadId, twoId]));
+    expect(await outlined(frame)).toEqual([cardId, leadId, twoId].sort());
+
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [titleId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([titleId]));
+    expect(await outlined(frame)).toEqual([titleId]);
+
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [] });
+    await expect.poll(() => pointedOn(frame)).toEqual([]);
+    expect(await outlined(frame)).toEqual([]);
+    expect(await editables(frame)).toEqual([]);
+  });
+
+  test('tellr:edit-pointed with malformed ids changes nothing, and unknown ids are skipped (X13)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const cardId = await pointIdOf(frame, '.card');
+    const leadId = await pointIdOf(frame, '#lead');
+    await postFromParentAndSettle(page, frame, malformedPointed(cardId));
+    expect(await pointedOn(frame)).toEqual([]);
+
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [leadId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([leadId]));
+    await postFromParentAndSettle(page, frame, malformedPointed(cardId));
+    expect(await pointedOn(frame)).toEqual(asPointed([leadId]));
+
+    // An unknown id (including one that is not a valid selector fragment) is skipped; the known
+    // id in the same list is still applied, and the previous set is still replaced.
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: ['x"]', '999', cardId, ''] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([cardId]));
+  });
+
+  test('tellr:edit-pointed is obeyed with a box open, and the box stays open (C29, X13)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const cardId = await pointIdOf(frame, '.card');
+    const leadId = await pointIdOf(frame, '#lead');
+    await frame.locator('#title').click();
+    await waitForMsg(page, 'edit-start for the h1', isType('start', '0'));
+
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [cardId, leadId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([cardId, leadId]));
+    expect(await editables(frame)).toEqual(['h1=true']);
+    await page.keyboard.type('Z');
+    await expect.poll(() => innerHtml(frame, '#title')).toContain('Z');
+    expect(lifecycle(await msgs(page))).toEqual(['start:0']);
+  });
+
+  test("a tellr:edit-pointed forged by the slide's own script is ignored (brief Step 1, X13, Review Focus 4)", async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const cardId = await pointIdOf(frame, '.card');
+    const leadId = await pointIdOf(frame, '#lead');
+    await postFromFrame(frame, { type: 'tellr:edit-pointed', ids: [leadId] });
+    expect(await pointedOn(frame)).toEqual([]);
+
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [cardId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([cardId]));
+    await postFromFrame(frame, { type: 'tellr:edit-pointed', ids: [leadId] });
+    await postFromFrame(frame, { type: 'tellr:edit-pointed', ids: [] });
+    expect(await pointedOn(frame)).toEqual(asPointed([cardId]));
+
+    // Control: the same message from the parent is obeyed.
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [leadId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([leadId]));
+  });
+
+  test('the hover outline shows only on the innermost hovered pointable that is not a unit (X3)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const gridId = await pointIdOf(frame, '.grid');
+    const cardId = await pointIdOf(frame, '.card');
+    const valueId = await pointIdOf(frame, '.v');
+    await page.mouse.move(1500, 850);
+    await expect.poll(() => outlined(frame)).toEqual([]);
+
+    // A card's padding: the card is outlined; the box around it (.grid) is not.
+    await frame.locator('.card').hover({ position: { x: 8, y: 8 } });
+    await expect.poll(() => outlined(frame)).toEqual([cardId]);
+    // That box's own padding: only that box.
+    await frame.locator('.grid').hover({ position: { x: 4, y: 4 } });
+    await expect.poll(() => outlined(frame)).toEqual([gridId]);
+    // Text in the card: the text unit's own hover outline, and no box outline.
+    await frame.locator('.v').hover();
+    await expect.poll(() => outlined(frame)).toEqual([valueId]);
+  });
+
+  test('the pointed and hover outlines never move anything (X4)', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    // The same slide without the bridge, as the layout reference.
+    await mountFrame(page, 'reference', POINT_FIXTURE, false, 1300);
+    const reference = page.frameLocator('#reference');
+    await expect(reference.locator('[data-tellr-edit]').first()).toBeAttached();
+    await page.mouse.move(1500, 850);
+    const referenceBoxes = await slideBoxes(reference);
+    expect(await slideBoxes(frame)).toEqual(referenceBoxes);
+
+    const gridId = await pointIdOf(frame, '.grid');
+    const cardId = await pointIdOf(frame, '.card');
+    const ids = [cardId, await pointIdOf(frame, '#lead'), await pointIdOf(frame, 'li:nth-child(2)')];
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed(ids));
+    expect(await slideBoxes(frame)).toEqual(referenceBoxes);
+
+    await frame.locator('.grid').hover({ position: { x: 4, y: 4 } }); // a hover outline
+    await expect.poll(() => outlined(frame)).toEqual([gridId, ...ids].sort());
+    expect(await slideBoxes(frame)).toEqual(referenceBoxes);
+
+    await frame.locator('.card').hover({ position: { x: 8, y: 8 } }); // pointed and hovered
+    await expect.poll(() => outlined(frame)).toEqual([...ids].sort());
+    expect(await slideBoxes(frame)).toEqual(referenceBoxes);
+  });
+});
+
+// X1: data-tellr-pointed-on never reaches a commit and never causes one. A click on a bullet
+// points at the li, inside the open list unit, and the parent then outlines it.
+
+/** Opens the list by clicking the li "Two", and points at that li from the parent (X1's setup). */
+async function openListOnPointedBullet(page: Page, frame: FrameLocator): Promise<string> {
+  const twoId = await pointIdOf(frame, 'li:nth-child(2)');
+  await frame.locator('li', { hasText: 'Two' }).click();
+  await waitForMsg(page, 'edit-start for the list', isType('start', '4'));
+  // The click pointed at the li itself, not at the list unit around it.
+  expect((await msgs(page)).find(isType('point'))).toMatchObject({ pointId: twoId, additive: false });
+  await postFromParent(page, { type: 'tellr:edit-pointed', ids: [twoId] });
+  await expect.poll(() => pointedOn(frame)).toEqual(asPointed([twoId]));
+  return twoId;
+}
+
+test.describe('edit bridge: a pointed element inside the open box (Ask Tellr, X1)', () => {
+  test('(a) with nothing typed, a click outside gives start and end, and no commit', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    await openListOnPointedBullet(page, frame);
+    await clickOutsideUnits(frame);
+    await waitForMsg(page, 'edit-end for the list', isType('end', '4'));
+    await flush(page);
+    expect(lifecycle(await msgs(page))).toEqual(['start:4', 'end:4']);
+  });
+
+  test('(b) after typing, the commit carries no data-tellr-pointed-on', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    await openListOnPointedBullet(page, frame);
+    await page.keyboard.press('End');
+    await page.keyboard.type('X');
+    await expect(frame.locator('li')).toHaveText(['One', 'TwoX']);
+    await clickOutsideUnits(frame);
+    await waitForMsg(page, 'edit-end for the list', isType('end', '4'));
+
+    const commit = (await msgs(page)).find(isType('commit', '4'));
+    expect(commit, 'a commit for the list').toBeDefined();
+    expect(commit!.html).toContain('TwoX');
+    expect(commit!.html).not.toContain(POINTED_ON);
+    // Exactly the unit's HTML with the outline attribute taken off every element in it.
+    const expected = await frame.locator('ul').evaluate((ul, attr) => {
+      const copy = ul.cloneNode(true) as Element;
+      copy.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
+      return copy.innerHTML;
+    }, POINTED_ON);
+    expect(commit!.html).toBe(expected);
+  });
+
+  test('(c) after Escape, the reverted li still carries data-tellr-pointed-on', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const twoId = await openListOnPointedBullet(page, frame);
+    await page.keyboard.press('End');
+    await page.keyboard.type('X');
+    await expect(frame.locator('li')).toHaveText(['One', 'TwoX']);
+    await page.keyboard.press('Escape');
+    await waitForMsg(page, 'edit-end for the list', isType('end', '4'));
+    await expect(frame.locator('li')).toHaveText(['One', 'Two']);
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([twoId]));
+    expect(lifecycle(await msgs(page))).toEqual(['start:4', 'cancel:4', 'end:4']);
+  });
+
+  test('undo and redo keep the pointed li outlined, even when the step was recorded before the point', async ({ page }) => {
+    const frame = await mountBridge(page, POINT_FIXTURE, { points: true });
+    const twoId = await pointIdOf(frame, 'li:nth-child(2)');
+    await frame.locator('li', { hasText: 'Two' }).click();
+    await waitForMsg(page, 'edit-start for the list', isType('start', '4'));
+    await page.keyboard.press('End');
+    await page.keyboard.type('X');
+    await expect(frame.locator('li')).toHaveText(['One', 'TwoX']);
+    // Pointed after the typing, so the step undo returns to was recorded with no outline.
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [twoId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([twoId]));
+
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(frame.locator('li')).toHaveText(['One', 'Two']);
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([twoId]));
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect(frame.locator('li')).toHaveText(['One', 'TwoX']);
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([twoId]));
   });
 });
