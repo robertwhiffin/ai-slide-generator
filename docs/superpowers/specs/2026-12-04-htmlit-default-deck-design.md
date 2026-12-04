@@ -6,6 +6,10 @@ design, codebase details). It carries decisions Morgan made in conversation on 2
 2026-12-03. Calls made while writing, without Morgan, are marked **[call]**. It ports the local
 prototype branch `proto/htmlit-faithful`, which was never pushed.
 
+Review note: round 3 (codebase details) closed the spec reviews. Its fixes (the URL check on every
+string, the failed-turn wording, the load-profile writer, the edit fields passed to the story writer,
+`prompt_owner`, and the nits) were applied after it and are **unreviewed**.
+
 ## Intent
 
 Robert asked on the 2026-11-30 call for the next PR to give Tellr "that HTML look", and said "we
@@ -90,9 +94,9 @@ and the live-name index it relies on exist.
   soft-deleted, and it is recorded in `data_migrations` (`_data_migration_applied` at
   `src/core/database.py:2336`, `_record_data_migration` at `:2353`). With the `data_migrations` row
   present, it never runs again. `_data_migration_applied` returns None when that table does not
-  exist (`:2345`); the step then relies on the `created_by` check alone. So on an install with no
+  exist (`:2346`); the step then relies on the `created_by` check alone. So on an install with no
   `data_migrations` table, an admin's **hard** delete of the row (`delete_design_system` with
-  `hard_delete`, `src/api/routes/settings/design_systems.py:776`, the `db.delete` at `:797`) means the
+  `hard_delete`, `src/api/routes/settings/design_systems.py:776`, the `db.delete` at `:798`) means the
   next boot seeds it again, and makes it the default again. A soft delete does not.
 - **What it writes, in one savepoint** (`conn.begin_nested()`), when no such row exists:
   1. a `design_system` row (`src/database/models/design_system.py:109`) with `created_by =
@@ -159,7 +163,7 @@ quietly, logging the error: `GET /slides` (it answers "no html-it deck") and the
 The server is the authority. One helper, `htmlit_deck.strip_for_legacy(agent_config, deck_mode)`,
 removes the html-it row from a config when `deck_mode = 'legacy'`. When that leaves no style source,
 it seeds the default slide style (`get_default_slide_style_id`), as `_apply_org_default_style_source`
-(`src/api/routes/chat.py:326`) would with no default design system. Three writers call it:
+(`src/api/routes/chat.py:326`) would with no default design system. Four writers call it:
 
 - **The lock.** `deck_mode` is NULL at creation and locks at the first message, in
   `SessionManager.add_user_message` (`src/api/services/session_manager.py:2101`; the lock at `:2156`
@@ -170,6 +174,9 @@ it seeds the default slide style (`get_default_slide_style_id`), as `_apply_org_
   config on an existing session (`chat.py:537` to `:548`). It applies the helper first, using the
   owner's `deck_mode`.
 - **The agent-config PUT** (`src/api/routes/agent_config.py:270`), the same way.
+- **Load profile.** `POST /api/sessions/{session_id}/load-profile/{profile_id}` copies a saved
+  profile's `agent_config` into the session (`src/api/routes/profiles.py:246`, the write at `:272`). It
+  applies the helper before that write.
 
 The browser follows the server:
 
@@ -182,7 +189,8 @@ The browser follows the server:
 
 Rule 3's `deck_mode` check stays as a backstop. A test sends two messages on a Legacy session whose
 browser config still names the html-it row, and asserts that the stored config after each holds no
-html-it row and holds the default slide style.
+html-it row and holds the default slide style. A second test loads a profile that names the html-it
+row into a Legacy session.
 
 ### New sessions and the dropdown
 
@@ -211,7 +219,7 @@ html-it row and holds the default slide style.
 
 ### Turn state
 
-`invoke_graph` (`src/services/graph/builder.py:255`) writes these keys on every invocation, after the
+`invoke_graph` (`src/services/graph/builder.py:255`) writes the first three keys on every invocation, after the
 pin load (`:345`) and next to `describe_only` (`:369`). `GraphState` (`src/services/graph/state.py`)
 declares each, and each is registered in the closed `_EMPTY_FOR` map (`state.py:59`), because
 `scoped_vals` raises `KeyError` for any key not in it.
@@ -222,6 +230,7 @@ declares each, and each is registered in the closed `_EMPTY_FOR` map (`state.py:
 | `user_request` | `scoped(turn_id, initial["architect_message"])` by `invoke_graph`, the user's message as `_send_message_streaming_graph` seeds it (`chat_service.py:2024`). Neither the architect nor the analyst writes it; both overwrite `architect_message` (`nodes.py:5168`, `:6487`). | `""` |
 | `htmlit_saved` | `scoped(turn_id, None)` by `invoke_graph`; the story writer sets `True` | `None` |
 | `analyst_synthesis` | by `data_analyst_node` (below), with the `turn_scoped_concat` reducer, like `analyst_figures` | `[]` |
+| `htmlit_changes` | by the architect's html-it branch on an edit: `{"target_positions", "operations", "deck_changes"}` from the answer | `None` |
 
 `htmlit_deck` is read with `scoped_vals`, as `describe_only` is read (`src/services/graph/routers.py:83`).
 
@@ -242,7 +251,8 @@ fields, how the answer is planned, and where the node returns.
 is on screen:
 
 - **`current_deck_spec`**: a `DeckSpec` built in memory from the story by
-  `htmlit_deck.architect_view(story)`. Nothing is written. Every required field has a defined value
+  `htmlit_deck.architect_view(story, htmlit_design_system_id)`, which takes the html-it row's id for
+  `design_contract`. Nothing is written. Every required field has a defined value
   (`src/domain/deck_spec.py:75` to `:110`, `:158` to `:178`):
 
   | Field | Value |
@@ -275,9 +285,9 @@ harness and `evals.harness.promote`, per Tellr's rules.
 - the payload reads above;
 - the Gateway tool pass (`_architect_toolset`, `nodes.py:4532`), so architect-bound MCP and Gateway
   services still reach the turn. **Change:** the `generate_image` tool (`_ImageToolPass`,
-  `nodes.py:4958`) is not bound, because a story cannot place an image;
-- the model call and its parse retry (`nodes.py:4987` and below), and the deck-style sanitiser
-  (`nodes.py:5096`);
+  `nodes.py:4959`) is not bound, because a story cannot place an image;
+- the model call and its parse retry (`nodes.py:4991` and below), and the deck-style sanitiser
+  (`nodes.py:5098`);
 - `_plan_answer` (`nodes.py:3156`), so its operations-ignored rule and its §L4 confirmation note
   still apply. **Change:** with `htmlit=True` it returns for every intent at the point where it
   already returns for a non-build intent (`nodes.py:3223`). That point has no persisted-spec guard,
@@ -293,7 +303,9 @@ edit, before the return, the branch also:
 - merges the code-owned Genie figures into the answer's spec, with the same pure helpers used at
   `nodes.py:5221` (`_code_owned_genie_figures`, `:3581`, and `_with_genie_figures`);
 - puts the spec into `updates["deck_spec"]`. On a build that is the answer's `deck_spec`; on an edit
-  with none, it is the in-memory `architect_view`.
+  with none, it is the in-memory `architect_view`;
+- on an edit, puts the answer's `target_positions`, `operations`, and `deck_changes` into
+  `updates["htmlit_changes"]`, scoped to the turn.
 
 Every step after that return is skipped by construction, not by a list. That includes:
 
@@ -336,8 +348,15 @@ A payload built in code from state:
 
 - `request`: `scoped_vals(state, "user_request")`.
 - `outline`: `state["deck_spec"]`, as the architect's html-it branch wrote it. On a first build that
-  is always the answer's spec, because a build answer must carry a `deck_spec`, and a pasted story
-  needs no outline.
+  is always the answer's spec, because a build answer must carry a `deck_spec`. On a pasted story no
+  `deck_spec` is written this turn, so the state may hold an earlier one; the story writer ignores
+  `outline` there.
+- `changes`: on an edit, the architect answer's structured fields (`src/domain/skill_io.py:96` to
+  `:100`): `target_positions`, `operations`, and `deck_changes`, as the model gave them. html-it mode
+  skips the step that would turn them into a slide plan, so the html-it branch puts them in state
+  (`updates["htmlit_changes"]`, a turn-scoped key registered in `_EMPTY_FOR` as `None`). Positions mean
+  topics, in deck order, because the architect saw the topics as slides. The prompt tells the model to
+  change the named topics and keep every other topic as it is.
 - `data`: this turn's analyst figures (`_turn_analyst_figures`, `nodes.py:3605`); the joined
   `scoped_vals(state, "analyst_synthesis")`; and the outline's `resolved_data`.
 - `architect_message`: what the architect told the user this turn.
@@ -353,10 +372,13 @@ Ported from the prototype's `story_for_turn` (`src/services/htmlit_deck.py` on `
   question; and use only names and figures from `data` and `request`, never invented ones.
 - **The checks.** `check_story` runs four checks:
   - the schema;
-  - URL schemes: every string under a key named `url` or `href`, anywhere in the story, must be an
-    absolute `https:` or `http:` URL. The kit's URL fields are `acts[].url` and `resources[].url`,
-    and the kit uses no `mailto:`. This matters because the deck's links open through the sandbox's
-    `allow-popups-to-escape-sandbox`, and the builder does not check schemes;
+  - URL schemes: **every** string value in the story, under any key, that parses as a URL with a
+    scheme (`scheme:` followed by anything, for example `javascript:alert(1)`) must be an absolute
+    `https:` or `http:` URL. That covers the kit's link fields, `acts[].url`, `resources[].url`, and
+    `products[].docs` (`demo_story.schema.json:211`, written into `<a href>` at
+    `build_demo_deck.py:804`), and any field the kit adds later. The kit uses no `mailto:`. This
+    matters because the deck's links open through the sandbox's `allow-popups-to-escape-sandbox`, and
+    the builder does not check schemes;
   - both builds (deck and runbook);
   - the whole-slide check: `build_demo_deck.whole_say_gaps(deck_html)` (html-it 0.5.3), plus any
     `deck.whole_say` key that names no topic in the deck. The builder only prints those stray keys to
@@ -375,33 +397,40 @@ Ported from the prototype's `story_for_turn` (`src/services/htmlit_deck.py` on `
   html-it deck: N topics." (or "Revised the story and rebuilt…"), plus any gaps listed. The node never
   renames the session and never makes a save point.
 - **Progress.** Two new `TurnPhase` values (`src/services/graph/progress.py:65`), each with an explicit
-  `PHASE_RANK` after the existing ones (`progress.py:78`):
+  `PHASE_RANK` after the existing ones (`progress.py:80`):
   - `WRITING_STORY = "writing_story"`, rank 3: reported when the node starts. The model call, the
     checks, and the retry all run inside this phase.
   - `BUILDING_DECK = "building_deck"`, rank 4: reported once the final story has passed its checks,
     for the save and the final build.
 
-  Phases only move forward (`progress.py:80` to `:86`), so a retry never shows "Writing the story"
+  Phases only move forward (`progress.py:118` to `:120`), so a retry never shows "Writing the story"
   again after "Building the deck", and it does not need to, because no retry happens after that point.
   `frontend/src/types/turnProgress.ts` gains both values and their labels, "Writing the story" and
   "Building the deck". The conformance test (`frontend/src/utils/turnProgress.conformance.test.ts`)
-  is updated. `stopNeedsConfirmation`
-  (`frontend/src/components/ChatPanel/stopGenerationCopy.ts:30`) returns true for both, with the copy
-  "Your deck is being written. If you stop now, the deck goes back to how it was before you sent this
-  message."
+  is updated. `stopNeedsConfirmation` (`frontend/src/components/ChatPanel/stopGenerationCopy.ts:30`),
+  a boolean, returns true for both. `stopDialogMessage` (`:24` to `:27`) gets an html-it variant for
+  them: "Your deck is being written. If you stop now, the deck goes back to how it was before you
+  sent this message."
 
 ### When the story writer fails
 
 A story that still fails its schema, URL, or build checks after the retry fails the turn. The node
-raises `HtmlitStoryNotBuiltError(message)`. Its message is "I could not build an html-it deck from
-that, so the deck is unchanged:", followed by up to eight of html-it's errors, each cut to 300
-characters.
+raises `HtmlitStoryNotBuiltError(message)`. Its message is "html-it's builder reported:", followed by
+up to eight of html-it's errors, each cut to 300 characters. It does not repeat that nothing changed,
+because the chat's own notice already says so.
 
 - **The chat.** `_send_message_streaming_graph`'s failure branch (`chat_service.py:2060` to `:2081`)
   today keeps a `SessionNotFoundError` unwrapped (`:2070`), wraps everything else in
   `GraphTurnFailedError`, and always emits an `ERROR` event with `GRAPH_TURN_FAILED_MESSAGE`
   (`:265`). It gains one case: an `HtmlitStoryNotBuiltError` is kept unwrapped, and its `ERROR` event
-  carries the html-it message. So the chat shows that message as the failed turn's reply.
+  carries the html-it message.
+- **What the user sees.** No frontend change. On the polling path a request in `error` becomes a
+  `ChatTurnError` (`frontend/src/services/api.ts:1360`). The rollback deletes the turn's messages
+  (`src/services/generation_rollback.py:554`), and `finishAfterRollback` shows the notice "Generation
+  failed. Nothing was changed." (`FAILED_NOTICE`, `stopGenerationCopy.ts:12`) with the server's
+  message as its muted second line (`frontend/src/components/ChatPanel/ChatPanel.tsx:152` to `:155`,
+  `:461` to `:465`). So the user reads: "Generation failed. Nothing was changed." then "html-it's
+  builder reported: …".
 - **The request.** The job queue's failure path (`src/api/services/job_queue.py:392` to `:407`) rolls
   the turn back with `error_message=str(e)`, so the request's status is `error` with the html-it
   message. Nothing was saved, so the rollback changes nothing in the deck.
@@ -422,6 +451,10 @@ every other agent call:
   - It records the call through the same identity sink `_run_resolved` uses (`:1306` to `:1375`):
     release, definition revision, `content_hash`, and the root and actor sessions from the assembly
     context.
+  - The recorded identity also carries `prompt_owner="htmlit"`, a new optional field on
+    `AgentInvocationIdentity` (`src/services/agent_runtime_identity.py:14`, `None` for every other
+    call). Without it the record would name the builder's prompt: the `content_hash` and revision are
+    the builder definition's, whose endpoint and limits the call uses, while the prompt is html-it's.
   - It invokes the model adapter with the code-owned prompt and schema, in place of the assembled
     ones.
   - It maps `ModelProviderUnavailableError` to `PinnedInvocationEndpointError`
@@ -503,14 +536,19 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
   - **When.** On an html-it deck, it is minted only when `htmlit_saved` is true, and described as
     "html-it deck: wrote the story" or "html-it deck: revised the story".
   - **The story goes in.** `SessionManager.create_version` (`src/api/services/session_manager.py:3529`)
-    adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story. So
+    adds `htmlit_story` to the save point's `deck_json` whenever the owner has a story, and sets that
+    `deck_json`'s `slide_count` to the topic count. `create_version` reports that count
+    (`session_manager.py:3647`), and the save-point list shows it (`SavePointDropdown.tsx:153`), so an
+    html-it save point reads "10 slides", not "0 slides". So
     `POST /versions/create` (`src/api/routes/slides.py:742`) on an html-it deck saves the story too.
   - **Restore.** `restore_version` (`session_manager.py:3816`) writes the story back inside its own
     transaction, as the prototype does.
 - **Duplicate.** `SessionManager.duplicate_session` (`session_manager.py:1693`), behind `POST
   /{session_id}/duplicate` (`src/api/routes/sessions.py:676`), copies the story into the new session:
   - from the live deck, it copies the owner's current story;
-  - with `version_number`, it copies that save point's `htmlit_story`.
+  - with `version_number`, it copies that save point's `htmlit_story`;
+  - the copied story starts at `version` 1 in the new session, and the copy's deck row gets the topic
+    count as `slide_count` (duplicate copies it from the deck dict, `session_manager.py:1746`).
 
   So a copy of an html-it deck is an html-it deck.
 - **Title.** One writer: the existing first-message title generation (`run_title_gen`,
@@ -754,7 +792,8 @@ commits ahead of its base `b11fde3`.
     - the seeded row passes the compiler and the list endpoint.
   - The html-it row's `PUT` accepts a rename, and answers 409 to manifest or token changes.
   - **Legacy:** the lock clears the html-it design system and seeds the default slide style. The
-    two-message test covers the chat sync and the agent-config PUT.
+    two-message test covers the chat sync and the agent-config PUT, and a load-profile test covers
+    the fourth writer.
   - The router: each intent, describe-only, html-it versus slides.
   - **The architect in html-it mode:**
     - `architect_view` validates, and the payload fields resolve "topic 3" to position 2;
@@ -763,22 +802,27 @@ commits ahead of its base `b11fde3`.
     - an edit with operations and inserts reaches the story writer, with no `session_slides` row
       written, and no `write_deck_level_columns`, no title write, and no say at `:5437`;
     - a pasted story makes no architect model call.
-  - **State:** the four new keys are in `_EMPTY_FOR`; `user_request` comes from
+  - **State:** the five new keys are in `_EMPTY_FOR`; `user_request` comes from
     `initial["architect_message"]`; `analyst_synthesis` holds the spotlighted copy, concatenates
     across two rounds, and is empty after the rounds cap.
   - **The story writer, with a fake adapter:**
     - write, and revise;
     - retry on a schema error, and on gaps and stray keys;
     - gaps after the retry are saved and listed;
-    - a non-https URL is refused;
+    - a non-http(s) URL is refused in `products[].docs`, `acts[].url`, an `href`, and a `javascript:`
+      value in a field that is not a link;
+    - "change topic 3" end to end, with a fake model: the payload carries the edit fields with
+      position 2, the third topic changes, and every other topic is byte for byte the same;
     - a build error keeps the stored deck and raises `HtmlitStoryNotBuiltError`;
     - a pasted story makes no model call, and a bad one saves nothing;
     - the reply is an `llm_response` after the architect's message.
-  - **The failure path:** the chat's `ERROR` event carries the html-it message, not
+  - **The failure path:** the chat's `ERROR` event carries "html-it's builder reported: …", not
     `GRAPH_TURN_FAILED_MESSAGE`; the request ends in `error` with that message; MCP reports it as
-    `failed`.
+    `failed`. The existing ChatPanel rollback test is extended: the notice is `FAILED_NOTICE` and its
+    detail is the html-it message.
   - **The runtime entry point:** its resolution matches `run`'s (the extended AST test), the identity
-    sink records the builder definition, the pinned configuration is used, and
+    sink records the builder definition with `prompt_owner="htmlit"`, the pinned configuration is
+    used, and
     `PinnedInvocationEndpointError` is mapped.
   - **Stop:** after the save on a first build and on an edit; a foreign contributor's save refuses a
     stop.
@@ -796,7 +840,8 @@ commits ahead of its base `b11fde3`.
     html-it entry on a Legacy deck, and the config re-read after a Legacy lock;
   - the hidden per-slide controls, and the Export menu's two lines;
   - the Present bridge: the `event.source` check, the relative link, and no `noopener`;
-  - the new `TurnPhase` labels, `stopNeedsConfirmation`, and the conformance test;
+  - the new `TurnPhase` labels, `stopNeedsConfirmation`, the `stopDialogMessage` variant, and the
+    conformance test;
   - the html-it row's panel line.
 - **Browser tests**, on the shared headless browser (port 9555):
   - the deck route's CSP lets the deck load its export libraries and fonts;
