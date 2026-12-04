@@ -220,6 +220,48 @@ def topic_count(story: dict) -> int:
     return len(topics(story))
 
 
+def architect_view(story: dict, htmlit_design_system_id: Optional[int]):
+    """The deck as the architect sees it: a ``DeckSpec`` built in memory from *story*.
+
+    One slide per topic, in deck order, so "topic 3" is position 2. Nothing is written.
+    ``design_contract`` names the built-in html-it row."""
+    from src.domain.deck_spec import (
+        DeckSpec,
+        DesignContractRef,
+        ResolvedData,
+        ResolvedFigure,
+        SlideSpec,
+    )
+
+    ts = topics(story)
+    deck = story.get("deck") or {}
+    figures = [
+        ResolvedFigure(key=k["label"], value=k["value"], source=k.get("source") or "html-it story")
+        for k in (story.get("key_numbers") or [])
+    ]
+    return DeckSpec(
+        title=story["title"],
+        audience=story["audience"],
+        purpose=story["decision"],
+        argument=deck.get("headline") or story["title"],
+        call_to_action=story["next_step"],
+        narrative_arc=[t.label for t in ts],
+        design_contract=DesignContractRef(design_system_id=htmlit_design_system_id),
+        resolved_data=ResolvedData(synthesis="", figures=figures, gaps=[]),
+        slides=[
+            SlideSpec(
+                position=i,
+                purpose=t.label,
+                content_brief=t.whole_say or t.settled_say or "",
+                assumes="",
+                hands_off="",
+                data_references=[],
+            )
+            for i, t in enumerate(ts)
+        ],
+    )
+
+
 def _url_errors(value, path=()) -> list:
     if isinstance(value, dict):
         return [e for k, v in value.items() for e in _url_errors(v, path + (k,))]
