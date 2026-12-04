@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -6779,6 +6780,10 @@ _BUILDER_MODEL_PAYLOAD_KEYS = frozenset(
     }
 ) | _BUILDER_EDIT_MODE_KEYS
 
+#: A ``<canvas`` element in a builder answer's HTML: the slide still draws a chart,
+#: so it still needs the chart's scripts (final review I2).
+_CANVAS_RE: Final = re.compile(r"<canvas\b", re.IGNORECASE)
+
 #: The ``info`` row for a pointed edit whose pointers the stored slide no longer
 #: matches (plan Global Constraints, "Exact copy"); ``{n}`` is the 1-based slide.
 _STALE_POINTER_NOTICE: Final = (
@@ -6885,8 +6890,9 @@ def builder_node(payload: dict) -> Dict[str, Any]:
             ),
         ).output
 
-    # The row's HTML as stored, once edit mode has read a slide to edit.
+    # The row's HTML and scripts as stored, once edit mode has read a slide to edit.
     stored_html: Optional[str] = None
+    stored_scripts = ""
     try:
         if edit_instruction:
             # Edit mode (Ask Tellr, spec §2 goal 5): the slide as it stands, read
@@ -6904,8 +6910,9 @@ def builder_node(payload: dict) -> Dict[str, Any]:
             row = SlideWriter().get_slide(session_id, position)
             if row is not None and not _holds_placeholder(row):
                 stored_html = row["html"]
+                stored_scripts = row["scripts"] or ""
                 skill_payload["current_html"] = _pointed_current_html(payload, row)
-                skill_payload["current_scripts"] = row["scripts"] or ""
+                skill_payload["current_scripts"] = stored_scripts
                 skill_payload["edit_instruction"] = edit_instruction
         try:
             out = _attempt()
@@ -7013,11 +7020,31 @@ def builder_node(payload: dict) -> Dict[str, Any]:
             speaker_notes = ""
         if talk_track is None:
             talk_track = ""
+    # Edit mode must copy a chart's scripts back verbatim (EDIT MODE).  An answer
+    # whose scripts are blank while the winning HTML still holds a ``<canvas>``
+    # would store a chart that never draws, on a slide the user asked something
+    # else of (final review I2), so the row keeps the stored scripts.  An answer
+    # that removes the canvas and the scripts together, or writes scripts of its
+    # own, is stored as answered, and a plan-mode build (no row read) is unchanged.
+    scripts = out.scripts
+    if (
+        stored_html is not None
+        and stored_scripts.strip()
+        and not (scripts or "").strip()
+        and _CANVAS_RE.search(html)
+    ):
+        logger.warning(
+            "Builder edit kept the stored scripts: session %s position %s answered "
+            "no scripts but its HTML still holds a <canvas>",
+            session_id,
+            position,
+        )
+        scripts = stored_scripts
     record = {
         **payload,
         "graph_release_id": payload["graph_release_id"],
         "html": html,
-        "scripts": out.scripts,
+        "scripts": scripts,
         "speaker_notes": speaker_notes,
         "talk_track": talk_track,
     }

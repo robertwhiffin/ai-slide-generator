@@ -1406,3 +1406,152 @@ def test_an_edit_on_a_turn_without_tool_images_reconciles_nothing(graph_env):
     )
     assert built.html == WITH_STRAY_HTML
     assert built.notices == []
+
+
+# ===========================================================================
+# 12. An edit never silently drops a chart's scripts (final review I2, fix F2)
+# ===========================================================================
+
+#: A chart slide as stored: the canvas in the HTML, the Chart.js call in the scripts.
+CHART_HTML = (
+    '<div class="slide"><h1>Revenue</h1>'
+    '<div class="chart"><canvas id="revChart"></canvas></div></div>'
+)
+CHART_SCRIPTS = (
+    "new Chart(document.getElementById('revChart'), "
+    "{type: 'bar', data: {labels: ['Q1', 'Q2'], datasets: [{data: [3, 5]}]}});"
+)
+#: The builder's edit of the title: the canvas is still there.
+RETITLED_CHART_HTML = CHART_HTML.replace("<h1>Revenue</h1>", "<h1>Revenue by quarter</h1>")
+#: An edit that replaced the chart with a table: no canvas left.
+TABLE_INSTEAD_HTML = (
+    '<div class="slide"><h1>Revenue by quarter</h1>'
+    "<table><tr><td>Q1</td><td>3</td></tr><tr><td>Q2</td><td>5</td></tr></table></div>"
+)
+#: The builder's own new chart code (a line chart instead of a bar chart).
+NEW_CHART_SCRIPTS = CHART_SCRIPTS.replace("type: 'bar'", "type: 'line'")
+
+
+def _chart_answer(html: str, scripts: str) -> Callable:
+    """A builder model that answers *html* and *scripts* on every call."""
+    return lambda payload: BuilderOutput(position=payload["position"], html=html, scripts=scripts)
+
+
+def _kept_scripts_warnings(caplog) -> list:
+    return [
+        r for r in caplog.records
+        if r.levelname == "WARNING" and "kept the stored scripts" in r.getMessage()
+    ]
+
+
+@pytest.mark.parametrize("blank", ["", "   \n\t "], ids=["empty", "whitespace"])
+def test_an_edit_that_answers_no_scripts_keeps_the_charts_stored_scripts(
+    graph_env, caplog, blank
+):
+    """I2: in edit mode the builder must copy a chart's JavaScript back verbatim. An
+    answer whose ``scripts`` is blank while its HTML still holds the ``<canvas>`` would
+    otherwise store a slide whose chart never draws. The record (what the reviewer
+    writes to the row) keeps the stored scripts instead, and one WARNING line names
+    the session and the position. The HTML is the builder's edit.
+
+    Sabotage: take ``out.scripts`` as today -> the record holds the blank answer."""
+    caplog.set_level("WARNING", logger=nodes.logger.name)
+    _seed_deck(graph_env, {0: _slide_html(0), 1: (CHART_HTML, CHART_SCRIPTS)})
+    t = _turn(graph_env, _ops_out([_update(1, INSTRUCTION)]))
+
+    built = _build(graph_env, t.merged, 1, handler=_chart_answer(RETITLED_CHART_HTML, blank))
+
+    _assert_edit_mode(
+        built.calls[0], html=CHART_HTML, scripts=CHART_SCRIPTS, instruction=INSTRUCTION
+    )
+    record = built.updates["slides"]["vals"][1]
+    assert record["html"] == RETITLED_CHART_HTML, "the builder's edit is what is stored"
+    assert record["scripts"] == CHART_SCRIPTS
+    warnings = _kept_scripts_warnings(caplog)
+    assert len(warnings) == 1, [r.getMessage() for r in caplog.records]
+    assert graph_env.session_id in warnings[0].getMessage()
+    assert "position 1" in warnings[0].getMessage()
+
+
+def test_the_kept_scripts_reach_the_stored_row(graph_env):
+    """I2 end to end: the real ``slide_pipeline_node`` builds the edit (the answer's
+    scripts blank, its canvas kept), the build reviewer finds nothing, and the row is
+    written with the chart's stored scripts and the builder's HTML."""
+    _seed_deck(graph_env, {0: _slide_html(0), 1: (CHART_HTML, CHART_SCRIPTS)})
+    t = _turn(graph_env, _ops_out([_update(1, INSTRUCTION)]))
+    graph_env.skills.set("builder", _chart_answer(RETITLED_CHART_HTML, ""))
+    graph_env.skills.set("build_reviewer", lambda p: review_out(p["position"]))
+
+    nodes.slide_pipeline_node(build_branch_payload(t.merged, 1))
+
+    row = {r.position: r for r in graph_env.rows()}[1]
+    assert row.html == RETITLED_CHART_HTML
+    assert row.scripts == CHART_SCRIPTS
+
+
+@pytest.mark.parametrize(
+    "answer_html, answer_scripts, expected",
+    [
+        pytest.param(TABLE_INSTEAD_HTML, "", "", id="canvas-and-scripts-both-removed"),
+        pytest.param(RETITLED_CHART_HTML, NEW_CHART_SCRIPTS, NEW_CHART_SCRIPTS, id="new-scripts"),
+    ],
+)
+def test_an_edit_that_answers_its_own_scripts_is_honoured(
+    graph_env, caplog, answer_html, answer_scripts, expected
+):
+    """Controls for I2: an answer that removes the canvas and the scripts together (the
+    chart became a table) stores ``""``, and an answer with non-blank scripts of its
+    own stores those. Neither logs the kept-scripts warning.
+
+    Sabotage: keep the stored scripts whenever the answer's are blank (no canvas
+    check), or whenever the row has scripts -> red."""
+    caplog.set_level("WARNING", logger=nodes.logger.name)
+    _seed_deck(graph_env, {0: _slide_html(0), 1: (CHART_HTML, CHART_SCRIPTS)})
+    t = _turn(graph_env, _ops_out([_update(1, INSTRUCTION)]))
+
+    built = _build(graph_env, t.merged, 1, handler=_chart_answer(answer_html, answer_scripts))
+
+    assert "current_scripts" in built.calls[0], "precondition: an edit-mode build"
+    record = built.updates["slides"]["vals"][1]
+    assert record["html"] == answer_html
+    assert record["scripts"] == expected
+    assert _kept_scripts_warnings(caplog) == []
+
+
+def test_a_plan_build_with_blank_scripts_stores_blank_scripts(graph_env, caplog):
+    """Control for I2: plan mode is unchanged. An update with no instruction rebuilds
+    the chart slide from its plan (no row read), and an answer with a canvas and blank
+    scripts stores ``""`` even though the row holds scripts.
+
+    Sabotage: apply the rule without the edit-mode condition -> the stored scripts."""
+    caplog.set_level("WARNING", logger=nodes.logger.name)
+    _seed_deck(graph_env, {0: _slide_html(0), 1: (CHART_HTML, CHART_SCRIPTS)})
+    t = _turn(graph_env, _ops_out([_update(1, None)]))
+
+    built = _build(graph_env, t.merged, 1, handler=_chart_answer(RETITLED_CHART_HTML, ""))
+
+    _assert_plan_mode(built.calls[0])
+    record = built.updates["slides"]["vals"][1]
+    assert record["html"] == RETITLED_CHART_HTML
+    assert record["scripts"] == ""
+    assert _kept_scripts_warnings(caplog) == []
+
+
+def test_a_regenerated_answer_that_keeps_the_canvas_keeps_the_stored_scripts(graph_env):
+    """I2 on the other answer: the first answer is unsafe, so the gate's regenerate
+    wins. Its HTML keeps the canvas and no answer carried scripts: the stored
+    scripts are kept for it too."""
+    _seed_deck(graph_env, {0: _slide_html(0), 1: (CHART_HTML, CHART_SCRIPTS)})
+    t = _turn(graph_env, _ops_out([_update(1, INSTRUCTION)]))
+
+    def unsafe_then_chart(payload):
+        if payload.get("corrective_instruction") is None:
+            return BuilderOutput(position=payload["position"], html=UNSAFE_HTML, scripts="")
+        return BuilderOutput(position=payload["position"], html=RETITLED_CHART_HTML, scripts="")
+
+    built = _build(graph_env, t.merged, 1, handler=unsafe_then_chart)
+
+    assert len(built.calls) == 2, "the gate's one corrective regenerate must run"
+    record = built.updates["slides"]["vals"][1]
+    assert record["html"] == RETITLED_CHART_HTML
+    assert record["scripts"] == CHART_SCRIPTS
