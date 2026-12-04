@@ -5068,6 +5068,8 @@ _EXPECTED_NODE_WRITES = {
         "gateway_usage", "gateway_images",
         # The architect's generate_image tool: the refs it made and what it spent.
         "generated_images", "image_tool_usage",
+        # html-it decks: an edit's changes, for the story writer.
+        "htmlit_changes",
     },
     # Genie One in agent mode: code-built figures and the per-turn round marker;
     # AI Gateway MCP connections: the run's Gateway usage and saved images.
