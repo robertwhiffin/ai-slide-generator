@@ -31,6 +31,7 @@ from src.database.models.graph_configuration import (
     GraphReleaseAgent,
     GraphReleaseTestRun,
 )
+from src.database.models.htmlit_deck import HtmlitDeck
 from src.database.models.identity import AppIdentity
 from src.database.models.image import ImageAsset
 from src.database.models.permission import Permission, PermissionSyncState
@@ -81,6 +82,7 @@ __all__ = [
     "FeedbackConversation",
     "GatewayMcpConnection",
     "GenerationSnapshot",
+    "HtmlitDeck",
     "GoogleGlobalCredentials",
     "GoogleOAuthToken",
     "GraphCheckpoint",

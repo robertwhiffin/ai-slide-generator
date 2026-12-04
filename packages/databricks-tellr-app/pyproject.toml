@@ -9,6 +9,7 @@ description = "Tellr application package for Databricks Apps"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "jsonschema>=4.25",
     "fastapi==0.121.2",
     "uvicorn==0.38.0",
     "python-multipart==0.0.20",

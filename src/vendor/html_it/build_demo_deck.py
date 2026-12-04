@@ -1,0 +1,1039 @@
+"""Build a demo-package present deck from a demo_story.json. Stdlib only. See DEMO_PACKAGE.md.
+
+Usage: python3 build_demo_deck.py demo_story.json DEMO_DECK.html [--presenter DEMO_DECK_presenter.html]
+
+The deck's shell (styles, toolbar, engine, presenter wiring, export block) is the worked example
+examples/demo-package/DEMO_DECK.html, copied byte for byte. The ten topics are generated from the story: the
+required fields carry the facts, and the optional `deck` block carries the short on-screen copy an agent writes
+for this demo. A missing `deck` field falls back to plain wording drawn from the story and the positioning pack.
+Nothing here invents a number: every figure on screen comes from `key_numbers`, the acts, or the pack.
+
+Never hand-edit a generated deck's styles or script, and never run find-and-replace over it. Change the story and
+build again.
+"""
+import argparse
+import html
+import json
+import math
+import re
+import pathlib
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+EXAMPLE = HERE / "examples" / "demo-package" / "DEMO_DECK.html"
+PRESENTER = HERE / "template-present-notes.html"
+POSITIONING = HERE / "positioning_data.json"
+
+FIRST_TOPIC = '<section class="slide'
+MODES = ("demo", "pov")
+# A point-of-view (POV) deck frames one use case for an account with no live demo, so it has no live-demo topic.
+POV_TOPICS = ["title", "big-picture", "intro", "story", "one-decision", "platform", "phases", "close", "end"]
+CS = ["Context", "Control", "Cost", "Choice"]
+# The four healthcare and life sciences verticals name their phases Augment, Automate, Re-imagine (pack section 5).
+HLS = {"Health plan", "Health system (provider)", "Biopharma", "Medical technology (MedTech)"}
+# Short product names per layer, for a layer the demo does not use (pack section 4).
+LAYER_SHORT = {
+    "Open infrastructure": "Delta Lake and Apache Iceberg",
+    "Agentic data": "Lakeflow · Lakehouse · Lakebase",
+    "Unified governance": "Unity Catalog",
+    "Enterprise context": "Genie Ontology",
+    "Agentic work": "Genie · AI/BI dashboards",
+    "Agentic development": "Agent Bricks",
+    "Agentic apps": "Databricks Apps",
+}
+# The docs page behind a quiet layer's short name, so a name a demo does not use is still cited (checked 2026-10-20).
+LAYER_DOCS = {
+    "Enterprise context": "https://docs.databricks.com/aws/en/genie/genie-ontology",
+}
+LAYER_GROUPS = [
+    ("foundation", ["Open infrastructure", "Agentic data"],
+     "The foundation: data in open formats, ingested and served in one place.",
+     "At the base, the data sits in open formats you own, ingested and served in one place."),
+    ("governance", ["Unified governance"],
+     "Governance: one catalog for data, documents, and agents.",
+     "Next comes governance: one catalog for the data, the documents, and the agents."),
+    ("context-layer", ["Enterprise context"],
+     "Context: business meaning that grounds every answer.",
+     "Then context: a layer of business meaning that grounds every answer."),
+    ("work", ["Agentic work", "Agentic development", "Agentic apps"],
+     "Work and development: coworkers for every team, and custom agents.",
+     "And at the top, the work itself: AI coworkers for every team, and custom agents built on the same data."),
+]
+# The one-decision claims, two per need (pack section 5). A demo's `deck.one_decision.claims` overrides them.
+CLAIMS = {
+    "Context": {"v": "Whole picture", "s": "Current enough to act",
+                "say": "First, context. The answer draws on all the relevant data, current enough to act on.",
+                "detail": [("All the context.", "The data and documents behind the decision sit together."),
+                           ("Earlier action.", "Risk shows up while there is still time to act.")]},
+    "Control": {"v": "Data protected", "s": "Every answer traceable",
+                "say": "Second, control. Sensitive data stays protected by role, and every answer can be traced to its source.",
+                "detail": [("Data protected.", "Role-based access secures sensitive data across teams."),
+                           ("Every answer traceable.", "Lineage and audit logs show where each answer came from.")]},
+    "Cost": {"v": "Fits the task", "s": "Value, not tokens",
+             "say": "Third, cost. Routine questions go to efficient models, the hard ones get deeper reasoning, and spend is tracked by program.",
+             "detail": [("Cost fits the task.", "Simple questions go to lower-cost models, and complex work gets the frontier models."),
+                        ("Value, not tokens.", "Spend is tracked by program or workflow.")]},
+    "Choice": {"v": "Right model", "s": "Change without rebuilding",
+               "say": "And fourth, choice. You use the right model for each job, and switch as models improve, without moving your governed data.",
+               "detail": [("Right model per job.", "Use the right model for each task."),
+                          ("Change without rebuilding.", "Switch models without moving governed data.")]},
+}
+EVIDENCE_INTACT = {"Biopharma", "Medical technology (MedTech)"}
+PHASES = [  # key, default label (HLS label), default use cases, measure (pack section 3)
+    ("augment", "10X productivity", "Augment", "AI coworkers and personal agents", "Moves: speed and time to market"),
+    ("automate", "Automate", "Automate", "Departmental agents and document intelligence", "Moves: operating expense"),
+    ("reimagine", "Re-imagine", "Re-imagine", "Models on your own data, new experiences", "Moves: revenue"),
+]
+
+
+# Standard expansions for acronyms a demo story often carries. A story adds its own domain terms in deck.glossary.
+GLOSSARY = {
+    "AI/BI": "artificial intelligence and business intelligence", "AI": "artificial intelligence", "BI": "business intelligence",
+    "ML": "machine learning", "UC": "Unity Catalog",
+    "SQL": "Structured Query Language", "KPI": "key performance indicator", "ROI": "return on investment",
+    "FY27": "fiscal year 2027", "SA": "solutions architect", "POV": "point of view", "LLM": "large language model",
+    "ETL": "extract, transform, load", "MCP": "Model Context Protocol", "API": "application programming interface",
+    "PDF": "Portable Document Format", "RN": "registered nurse",
+}
+ACRONYM = re.compile(r"\b([A-Z]{2,}\d*)s?\b")
+ACRONYM_PAIR = re.compile(r"\b([A-Z]{2,}\d*/[A-Z]{2,}\d*)\b")
+# A block the lint never reads (script, style, pre, code), or any single tag. Everything between is visible text.
+NOT_TEXT = re.compile(r"<(script|style|pre|code)\b[^>]*>.*?</\1\s*>|<[^>]+>", re.IGNORECASE | re.DOTALL)
+
+
+def expand_acronyms(markup, glossary, seen=None):
+    """Spell out each known acronym at its first use in the visible text, the house rule the prose lint checks.
+
+    Only text between tags changes; tags, attributes, and script or style blocks are left alone. `seen` holds acronyms
+    already used earlier in the document (expanded or not), so only first uses change. Returns the new markup and
+    the updated `seen` set. An acronym with no glossary entry is left as it is, for the lint to report.
+
+    Handles paired acronyms like AI/BI specially: treats them as one term and expands as a unit.
+    """
+    seen = set() if seen is None else seen
+
+    def fix(text):
+        def expand(m, ac):
+            """The full term first, then the acronym in parentheses, the house rule ("Unity Catalog (UC)").
+            Inside parentheses already, write the full term alone, so parentheses never nest, and leave the
+            acronym unseen so its next use is spelled out."""
+            depth = text[:m.start()].count("(") - text[:m.start()].count(")")
+            if depth > 0:
+                seen.discard(ac)
+                return e(glossary[ac])
+            return f"{e(glossary[ac])} ({m.group(0)})"
+
+        def sub_pair(m):  # a paired acronym such as AI/BI is one term
+            ac = m.group(1)
+            if ac in seen:
+                return m.group(0)
+            seen.add(ac)
+            before, after = text[m.start() - 1:m.start()], text[m.end():m.end() + 2]
+            if before == "(" or after.startswith(" (") or ac not in glossary:
+                return m.group(0)
+            return expand(m, ac)
+        text = ACRONYM_PAIR.sub(sub_pair, text)
+
+        def sub(m):
+            ac = m.group(1)
+            after, before = text[m.end():m.end() + 2], text[m.start() - 1:m.start()]
+            if before == "/" or after.startswith("/"):  # half of a paired acronym, handled above
+                return m.group(0)
+            if text[max(0, m.start() - 7):m.start()] == "Data + ":  # the platform's name, never spelled out
+                return m.group(0)
+            if ac in seen:
+                return m.group(0)
+            seen.add(ac)
+            if after.startswith(" (") or before == "(" or ac not in glossary:
+                return m.group(0)
+            return expand(m, ac)
+        text = ACRONYM.sub(sub, text)
+        # Mixed-case glossary terms ("FinCEN", "PdM") are not all capitals, so ACRONYM never sees them.
+        return MIXED.sub(sub, text) if MIXED else text
+
+    mixed = sorted((k for k in glossary if "/" not in k and not re.fullmatch(r"[A-Z]{2,}\d*", k)
+                    and re.fullmatch(r"[A-Za-z]{2,10}", k) and re.search(r"[A-Z].*[A-Z]", k)), key=len, reverse=True)
+    MIXED = re.compile(r"\b(" + "|".join(map(re.escape, mixed)) + r")\b") if mixed else None
+
+    out, pos = [], 0
+    for m in NOT_TEXT.finditer(markup):
+        out.append(fix(markup[pos:m.start()]))
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(fix(markup[pos:]))
+    return "".join(out), seen
+
+
+
+NOTES_ASIDE = re.compile(r'<aside class="notes".*?</aside>', re.DOTALL)
+SPOKEN = re.compile(r'(\sdata-(?:settled-)?(?:say|caption)=")([^"]*)(")')
+WHOLE = re.compile(r'(\sdata-whole-say=")([^"]*)(")')
+
+
+def add_whole_say(markup, whole):
+    """Put each authored whole-slide script (deck.whole_say, keyed by topic id) on its section as data-whole-say.
+
+    With Builds off the presenter reads it in place of the build lines and the settled recap, and the .pptx notes
+    use it. A topic left out reads its build lines in order, then the settled script, so nothing is lost."""
+    for tid, text in (whole or {}).items():
+        if not text:
+            continue
+        pat = re.compile(r'(<section\b[^>]*\sdata-slide-id="' + re.escape(tid) + r'"[^>]*?)(>)')
+        markup, n = pat.subn(lambda m: m.group(1) + f' data-whole-say="{e(text)}"' + m.group(2), markup, count=1)
+        if not n:
+            print(f"warning: deck.whole_say names topic {tid!r}, which this deck does not have", file=sys.stderr)
+    return markup
+
+
+SECTION = re.compile(r'<section\b([^>]*)>(.*?)</section>', re.DOTALL)
+
+
+def whole_say_gaps(deck_html):
+    """The topic ids that have builds but no whole-slide script (data-whole-say), in deck order.
+
+    With Builds off such a topic still reads every line (its build lines, then the settled script), but they were
+    written to be heard one click at a time, so they repeat and refer back. A tool that writes stories can call this
+    after build() and ask its model for the missing deck.whole_say entries."""
+    gaps = []
+    for m in SECTION.finditer(deck_html):
+        attrs, body = m.groups()
+        sid = re.search(r'\sdata-slide-id="([^"]+)"', attrs)
+        if sid and 'data-b="' in body and "data-whole-say=" not in attrs:
+            gaps.append(sid.group(1))
+    return gaps
+
+
+def expand_spoken(markup, glossary):
+    """Spell out each known acronym at its first use in the spoken script and the captions, in topic order.
+
+    expand_acronyms leaves attributes alone, and the read-aloud lines live in data-say and data-caption attributes,
+    so they get their own pass with their own first uses: the presenter reads the full term the first time."""
+    seen = set()
+    def one(m):
+        text, _ = expand_acronyms(m.group(2), glossary, seen)
+        return m.group(1) + text + m.group(3)
+    return SPOKEN.sub(one, markup)
+
+def e(x):
+    """Escape a value for HTML text or a double-quoted attribute."""
+    return html.escape(str(x), quote=True)
+
+
+def get(d, *path, default=None):
+    for p in path:
+        if not isinstance(d, dict) or p not in d or d[p] in (None, "", []):
+            return default
+        d = d[p]
+    return d
+
+
+def remove_long_dashes(text):
+    """House style has no long dashes: a numeric range reads "to", any other em or en dash becomes a comma."""
+    if not text:
+        return text
+    text = re.sub(r"(\d[%KkMB]?)\s*[\u2013\u2014]\s*(?=[$\u20ac\u00a3]?\d)", r"\1 to ", text)
+    text = re.sub(r"\s*[\u2013\u2014]\s*", ", ", text)
+    return text
+
+
+def clean_story(x):
+    """Every string in the story with its long dashes removed, so no builder can emit one (deck, presenter, runbook)."""
+    if isinstance(x, str):
+        return remove_long_dashes(x)
+    if isinstance(x, list):
+        return [clean_story(v) for v in x]
+    if isinstance(x, dict):
+        return {k: clean_story(v) for k, v in x.items()}
+    return x
+
+
+def safe_lowercase_first(text):
+    """Lowercase the first character only if it's safe (not an acronym or product name).
+
+    Safe to lowercase if:
+    - The second character is lowercase (not an acronym like SAR or ML)
+    - AND the word is not a known product/proper noun
+
+    Known products to preserve: Genie, Unity Catalog, Lakebase, Lakeflow, etc.
+    """
+    if not text or len(text) < 1:
+        return text
+
+    # Don't lowercase if second character is uppercase (likely acronym like SAR, ML, AI)
+    if len(text) > 1 and text[1].isupper():
+        return text
+
+    # Don't lowercase known products and proper nouns
+    if text.split()[0] in ("Genie", "Unity", "Lakebase", "Lakeflow", "Databricks", "AI/BI", "UC", "SDP"):
+        return text
+
+    # Safe to lowercase the first character
+    return text[0].lower() + text[1:] if text else text
+
+
+def first_sentence(text, limit=110):
+    """The first sentence of a spoken line, if it is short enough to sit on a card."""
+    t = (text or "").strip()
+    for end in (". ", "? ", "! "):
+        i = t.find(end)
+        if i != -1:
+            t = t[:i + 1]
+            break
+    return t if 0 < len(t) <= limit else ""
+
+
+def split_title(text):
+    """A headline's lead and its accent (the last few words), unless the deck block gives both."""
+    words = text.split()
+    if len(words) <= 3:
+        return "", text
+    cut = max(1, len(words) - 3)
+    return " ".join(words[:cut]), " ".join(words[cut:])
+
+
+def headline(lead, accent):
+    lead = (lead or "").strip()
+    return (f"{e(lead)} " if lead else "") + f'<span class="g">{e(accent)}</span>'
+
+
+def vx(x):
+    """A card value, escaped. The last two words are joined by a no-break space, so a value never strands its last word
+    on a line of its own. Each underscore, slash, and dot gets a line-break opportunity, so an identifier such as
+    AUTO_SEASONAL_OVERSTOCK wraps at its underscores instead of running past its card (the template shrinks what still does not fit)."""
+    words = str(x).split()
+    if len(words) >= 2:
+        words[-2:] = [words[-2] + "\u00a0" + words[-1]]
+    return e(" ".join(words)).replace("_", "_<wbr>").replace("/", "/<wbr>").replace(".", ".<wbr>")
+
+def node(k, v, s, extra="", cls="step node", tag="div", attrs="", s_html=None):
+    """One card. `s_html` replaces the escaped `s` line when the line carries markup (a linked surface name)."""
+    t = f'<{tag} class="{cls}"' + (' type="button"' if tag == "button" else "") + f" {attrs}"
+    if tag == "button":
+        t += ' aria-expanded="false"'
+    sl = s_html if s_html is not None else e(s)
+    return f'{t}>\n            <span><span class="k">{e(k)}</span><span class="v" style="text-wrap:balance">{vx(v)}</span><span class="s" style="text-wrap:balance">{sl}</span>{extra}</span>\n          </{tag}>'
+
+
+def build_attrs(b, bid, caption, say, cue=None, inspect=None):
+    a = f'data-b="{b}" data-build-id="{e(bid)}"'
+    if inspect:
+        a += f' data-inspect="{e(inspect)}"'
+    a += f' data-caption="{e(caption)}" data-say="{e(say)}"'
+    if cue:
+        a += f' data-cue="{e(cue)}"'
+    return a
+
+
+def detail(panel, label, body_html):
+    return (f'<div class="detail-panel" data-detail-panel="{e(panel)}" role="region" aria-label="{e(label)}" aria-hidden="true">\n'
+            '          <button class="close" type="button" data-close-detail aria-label="Close detail">&times;</button>\n'
+            f'          {body_html}\n        </div>')
+
+
+def notes(topic, heading, text):
+    return (f'<aside class="notes" data-notes-for="{e(topic)}" aria-label="Speaker notes">\n'
+            f'        <h2>{e(heading)}</h2>\n        <p>{e(text)}</p>\n      </aside>')
+
+
+def topic(tid, label, settled_caption, settled_say, inner, hz=None, cls="slide", settled_cue=None, active=False):
+    hidden = "false" if active else "true"
+    style = f' style="--hz:{hz}"' if hz else ""
+    cue = f' data-settled-cue="{e(settled_cue)}"' if settled_cue else ""
+    return (f'<section class="{cls}" data-slide-id="{tid}"{style} aria-label="{e(label)}" aria-hidden="{hidden}" '
+            f'data-settled-caption="{e(settled_caption)}" data-settled-say="{e(settled_say)}"{cue}>\n'
+            f'{inner}\n      <span class="pnum"></span>\n    </section>')
+
+
+CAPTIONBAR = '      <div class="captionbar"><div class="caption" aria-live="polite"></div></div>'
+
+
+def header(eyebrow, lead, accent):
+    return (f'      <header class="hd">\n        <div class="eyebrow">{e(eyebrow)}</div>\n'
+            f'        <h1>{headline(lead, accent)}</h1>\n      </header>')
+
+
+class Deck:
+    def __init__(self, story, pack):
+        self.s = story
+        self.d = story.get("deck") or {}
+        self.mode = story.get("mode") or "demo"
+        if self.mode not in MODES:
+            raise SystemExit(f"mode {self.mode!r} is not one of: {', '.join(MODES)}")
+        self.pov = self.mode == "pov"
+        self.acts = story.get("acts") or []
+        if not self.pov and not self.acts:
+            raise SystemExit('a demo story needs acts, the live walkthrough; for a story with no live demo, set "mode": "pov"')
+        # A POV story may leave out the vertical when no pack vertical fits the account, so no industry framing is borrowed.
+        self.vertical = story.get("vertical") if self.pov else story["vertical"]
+        verts = {v["vertical"]: v for v in pack["verticals"]}
+        if self.vertical is not None and self.vertical not in verts:
+            raise SystemExit(f"vertical {self.vertical!r} is not in positioning_data.json. "
+                             f"Use one of: {', '.join(sorted(verts))}")
+        self.pack_vertical = verts.get(self.vertical) or {}
+        self.layers = [l["layer"] for l in pack["layers"]]
+        for p in story["products"]:
+            if p.get("layer") and p["layer"] not in self.layers:
+                raise SystemExit(f"product {p['name']!r} has layer {p['layer']!r}; use one of: {', '.join(self.layers)}")
+            if p.get("c") and p["c"] not in CS:
+                raise SystemExit(f"product {p['name']!r} has c {p['c']!r}; use one of: {', '.join(CS)}")
+        self.resources = {r["name"]: r for r in story.get("resources", [])}
+        for item in self.acts + story["products"]:
+            if item.get("resource") and item["resource"] not in self.resources:
+                raise SystemExit(f"{item['name']!r} names resource {item['resource']!r}, which is not in resources: "
+                                 f"{', '.join(self.resources) or 'none'}")
+        self.illustrative = any(n.get("illustrative") for n in story.get("key_numbers", []))
+        self.minutes = sum(a["minutes"] for a in self.acts)
+        self.audience_short = story["audience"].split(":")[0].strip()
+        if self.pov:
+            self.eyebrow = get(self.d, "eyebrow", default=f"{self.vertical} · point of view" if self.vertical else "Point of view")
+        else:
+            self.eyebrow = get(self.d, "eyebrow", default=f"{self.vertical} · demo")
+
+    def act_url(self, item):
+        """The address an act or product links to: its own `url`, else its resource's, else None."""
+        url = item.get("url")
+        if not url and item.get("resource"):
+            url = self.resources.get(item["resource"], {}).get("url")
+        return url or None
+
+    def link(self, item):
+        """The act's link to the resource it uses: a new-tab link, or nothing on the deck (runbook handles "appears after build").
+
+        The deck is client-facing, so "link appears after the build" is SA housekeeping and should not appear there.
+        The runbook shows it as a placeholder for the SA to fill in later.
+        """
+        url = item.get("url")
+        name = item.get("resource")
+        if not url and name:
+            url = self.resources[name].get("url")
+        if not url:
+            # No URL = nothing on the deck. The runbook will show the placeholder.
+            return ""
+        label = name or "Open"
+        return f'<span class="s m"><a href="{e(url)}" target="_blank" rel="noopener">{e(label)} ↗</a></span>'
+
+    def dd(self, *path, default=None):
+        return get(self.d, *path, default=default)
+
+    # 0. title
+    def title(self):
+        lead, accent = split_title(self.s["title"])
+        lead = self.dd("title_lead", default=lead)
+        accent = self.dd("title_accent", default=accent)
+        byline = self.dd("byline", default=f"For {safe_lowercase_first(self.audience_short)}")
+        if self.pov:
+            sub = "A point of view, with illustrative figures" if self.illustrative else "A point of view"
+            say = self.dd("title_say", default="Welcome, everyone. Thank you for the time today." + (
+                " The figures you will see are illustrative." if self.illustrative else ""))
+            title_note = ("Thank the room and introduce who is here. This is a point of view on how artificial intelligence (AI) "
+                          "can help with one use case, built from their own published documents" + (", with illustrative figures, so say that once, here." if self.illustrative
+                                                             else ".") + " Then move to the goal.")
+            cap = "The point of view, who it is for" + (", and a note that the figures are illustrative." if self.illustrative else ".")
+        else:
+            sub = "A live demo on synthetic data" if self.illustrative else "A live demo"
+            say = self.dd("title_say", default="Welcome, everyone. Thank you for the time today." + (
+                " Everything you will see runs on synthetic data." if self.illustrative else ""))
+            title_note = ("Thank the room and introduce who is here. The demo shows artificial intelligence (AI) at work"
+                          + (" on synthetic data, so say that once, here." if self.illustrative else ".")
+                          + " Then move to the goal.")
+            cap = "The demo, who it is for" + (", and a note that the data is synthetic." if self.illustrative else ".")
+        inner = (header(self.eyebrow, lead, accent).replace('<header class="hd">', '<header class="hd">', 1) + "\n"
+                 f'      <div class="byline"><b>{e(byline)}</b><br>{e(sub)}</div>\n'
+                 '      <svg class="lockup" role="img" aria-label="Databricks"><use href="#db-lockup"/></svg>\n'
+                 '      <div class="brand-shapes" aria-hidden="true"><i class="tri"></i><i class="cir"></i><i class="sq"></i></div>\n'
+                 f"{CAPTIONBAR}\n      " + notes("title", "Open the session", self.dd("notes", "title", default=title_note)))
+        return topic("title", "Title", cap, say, inner, cls="slide title-topic active", active=True)
+
+    # 1. the big picture: the buyer's world before any product (Grow Your Accounts: outside in)
+    def big_picture(self):
+        st, kn = self.s["story"], self.s.get("key_numbers", [])
+        company = st["company"]
+        name, _, rest = company.partition(",")
+        defaults = {
+            "system": {"k": "The system", "v": name.strip(), "s": rest.strip(), "say": f"Meet {company}."},
+            "signal": {"k": "The signal", "v": kn[0]["value"] if kn else "", "s": kn[0]["label"] if kn else first_sentence(st["challenge"], 90),
+                       "say": st["challenge"]},
+            "stakes": {"k": "The stakes", "v": kn[1]["value"] if len(kn) > 1 else "", "s": kn[1]["label"] if len(kn) > 1 else "",
+                       "say": first_sentence(st["impact"], 200) or st["impact"]},
+        }
+        cards = []
+        for b, key in enumerate(["system", "signal", "stakes"]):
+            c = {**defaults[key], **(self.dd("big_picture", key, default={}) or {})}
+            # nowrap keeps the figure on one line; the template's fit pass shrinks it when it is wider than its card
+            big = (' style="font-size:36px; line-height:1.1; white-space:nowrap"' if key != "system"
+                   else ' style="text-wrap:balance"')
+            chart = self.trend_chart(c["chart"]) if key == "signal" and isinstance(c.get("chart"), dict) else ""
+            cls = "step node outcome" if key == "stakes" else ("step node source" if key == "system" else "step node")
+            cards.append(f'<div class="{cls}" {build_attrs(b, "bp-" + key, c.get("caption", c["k"] + "."), c["say"])}>\n'
+                         f'            <span><span class="k">{e(c["k"])}</span><span class="v"{big}>{vx(c["v"])}</span>'
+                         f'<span class="s" style="text-wrap:balance">{e(c["s"])}</span>{chart}</span>\n          </div>')
+        if self.pov:
+            eyebrow = self.dd("big_picture", "eyebrow", default="The big picture" + (" \u00b7 illustrative figures" if self.illustrative else ""))
+            bp_note = ("Open outside in: their world, the signal, and what is at stake, before any product. "
+                       + ("Say once that the figures are illustrative." if self.illustrative
+                          else "Every figure here is from their own documents, and the runbook lists each source."))
+        else:
+            eyebrow = self.dd("big_picture", "eyebrow", default="The big picture" + (" \u00b7 illustrative demo data" if self.illustrative else ""))
+            bp_note = ("Open outside in: the system, the signal, and what is at stake, before any product. "
+                       + ("Say once that the figures are demo data for a fictional organization, never the buyer's numbers." if self.illustrative else ""))
+        lead = self.dd("big_picture", "title_lead", default="Where the story")
+        accent = self.dd("big_picture", "title_accent", default="starts")
+        inner = f"""{header(eyebrow, lead, accent)}
+      <div class="stage">
+        <div class="hero">
+          {(chr(10) + "          ").join(cards)}
+        </div>
+      </div>
+{CAPTIONBAR}
+      {notes("big-picture", "Start with their world", self.dd("notes", "big-picture", default=bp_note))}"""
+        return topic("big-picture", "The big picture",
+                     self.dd("big_picture", "settled_caption", default="The system, the signal, and the stakes."),
+                     self.dd("big_picture", "settled_say", default="That is the big picture: who they are, what changed, and what is at stake. Now the details."),
+                     inner, hz=self.dd("big_picture", "hz", default="1.0"))
+
+    def trend_chart(self, ch):
+        """Two stated values and a flat band, never invented points between them."""
+        frm, to, band = ch.get("from", ""), ch.get("to", ""), ch.get("band", "")
+        band_svg = (f'<rect x="8" y="78" width="284" height="16" rx="4" fill="var(--line)"/>'
+                    f'<text x="150" y="112" text-anchor="middle" font-size="12" fill="var(--muted)">{e(band)}</text>') if band else ""
+        label = ch.get("label", "")
+        return (f'<svg viewBox="0 0 300 120" width="100%" height="104" role="img" aria-label="{e(label or (frm + " to " + to))}" '
+                'style="margin-top:12px; overflow:visible">'
+                f'{band_svg}<line x1="24" y1="80" x2="276" y2="22" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"/>'
+                '<circle cx="24" cy="80" r="6" fill="var(--accent)"/><circle cx="276" cy="22" r="6" fill="var(--accent)"/>'
+                f'<text x="24" y="66" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">{e(frm)}</text>'
+                f'<text x="268" y="12" text-anchor="end" font-size="14" font-weight="700" fill="var(--ink)">{e(to)}</text>'
+                '</svg>')
+
+    # 2. intro
+    def intro(self):
+        goals = self.dd("intro", "goals", default=[
+            {"t": "See the signal", "s": "Where it starts"},
+            {"t": "Find the cause", "s": "Data and documents together"},
+            {"t": "Act sooner", "s": "Before the next one"}])[:3]
+        decide = self.dd("intro", "decide", default=["A first use case", "Who owns it", "A start date"])[:3]
+        goal_say = self.dd("intro", "goal_say", default=self.s["decision"])
+        iq = "".join(f'\n                <div class="iq"><span class="qt">{e(g["t"])}</span><span class="qs">{e(g.get("s", ""))}</span></div>' for g in goals)
+        idec = "".join(f'\n                <div class="idec"><span class="ck">&#10003;</span>{e(x)}</div>' for x in decide)
+        lead = self.dd("intro", "title_lead", default="Today's session,")
+        accent = self.dd("intro", "title_accent", default="from signal to plan")
+        products = ", ".join(p["name"] for p in self.s["products"])
+        story_card = (f'<button type="button" class="iact" data-goto="story"><span class="in">4</span><span><span class="it">The story</span>'
+                      f'<span class="is">{e(self.dd("intro", "demo_label", default="The details, step by step"))}</span></span><span class="ig">&#9656;</span></button>')
+        if self.pov:
+            path = ("We walk the story, show how it works, then pick where to start.",
+                    "Here is how we will use the time. We walk through the story, show how it works and why you can trust it, then pick where to start together.")
+            cards = (story_card + "\n                "
+                     '<button type="button" class="iact" data-goto="one-decision"><span class="in">5&ndash;6</span><span><span class="it">How it works</span><span class="is">Four reasons to trust it</span></span><span class="ig">&#9656;</span></button>\n                '
+                     '<button type="button" class="iact" data-goto="phases"><span class="in">7</span><span><span class="it">Where to start</span><span class="is">Pick a first phase</span></span><span class="ig">&#9656;</span></button>')
+            intro_note = f"The use case draws on {products}. Keep names and quotes in these notes, never on a slide. The path cards jump straight to each part if the room wants to start somewhere else."
+            settled = "The story, how it works, where to start, and a first step to take together."
+        else:
+            path = ("We walk the story, run the demo, then show how it works.",
+                    "Here is how we will use the time. We walk through the story, run the demo, then show how it works and why you can trust it.")
+            cards = (story_card + "\n                "
+                     '<button type="button" class="iact" data-goto="live-demo"><span class="in">5</span><span><span class="it">The demo</span><span class="is">See it live</span></span><span class="ig">&#9656;</span></button>\n                '
+                     '<button type="button" class="iact" data-goto="one-decision"><span class="in">6&ndash;8</span><span><span class="it">How it works</span><span class="is">Four reasons to trust it</span></span><span class="ig">&#9656;</span></button>')
+            intro_note = f"The demo uses {products}. Keep names and quotes in these notes, never on a slide. The path cards jump straight to each part if the room wants to start somewhere else."
+            settled = "The story, the demo, how it works, and a first step to take together."
+        inner = f"""{header(self.eyebrow, lead, accent)}
+      <div class="stage">
+        <div class="hero">
+          <div class="intro">
+            <div class="step" {build_attrs(0, "goal", "The goal for today.", goal_say)}>
+              <div class="icard goal">
+                <span class="cap">The goal</span>{iq}
+              </div>
+            </div>
+            <div class="step farrow" data-b="1" data-build-id="arrow-path" aria-hidden="true">&#8594;</div>
+            <div class="step" {build_attrs(1, "agenda", path[0], path[1])}>
+              <div class="icard path">
+                <span class="cap">Today's path</span>
+                {cards}
+              </div>
+            </div>
+            <div class="step farrow" data-b="2" data-build-id="arrow-decide" aria-hidden="true">&#8594;</div>
+            <div class="step" {build_attrs(2, "decide", "By the end, we would like to agree on a first step together.", self.dd("intro", "decide_say", default="By the end, we would like to agree on three things: " + ", ".join(safe_lowercase_first(x) for x in decide[:-1]) + ", and " + safe_lowercase_first(decide[-1]) + "."))}>
+              <div class="icard decide">
+                <span class="cap">What we decide today</span>{idec}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+{CAPTIONBAR}
+      {notes("intro", "Welcome, and where today goes", self.dd("notes", "intro", default=intro_note))}"""
+        return topic("intro", "Today's session", settled,
+                     "That is the plan for today. Before we start, is there a part you would like to spend the most time on? We can jump straight to it.",
+                     inner, hz="1.15")
+
+    # 5. one decision, four reasons, each shown in this demo (the industry insert and the 4 C's in one topic)
+    def one_decision(self):
+        cards, panels = [], []
+        for i, c in enumerate(CS):
+            base = dict(CLAIMS[c])
+            if c == "Choice" and self.vertical in EVIDENCE_INTACT:
+                base = {**base, "s": "Evidence stays intact", "detail": [base["detail"][0], (
+                    "Evidence stays intact.", "Adopt better models while governed data and validation evidence are preserved.")]}
+            over = self.dd("one_decision", "claims", c, default={})
+            demo = self.dd("four_cs", c, default={})
+            prods = [p for p in self.s["products"] if p.get("c") == c]
+            names = [p["name"] for p in prods]
+            v = over.get("v") or demo.get("v") or base["v"]  # the story's own claim wins over the default
+            s_ = demo.get("s") or (", ".join(names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2 else "") if names else over.get("s", base["s"]))
+            # When the story says where the demo showed this need, speak and show only that: the generic claims
+            # (for Cost, "spend is tracked by program") would claim more than the demo did.
+            ordinal = ["First", "Second", "Third", "And fourth"][i]
+            evidenced = bool(demo.get("detail"))
+            say = over.get("say") or demo.get("say") or (
+                f"{ordinal}, {c.lower()}. {demo['detail']}" if evidenced else base["say"])
+            det = over.get("detail") or ([] if evidenced else [list(x) for x in base["detail"][:3]])
+            # Only add "In the demo" if there's actual demo mapping (four_cs detail or product shows)
+            shows = demo.get("detail") or " ".join(p["shows"] for p in prods if p.get("shows"))
+            where = "In this use case." if self.pov else "In the demo."
+            body = " ".join(f"<b>{e(x)}</b> {e(y)}" for x, y in det) + (f" <b>{where}</b> {e(shows)}" if shows else "")
+            cls = "step node outcome explore-target" if c == "Choice" else "step node explore-target"
+            cards.append(node(c, v, s_, tag="button", cls=cls,
+                              attrs=build_attrs(i + 1, c.lower(), f"{c}: {safe_lowercase_first(v)}.", say, inspect=c.lower())))
+            panels.append(detail(c.lower(), f"{c} detail", body))
+        q = (self.s.get("discovery") or ["Which of these decisions takes your teams the longest today?"])[0]
+        pv = self.pack_vertical
+        uc = any("Unity Catalog" in p["name"] for p in self.s["products"])
+        lakebase = any("Lakebase" in p["name"] for p in self.s["products"])
+        governed = ((" The use case's tables, models, and documents are governed in Unity Catalog."
+                     + (" The app's working tables in Lakebase keep their own Postgres roles, so describe access in those two parts."
+                        if lakebase else " Access is set in one place.")) if uc else "")
+        pov_note = ((f"This is the Databricks fiscal year 2027 (FY27) one decision, four reasons for confidence slide for {self.vertical}, "
+                     "with the 4 C's frame: Context, Control, Cost, Choice. A card names where this use case meets that need. "
+                     f"Databricks' fiscal year 2027 messaging frames the {self.vertical} decision as: {pv['one_decision']} "
+                     if self.vertical else
+                     "This is the Databricks fiscal year 2027 (FY27) one decision, four reasons for confidence slide, with the 4 C's "
+                     "frame: Context, Control, Cost, Choice. A card names where this use case meets that need. ")
+                    + "State each need as an industry need, never as a gap in their systems, and keep cost claims to what this "
+                    "use case does. Do not add numbers here." + governed)
+        default_note = pov_note if self.pov else (f"This is the Databricks fiscal year 2027 (FY27) one decision, four reasons for confidence slide for {self.vertical}, "
+                        "with the 4 C's frame: Context, Control, Cost, Choice. A card names where the demo showed that need, when it did. "
+                        f"Databricks' fiscal year 2027 messaging frames the {self.vertical} decision as: {pv['one_decision']} State each need as an industry need, never as a gap "
+                        "in their systems, and keep cost claims to what the demo showed. Do not add numbers here."
+                        # Lakebase tables keep Postgres roles beside Unity Catalog, so "one place" is only true without them
+                        # (https://docs.databricks.com/aws/en/oltp/projects/register-uc).
+                        + ((" The demo's tables, model, and documents are governed in Unity Catalog."
+                            + (" The app's working tables in Lakebase keep their own Postgres roles, so describe access in those two parts."
+                               if lakebase else " Access is set in one place.")) if uc else ""))
+        one_dec_lead = self.dd("one_decision", "title_lead", default="Four reasons")
+        one_dec_accent = self.dd("one_decision", "title_accent", default="for confidence")
+        one_dec_eyebrow = self.dd("one_decision", "eyebrow", default=(
+            "How it works \u00b7 one decision" if self.vertical is None else f"How it works \u00b7 one {self.vertical} decision"))
+        inner = f"""{header(one_dec_eyebrow, one_dec_lead, one_dec_accent)}
+      <div class="stage">
+        <div class="decision-wrap">
+          <div class="step qbar" {build_attrs(0, "decision", "The decision this use case supports." if self.pov else "The decision this demo supports.", self.s["decision"])}>
+            <span class="qk">The decision</span>
+            <span class="qq">{e(self.s["decision"])}</span>
+          </div>
+          <div class="c4row">
+            {(chr(10) + "            ").join(cards)}
+          </div>
+        </div>
+        {(chr(10) + "        ").join(panels)}
+      </div>
+      <div class="discovery one">
+        <div class="callout worth-confirming"><span class="lbl">Worth confirming</span><span class="q">{e(q)}</span></div>
+      </div>
+{CAPTIONBAR}
+      {notes("one-decision", "Anchor on their decision, then the four needs", self.dd("notes", "one-decision", default=default_note))}"""
+        shown = [c for c in CS if self.dd("four_cs", c, default={}) or any(p.get("c") == c for p in self.s["products"])]
+        if self.pov:
+            cap = "One decision, and four reasons to trust AI with it."
+            say = "So that is the decision, and four reasons you can trust artificial intelligence (AI) to help with it. "
+        elif len(shown) == len(CS):
+            cap = "One decision, and four reasons to trust AI with it, each shown in the demo."
+            say = "So that is the decision, and four reasons you can trust artificial intelligence (AI) to help with it, each one shown in the demo. "
+        else:
+            cap = f"One decision, and four reasons to trust AI with it; the demo shows {len(shown)} of them."
+            say = (f"So that is the decision, and four reasons you can trust artificial intelligence (AI) to help with it. "
+                   f"The demo shows {len(shown)} of them: {', '.join(shown[:-1]) + ' and ' + shown[-1] if len(shown) > 1 else (shown[0] if shown else 'none yet')}. ")
+        return topic("one-decision", "One decision, four reasons for confidence", cap, say + q,
+                     inner, hz="0.95", settled_cue=("Select any of the four cards to open its claims and where this use case meets it."
+                                                    if self.pov else "Select any of the four cards to open its claims and where the demo showed it."))
+
+    # 3. story: the demo's own headline, the arc in the story's words, and the key numbers as evidence cards
+    def story(self):
+        st, kn = self.s["story"], self.s.get("key_numbers", [])[:5]
+        surfaces = []
+        for a in self.acts:
+            if a["surface"] not in surfaces:
+                surfaces.append(a["surface"])
+        if self.pov:  # no acts, so the journey card names the products the use case draws on
+            surfaces = [p["name"] for p in self.s["products"]]
+        first = kn[0] if kn else None
+        sig = {"k": "The challenge", "v": first["value"] if first else "The signal",
+               "s": first["label"] if first else first_sentence(st["challenge"], 60),
+               "say": f"Meet {st['company']}. {st['challenge']}"}
+        jour = {"k": "The journey", "v": f"{len(st['journey'])} steps" if len(st["journey"]) > 1 else ("In this use case" if self.pov else "In the demo"),
+                "s": ", ".join(surfaces[:3]), "say": " ".join(st["journey"])}
+        plan = {"k": "The resolution", "v": "The plan", "s": first_sentence(st["impact"], 60), "say": st["resolution"]}
+        sig.update(self.dd("story", "signal", default={}))
+        jour.update(self.dd("story", "journey", default={}))
+        plan.update(self.dd("story", "plan", default={}))
+        sig_html = node(sig["k"], sig["v"], sig["s"], cls="step node source",
+                        attrs=build_attrs(0, "challenge", sig.get("caption", "The challenge."), sig["say"]))
+        jour_html = node(jour["k"], jour["v"], jour["s"], cls="step node",
+                         attrs=build_attrs(1, "journey", jour.get("caption", "The journey."), jour["say"]))
+        plan_html = node(plan["k"], plan["v"], plan["s"], cls="step node outcome",
+                         attrs=build_attrs(2, "resolution", plan.get("caption", "The resolution."), plan["say"]))
+        evidence = ""
+        if kn:
+            tag = "Demo data" if self.illustrative else "From the demo"
+            def tag_for(n):  # a POV figure names its own source, so it can be checked
+                if not self.pov:
+                    return tag
+                return n.get("source") or ("Illustrative" if n.get("illustrative") else "From their documents")
+            cards = "".join(
+                f'\n              <div class="node" style="min-height:96px; padding:16px 14px"><span><span class="k" style="text-wrap:balance">{e(n["label"])}</span>'
+                f'<span class="v" style="font-size:20px; text-wrap:balance">{vx(n["value"])}</span><span class="s m">{e(tag_for(n))}</span></span></div>' for n in kn)
+            say = self.dd("story", "evidence_say", default="The numbers behind it: " + "; ".join(
+                f"{safe_lowercase_first(n['label'])}, {n['value']}" for n in kn) + ".")
+            evidence = (f'\n          <div class="step" {build_attrs(3, "evidence", "The numbers behind the story.", say)}>'
+                        f'\n            <div class="c4row" style="grid-template-columns:repeat({len(kn)},minmax(0,1fr)); gap:14px">{cards}'
+                        '\n            </div>\n          </div>')
+        cards = self.dd("story", "cards", default=[])
+        if cards:  # the details as the demo tells them, left to right: cause, people, plan, write-back, outcome
+            cards = cards[:5]
+            nodes = [node(c.get("k", ""), c.get("v", ""), c.get("s", ""), cls="step node outcome" if i == len(cards) - 1 else "step node",
+                          attrs=build_attrs(i, f"detail-{i + 1}", c.get("caption", f"{c.get('k', '')}: {c.get('v', '')}."), c.get("say", c.get("s", ""))))
+                     for i, c in enumerate(cards)]
+            row = '<div class="hero flow">\n            ' + "\n            ".join(nodes) + "\n          </div>"
+        headline_text = self.dd("headline")
+        lead, accent = split_title(headline_text) if headline_text else ("One team,", "one decision")
+        lead = self.dd("story", "title_lead", default=lead)
+        accent = self.dd("story", "title_accent", default=accent)
+        if self.pov:
+            eyebrow = self.dd("story", "eyebrow", default="Their story" + (" \u00b7 illustrative figures" if self.illustrative else ""))
+            story_note = (("Say once that the figures are illustrative. " if self.illustrative
+                           else "Each figure is from their own documents, and the runbook lists its source. ")
+                          + "Keep to what they have said publicly. Then move to the four reasons.")
+            story_label, story_cap, story_say = ("Their story", "Their story: the challenge, the journey, and the resolution.",
+                                                 f"That is the story. {st['impact']}")
+            story_heading = "Tell their story in one breath"
+        else:
+            eyebrow = self.dd("story", "eyebrow", default="Illustrative demo data \u00b7 fictional company" if self.illustrative else "The demo story")
+            story_note = (("Say once that the company is fictional and the data is synthetic, and that the evidence cards are demo data. " if self.illustrative else "")
+                          + "Never present these as the buyer's numbers. Then switch to the workspace.")
+            story_label, story_cap, story_say = ("The demo story", "The demo story: the challenge, the journey, and the resolution.",
+                                                 f"That is the story we are about to see live. {st['impact']}")
+            story_heading = "Set up the demo in one breath"
+        body = row if cards else f"""<div class="hero" style="zoom:1; max-width:none">
+            {sig_html}
+            {jour_html}
+            {plan_html}
+          </div>{evidence}"""
+        inner = f"""{header(eyebrow, lead, accent)}
+      <div class="stage">
+        <div class="decision-wrap">
+          {body}
+        </div>
+      </div>
+{CAPTIONBAR}
+      {notes("story", story_heading, self.dd("notes", "story", default=story_note))}"""
+        return topic("story", story_label,
+                     self.dd("story", "settled_caption", default=story_cap),
+                     self.dd("story", "settled_say", default=story_say),
+                     inner, hz=self.dd("story", "hz", default="0.95"))
+
+    # 4. live demo
+    def live_demo(self):
+        acts = self.acts
+        over = self.dd("live_demo", "acts", default=[])
+        n = len(acts)
+        cols = n if n <= 5 else math.ceil(n / 2)
+        cls = "grid5" if cols == 5 else "grid4"
+        style = "" if cols in (4, 5) and n <= 5 else f' style="grid-template-columns:repeat({cols},minmax(0,1fr))"'
+        node_style = ' style="min-height:150px; padding-top:30px"' if n > 5 else ""
+        nodes = []
+        for i, a in enumerate(acts):
+            o = over[i] if i < len(over) and isinstance(over[i], dict) else {}
+            v, s = o.get("v", a["name"]), o.get("s", a["surface"])
+            shows = a.get("shows") or o.get("shows") or first_sentence(a.get("say"))
+            num = a.get("number") or o.get("number")
+            # More than five acts would crowd the cards (a projector reads about four short lines a card), so a dense
+            # topic shows the act, its name, its surface, and one number. The surface itself is the link, and the
+            # proof line moves into the spoken script.
+            dense = n > 5
+            extra = f'<span class="s m">{e(shows)}</span>' if shows and not dense else ""
+            # the act's number once: skip the chip when the on-screen line already states it
+            if isinstance(num, dict) and num.get("value") and (dense or str(num["value"]) not in (shows or "")):
+                extra += f'<span class="s m"><b>{e(num["value"])}</b> {e(num.get("label", ""))}</span>'
+            url = self.act_url(a)
+            s_html = (f'<a href="{e(url)}" target="_blank" rel="noopener">{e(s)} &#8599;</a>' if url else None) if dense else None
+            if not dense:
+                extra += self.link(a)
+
+            say_default = f"Act {i + 1}: {safe_lowercase_first(a['name'])}, in the {a['surface']}."
+            if dense and shows:
+                say_default += " " + shows.rstrip(".") + "."
+            say = o.get("say", say_default)
+            cue = o.get("cue", f"In the demo, open the {a['surface']}.")
+            ncls = "step node outcome" if i == n - 1 else "step node"
+            attrs = build_attrs(i, f"act-{i + 1}", f"Act {i + 1}: {a['name']}.", say, cue=cue) + node_style
+            nodes.append(node(f"Act {i + 1}", v, s, extra=extra, cls=ncls, attrs=attrs, s_html=s_html))
+        mins = f"{self.minutes:g}"
+        live_demo_lead = self.dd("live_demo", "title_lead", default="What you")
+        live_demo_accent = self.dd("live_demo", "title_accent", default="will see")
+        eyebrow = self.dd("live_demo", "eyebrow", default="The live demo" + (" \u00b7 demo data" if self.illustrative else ""))
+        inner = f"""{header(eyebrow, live_demo_lead, live_demo_accent)}
+      <div class="stage">
+        <div class="hero {cls} noarrow"{style}>
+          {(chr(10) + "          ").join(nodes)}
+        </div>
+      </div>
+{CAPTIONBAR}
+      {notes("live-demo", "Preview the acts, then go live", self.dd("notes", "live-demo", default="Keep this short. The runbook carries each act's exact question and spoken line. If time is tight, drop the act that recaps and say it in one sentence."))}"""
+        return topic("live-demo", "What you will see",
+                     f"{n} short acts, all on the same governed data.",
+                     f"Those are the {n} acts, about {mins} minutes, all on the same governed data. Let us switch to the workspace and see them live.",
+                     inner, hz="0.9" if n > 5 else "0.95", settled_cue="Switch to the workspace. The runbook lists every link in order.")
+
+    # 6. platform
+    def platform(self):
+        by_layer = {}
+        for p in self.s["products"]:
+            if p.get("layer"):
+                r = self.resources.get(p.get("resource") or "", {})
+                # Prefer optional docs link, then resource URL, then product URL
+                url = p.get("docs") or p.get("url") or r.get("url")
+                label = (f'<a href="{e(url)}" target="_blank" rel="noopener">{e(p["name"])}</a>' if url else e(p["name"]))
+                by_layer.setdefault(p["layer"], []).append(label)
+        groups = []
+        for b, (bid, layers, cap, say) in enumerate(LAYER_GROUPS):
+            rows = []
+            for l in layers:
+                used = l in by_layer
+                if used:
+                    lp = " &middot; ".join(by_layer[l])
+                elif l in LAYER_DOCS:
+                    lp = f'<a href="{e(LAYER_DOCS[l])}" target="_blank" rel="noopener">{e(LAYER_SHORT.get(l, ""))}</a>'
+                else:
+                    lp = e(LAYER_SHORT.get(l, ""))
+                rows.append(f'<div class="layer {"used" if used else "quiet"}"><span class="ln">{e(l)}</span><span class="lp">{lp}</span></div>')
+            groups.append(f'<div class="step lgroup" {build_attrs(b, bid, cap, say)}>\n            '
+                          + "\n            ".join(rows) + "\n          </div>")
+        plat_lead = self.dd("platform", "title_lead", default="One platform,")
+        plat_accent = self.dd("platform", "title_accent", default="built up in layers")
+        inner = f"""{header("How it works · bottom up", plat_lead, plat_accent)}
+      <div class="stage">
+        <div class="stack">
+          {(chr(10) + "          ").join(groups)}
+        </div>
+      </div>
+{CAPTIONBAR}
+      {notes("platform", "Place the use case in the whole platform" if self.pov else "Place the demo in the whole platform", self.dd("notes", "platform", default="These are the FY27 layer names on the Databricks Data + AI Platform. Several products differ in release status, so describe what each does on screen and check its status in the docs before the call."))}"""
+        used = "this use case uses" if self.pov else "this demo used"
+        return topic("platform", "The platform underneath",
+                     f"The layers {used} are lit. The rest are there when you need them.",
+                     f"Here is the whole platform. The layers {used} are lit, and the rest are there when you need them.",
+                     inner, hz="1.1")
+
+    # 7. three phases, a simulate
+    def phases(self):
+        hls = self.vertical in HLS
+        sim, buttons = {}, []
+        for i, (key, label, hls_label, uses, measure) in enumerate(PHASES):
+            o = self.dd("phases", key, default={})
+            v = o.get("v", hls_label if hls else label)
+            sim[key] = {"v": v, "s": o.get("s", uses), "m": o.get("m", measure)}
+            buttons.append(f'<button type="button" data-simulate="phase" data-simulate-value="{key}" aria-pressed="{"true" if i == 0 else "false"}">{e(v.lower())}</button>')
+        first = sim["augment"]
+        names = [sim[k]["v"].lower() for k, *_ in PHASES]
+        q = self.dd("phases", "question", default="Which phase would help your team most first: productivity, automation, or a new service?")
+        pv = self.pack_vertical
+        foundation_say = ("Whichever you pick, it runs on the same governed data." if self.pov
+                          else "Whichever you pick, it runs on the same governed data you just saw.")
+        if self.vertical:
+            phases_note = f"The phases come from the FY27 pitch, which sizes the value at stake for {self.vertical} at {pv['value_at_stake']}. That is an estimate for an illustrative firm: resize it with their revenue before you say it, and keep it off the slide."
+        else:
+            phases_note = "The phases come from the FY27 pitch. Keep any estimate of value off the slide, and size it only with their own published figures."
+        phases_lead = self.dd("phases", "title_lead", default="Pick a phase,")
+        phases_accent = self.dd("phases", "title_accent", default="see where it leads")
+        inner = f"""{header("Where to start · three phases", phases_lead, phases_accent)}
+      <div class="stage">
+        <div class="hero">
+          {node("Your choice", "A starting phase", ", ".join(x[:1].upper() + x[1:] for x in names[:2]) + ", or " + names[2], attrs=build_attrs(0, "phase-input", "The input: the phase your team wants to start with.", "Start with one choice: which phase your team wants to begin with."))}
+          {node("Same foundation", "Governed data", "One platform", attrs=build_attrs(1, "phase-foundation", "The same governed data serves every phase.", foundation_say))}
+          <div class="step node outcome" {build_attrs(2, "phase-output", "Then change the phase and see its use cases and the measure it moves.", "And each phase comes with its own use cases, and the measure it moves.")} data-sim-output="phase" data-sim-default="augment" data-sim-map="{e(json.dumps(sim))}">
+            <span><span class="k">Where it leads</span><span class="v" data-sim-field="v">{vx(first["v"])}</span><span class="s" data-sim-field="s">{e(first["s"])}</span><span class="s m" data-sim-field="m">{e(first["m"])}</span></span>
+          </div>
+        </div>
+        <div class="sim-controls" role="group" aria-label="Choose a phase">
+          <span class="sim-label">Phase</span>
+          {(chr(10) + "          ").join(buttons)}
+        </div>
+      </div>
+      <div class="discovery one">
+        <div class="callout worth-confirming"><span class="lbl">Worth confirming</span><span class="q">{e(q)}</span></div>
+      </div>
+{CAPTIONBAR}
+      {notes("phases", "Let them choose where to start", self.dd("notes", "phases", default=phases_note))}"""
+        return topic("phases", "Where to start",
+                     "Pick a phase to see where teams start. Kept illustrative.",
+                     f"The journey runs in three phases: {names[0]}, {names[1]}, and then {names[2]}. {q}",
+                     inner, hz="1.25", settled_cue="Choose a phase on the slide to change it.")
+
+    # 8. close
+    def close(self):
+        nv = self.dd("close", "next_v", default="Next step")
+        ns = self.dd("close", "next_s", default="Agreed together")
+        close_lead = self.dd("close", "title_lead", default="Start with")
+        close_accent = self.dd("close", "title_accent", default="one use case")
+        # Ensure next_step script is a full sentence starting with capital letter
+        next_step_script = self.s["next_step"]
+        # Make sure it starts with capital letter
+        if next_step_script and not next_step_script[0].isupper():
+            # Only uppercase if second char is lowercase (not an acronym)
+            if len(next_step_script) > 1 and next_step_script[1].islower():
+                next_step_script = next_step_script[0].upper() + next_step_script[1:]
+        inner = f"""{header("Close · next step", close_lead, close_accent)}
+      <div class="stage">
+        <div class="hero">
+          {node("Decision", "One use case", "Chosen together", attrs=build_attrs(0, "decision-close", "The decision: which use case to start with.", "First, the decision: which use case to start with."))}
+          {node("Owner", "Your lead", "With our team", attrs=build_attrs(1, "owner", "The owner: who carries it on your side.", "Next, who carries it forward on your side."))}
+          {node("Next step", nv, ns, cls="step node outcome", attrs=build_attrs(2, "next-step", f"The next step: {nv[:1].lower() + nv[1:]}.", next_step_script))}
+        </div>
+      </div>
+{CAPTIONBAR}
+      {notes("close", "Close on a bounded step", self.dd("notes", "close", default="Recap what the room said in the discovery moments. Name the owner and a date before you leave. The next step is a discovery and assessment step, so do not imply a production commitment. " + ("People keep every decision the use case supports." if self.pov else "People keep every decision the agent supports.") + " Finish early."))}"""
+        return topic("close", "Close on the next step",
+                     "One use case, an owner, and a date for the next step.",
+                     f"So here is what we propose: one use case, an owner on your side, and a date for the next step. {self.s['next_step']} Does that work for you?",
+                     inner, hz="1.1")
+
+    # 9. end
+    def end(self):
+        inner = ('      <svg class="lockup" role="img" aria-label="Databricks"><use href="#db-lockup"/></svg>\n'
+                 '      <div class="legal">&copy;2026 Databricks, Inc. All rights reserved.</div>\n'
+                 f"{CAPTIONBAR}\n      " + notes("end", "Thank the room", "Thank everyone for the time. Leave this on screen while questions finish."))
+        return topic("end", "Databricks", "Thank you.", "Thank you, everyone.", inner, cls="slide end-topic")
+
+    def topics(self):
+        # The big picture first, then the details, then how it works (Grow Your Accounts: outside in)
+        live = [] if self.pov else [self.live_demo()]
+        return [self.title(), self.big_picture(), self.intro(), self.story(), *live,
+                self.one_decision(), self.platform(), self.phases(), self.close(), self.end()]
+
+
+def shell():
+    """The worked example's text before the first topic and after the last one, unchanged."""
+    s = EXAMPLE.read_text(encoding="utf-8")
+    a = s.index(FIRST_TOPIC)
+    z = s.index("</section>", s.index('data-slide-id="end"')) + len("</section>")
+    return s[:a], s[z:]
+
+
+def generate_rail(topics_html):
+    """Generate rail buttons from the topics' aria-labels."""
+    import re
+    topic_pattern = r'<section[^>]*aria-label="([^"]*)"[^>]*>'
+    labels = [html.unescape(x) for x in re.findall(topic_pattern, topics_html)]  # aria-labels arrive escaped once
+
+    buttons = []
+    for i, label in enumerate(labels):
+        if i == 0:
+            # First button (Title) has no number
+            buttons.append(f'    <button type="button" data-topic="{i}" aria-current="true"><span class="rl">{e(label)}</span></button>')
+        else:
+            # Other buttons have a number
+            buttons.append(f'    <button type="button" data-topic="{i}"><span class="rl"><span class="n">{i + 1}</span>{e(label)}</span></button>')
+
+    return '  <nav class="rail" id="rail" aria-label="Topics">\n' + '\n'.join(buttons) + '\n  </nav>'
+
+
+def glossary_for(story):
+    return {**GLOSSARY, **((story.get("deck") or {}).get("glossary") or {})}
+
+
+def build(story, notes_name):
+    story = clean_story(story)
+    pack = json.loads(POSITIONING.read_text(encoding="utf-8"))
+    head, tail = shell()
+    glossary = glossary_for(story)
+    # The tab title has its own first use, so the first acronym the audience sees on a slide is spelled out too.
+    kind = "point of view" if story.get("mode") == "pov" else "demo deck"
+    title, _ = expand_acronyms(f"<title>{e(story['title'])} &middot; {kind}</title>", glossary)
+    a, z = head.index("<title>"), head.index("</title>") + len("</title>")
+    _, seen = expand_acronyms(head[z:], {})  # the shell's own text (toolbar, print menu) counts as earlier use
+    head = head[:a] + title + head[z:]
+    head = head.replace('data-notes-url="DEMO_DECK_presenter.html"', f'data-notes-url="{e(notes_name)}"', 1)
+    # Style switches: a few named looks the story can turn off, so an edit never has to touch the HTML.
+    style = (story.get("deck") or {}).get("style") or {}
+    if style.get("shimmer") is False:   # the headline accent stays Lava, without the moving shine
+        head = head.replace('<html lang="en" data-theme="warm">', '<html lang="en" data-theme="warm" class="no-shimmer">', 1)
+    topics = "\n\n    ".join(Deck(story, pack).topics())
+    topics = add_whole_say(topics, (story.get("deck") or {}).get("whole_say"))
+    # Speaker notes are a separate reading (the Notes toggle, the presenter view, the .pptx notes), so they take their
+    # own first uses. Otherwise a hidden note uses an acronym first and the audience sees it bare on a later slide.
+    asides = NOTES_ASIDE.findall(topics)
+    topics = NOTES_ASIDE.sub("\x00NOTES\x00", topics)
+    topics, _ = expand_acronyms(topics, glossary, seen)
+    notes_seen = set()
+    for a in asides:
+        topics = topics.replace("\x00NOTES\x00", expand_acronyms(a, glossary, notes_seen)[0], 1)
+    topics = expand_spoken(topics, glossary)
+    # the whole-slide script is its own reading (Builds off), so it spells out each acronym at its own first use
+    whole_seen = set()
+    topics = WHOLE.sub(lambda m: m.group(1) + expand_acronyms(m.group(2), glossary, whole_seen)[0] + m.group(3), topics)
+
+    # Generate and replace the rail from the actual topics
+    import re
+    rail_pattern = r'  <nav class="rail"[^>]*id="rail"[^>]*aria-label="[^"]*">.*?</nav>'
+    generated_rail = generate_rail(topics)
+    head = re.sub(rail_pattern, generated_rail, head, count=1, flags=re.DOTALL)
+    tail = re.sub(rail_pattern, generated_rail, tail, count=1, flags=re.DOTALL)  # the example keeps its rail after the topics
+
+    return head + topics + tail
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Build a demo-package present deck from a demo_story.json.")
+    ap.add_argument("story", type=pathlib.Path)
+    ap.add_argument("out", type=pathlib.Path)
+    ap.add_argument("--presenter", type=pathlib.Path,
+                    help="where to write the presenter view (default: <out stem>_presenter.html beside the deck)")
+    a = ap.parse_args()
+    story = json.loads(a.story.read_text(encoding="utf-8"))
+    presenter = a.presenter or a.out.with_name(a.out.stem + "_presenter.html")
+    if presenter.parent.resolve() != a.out.parent.resolve():
+        sys.exit("write the presenter view in the same folder as the deck, so the deck can open it by name")
+    deck = build(story, presenter.name)
+    a.out.write_text(deck, encoding="utf-8")
+    presenter.write_text(PRESENTER.read_text(encoding="utf-8"), encoding="utf-8")
+    print(f"wrote {a.out} and {presenter}")
+    for w in story_warnings(story):
+        print(f"warning: {w}", file=sys.stderr)
+    gaps = whole_say_gaps(deck)
+    if gaps:
+        print("warning: these topics have builds but no whole-slide script: " + ", ".join(gaps)
+              + ". With Builds off the presenter reads their build lines one after another. Add deck.whole_say for"
+              " each: every build's point in two to four short beats, ending on the settled question",
+              file=sys.stderr)
+
+
+def story_warnings(story):
+    """Signs a story borrowed from the worked example instead of its own demo. Printed, never fatal."""
+    out = []
+    ex = json.loads((HERE / "examples" / "demo-package" / "demo_story.json").read_text(encoding="utf-8"))
+    name = lambda s: s["story"]["company"].split(",")[0].split(" (")[0].split()[0].lower()
+    if story is not ex and name(story) == name(ex) and story.get("vertical") != ex.get("vertical"):
+        out.append(f"the company name matches html-it's worked example ({ex['story']['company'].split(',')[0]}); "
+                   "use the demo's own name, or describe the company plainly if its README names none")
+    topics = ("intro", "story", "one_decision", "platform", "phases", "close") if story.get("mode") == "pov" else (
+        "intro", "story", "live_demo", "one_decision", "platform", "phases", "close")
+    defaults = [k for k in topics
+                if not ((story.get("deck") or {}).get(k) or {}).get("title_lead")]
+    if defaults:
+        out.append("these topics use the default headline: " + ", ".join(defaults)
+                   + ". Set title_lead and title_accent for each, as a conclusion about this demo")
+    return out
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,420 @@
+{
+  "title": "Readmissions: from a spike to a plan",
+  "audience": "Health system leaders: Chief Medical Officer, quality, and clinical operations",
+  "vertical": "Health system (provider)",
+  "decision": "Which discharged patients need outreach now to prevent a readmission?",
+  "story": {
+    "company": "Meridian Regional Health, a 450-bed regional hospital system (fictional)",
+    "protagonist": "Dr. Sarah Patel, Chief Medical Officer",
+    "challenge": "The 30-day readmission rate rose to 18% against an 11% baseline, with penalties and quality scores at risk.",
+    "journey": [
+      "The dashboard shows the spike is concentrated in cardiology.",
+      "Genie traces it to patients after a transcatheter aortic valve replacement (TAVR), readmitted with heart failure symptoms.",
+      "The Knowledge Assistant finds a staffing memo: a discharge coordinator gap that shortened patient education."
+    ],
+    "resolution": "The root cause is found in minutes, and an agent lists the patients still in their 30-day window for proactive outreach.",
+    "impact": "The team moves from reacting to readmissions to preventing the next ones."
+  },
+  "key_numbers": [
+    {
+      "label": "Baseline readmission rate",
+      "value": "11%",
+      "illustrative": true
+    },
+    {
+      "label": "Current readmission rate",
+      "value": "18%",
+      "illustrative": true
+    },
+    {
+      "label": "Excess readmissions",
+      "value": "47 patients",
+      "illustrative": true
+    },
+    {
+      "label": "Patients still in the 30-day window",
+      "value": "23",
+      "illustrative": true
+    }
+  ],
+  "acts": [
+    {
+      "name": "Something is wrong",
+      "surface": "AI/BI dashboard",
+      "minutes": 2,
+      "do": "Open the Quality Command Center dashboard and point to the readmission rate, then the service line breakdown.",
+      "say": "Dr. Patel reviews outcomes every Monday. Today the readmission rate is well above target, and the spike sits in cardiology.",
+      "question": "Where do your quality teams see a signal like this today, and how long until someone asks why?"
+    },
+    {
+      "name": "Ask why in the data",
+      "surface": "Genie Agent",
+      "minutes": 3,
+      "do": "In the Genie Agent, ask: Why are cardiac readmissions so high this month?",
+      "say": "She asks in plain words. Genie finds the pattern: patients after a transcatheter aortic valve replacement (TAVR) are coming back with heart failure symptoms, and fewer of them received full discharge education.",
+      "question": "Which questions would your clinical leaders ask first if they could ask the data directly?"
+    },
+    {
+      "name": "Ask why in the documents",
+      "surface": "Knowledge Assistant",
+      "minutes": 3,
+      "do": "In the Knowledge Assistant, ask: What changed in our TAVR discharge process?",
+      "say": "The data says what happened. The documents say why: a coordinator went on leave, and education sessions were cut short while the role stayed open.",
+      "question": "Where do the operational reasons behind a quality trend live in your organization today?"
+    },
+    {
+      "name": "See the whole picture",
+      "surface": "AI/BI dashboard",
+      "minutes": 2,
+      "do": "Return to the dashboard's discharge quality section and recap the chain from signal to cause.",
+      "say": "In minutes she connected clinical data with operational documents. The data showed what, the documents showed why, and together they point to what to do."
+    },
+    {
+      "name": "Act on it",
+      "surface": "Supervisor agent",
+      "minutes": 2,
+      "do": "Ask the supervisor agent to list the TAVR patients still in their 30-day window who left without full education.",
+      "say": "Now she acts. The agent lists the patients to call this week and drafts the warning signs to review with each one.",
+      "question": "Who on your team would own an outreach list like this, and how would it reach them?"
+    }
+  ],
+  "products": [
+    {
+      "name": "Delta tables in open formats",
+      "layer": "Open infrastructure",
+      "c": "Choice",
+      "shows": "Clinical and operational data stays in open formats the hospital owns."
+    },
+    {
+      "name": "Lakeflow pipeline",
+      "layer": "Agentic data",
+      "c": "Cost",
+      "shows": "Each refresh processes only the new and changed admissions."
+    },
+    {
+      "name": "Unity Catalog",
+      "layer": "Unified governance",
+      "c": "Control",
+      "shows": "One set of permissions and lineage covers the tables, the documents, and the agents."
+    },
+    {
+      "name": "AI/BI dashboard",
+      "layer": "Agentic work",
+      "c": "Context",
+      "shows": "The quality team sees the spike and the service line behind it."
+    },
+    {
+      "name": "Genie Agent",
+      "layer": "Agentic work",
+      "c": "Context",
+      "shows": "A clinical leader asks the data why, in plain words."
+    },
+    {
+      "name": "Knowledge Assistant",
+      "layer": "Agentic development",
+      "c": "Context",
+      "shows": "Answers come from staffing memos and policies, with the source shown."
+    },
+    {
+      "name": "Supervisor agent",
+      "layer": "Agentic development",
+      "c": "Context",
+      "shows": "One question is routed to the data agent or the document agent."
+    }
+  ],
+  "resources": [
+    {
+      "name": "Quality Command Center",
+      "kind": "AI/BI dashboard",
+      "url": null
+    },
+    {
+      "name": "Readmissions Genie Agent",
+      "kind": "Genie Agent",
+      "url": null
+    },
+    {
+      "name": "Discharge Knowledge Assistant",
+      "kind": "Knowledge Assistant",
+      "url": null
+    },
+    {
+      "name": "Readmissions supervisor agent",
+      "kind": "Supervisor agent",
+      "url": null
+    },
+    {
+      "name": "Readmissions pipeline",
+      "kind": "Lakeflow pipeline",
+      "url": null
+    }
+  ],
+  "discovery": [
+    "Which readmission or discharge decisions take your teams the longest today?",
+    "Where do the operational reasons behind a quality trend live today?",
+    "Which phase would help your team most first: productivity, automation, or a new service?"
+  ],
+  "next_step": "A one-day AI transformation workshop to map your highest-value use cases and check data readiness.",
+  "sources": [
+    "Solution Builder reference demo: .claude/skills/databricks-solution-builder/tools/demo_references/healthcare-patient-readmissions/ (01-overview.md, 10-walkthrough.md)",
+    "html-it DATABRICKS_POSITIONING.md and positioning_data.json (Health system (provider) insert)"
+  ],
+  "keep_straight": [
+    "<b>On privacy, point to the documented setup.</b> Databricks supports workloads under the Health Insurance Portability and Accountability Act (HIPAA) with the <a href=\"https://docs.databricks.com/aws/en/security/privacy/security-profile\" target=\"_blank\" rel=\"noopener\">compliance security profile</a>. See the <a href=\"https://docs.databricks.com/aws/en/security/privacy/hipaa\" target=\"_blank\" rel=\"noopener\">HIPAA page</a>. The source script says &ldquo;Databricks is HIPAA-compliant.&rdquo; Do not repeat that line. Check both pages before the call.",
+    "<b>This demo does not use Unity AI Gateway.</b> Do not claim per-team AI budgets from it. Keep cost claims to the incremental pipeline refresh the demo shows.",
+    "<b>Clinicians keep every care decision.</b> The agent drafts an outreach list, and people decide who to call. Expect the question of who is accountable if a recommendation is wrong, and answer that the workshop confirms review, approval, and accountability with their clinical, legal, and compliance leads.",
+    "<b>Size the return with their numbers, live.</b> Ask for their annual readmissions, the average cost of one, and their penalty exposure, then work the math with them. Frame the result as an opportunity to confirm in the workshop, never as a guarantee."
+  ],
+  "deck": {
+    "eyebrow": "Health systems · readmissions demo",
+    "title_lead": "From a readmission spike",
+    "title_accent": "to a plan",
+    "byline": "For health system leaders",
+    "title_say": "Welcome, everyone. Thank you for the time today. Everything you will see runs on synthetic data for a fictional hospital.",
+    "intro": {
+      "goals": [
+        {
+          "t": "Cause in minutes",
+          "s": "Data and documents together"
+        },
+        {
+          "t": "Act sooner",
+          "s": "Reach patients in time"
+        },
+        {
+          "t": "Data protected",
+          "s": "One set of permissions"
+        }
+      ],
+      "goal_say": "Our goal is simple: show how a care team finds the cause of a readmission spike in minutes, and acts before the next one.",
+      "demo_label": "A hospital, one morning"
+    },
+    "one_decision": {
+      "eyebrow": "One health system decision",
+      "claims": {
+        "Context": {
+          "v": "Whole patient",
+          "s": "Current enough to act",
+          "say": "First, context. The answer draws on the whole patient: clinical, lab, pharmacy, and claims data, current enough to act on.",
+          "detail": [
+            [
+              "Patient 360 context.",
+              "Claims, clinical, lab, pharmacy, and social determinants of health data sit together."
+            ],
+            [
+              "Earlier intervention.",
+              "Risk shows up while there is still time to act."
+            ]
+          ]
+        },
+        "Control": {
+          "say": "Second, control. Patient data stays protected by role, and every answer can be traced back to its source.",
+          "detail": [
+            [
+              "Patient data protected.",
+              "Role-based access secures personal data across clinical and operational teams."
+            ],
+            [
+              "Every answer traceable.",
+              "Lineage and audit logs show where each answer came from."
+            ]
+          ]
+        },
+        "Cost": {
+          "detail": [
+            [
+              "Cost fits the task.",
+              "Simple questions go to lower-cost models, and complex clinical workflows get the frontier models."
+            ],
+            [
+              "Value, not tokens.",
+              "Spend is tracked by patient program or workflow."
+            ]
+          ]
+        },
+        "Choice": {
+          "detail": [
+            [
+              "Right model per job.",
+              "Use the right risk, imaging, coding, or clinical-language model for each task."
+            ],
+            [
+              "Change without rebuilding.",
+              "Switch models without moving governed data."
+            ]
+          ]
+        }
+      }
+    },
+    "story": {
+      "eyebrow": "The story in detail · illustrative demo data",
+      "title_lead": "One hospital,",
+      "title_accent": "one morning",
+      "signal": {
+        "k": "The signal",
+        "v": "Readmissions up",
+        "s": "18% against an 11% baseline",
+        "caption": "The signal: readmissions well above baseline, concentrated in cardiology.",
+        "say": "Meet Meridian Regional Health, a fictional 450-bed hospital system. Its Chief Medical Officer sees readmissions well above the usual baseline."
+      },
+      "journey": {
+        "k": "Three questions",
+        "v": "Data and documents",
+        "s": "Dashboard, Genie, assistant",
+        "caption": "Three questions: where it is, why in the data, why in the documents.",
+        "say": "She asks three questions. Where is it happening? Why, according to the data? And why, according to the documents?"
+      },
+      "plan": {
+        "k": "The plan",
+        "v": "Outreach this week",
+        "s": "Before a readmission",
+        "caption": "The plan: the cause is found, and patients still at risk get a call.",
+        "say": "And she ends with a plan. The cause is found, and the patients still in their 30-day window get a call this week."
+      },
+      "settled_caption": "Where it is, why in the data, why in the documents, and the plan.",
+      "settled_say": "That is the story we are about to see live: where it is, why, and a plan, all in one morning.",
+      "cards": [
+        {
+          "k": "Where",
+          "v": "Cardiology",
+          "s": "The spike is concentrated there",
+          "say": "The dashboard shows the spike is concentrated in cardiology."
+        },
+        {
+          "k": "Why, in the data",
+          "v": "After valve surgery",
+          "s": "TAVR patients back with heart failure symptoms",
+          "say": "Genie traces it to patients after a transcatheter aortic valve replacement, readmitted with heart failure symptoms."
+        },
+        {
+          "k": "Why, in the documents",
+          "v": "A staffing gap",
+          "s": "A coordinator role stayed open",
+          "say": "The Knowledge Assistant finds a staffing memo: a discharge coordinator gap that shortened patient education."
+        },
+        {
+          "k": "The plan",
+          "v": "23 patients",
+          "s": "Still in the 30-day window, called this week",
+          "say": "And she ends with a plan: the 23 patients still in their 30-day window get a call this week."
+        }
+      ]
+    },
+    "live_demo": {
+      "acts": [
+        {
+          "v": "The signal",
+          "say": "First, the AI/BI (business intelligence) dashboard shows the spike and where it sits.",
+          "cue": "In the demo, open the Quality Command Center dashboard."
+        },
+        {
+          "v": "Why, in data",
+          "say": "Then she asks Genie why, in plain words, and it answers from the data.",
+          "cue": "In the demo, open the Genie Agent and ask the first question."
+        },
+        {
+          "v": "Why, in docs",
+          "say": "Next, the Knowledge Assistant finds the reason in the documents, with the source shown.",
+          "cue": "In the demo, open the Knowledge Assistant."
+        },
+        {
+          "v": "Whole picture",
+          "say": "Then we step back to see the whole chain, from signal to cause.",
+          "cue": "In the demo, return to the dashboard."
+        },
+        {
+          "v": "Act on it",
+          "say": "And last, an agent lists the patients to call this week.",
+          "cue": "In the demo, ask the supervisor agent for the outreach list."
+        }
+      ]
+    },
+    "four_cs": {
+      "Context": {
+        "s": "Genie and the assistant",
+        "detail": "Genie answered from the admissions data, and the Knowledge Assistant answered from staffing memos and policies, with the source shown. The supervisor agent routed each question to the right one."
+      },
+      "Control": {
+        "s": "Unity Catalog",
+        "detail": "The tables and documents are governed in Unity Catalog, so access and lineage are managed in one place."
+      },
+      "Cost": {
+        "s": "Lakeflow pipeline",
+        "detail": "The Lakeflow pipeline processes only new and changed admissions on each refresh, instead of rebuilding everything."
+      },
+      "Choice": {
+        "s": "Open data formats",
+        "detail": "The data lives in open Delta tables the hospital owns, so other engines and tools can read it too."
+      }
+    },
+    "phases": {
+      "augment": {
+        "s": "Ambient documentation, medical assistants",
+        "m": "Moves: physician burnout"
+      },
+      "automate": {
+        "s": "Denial appeals, prior authorization",
+        "m": "Moves: admin and labor cost"
+      },
+      "reimagine": {
+        "s": "Disease onset prevention",
+        "m": "Moves: quality and experience"
+      }
+    },
+    "close": {
+      "next_v": "One-day workshop",
+      "next_s": "Use cases and readiness"
+    },
+    "whole_say": {
+      "big-picture": "Meet Meridian Regional Health, a fictional 450-bed hospital system. Its 30-day readmission rate rose to 18%, against an 11% baseline.\n\nThat is 47 excess readmissions, with penalties and quality scores at risk. Now the details.",
+      "intro": "Our goal is simple: show how a care team finds the cause of a readmission spike in minutes, and acts before the next one.\n\nWe walk through the story, run the demo, then show how it works and why you can trust it. By the end, we would like to agree on a first use case, who owns it, and a start date.\n\nBefore we start, is there a part you would like to spend the most time on? We can jump straight to it.",
+      "story": "Here is the story we are about to see live. The dashboard shows the spike is concentrated in cardiology. Genie traces it to patients after a transcatheter aortic valve replacement, readmitted with heart failure symptoms.\n\nThe Knowledge Assistant finds the reason in a staffing memo: a discharge coordinator gap shortened patient education.\n\nAnd she ends with a plan: the 23 patients still in their 30-day window get a call this week. Where it is, why, and a plan, all in one morning.",
+      "live-demo": "The demo runs in 5 acts, about 12 minutes, all on the same governed data. First, the AI/BI dashboard shows the spike and where it sits. Then she asks Genie why, in plain words, and it answers from the data.\n\nNext, the Knowledge Assistant finds the reason in the documents, with the source shown. Then we step back to see the whole chain, from signal to cause.\n\nAnd last, an agent lists the patients to call this week. Let us switch to the workspace and see them live.",
+      "one-decision": "The decision is which discharged patients need outreach now to prevent a readmission. Four reasons say you can trust AI to help with it, and the demo shows each one.\n\nContext: the answer draws on clinical, lab, pharmacy, and claims data, current enough to act on. Control: patient data stays protected by role, and every answer traces back to its source.\n\nCost: the Lakeflow pipeline processes only new and changed admissions on each refresh, instead of rebuilding everything. Choice: the data lives in open Delta tables the hospital owns, so other engines and tools can read it too.\n\nWhich readmission or discharge decisions take your teams the longest today?",
+      "platform": "The platform builds up in four layers. At the base, the data sits in open formats you own, ingested and served in one place. Above it, one catalog governs the data, the documents, and the agents.\n\nThen comes context, a layer of business meaning that grounds every answer. At the top is the work itself: AI coworkers for every team, and custom agents built on the same data.\n\nThe layers this demo used are lit, and the rest are there when you need them.",
+      "phases": "The journey runs in three phases: augment, automate, and then re-imagine. Your team picks the one to begin with, and each runs on the same governed data you just saw.\n\nEach phase comes with its own use cases, and the measure it moves. Which phase would help your team most first: productivity, automation, or a new service?",
+      "close": "Here is what we propose: one use case to start with, an owner on your side who carries it forward, and a date for the next step.\n\nThat next step is a one-day AI transformation workshop to map your highest-value use cases and check data readiness. Does that work for you?"
+    },
+    "notes": {
+      "intro": "The demo uses an AI/BI (business intelligence) dashboard, a Genie Agent, a Knowledge Assistant, and a supervisor agent. Keep names and quotes in these notes, never on a slide. The path cards jump straight to each part if the room wants to start somewhere else.",
+      "one-decision": "This is the Databricks fiscal year 2027 (FY27) one decision, four reasons for confidence slide for health systems, adapted to readmissions. The insert's own decision is disease-onset prevention; the frame is the same. Ask the question, then let them answer before you start the demo. The four claims come from the health system insert. Do not add numbers here.",
+      "story": "Say once that the hospital is fictional and the data is synthetic. After settle, the signal card opens the demo numbers if the room asks. Never present these as the buyer's numbers. Then switch to the workspace.",
+      "four-cs": "This is the FY27 4 C's frame: Context, Control, Cost, Choice. State each one as an industry need, never as a gap in their systems. Keep cost claims to what the demo showed. This demo does not route through Unity AI Gateway, so do not claim per-team AI budgets from it.",
+      "platform": "These are the FY27 layer names on the Databricks Data + AI Platform. Genie Ontology is in Public Preview, so describe what it does rather than its status on screen. Agent Bricks components differ in status; name the Knowledge Assistant and supervisor agent rather than the umbrella, and check the docs before the call.",
+      "phases": "The callout uses plain words: productivity is augment, automation is automate, and a new service is re-imagine. The phases and use cases come from the FY27 health system insert. The grouping of use cases into phases is our reading of that slide, so confirm it against the insert before a high-stakes call. The insert also sizes the value at stake for a $10B-revenue system. That is an estimate for an illustrative system: resize it with their revenue before you say it, and keep it off the slide.",
+      "close": "Recap what the room said in the discovery moments. Name the owner and a date before you leave. The workshop is a discovery and assessment step, so do not imply a production commitment. Say plainly that clinicians keep every care decision: the agent drafts an outreach list, and people decide. The workshop confirms review, approval, and accountability with their clinical, legal, and compliance leads. Name what it confirms: the hard return of fewer avoidable readmissions, sized with their own numbers, and the strategic return of governed AI they can scale. Finish early."
+    },
+    "glossary": {
+      "TAVR": "transcatheter aortic valve replacement"
+    },
+    "big_picture": {
+      "eyebrow": "The big picture · illustrative demo data",
+      "title_lead": "One system,",
+      "title_accent": "one rising rate",
+      "system": {
+        "k": "The system",
+        "v": "Meridian Regional Health",
+        "s": "A 450-bed regional hospital system (fictional)",
+        "say": "Meet Meridian Regional Health, a fictional 450-bed hospital system."
+      },
+      "signal": {
+        "k": "The signal",
+        "v": "11% to 18%",
+        "s": "The 30-day readmission rate against its baseline",
+        "say": "Its 30-day readmission rate rose to 18%, against an 11% baseline.",
+        "chart": {
+          "from": "11%",
+          "to": "18%",
+          "label": "The 30-day readmission rate rose from an 11% baseline to 18%"
+        }
+      },
+      "stakes": {
+        "k": "The stakes",
+        "v": "47",
+        "s": "excess readmissions, with penalties and quality scores at risk",
+        "say": "That is 47 excess readmissions, with penalties and quality scores at risk."
+      },
+      "settled_say": "That is the big picture: a rising readmission rate, and what it puts at risk. Now the details."
+    }
+  }
+}
