@@ -51,7 +51,7 @@ A path is the dot-joined 0-based **element**-child indices from `<body>`, for ex
 Both are `info` rows in the chat, surfaced while the turn runs.
 
 - **A stale pointer.** If any pointer no longer matches the stored slide (its path is gone, or the element there has another tag), the whole slide is edited from the row's HTML, still told what to change, and the user is told once: *I couldn't find what you pointed at on slide N because the slide had changed, so I treated your request as being about the whole slide.* (`_STALE_POINTER_NOTICE` in `nodes.py`.) This is why a hand edit that moves things between the point and the build degrades to a whole-slide edit and does not fail.
-- **A checker fix.** After the builder, a slide still goes through the review and fix stages. When the fixer's change lands on a slide whose build had an edit instruction, and the fixer gave a non-blank `change_summary`, the user is told: *While making your change to slide N, I also fixed this: SUMMARY.* (`_CHECKER_FIX_NOTICE`, in `fix_reviewer_node`.) It is not shown for a rebuild from the plan, for a blank summary, or when delivering the fix failed.
+- **A checker fix.** After the builder, a slide still goes through the review and fix stages. When the fixer's change lands on a slide whose build had an edit instruction, and the fixer gave a non-blank `change_summary`, the user is told: *While making your change to slide N, I also fixed this: SUMMARY.* (`_CHECKER_FIX_NOTICE`, in `fix_reviewer_node`.) It is not shown for a slide rebuilt with no edit instruction, for a blank summary, or when delivering the fix failed. An instructed slide that had to build from the plan (its stored row was missing or a placeholder) still shows it.
 
 `N` is the slide's 1-based position.
 

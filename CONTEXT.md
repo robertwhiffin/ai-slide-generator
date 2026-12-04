@@ -71,7 +71,7 @@ The way a user points at parts of the slide on the stage and asks Tellr to chang
 _Avoid_: Slide selection, slide context (the monolith's UI selection)
 
 **Pointed element**:
-One part of the stage slide the user pointed at, sent as `{ path, tag, label, text }`. The `path` is the dot-joined 0-based element-child indices from `<body>`, in the tree html5lib and the browser both build from `<!DOCTYPE html><body>` plus the slide's HTML, and the `tag` must match the element found there. The `label` is `Title`, `Text`, `List`, `Table`, `Chart`, `Image`, `Shape` or `Box`, and `text` is at most 80 characters. A request carries at most 20. When the stored slide no longer holds an element at that path with that tag, the pointer is stale and the whole slide is edited instead.
+One part of the stage slide the user pointed at, sent as `{ path, tag, label, text }`. The `path` is the dot-joined 0-based element-child indices from `<body>`, in the tree html5lib and the browser both build from `<!DOCTYPE html><body>` plus the slide's HTML, and the `tag` must match the element found there. The `label` is `Title`, `Text`, `List`, `Table`, `Chart`, `Image`, `Shape` or `Box`, and `text` is at most 80 characters (code points), with `…` added when it was cut. A request carries at most 20. When the stored slide no longer holds an element at that path with that tag, the pointer is stale and the whole slide is edited instead.
 _Avoid_: Selection, target (an Operation's target is a Slide Position)
 
 **Edit instruction**:

@@ -817,6 +817,7 @@ jobs:
               - template-viewer
           - shard: 2
             specs:
+              - ask-tellr
               - chat-image-generation
               - conversation-graph-version
               - design-system-selector
