@@ -155,9 +155,14 @@ export function stripEditAnnotations(annotatedHtml: string): string {
 
 // ── sanitiser ────────────────────────────────────────────────────────────────
 
-/** Lower-case tag plus the sorted `name=value` attribute pairs. */
+/**
+ * Lower-case tag plus the sorted `name=value` attribute pairs. The point annotations are left
+ * out: a kept element loses them anyway (isForbiddenAttr), so after one commit the base no longer
+ * carries them while the live frame still does, and they must not decide what is kept.
+ */
 function signature(el: Element): string {
   const attrs = Array.from(el.attributes)
+    .filter((a) => !a.name.startsWith(POINT_ID_ATTR))
     .map((a) => `${a.name}=${a.value}`)
     .sort();
   return `${tag(el)}|${attrs.join('|')}`;

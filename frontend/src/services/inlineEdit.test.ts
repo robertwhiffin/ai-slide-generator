@@ -1205,4 +1205,43 @@ describe('point annotations are never saved (Task 6 brief, X2, X9)', () => {
     expect(saved).toBe(canon('<div class="slide"><h1>Title</h1><ul><li class="hi">One</li><li>Three</li></ul></div>'));
     expect(saved).not.toContain('data-tellr-point');
   });
+
+  it('whether the base or the edit carries point ids never decides which li are kept (X1, X2: a kept li is never rebuilt bare)', () => {
+    // The stage does not reload the frame after a commit (SlideStage canReuse), and the record
+    // takes the merged html, whose kept li lost their point ids (isForbiddenAttr). The live frame
+    // keeps them, so the next commit on the list carries point ids its base no longer has. The
+    // Retry rebase (applyUnitEdits) replays such a commit onto a base that already holds it.
+    expect(POINTING, 'pointing.ts exists and exports annotatePointables').toBeDefined();
+    const slide = '<div class="slide"><ul class="dk-list"><li class="hi">One</li><li class="hi">Two</li></ul></div>';
+    const annotated = POINTING!.annotatePointables(annotateEditableUnits(slide).html).html;
+    const list = parse(annotated).querySelector('ul')!;
+    const id = list.getAttribute('data-tellr-edit')!;
+    const frameInner = list.innerHTML; // what the frame's list holds, point ids included
+    expect(frameInner).toContain('data-tellr-point');
+
+    const first = mustMerge(annotated, id, frameInner.replace('>Two<', '>Two!<'));
+    expect(first.changed).toBe(true);
+    expect(parse(first.html).querySelector('ul')!.innerHTML).not.toContain('data-tellr-point');
+
+    // The second commit from the same frame: every li is still kept, with its class.
+    const second = mustMerge(first.html, id, frameInner.replace('>Two<', '>Two!!<'));
+    expect(second.changed).toBe(true);
+    expect(stripEditAnnotations(second.html)).toBe(
+      canon('<div class="slide"><ul class="dk-list"><li class="hi">One</li><li class="hi">Two!!</li></ul></div>'),
+    );
+
+    // Replaying the first commit onto a base that already holds it is no change.
+    expect(mustMerge(first.html, id, frameInner.replace('>Two<', '>Two!<'))).toEqual({
+      html: first.html,
+      changed: false,
+    });
+
+    // The other way round: a point-annotated base and an edit without point ids.
+    const bare = parse(annotateEditableUnits(slide).html).querySelector('ul')!.innerHTML;
+    expect(bare).not.toContain('data-tellr-point');
+    const reverse = mustMerge(annotated, id, bare.replace('>Two<', '>Two!<'));
+    expect(stripEditAnnotations(reverse.html)).toBe(
+      canon('<div class="slide"><ul class="dk-list"><li class="hi">One</li><li class="hi">Two!</li></ul></div>'),
+    );
+  });
 });
