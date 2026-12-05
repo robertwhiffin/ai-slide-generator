@@ -30,6 +30,7 @@ from src.services.agent_runtime_identity import (
     RecordingAgentInvocationIdentitySink,
 )
 from src.services.agent_schema_registry import AgentOutputValidationError
+from src.services.agent_schema_types import SchemaOverlay
 from src.services.agent_tools.toolset import AgentToolset
 from src.services.graph_definition_manifest import (
     ContentIdentity,
@@ -334,14 +335,29 @@ def _unresolvable_bundle_loader():
     return _loader_for(content)
 
 
+def _v1_overlay_loader():
+    # The frozen v1 schema contract admits no overlay; the code-owned path keeps
+    # that refusal even though it skips the registry's compose.
+    content = _builder_content().model_copy(
+        update={"schema_overlay": SchemaOverlay(additional_optional_fields=("diagnostic_notes",))}
+    )
+    return _loader_for(content)
+
+
 @pytest.mark.parametrize(
     ("make_loader", "expected_code"),
     [
         (_sqlalchemy_failing_loader, "lakebase_unavailable"),
         (_mismatched_role_loader, "invalid_persisted_definition"),
         (_unresolvable_bundle_loader, "protected_bundle_unavailable"),
+        (_v1_overlay_loader, "schema_contract_unavailable"),
     ],
-    ids=["loader_sqlalchemy_error", "content_role_mismatch", "protected_bundle_unresolvable"],
+    ids=[
+        "loader_sqlalchemy_error",
+        "content_role_mismatch",
+        "protected_bundle_unresolvable",
+        "v1_contract_with_an_overlay",
+    ],
 )
 def test_the_definition_is_validated_and_fails_exactly_as_run_fails(make_loader, expected_code):
     def runtime():
