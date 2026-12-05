@@ -34,6 +34,10 @@ class AgentInvocationIdentity:
     # ``TestNoCallSiteMayTraceBlank`` in ``tests/unit/test_graph_nodes.py``.
     root_session_id: str = ""
     actor_session_id: str = ""
+    # Set only by ``AgentRuntime.run_code_owned_prompt``: the prompt was not the
+    # definition's, so the revision and hash name the definition whose endpoint and
+    # limits the call used, and this names whose prompt it was.
+    prompt_owner: str | None = None
 
 
 @dataclass(frozen=True)
