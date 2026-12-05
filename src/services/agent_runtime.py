@@ -61,6 +61,7 @@ from src.services.agent_schema_registry import (
 from src.services.agent_schema_types import (
     JsonValue,
     SchemaContractIdentity,
+    SchemaValidationIssue,
     ValidatedAgentOutput,
     freeze_json_containers,
 )
@@ -885,6 +886,28 @@ def _supplied_output_keys(provider_output: BaseModel) -> Mapping[str, Any]:
     return provider_output.model_dump(mode="python", exclude_unset=True)
 
 
+def _validated(schema: type[BaseModel], provider_output: BaseModel) -> BaseModel:
+    """Revalidate a code-owned answer into the caller's ``schema``.
+
+    The registry composes only the model-driven roles' schemas, so a code-owned
+    schema is validated here; a failure raises the same ``AgentOutputValidationError``
+    ``run`` raises for an invalid answer.  The issue is built from the public
+    ``SchemaValidationIssue`` (what the registry's private ``_runtime_issue``
+    builds), since no module may import a private name from the registry.
+    """
+    try:
+        return schema.model_validate(provider_output.model_dump(mode="python"))
+    except ValidationError as exc:
+        raise AgentOutputValidationError(
+            (
+                SchemaValidationIssue(
+                    code="output_invalid_canonical_field",
+                    message="Output contains an invalid canonical field.",
+                ),
+            )
+        ) from exc
+
+
 #: The identity of a #267 candidate run: a saved DRAFT is no Graph Release and
 #: no Agent Definition Revision, so none is claimed.  ``-1`` can never be a real
 #: SERIAL id, so a log record or a ``PinnedInvocationEndpointError`` carrying it
@@ -1086,6 +1109,41 @@ class AgentRuntime:
             ) from exc
         return self._run_resolved(definition, payload, assembly_context)
 
+    def run_code_owned_prompt(
+        self,
+        agent_key: str,
+        graph_release_id: int,
+        prompt: str,
+        schema: type[BaseModel],
+        assembly_context: AgentAssemblyContext,
+    ) -> AgentInvocationResult:
+        """Send a code-owned prompt and schema through a pinned definition's model.
+
+        Resolution mirrors ``run`` exactly (the role check, the loader and its
+        error mapping, pinned equal to ``run``'s by an AST test), and the
+        definition is validated as ``_run_resolved`` validates it.  Only the
+        definition's endpoint and limits are used: the registry's schema
+        composition and the prompt assembly are skipped, the prompt goes to the
+        model as given, the answer is validated against ``schema``, and the
+        identity record carries ``prompt_owner="htmlit"``.  No tools run.
+        """
+        if agent_key not in _MODEL_DRIVEN_AGENT_KEY_SET:
+            raise UnknownAgentKeyError(
+                f"Unknown model-driven agent key {agent_key!r}; "
+                f"expected one of {list(MODEL_DRIVEN_AGENT_KEYS)!r}"
+            )
+        try:
+            definition = self._persisted_release_loader.resolve(graph_release_id, agent_key)
+        except PersistedRuntimeError:
+            raise
+        except SQLAlchemyError as exc:
+            raise PersistedConfigurationUnavailableError(code="lakebase_unavailable") from exc
+        except (GraphConfigurationIntegrityError, ValidationError, TypeError) as exc:
+            raise PersistedConfigurationUnavailableError(
+                code="invalid_persisted_definition"
+            ) from exc
+        return self._run_resolved(definition, {}, assembly_context, _code_owned=(prompt, schema))
+
     def run_candidate(
         self,
         agent_key: str,
@@ -1244,6 +1302,7 @@ class AgentRuntime:
         _raw_output_observer: Callable[[Mapping[str, Any]], None] | None = None,
         _identity_sink: AgentInvocationIdentitySink | None = None,
         _observation: RunObservation | None = None,
+        _code_owned: tuple[str, type[BaseModel]] | None = None,
     ) -> AgentInvocationResult:
         try:
             content = DefinitionContent.model_validate(definition.content.model_dump(mode="python"))
@@ -1266,14 +1325,17 @@ class AgentRuntime:
                 version=content.protected_assembly.version,
                 digest=content.protected_assembly.digest,
             )
-            composed = self._schema_registry.compose(
-                definition.agent_key, schema_identity, content.schema_overlay
-            )
-            assembled = self._prompt_assembler.assemble(
-                definition=content,
-                payload=payload,
-                context=assembly_context,
-            )
+            # A code-owned prompt (``run_code_owned_prompt``) brings its own
+            # prompt and schema: only the definition's model is borrowed.
+            if _code_owned is None:
+                composed = self._schema_registry.compose(
+                    definition.agent_key, schema_identity, content.schema_overlay
+                )
+                assembled = self._prompt_assembler.assemble(
+                    definition=content,
+                    payload=payload,
+                    context=assembly_context,
+                )
         except ProtectedAssemblyBundleUnavailable as exc:
             raise PersistedConfigurationUnavailableError(
                 code="protected_bundle_unavailable"
@@ -1302,7 +1364,13 @@ class AgentRuntime:
             ) from exc
 
         configuration = saved_model_configuration(content.model)
-        prompt = assembled.prompt
+        if _code_owned is None:
+            prompt = assembled.prompt
+            output_schema = composed.model
+            assembly_stages = assembled.stages
+        else:
+            prompt, output_schema = _code_owned
+            assembly_stages = ()
         identity = AgentInvocationIdentity(
             graph_version=definition.graph_version,
             graph_release_id=definition.graph_release_id,
@@ -1314,8 +1382,11 @@ class AgentRuntime:
             # caller pinned and the root/actor pair that caller is acting for.
             root_session_id=assembly_context.root_session_id,
             actor_session_id=assembly_context.actor_session_id,
+            prompt_owner=None if _code_owned is None else "htmlit",
         )
         toolset = assembly_context.toolset
+        if toolset is not None and _code_owned is not None:
+            raise TypeError("a code-owned prompt runs no tools")
         # The tool loop is optional on an adapter; one without it must never
         # silently drop a toolset by falling back to the single call.
         invoke_with_tools = getattr(self._model_adapter, "invoke_with_tools", None)
@@ -1338,14 +1409,14 @@ class AgentRuntime:
                     provider_output = self._model_adapter.invoke(
                         agent_key=definition.agent_key,
                         configuration=configuration,
-                        schema=composed.model,
+                        schema=output_schema,
                         prompt=prompt,
                     )
                 else:
                     provider_output = invoke_with_tools(
                         agent_key=definition.agent_key,
                         configuration=configuration,
-                        schema=composed.model,
+                        schema=output_schema,
                         prompt=prompt,
                         toolset=toolset,
                     )
@@ -1362,6 +1433,11 @@ class AgentRuntime:
                     _observation.model_latency_ms = (
                         time.perf_counter() - invoke_started
                     ) * 1000
+            if _code_owned is not None:
+                return ValidatedAgentOutput(
+                    canonical_output=_validated(output_schema, provider_output),
+                    additional_fields={},
+                )
             supplied = _supplied_output_keys(provider_output)
             # Private and keyword-only: ``run`` passes none, so production
             # behaviour and error types are unchanged.  A candidate run records
@@ -1384,7 +1460,7 @@ class AgentRuntime:
                 model_configuration=configuration,
                 protected_prompt=protected_prompt,
                 schema_contract=schema_identity,
-                assembly_stages=assembled.stages,
+                assembly_stages=assembly_stages,
                 latency_ms=latency_ms,
                 additional_fields=validated.additional_fields,
             ),
