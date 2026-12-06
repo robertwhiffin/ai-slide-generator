@@ -680,6 +680,55 @@ def test_graph_failure_rolls_back(env, kind):
     assert rid not in job_queue.jobs
 
 
+def test_a_failed_html_it_build_rolls_back_with_html_it_s_error(env):
+    """Task 9. A story html-it cannot build fails mid-turn: the turn is undone
+    exactly like any other failure, but the request ends ``error`` with
+    html-it's own message (``str(HtmlitStoryNotBuiltError)``), not the code-owned
+    failure text.  The error carries no provider cause, so its fault kind is
+    ``not_transient`` (``model_fault_kind`` finds no recognised link)."""
+    from src.services import htmlit_deck
+
+    err = htmlit_deck.HtmlitStoryNotBuiltError(["build: the story is missing topics"])
+    assert str(err).startswith("html-it's builder reported:")
+    assert str(err) != GRAPH_TURN_FAILED_MESSAGE
+
+    sid = env.rb.new_session(created_by=OWNER, title="MK-NEW-SESSION")
+    before = env.tables()
+    rid = press_enter(env.rb, sid, start=False)
+    payload = graph_payload(sid)
+    track(rid, payload)
+    at: Dict[str, Any] = {}
+
+    def body(s, r):
+        first_generation_turn(env.rb, s, r)
+        at["turn_end"] = env.tables()
+        raise err
+
+    env.graph.body = body
+
+    raised = run_job(rid, payload)
+
+    assert "turn_end" in at, "the graph never ran"
+    after = env.tables()
+    _assert_rolled_back_to_enter(
+        env.rb,
+        before,
+        _with_request(at["turn_end"], rid, model_fault_kind="not_transient"),
+        after,
+        rid=rid,
+        actor_sid=sid,
+        owner_sid=sid,
+        terminal_status="error",
+        error_message=str(err),
+        deck_existed=False,
+    )
+    # The job re-raises what the stream raised: the html-it error itself.
+    assert raised is err
+    assert env.rb.snapshot_rows(rid) == []
+    _assert_lock(env.rb, sid, held_by=None)
+    assert rid not in job_queue.jobs
+
+
 def test_graph_failure_with_failed_restore_keeps_the_lock(env):
     """The failure's restore itself fails: the request is ``restore_failed``, the
     snapshot is kept for the retry, and the job's ``finally`` must NOT release the

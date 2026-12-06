@@ -56,6 +56,7 @@ from src.services.conversation_pins import (
     ConversationSessionNotFoundError,
 )
 from src.services.generation_fence import TurnFencedError, TurnStopped, turn_is_live
+from src.services.htmlit_deck import HtmlitStoryNotBuiltError
 from src.services.persisted_graph_release import (
     PersistedConfigurationUnavailableError,
     PersistedRuntimeError,
@@ -2061,7 +2062,8 @@ class ChatService:
                 if abandoned(e):
                     return
                 # The traceback (server-side only) keeps the cause; the client
-                # gets the code-owned message, never ``str(e)``.
+                # gets the code-owned message, never ``str(e)`` (except
+                # HtmlitStoryNotBuiltError below).
                 logger.error(
                     "Graph turn failed",
                     extra={"session_id": session_id, "error_class": type(e).__name__},
@@ -2070,14 +2072,22 @@ class ChatService:
                 if isinstance(e, SessionNotFoundError):
                     # The routes map this type to their own code-owned text.
                     error_container["error"] = e
+                    client_text = GRAPH_TURN_FAILED_MESSAGE
+                elif isinstance(e, HtmlitStoryNotBuiltError):
+                    # The one exception to "never str(e)": this text is built by
+                    # htmlit_deck from html-it's schema and build errors, at most
+                    # eight, each cut to 300 characters. The only story text it can
+                    # quote is the story's own values, the deck content the user
+                    # asked for, so it carries no provider internals.
+                    error_container["error"] = e
+                    client_text = str(e)
                 else:
                     failure = GraphTurnFailedError()
                     failure.__cause__ = e
                     error_container["error"] = failure
+                    client_text = GRAPH_TURN_FAILED_MESSAGE
                 event_queue.put(
-                    StreamEvent(
-                        type=StreamEventType.ERROR, error=GRAPH_TURN_FAILED_MESSAGE
-                    )
+                    StreamEvent(type=StreamEventType.ERROR, error=client_text)
                 )
             finally:
                 # Signal completion by putting None
