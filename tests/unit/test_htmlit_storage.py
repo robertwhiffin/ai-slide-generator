@@ -172,6 +172,8 @@ def test_contributor_save_lands_on_the_owner_and_is_attributed(env):
         contrib, dict(POV, title="Theirs"), graph_release_id=_pin(env, contrib)
     )
     assert version == 2
+    # The kind, the story read and the save all resolve to the owner.
+    assert htmlit_deck.session_kind(contrib) == "htmlit"
     assert htmlit_deck.load(owner)["version"] == 2
     assert htmlit_deck.load(contrib)["story"]["title"] == "Theirs"
     # Stored once, on the owner; the contributor has no story row and no deck row.
