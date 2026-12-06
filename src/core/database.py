@@ -673,6 +673,7 @@ def _run_migrations(engine, schema: str | None = None):
         # ORDERING: before _reassign_new_objects_to_shared_owner (below) so the new
         # table is re-homed onto the shared owner in the same boot.
         _migrate_generation_snapshots(conn, schema)
+        _migrate_generation_snapshot_htmlit(conn, inspector, schema, _qual, is_sqlite)
         _migrate_session_htmlit_decks(conn, schema)
         _migrate_generation_rollback_columns(conn, inspector, schema, _qual, is_sqlite)
 
@@ -1547,6 +1548,27 @@ def _migrate_generation_snapshots(conn, schema: str | None = None) -> None:
     table.create(bind=conn, checkfirst=True)
 
     logger.info("Migration: generation_snapshots table ensured")
+
+
+def _migrate_generation_snapshot_htmlit(conn, inspector, schema, _qual, is_sqlite) -> None:
+    """Add ``generation_snapshots.htmlit_deck_json`` (nullable, idempotent).
+
+    The inspector predates :func:`_migrate_generation_snapshots`, so on an install
+    that just got the table it sees none; ``create_all``'s model already carries
+    the column there, and returning is right.
+    """
+    from sqlalchemy import text
+
+    try:
+        cols = {c["name"] for c in inspector.get_columns("generation_snapshots", schema=schema)}
+    except Exception:
+        return
+    if not cols or "htmlit_deck_json" in cols:
+        return
+    logger.info("Migration: adding htmlit_deck_json to generation_snapshots")
+    conn.execute(
+        text(f"ALTER TABLE {_qual('generation_snapshots')} ADD COLUMN htmlit_deck_json TEXT NULL")
+    )
 
 
 def _migrate_session_htmlit_decks(conn, schema: str | None = None) -> None:

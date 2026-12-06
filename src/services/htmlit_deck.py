@@ -511,6 +511,52 @@ def save(session_id: str, story: dict) -> int:
         return _write(db, owner.id, story)
 
 
+def save_story(session_id: str, story: dict, *, graph_release_id: Optional[int]) -> int:
+    """Save a turn's story on the deck owner, with its deck row and evidence, in one transaction.
+
+    *session_id* is the acting session (owner or contributor) and
+    *graph_release_id* its persisted pin. Mirrors ``SlideWriter``: the turn
+    fence first, the owner hop, a minimal ``session_slide_decks`` row when there
+    is none, and one ``save_deck`` mutation event attributed to the actor. Never
+    writes ``session_slides``. Returns the new story version.
+
+    Raises:
+        TurnFencedError: the current turn is no longer live.
+        SessionNotFoundError: *session_id* does not exist.
+        ValueError: *graph_release_id* is not the actor's persisted pin.
+    """
+    from src.api.services.session_manager import get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import SessionSlideDeck
+    from src.services.generation_fence import fence_turn_write
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        fence_turn_write(db)
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        version = _write(db, owner.id, story)
+        deck = owner.slide_deck
+        if deck is None:
+            deck = SessionSlideDeck(session_id=owner.id, html_content="", slide_count=0, version=1)
+            db.add(deck)
+            db.flush()
+        deck.title = story.get("title") or deck.title
+        deck.slide_count = topic_count(story)
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=deck,
+            actor=MutationActor(session_id, graph_release_id),
+            operation="save_deck",
+            object_type="deck",
+            object_id=None,
+        )
+        return version
+
+
 def restore_from_save_point(db, owner_id: int, deck_dict: dict) -> None:
     """Called by ``SessionManager.restore_version`` inside its transaction."""
     story = deck_dict.get(STORY_KEY) if isinstance(deck_dict, dict) else None
