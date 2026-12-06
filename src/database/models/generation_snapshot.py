@@ -33,6 +33,9 @@ class GenerationSnapshot(Base):
     checkpoint_id = Column(String(255), nullable=True)
     # Max shared_deck_mutation_event.id for the deck at snapshot time.
     mutation_watermark = Column(Integer, nullable=True)
+    # The owner's html-it story at snapshot time: JSON of
+    # {"story_json": str, "version": int}, or NULL when it had none.
+    htmlit_deck_json = Column(Text, nullable=True)
     # "active" | "sealed" | "restore_failed"
     state = Column(String(20), nullable=False, default="active")
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
