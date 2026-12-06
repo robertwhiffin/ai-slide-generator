@@ -1335,6 +1335,21 @@ describe("final review: a rolled-back failure shows the server's reason (F3)", (
     expect(screen.queryByText('Genie space access denied (403)')).toBeNull();
   });
 
+  it("test_failure_rolled_back_shows_html_it_s_builder_errors_as_detail", async () => {
+    const message = "html-it's builder reported: build: the story is missing topics";
+    const turn = await runningTurn(building());
+
+    await fail(turn, new ChatTurnError(message, 'rolled_back'));
+
+    await waitFor(() => expect(screen.getByText(FAILED)).toBeInTheDocument());
+    const detail = screen.getByText(message);
+    expect(screen.getByRole('status')).toContainElement(detail);
+    expect(errorShown()).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss notice' })); });
+    expect(screen.queryByText(FAILED)).toBeNull();
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
   it.each<[string, string]>([
     ['the generic fallback', 'Request failed'],
     ['no message', ''],

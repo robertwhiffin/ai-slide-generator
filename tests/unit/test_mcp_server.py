@@ -2623,6 +2623,35 @@ class TestGetDeckStatusReportsAgentTurns:
         _assert_one_item(result)
 
     @pytest.mark.asyncio
+    async def test_status_of_a_failed_html_it_build_reports_html_it_s_error(
+        self, fake_request, identity
+    ):
+        """Task 9. A story html-it cannot build ends the request ``error`` with
+        ``str(HtmlitStoryNotBuiltError)`` as its error message, and the status
+        reports that text unchanged, not the stopped copy or the generic one."""
+        from src.services import htmlit_deck
+
+        err = htmlit_deck.HtmlitStoryNotBuiltError(["build: the story is missing topics"])
+        error_message = str(err)
+        reported = str(err)
+        assert reported.startswith("html-it's builder reported:")
+
+        result = await _db_terminal_status(
+            fake_request, identity, db_status="error", error_message=error_message
+        )
+
+        assert list(result.payload) == _FAILED_KEYS
+        assert result.payload == {
+            "deck_url": "https://t.example/sessions/s/edit",
+            "deck_view_url": "https://t.example/sessions/s/view",
+            "session_id": "s",
+            "request_id": "r",
+            "status": "failed",
+            "error": reported,
+        }
+        _assert_one_item(result)
+
+    @pytest.mark.asyncio
     async def test_a_pre_existing_legacy_result_reports_as_before_plus_the_new_keys(
         self, fake_request, identity
     ):
