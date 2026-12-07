@@ -3,10 +3,11 @@
 host_toolbar.py's patch reads the built deck's ``tellr-lines`` block when the deck starts, takes
 ``{cmd:'line', id, text}`` from its parent on its own origin, and reports the line on screen with
 ``htmlit:host-where``. presenter_line_edit.py gives the presenter an Edit control on Read aloud and the notes when
-Tellr opens it with ``home=`` and ``edit=1``; Save posts ``htmlit:line-edit`` to the window that opened it.
+Tellr, which opened it with ``home=``, answers its ``htmlit:line-edit-ask``; Save posts ``htmlit:line-edit`` to the
+window that opened it.
 
 The host page is test_htmlit_host_toolbar_browser.py's, plus three things Tellr does: it records
-``htmlit:host-where``, it adds ``edit=1`` when told to, and it answers each ``htmlit:line-edit`` from its presenter
+``htmlit:host-where``, it answers the presenter's ask to edit when told to, and it answers each ``htmlit:line-edit`` from its presenter
 with ``htmlit:line-saved``. The deck is the demo story with two of a person's lines. The browser fixtures are that
 module's, so these tests skip where it skips.
 """
@@ -43,12 +44,11 @@ STORY = copy.deepcopy(hostmod.STORY)
 STORY["deck"]["lines"] = {"title/settled": TITLE_LINE, "title/notes": NOTES}
 
 _PAGE = hostmod._HOST_PAGE.replace(
-    "window.__presenter = window.open(url, 'htmlit-presenter');",
-    "if (window.__edit) url = url + '&edit=1';\n      window.__presenter = window.open(url, 'htmlit-presenter');",
-).replace(
     "else if (data.type === 'htmlit:host-back') window.__back.push(event.source === window.__presenter);",
     "else if (data.type === 'htmlit:host-back') window.__back.push(event.source === window.__presenter);\n"
     "    else if (event.source === frame.contentWindow && data.type === 'htmlit:host-where') window.__where = data;\n"
+    "    else if (data.type === 'htmlit:line-edit-ask' && event.source === window.__presenter && window.__edit)\n"
+    "      event.source.postMessage({type: 'htmlit:line-edit-ok', version: 1}, '*');\n"
     "    else if (data.type === 'htmlit:line-edit' && event.source === window.__presenter) {\n"
     "      window.__edits.push({id: data.id, text: data.text, origin: event.origin});\n"
     "      event.source.postMessage({type: 'htmlit:line-saved', id: data.id, ok: window.__saveOk,"
@@ -58,7 +58,7 @@ _PAGE = hostmod._HOST_PAGE.replace(
     "window.__state = null;",
     "window.__state = null; window.__where = null; window.__edits = []; window.__edit = false; window.__saveOk = true;",
 )
-assert _PAGE.count("window.__edits") >= 2 and "edit=1" in _PAGE and "htmlit:host-where" in _PAGE
+assert _PAGE.count("window.__edits") >= 2 and "htmlit:line-edit-ask" in _PAGE and "htmlit:host-where" in _PAGE
 
 
 @pytest.fixture(scope="module")
@@ -143,6 +143,7 @@ def test_a_line_command_from_the_parent_updates_the_open_presenter_in_place(serv
 
 def test_the_presenter_edits_read_aloud_and_posts_it_to_tellr(server, context):  # noqa: F811
     page, deck, presenter = _open(server, context, edit=True)
+    presenter.wait_for_selector('[data-line-edit="say"]')
     presenter.click('[data-line-edit="say"]')
     box = presenter.locator('[data-line-editor="say"] textarea')
     assert box.input_value() == TITLE_LINE
@@ -168,6 +169,10 @@ def test_the_presenter_edits_read_aloud_and_posts_it_to_tellr(server, context): 
     assert page.evaluate("window.__edits[1].id") == "title/notes"
 
 
-def test_without_edit_the_presenter_stays_read_only(server, context):  # noqa: F811
+def test_without_tellr_s_yes_the_presenter_stays_read_only(server, context):  # noqa: F811
     page, deck, presenter = _open(server, context)
+    presenter.wait_for_timeout(1500)                      # the presenter has asked, and asked again
     assert presenter.locator("[data-line-edit]").count() == 0
+    from urllib.parse import parse_qs, urlparse
+
+    assert "edit" not in parse_qs(urlparse(presenter.url).query), "the presenter's address is unchanged"
