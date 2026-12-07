@@ -4201,3 +4201,344 @@ async def test_get_deck_reply_keeps_speaker_notes_out(fake_request, identity):
     assert "<div class='slide'>1</div>" in result.preview_html
     for part in result.to_content():
         assert "Open with the question." not in part.text
+
+
+# ---- html-it decks: the reply and its preview (Task 13) ----------------------
+#
+# These cases patch ``src.services.htmlit_deck.session_kind`` (and ``load``) themselves
+# (C17, binding rule 7): R1's autouse fixture answers "slides" everywhere else in this
+# file. ``build_htmlit_preview`` is never imported here, so this file still collects
+# before Task 13's product code exists.
+
+#: Literals from the Global Constraints, never the module's constants.
+_HTMLIT_PREVIEW_LINE = "Preview: open the full html-it deck in tellr"
+_KIND_UNAVAILABLE_COPY = "Tellr couldn't check this deck right now. Try again in a minute."
+_PREVIEW_UNAVAILABLE_COPY = "A preview is not available for this deck. Open the full deck in tellr."
+
+_HTMLIT_FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures" / "htmlit_stories"
+
+
+def _htmlit_story(name="demo_example.json"):
+    return json.loads((_HTMLIT_FIXTURES / name).read_text(encoding="utf-8"))
+
+
+#: What ``get_slide_deck`` answers for an html-it session: ``save_story``'s minimal
+#: deck row (no slides) under the story's title.
+_HTMLIT_DECK_ROW = {
+    "title": "Readmissions: from a spike to a plan",
+    "slides": [],
+    "css": "",
+    "external_scripts": [],
+    "head_meta": {},
+}
+
+_TWO_SLIDE_DECK = {
+    "title": "Existing Deck",
+    "slides": [
+        {"html": "<div class='slide'>1</div>", "scripts": ""},
+        {"html": "<div class='slide'>2</div>", "scripts": ""},
+    ],
+    "css": "",
+    "external_scripts": [],
+    "head_meta": {},
+}
+
+
+@contextmanager
+def _htmlit_kind(kind="htmlit", *, loaded=None, kind_error=None, load_error=None):
+    """Patch the deck kind and the story read; yield their call records."""
+    calls = {"session_kind": [], "load": []}
+
+    def fake_session_kind(session_id, *args, **kwargs):
+        calls["session_kind"].append(session_id)
+        if kind_error is not None:
+            raise kind_error
+        return kind
+
+    def fake_load(session_id, *args, **kwargs):
+        calls["load"].append(session_id)
+        if load_error is not None:
+            raise load_error
+        return copy.deepcopy(loaded)
+
+    with patch("src.services.htmlit_deck.session_kind", side_effect=fake_session_kind), \
+         patch("src.services.htmlit_deck.load", side_effect=fake_load):
+        yield calls
+
+
+def _loaded(story):
+    return {"story": story, "version": 1, "updated_at": "2026-12-07T09:00:00"}
+
+
+async def _get_deck_for(fake_request, identity, deck, *, title="Existing Deck"):
+    """``_get_deck_impl`` with the setup of ``test_get_deck_reply_keeps_speaker_notes_out``."""
+    from src.api import mcp_server
+
+    fake_session = {"session_id": "sess-1", "title": title}
+    with patch("src.api.mcp_server.mcp_auth_scope") as auth_scope, \
+         patch("src.api.mcp_server.permission_service") as perm_svc, \
+         patch("src.api.mcp_server.get_session_manager") as get_sm, \
+         patch("src.api.mcp_server._public_app_url", return_value="https://t.example"):
+
+        auth_scope.return_value.__enter__.return_value = identity
+        auth_scope.return_value.__exit__.return_value = False
+        perm_svc.can_view_deck.return_value = True
+
+        sm = MagicMock()
+        sm.get_session.return_value = fake_session
+        sm.get_slide_deck.return_value = copy.deepcopy(deck)
+        get_sm.return_value = sm
+
+        return await mcp_server._get_deck_impl(request=fake_request, session_id="sess-1")
+
+
+def _scripts_of(story):
+    from src.services import htmlit_deck
+
+    return [
+        s for t in htmlit_deck.topics(story) for s in (t.whole_say, t.settled_say) if s
+    ]
+
+
+def _assert_htmlit_preview_page(page, story, deck_url):
+    """The HTML part is the html-it preview: each topic headline once, in order, as
+    escaped list items, the preview line, the link, and no slide preview."""
+    import html as html_lib
+
+    from src.services import htmlit_deck
+
+    labels = [t.label for t in htmlit_deck.topics(story)]
+    items = re.findall(r"<li\b[^>]*>(.*?)</li>", page, re.S | re.I)
+    assert [html_lib.unescape(item) for item in items] == labels
+    assert _HTMLIT_PREVIEW_LINE in page
+    assert f'href="{html_lib.escape(deck_url, quote=True)}"' in page
+    assert _STRIP_COPY not in page  # not the slides preview's strip
+    assert "<section" not in page.lower() and "<script" not in page.lower()
+
+
+@pytest.mark.asyncio
+async def test_get_deck_reply_keeps_scripts_out_for_an_htmlit_deck(fake_request, identity):
+    """An html-it deck's ``get_deck`` reply: ``slide_count`` is the topic count, the JSON
+    part keeps a slides reply's shape, the HTML part is the html-it preview, and no
+    read-aloud script (``whole_say``/``settled_say``) reaches either part.
+
+    Sabotage targets: the slides preview on an html-it deck (``slide_count`` 0, no topic
+    list); the preview builder writing the topic sections' ``data-*-say`` attributes."""
+    from src.services import htmlit_deck
+
+    story = _htmlit_story()
+    topic_total = htmlit_deck.topic_count(story)
+    scripts = _scripts_of(story)
+    assert topic_total >= 2 and scripts
+
+    with _htmlit_kind(loaded=_loaded(story)) as calls:
+        result = await _get_deck_for(fake_request, identity, _HTMLIT_DECK_ROW)
+    slides_reply = await _get_deck_for(fake_request, identity, _TWO_SLIDE_DECK)
+
+    assert calls["session_kind"] and set(calls["session_kind"]) == {"sess-1"}
+    assert calls["load"] == ["sess-1"]
+
+    payload = result.payload
+    assert list(payload) == _GET_DECK_KEYS == list(slides_reply.payload)
+    assert list(payload["preview"]) == _PREVIEW_KEYS == list(slides_reply.payload["preview"])
+    assert payload["slide_count"] == topic_total
+    assert payload["title"] == "Existing Deck"
+    assert payload["deck_url"] == "https://t.example/sessions/sess-1/edit"
+    assert payload["preview"]["included"] is True
+    assert payload["preview"]["slides_shown"] == payload["preview"]["slides_total"] == topic_total
+    assert payload["preview"]["images_hidden"] == 0
+    # The placeholder that sizes the JSON part must be at least as long as the real note.
+    assert len(payload["preview"]["note"].encode("utf-8")) <= len(
+        mcp_server._LONGEST_PREVIEW_NOTE.encode("utf-8")
+    )
+
+    items = result.to_content()
+    assert [item.type for item in items] == ["text", "text"]
+    assert items[0].text == json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+    assert list(json.loads(items[0].text))[:2] == _LINK_KEYS
+    assert items[1].text == result.preview_html
+    _assert_htmlit_preview_page(result.preview_html, story, payload["deck_url"])
+    assert _result_bytes(result) <= _RESULT_BUDGET_BYTES
+
+    import html as html_lib
+
+    for part in items:
+        readable = html_lib.unescape(part.text)
+        for script in scripts:
+            assert script not in part.text
+            assert script not in readable
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["pov_example.json", "no_whole_say.json"])
+async def test_get_deck_reply_for_other_htmlit_stories(fake_request, identity, name):
+    from src.services import htmlit_deck
+
+    story = _htmlit_story(name)
+    with _htmlit_kind(loaded=_loaded(story)):
+        result = await _get_deck_for(fake_request, identity, _HTMLIT_DECK_ROW)
+    assert result.payload["slide_count"] == htmlit_deck.topic_count(story)
+    _assert_htmlit_preview_page(result.preview_html, story, result.payload["deck_url"])
+    for part in result.to_content():
+        for script in _scripts_of(story):
+            assert script not in part.text
+
+
+@pytest.mark.asyncio
+async def test_get_deck_status_ready_reply_for_an_htmlit_deck(fake_request, identity):
+    """The ready branch of ``get_deck_status`` shares ``_build_deck_reply``: an html-it
+    turn's reply has the ready key order, the topic count, and the html-it preview."""
+    from src.services import htmlit_deck
+
+    story = _htmlit_story()
+    metadata = {
+        "engine_mode": "graph",
+        "architect_intent": "build",
+        "htmlit_deck": True,
+        "htmlit_saved": True,
+    }
+    turn = _turn(
+        ("user", "user_query", "Build the readmissions deck"),
+        ("assistant", "llm_response", "Here is your html-it deck."),
+    )
+    with _htmlit_kind(loaded=_loaded(story)) as calls:
+        reply = await _ready_status(
+            fake_request, identity, result_metadata=metadata, replacement_info=None,
+            turn_messages=turn, deck=_HTMLIT_DECK_ROW,
+        )
+    assert calls["load"] == ["sess-1"]
+    payload = reply.payload
+    assert list(payload) == _READY_KEY_ORDER
+    assert list(payload["preview"]) == _PREVIEW_KEYS
+    assert payload["status"] == "ready"
+    assert payload["deck_changed"] is True
+    assert payload["reply"] == "Here is your html-it deck."
+    assert payload["slide_count"] == htmlit_deck.topic_count(story)
+    assert payload["preview"]["included"] is True
+    assert payload["preview"]["slides_shown"] == payload["preview"]["slides_total"] == payload["slide_count"]
+    _assert_htmlit_preview_page(reply.preview_html, story, payload["deck_url"])
+    for part in reply.to_content():
+        for script in _scripts_of(story):
+            assert script not in part.text
+
+
+@pytest.mark.asyncio
+async def test_get_deck_fails_closed_when_the_kind_cannot_be_read(fake_request, identity):
+    """A failed kind lookup is the kind text, never ``Internal error`` and never a slides reply."""
+    from src.services import htmlit_deck
+
+    assert htmlit_deck.KIND_UNAVAILABLE_DETAIL == _KIND_UNAVAILABLE_COPY
+    error = htmlit_deck.HtmlitKindUnavailableError("database unavailable")
+    with _htmlit_kind(kind_error=error) as calls, pytest.raises(MCPToolError) as excinfo:
+        await _get_deck_for(fake_request, identity, _TWO_SLIDE_DECK)
+    assert str(excinfo.value) == _KIND_UNAVAILABLE_COPY
+    assert excinfo.value.__cause__ is error
+    assert calls["load"] == []
+
+
+@pytest.mark.asyncio
+async def test_get_deck_status_ready_fails_closed_when_the_kind_cannot_be_read(fake_request, identity):
+    from src.services import htmlit_deck
+
+    error = htmlit_deck.HtmlitKindUnavailableError("database unavailable")
+    with _htmlit_kind(kind_error=error), pytest.raises(MCPToolError) as excinfo:
+        await _ready_status(
+            fake_request, identity, result_metadata=_graph_metadata("build"),
+            replacement_info=None, turn_messages=_applied_edit_turn(),
+        )
+    assert str(excinfo.value) == _KIND_UNAVAILABLE_COPY
+    assert excinfo.value.__cause__ is error
+
+
+@pytest.mark.asyncio
+async def test_get_deck_status_pending_never_reads_the_kind(fake_request, identity):
+    """Guard: only the deck-shaped reply reads the kind; a pending poll answers as today."""
+    from src.api import mcp_server
+    from src.services import htmlit_deck
+
+    sm = _deck_session_manager(copy.deepcopy(_UNCHANGED_DECK))
+    error = htmlit_deck.HtmlitKindUnavailableError("database unavailable")
+    with _htmlit_kind(kind_error=error) as calls, \
+         _deck_read_env(identity, sm, job_entry={"status": "pending"}):
+        reply = await mcp_server._get_deck_status_impl(
+            request=fake_request, session_id="sess-1", request_id="req-1"
+        )
+    assert reply.payload["status"] == "pending"
+    assert calls == {"session_kind": [], "load": []}
+
+
+@pytest.mark.asyncio
+async def test_get_deck_htmlit_story_read_error_is_an_internal_error(fake_request, identity):
+    """Binding rule 2: ``load`` runs outside the preview's quiet fallback, so a read error
+    reaches the tool's ``Internal error`` wrapper instead of becoming a slides reply."""
+    with _htmlit_kind(load_error=RuntimeError("story read failed")) as calls, \
+         pytest.raises(MCPToolError) as excinfo:
+        await _get_deck_for(fake_request, identity, _TWO_SLIDE_DECK)
+    assert calls["load"] == ["sess-1"]
+    assert str(excinfo.value).startswith("Internal error")
+    assert "story read failed" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_get_deck_htmlit_render_failure_costs_only_the_preview(fake_request, identity):
+    """Binding rule 3: ``render`` raising (a story an earlier kit wrote) gives the JSON-only
+    reply with the unavailable note; ``slide_count`` is 0 because the topic count needs the
+    build. Never the slides preview, never an error."""
+    story = _htmlit_story()
+    with _htmlit_kind(loaded=_loaded(story)), \
+         patch("src.services.htmlit_deck.render", side_effect=ValueError("old kit story")):
+        result = await _get_deck_for(fake_request, identity, _TWO_SLIDE_DECK)
+
+    assert result.preview_html is None
+    items = result.to_content()
+    assert [item.type for item in items] == ["text"]
+    assert items[0].text == json.dumps(result.payload, ensure_ascii=False, indent=2, default=str)
+    assert list(result.payload) == _GET_DECK_KEYS
+    assert list(result.payload["preview"]) == _PREVIEW_KEYS
+    assert result.payload["slide_count"] == 0
+    assert result.payload["preview"] == {
+        "included": False,
+        "slides_shown": 0,
+        "slides_total": 0,
+        "images_hidden": 0,
+        "note": _PREVIEW_UNAVAILABLE_COPY,
+    }
+    assert "<div class='slide'>1</div>" not in items[0].text
+
+
+@pytest.mark.asyncio
+async def test_get_deck_htmlit_kind_without_a_story_is_todays_slides_reply(fake_request, identity):
+    """Binding rule 4: an html-it kind whose ``load`` answers None replies as a slides deck,
+    byte for byte."""
+    with _htmlit_kind(loaded=None) as calls:
+        htmlit_reply = await _get_deck_for(fake_request, identity, _TWO_SLIDE_DECK)
+    with _htmlit_kind(kind="slides") as slides_calls:
+        slides_reply = await _get_deck_for(fake_request, identity, _TWO_SLIDE_DECK)
+
+    assert calls["load"] == ["sess-1"]  # the story was looked for
+    assert slides_calls["load"] == []
+    assert [i.text for i in htmlit_reply.to_content()] == [i.text for i in slides_reply.to_content()]
+    assert htmlit_reply.payload["slide_count"] == 2
+    assert _HTMLIT_PREVIEW_LINE not in htmlit_reply.preview_html
+
+
+@pytest.mark.asyncio
+async def test_get_deck_slides_reply_is_unchanged_and_never_reads_a_story(fake_request, identity):
+    """Guard (binding rule 6): a slides deck's reply is today's, and ``load`` is never called."""
+    with _htmlit_kind(kind="slides", load_error=AssertionError("load read on a slides deck")) as calls:
+        result = await _get_deck_for(fake_request, identity, _TWO_SLIDE_DECK)
+
+    assert calls["load"] == []
+    assert list(result.payload) == _GET_DECK_KEYS
+    assert result.payload["slide_count"] == 2
+    assert result.payload["preview"] == {
+        "included": True,
+        "slides_shown": 2,
+        "slides_total": 2,
+        "images_hidden": 0,
+        "note": f"Showing all 2 slides as a preview {_NOTE_TAIL}",
+    }
+    _assert_two_items(result)
+    assert _STRIP_COPY in result.preview_html
+    assert "<div class='slide'>1</div>" in result.preview_html
+    assert _HTMLIT_PREVIEW_LINE not in result.preview_html
