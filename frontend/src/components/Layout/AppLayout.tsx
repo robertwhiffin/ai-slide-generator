@@ -987,6 +987,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     }
   }, [sessionId, slideDeck, showToast, openOAuthPopup]);
 
+  // A line saved from the drawer or the presenter made a new story version: keep it, so the next save is not stale.
+  const handleHtmlitLineVersion = useCallback((version: number) => {
+    setHtmlit((current) => (current ? { ...current, version } : current));
+  }, []);
+
   const handlePresent = useCallback(() => {
     if (htmlit) {
       // An html-it deck presents from its own presenter; never fall back to Tellr's presentation mode.
@@ -999,7 +1004,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       const homePath = sessionId
         ? `/sessions/${encodeURIComponent(sessionId)}/${viewOnly ? 'view' : 'edit'}`
         : undefined;
-      openHtmlitPresenter(frame, homePath ? { homePath, onBack: (path) => navigate(path) } : undefined).catch(
+      // canEdit: the presenter shows its Read aloud and notes editor, which saves through the deck frame.
+      openHtmlitPresenter(
+        frame,
+        homePath ? { homePath, onBack: (path) => navigate(path), canEdit: !isReadOnly } : undefined,
+      ).catch(
         (err: unknown) => {
           showToast(err instanceof Error ? err.message : 'Could not open the presenter.', 'error');
         },
@@ -1007,7 +1016,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       return;
     }
     slideViewerRef.current?.openPresentationMode();
-  }, [htmlit, showToast, sessionId, viewOnly, navigate]);
+  }, [htmlit, showToast, sessionId, viewOnly, navigate, isReadOnly]);
 
   const handleViewChange = useCallback(
     (view: ViewMode) => {
@@ -1443,7 +1452,14 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     className={showSpec ? 'hidden' : 'min-h-0 flex-1'}
                   >
                     {htmlit && sessionId ? (
-                      <HtmlitDeckFrame ref={htmlitFrameRef} sessionId={sessionId} info={htmlit} onPresent={handlePresent} />
+                      <HtmlitDeckFrame
+                        ref={htmlitFrameRef}
+                        sessionId={sessionId}
+                        info={htmlit}
+                        onPresent={handlePresent}
+                        readOnly={isReadOnly}
+                        onVersion={handleHtmlitLineVersion}
+                      />
                     ) : (
                     <SlideViewer
                       ref={slideViewerRef}

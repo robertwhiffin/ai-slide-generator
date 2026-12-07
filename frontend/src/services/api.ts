@@ -926,6 +926,35 @@ export const api = {
   },
 
   /**
+   * Save one of a person's own lines on an html-it deck: a Read aloud line or a topic's notes, as plain text.
+   * `id` is `<slide id>/<n>`, `/settled`, `/whole` or `/notes`; `""` deletes the line. No model call.
+   */
+  async saveHtmlitLine(
+    sessionId: string,
+    id: string,
+    text: string,
+    expectedVersion?: number
+  ): Promise<{ id: string; text: string; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/lines`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, text, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      const message =
+        response.status === 409
+          ? 'The deck changed. Reload it and try again.'
+          : response.status === 423
+            ? 'Someone else is editing this deck.'
+            : 'Could not save the line.';
+      throw new ApiError(response.status, message);
+    }
+
+    return response.json();
+  },
+
+  /**
    * Duplicate a slide
    */
   async duplicateSlide(
