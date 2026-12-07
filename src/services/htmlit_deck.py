@@ -560,6 +560,9 @@ def save_story(session_id: str, story: dict, *, graph_release_id: Optional[int])
             db.flush()
         deck.title = story.get("title") or deck.title
         deck.slide_count = topic_count(story)
+        # The story lives here, never in the deck row's blob: a blob would keep
+        # a stale title, count and story that the slides read prefers.
+        deck.deck_json = None
         record_shared_deck_mutation(
             db,
             requesting_session=session,
