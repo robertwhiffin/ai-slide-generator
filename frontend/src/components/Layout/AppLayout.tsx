@@ -1437,7 +1437,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     className={showSpec ? 'hidden' : 'min-h-0 flex-1'}
                   >
                     {htmlit && sessionId ? (
-                      <HtmlitDeckFrame ref={htmlitFrameRef} sessionId={sessionId} info={htmlit} />
+                      <HtmlitDeckFrame ref={htmlitFrameRef} sessionId={sessionId} info={htmlit} onPresent={handlePresent} />
                     ) : (
                     <SlideViewer
                       ref={slideViewerRef}
