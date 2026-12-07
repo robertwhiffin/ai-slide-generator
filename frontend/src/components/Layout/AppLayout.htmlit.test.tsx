@@ -375,7 +375,9 @@ describe('an html-it deck', () => {
 
     const expected = new URL(KIT_LINK, `${htmlitFileUrl('sess-a', 'deck.html')}?v=1`).toString();
     expect(windowOpen()).toHaveBeenCalledTimes(1);
-    expect(windowOpen().mock.calls[0][0]).toBe(expected);
+    expect(windowOpen().mock.calls[0][0]).toBe(
+      `${expected}&home=${encodeURIComponent(`${window.location.origin}/sessions/sess-a/edit`)}`,
+    );
     expect(String(windowOpen().mock.calls[0][2] ?? '')).not.toMatch(/noopener|noreferrer/i);
     expect(h.openPresentationMode).not.toHaveBeenCalled();
     expect(screen.queryAllByTestId('toast').filter((t) => t.classList.contains('bg-red-600'))).toHaveLength(0);

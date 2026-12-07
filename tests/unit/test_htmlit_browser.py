@@ -224,7 +224,15 @@ def browsing(browser):
 
 
 def _deck_frame(page):
-    deck = page.locator(f'iframe[name="{FRAME_NAME}"]').element_handle().content_frame()
+    # The iframe element can exist before its document attaches: wait for the frame itself.
+    handle = page.locator(f'iframe[name="{FRAME_NAME}"]').element_handle()
+    deck = handle.content_frame()
+    for _ in range(50):
+        if deck is not None:
+            break
+        page.wait_for_timeout(100)
+        deck = handle.content_frame()
+    assert deck is not None, "the deck frame never attached"
     deck.wait_for_selector("#btnPresent", state="attached")
     return deck
 
@@ -323,7 +331,8 @@ def test_the_presenter_shows_the_deck_in_its_previews_from_an_opaque_origin(serv
     for frame_id, query in (("nowFrame", "?embed=1&live=1"), ("nextFrame", "?embed=1")):
         frame = presenter.locator("#" + frame_id).element_handle().content_frame()
         frame.wait_for_selector("section.slide", state="attached")
-        assert frame.url == server + FOLDER + "deck.html" + query
+        # The deck writes its own location into the hash (#title/settled) once it loads.
+        assert frame.url.split("#")[0] == server + FOLDER + "deck.html" + query
         count = frame.evaluate("document.querySelectorAll('section.slide').length")
         assert count == len(topics)
         # no sandbox attribute on these frames: only the deck CSP's sandbox makes them opaque
