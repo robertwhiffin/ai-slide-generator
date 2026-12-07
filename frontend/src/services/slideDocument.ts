@@ -108,10 +108,14 @@ export const KEY_BRIDGE_SCRIPT = `
  * open unit posts edit-point (Shift is additive too), commits the open unit and is
  * default-prevented; a drag of 4 screen px moves the pressed element (or the pointed set)
  * through its inline translate and posts `tellr:edit-layout-change`, a drag on the background
- * posts `tellr:edit-marquee`, and a release without movement on text opens that unit. Inside the
- * open unit a press is the browser's own; a grab band around it moves it. With no unit open,
- * Delete, Backspace and Mod+D are also default-prevented. `tellr:edit-measure`, `-apply` and
- * `-open` are obeyed with or without an open unit. start and exit keep the grab band in step.
+ * posts `tellr:edit-marquee`, and a release without movement on text opens that unit. With one
+ * element pointed and no unit open, eight handles on its outline resize it
+ * (`tellr:edit-layout-change {kind: 'resize'}`) without moving anything else. Moves and resizes
+ * snap to the slide and the other elements, with pink guides, unless Alt is held. Inside the open
+ * unit a press is the browser's own; a grab band around it moves it. With no unit open, Delete,
+ * Backspace and Mod+D are also default-prevented. `tellr:edit-measure`, `-apply` and `-open` are
+ * obeyed with or without an open unit. start, exit and `tellr:edit-pointed` keep the grab band and
+ * the handles in step.
  */
 export const EDIT_BRIDGE_SCRIPT = `
 <script id="tellr-edit-bridge">
@@ -212,7 +216,7 @@ export const EDIT_BRIDGE_SCRIPT = `
     session = s;
     unit.setAttribute('contenteditable', 'true');
     post({ type: 'tellr:edit-start', id: s.id, kind: s.kind });
-    placeBand(); // layout mode's grab band around the open unit (layoutBridge.ts)
+    placeParts(); // layout mode's grab band around the open unit, in place of handles (layoutBridge.ts)
     // The browser's mousedown handling runs after this listener and places the caret at the
     // click point. If it did not land in the unit, put it there.
     setTimeout(function () {
@@ -249,7 +253,7 @@ export const EDIT_BRIDGE_SCRIPT = `
     if (selectionStartsIn(s.el)) getSelection().removeAllRanges();
     if (document.activeElement === s.el) s.el.blur();
     post({ type: 'tellr:edit-end', id: s.id });
-    placeBand(); // removes the grab band
+    placeParts(); // removes the grab band, and puts back the resize handles
   }
 
   // The open unit's selection, remembered while held so a command can restore it.
@@ -685,6 +689,7 @@ ${LAYOUT_BRIDGE_CHUNK}
       if (!isStringArray(data.ids)) return;
       pointed = data.ids.slice();
       applyPointed();
+      placeParts(); // layout mode's resize handles follow the pointed set (layoutBridge.ts)
       return;
     }
     if (layoutMessage(data)) return; // layout mode's messages, with or without an open unit

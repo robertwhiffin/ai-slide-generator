@@ -2388,17 +2388,30 @@ async function expectPressOn(frame: FrameLocator, p: Point, selector: string | n
   expect(ok, `a press at (${p.x}, ${p.y}) lands on ${selector ?? 'the slide background'}`).toBe(true);
 }
 
-/** Presses at `from`, moves to `to` in `steps`, and releases there unless `release` is false. */
+/**
+ * Presses at `from`, moves to `to` in `steps`, and releases there unless `release` is false.
+ *
+ * Alt is held for the press, the moves and the release, so snapping is off (Task 6, H6) and a
+ * drag is the pure move or resize its numbers say (H9). `snap: true` drags without Alt, so it
+ * snaps. With `release: false` Alt is released at the end with the button still down, so any
+ * mousemove a test makes after this call snaps.
+ */
 async function drag(
   page: Page,
   from: Point,
   to: Point,
-  opts: { steps?: number; release?: boolean } = {},
+  opts: { steps?: number; release?: boolean; snap?: boolean } = {},
 ): Promise<void> {
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  await page.mouse.move(to.x, to.y, { steps: opts.steps ?? 10 });
-  if (opts.release !== false) await page.mouse.up();
+  const alt = opts.snap !== true;
+  if (alt) await page.keyboard.down('Alt');
+  try {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: opts.steps ?? 10 });
+    if (opts.release !== false) await page.mouse.up();
+  } finally {
+    if (alt) await page.keyboard.up('Alt');
+  }
 }
 
 /** Holds the keys (e.g. 'Shift', 'ControlOrMeta') for the mouse events in `body`. */
@@ -3870,5 +3883,1462 @@ test.describe('edit bridge: layout mode (movable boxes, Task 5)', () => {
     await flushFromFrame(page, frame);
     posted = (await msgs(page)).slice(from);
     expect(layoutChanges(posted)).toEqual([]);
+  });
+});
+
+// ── resize handles and snapping (movable boxes, Task 6) ──────────────────────
+//
+// With exactly one element pointed and no box open, eight handles sit on its outline. Dragging
+// one sets the element's own width and height and keeps its footprint (the margins, flex none,
+// max-width none, and a translate that keeps the opposite edge still), so nothing else moves.
+// While moving or resizing, edges (and in a move, centres) snap within 6 slide px, and a pink
+// guide marks each active snap; Alt turns snapping off. Sources, in order of authority: the spec
+// (§4, §6.1, §6.4, §6.5, §8), then PLAN-CORRECTIONS C5, C12, C13, C18 and the Addendum (Task 5),
+// then the task-6 brief (Step 1), then the Task 5 rulings L1–L17, then the Task 6 rulings H1–H12.
+// Each test name ends with its sources.
+//
+// Harness notes:
+//   - The harness stands in for the stage: it posts tellr:edit-pointed itself (setPointed), and
+//     nothing answers a press's edit-point, so the handles show on whatever a test points at.
+//   - drag() holds Alt unless { snap: true } (H9), so the resize tests' numbers carry no snap. The
+//     snapping tests pass snap: true, mostly on SNAP, whose boxes sit at whole px set by its CSS;
+//     snapTargets() applies H6's target rule to the frame's own boxes, and each snapping test checks
+//     the nearest pair it relies on first.
+//   - Expected posted strings come from the element's computed style read before the drag
+//     (resizeStart: S0, E, M0, t0) by H5's rules, rounded as the bridge rounds (px). "Every other
+//     element where it was" is every pointable that is neither the resized element nor inside it,
+//     each box within 0.5 px (H10).
+//   - A handle is pressed at its centre rounded to a whole px, unless a test says otherwise;
+//     handlePress checks that the frame's element there is that handle.
+
+type HandleName = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+/** H2: the handles, in the order they are created. */
+const HANDLE_ORDER: HandleName[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+
+const HANDLE_CURSOR: Record<HandleName, string> = {
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize',
+};
+
+const HANDLE_BORDER = '1px solid rgb(37, 99, 235)'; // #2563eb
+const GUIDE_PINK = 'rgb(236, 72, 153)'; // #ec4899
+
+/** The deck's own inline style on SNAP's .s-a. */
+const SNAP_A_STYLE = 'background:#dbeafe';
+
+/**
+ * Inline fixture for snapping (L17): absolute boxes at whole px set by the CSS, so every target is
+ * known. The root pads 50 px top and bottom and 70 px left and right, so its content box is
+ * x 70–1210, y 50–670 (C13: its padding box is the frame, inset by its padding). Each box's
+ * targets, left centre right | top middle bottom:
+ *   .s-a  70 150 230 | 140 180 220   (its left edge on the content box's; the deck's inline style)
+ *   .s-b  860 960 1060 | 300 360 420
+ *   .s-p  300 450 600 | 480 560 640   (it holds .s-c, centred in it)
+ *   .s-c  400 450 500 | 520 560 600
+ * `extra` adds slide HTML and its CSS.
+ */
+function snapSlide(extra: Slide = { html: '', css: '' }): Slide {
+  return {
+    html:
+      `<div class="slide"><div class="s-a" style="${SNAP_A_STYLE}">A</div><div class="s-b">B</div>` +
+      `<div class="s-p"><div class="s-c">C</div></div>${extra.html}</div>`,
+    css:
+      '.slide{display:block;padding:50px 70px}' +
+      '.s-a,.s-b,.s-p,.s-c{position:absolute;margin:0;background:#e5e7eb}' +
+      '.s-a{left:70px;top:140px;width:160px;height:80px}' +
+      '.s-b{left:860px;top:300px;width:200px;height:120px}' +
+      '.s-p{left:300px;top:480px;width:300px;height:160px}' +
+      '.s-c{left:100px;top:40px;width:100px;height:80px;background:#9ca3af}' +
+      extra.css,
+  };
+}
+
+const SNAP: Slide = snapSlide();
+
+/** Inline fixture: a 60×40 svg at (400, 200) and a 100 px box at (600, 330), on a root with no padding. */
+const RATIO_SNAP: Slide = {
+  html:
+    '<div class="slide"><svg class="q-icon" width="60" height="40"><rect width="60" height="40" fill="#2563eb"></rect>' +
+    '</svg><div class="q-box">Q</div></div>',
+  css:
+    '.slide{display:block}.q-icon{position:absolute;left:400px;top:200px}' +
+    '.q-box{position:absolute;left:600px;top:330px;width:100px;height:100px;background:#e5e7eb}',
+};
+
+/**
+ * Inline fixture: .c-chart holds only a canvas (with text nodes around it), .c-pair a canvas and a
+ * caption. Both are 200 px wide content-box blocks with a 20 px margin-bottom, in block flow from
+ * (40, 90): .c-chart is 200×100, .c-pair 200×120 below it.
+ */
+const CHARTS: Slide = {
+  html:
+    '<div class="slide"><h2 class="c-title">Charts</h2><div class="c-chart"> <canvas width="200" height="100"></canvas> </div>' +
+    '<div class="c-pair"><canvas width="200" height="100"></canvas><p class="c-cap">Caption</p></div></div>',
+  css:
+    '.slide{display:block;padding:40px}.c-title{margin:0 0 20px;height:30px;font-size:24px}' +
+    '.c-chart,.c-pair{width:200px;margin:0 0 20px}.c-chart canvas,.c-pair canvas{display:block}' +
+    '.c-cap{margin:0;height:20px}',
+};
+
+/**
+ * Inline fixture for the clamps: absolute content-box boxes with no padding or border, at whole px.
+ *   .k-box   200×120 at (860, 300)
+ *   .k-tiny  20×10 at (200, 200), smaller than the 24×16 minimum
+ *   .k-lim   200×60 at (200, 400), with min-width 120, min-height 40, max-height 100, max-width 220
+ */
+const CLAMP: Slide = {
+  html: '<div class="slide"><div class="k-box">Box</div><div class="k-tiny"></div><div class="k-lim">Limits</div></div>',
+  css:
+    '.slide{display:block}.k-box,.k-tiny,.k-lim{position:absolute;background:#e5e7eb}' +
+    '.k-box{left:860px;top:300px;width:200px;height:120px}' +
+    '.k-tiny{left:200px;top:200px;width:20px;height:10px}' +
+    '.k-lim{left:200px;top:400px;width:200px;height:60px;min-width:120px;min-height:40px;max-height:100px;max-width:220px}',
+};
+
+/** Inline fixture for H3: elements that take a width and height, and elements that do not. */
+const KINDS: Slide = {
+  html:
+    '<div class="slide"><p class="v-p">An icon <svg class="v-svg" width="30" height="20"><rect width="30" height="20" ' +
+    'fill="#2563eb"></rect></svg> in text.</p><div class="v-inline">Inline box</div> <div class="v-ib">Inline block</div>' +
+    '<div class="v-contents"><div class="v-in">Inside contents</div></div><div class="v-none">Hidden</div>' +
+    '<table class="v-table"><tbody><tr><td class="v-td">Cell</td></tr></tbody></table></div>',
+  css:
+    '.slide{display:block;padding:40px}.v-inline{display:inline}.v-ib{display:inline-block;width:160px}' +
+    '.v-contents{display:contents}.v-none{display:none}.v-table{margin-top:20px;border-collapse:collapse}.v-td{padding:6px}',
+};
+
+/** The stage's answer to a point (here the harness's own): tellr:edit-pointed with `ids`, settled. */
+async function setPointed(page: Page, frame: FrameLocator, ids: string[]): Promise<void> {
+  await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-pointed', ids }]);
+}
+
+/** Sets an element's style attribute as the stage's edit-apply does, so the next gesture starts there. */
+async function applyStyle(page: Page, frame: FrameLocator, selector: string, style: string): Promise<void> {
+  const pointId = await pointIdOf(frame, selector);
+  await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-apply', items: [{ pointId, style }] }]);
+  expect(await slideAttr(frame, selector, 'style'), `${selector}: style after edit-apply`).toBe(style === '' ? null : style);
+}
+
+/** The point of r that handle h is centred on (H2). */
+function handleCentre(r: Rect, h: HandleName): Point {
+  return {
+    x: h.endsWith('w') ? r.x : h.endsWith('e') ? r.x + r.width : r.x + r.width / 2,
+    y: h.startsWith('n') ? r.y : h.startsWith('s') ? r.y + r.height : r.y + r.height / 2,
+  };
+}
+
+type HandleInfo = {
+  name: string | null;
+  inOverlay: boolean;
+  marked: boolean;
+  rect: Rect;
+  look: { background: string; border: string[]; pointerEvents: string; cursor: string };
+};
+
+/** Every [data-tellr-handle] in the frame, in document order. */
+async function handlesIn(frame: FrameLocator): Promise<HandleInfo[]> {
+  return frame.locator('body').evaluate(() =>
+    Array.from(document.querySelectorAll('[data-tellr-handle]')).map((el) => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        name: el.getAttribute('data-tellr-handle'),
+        inOverlay: el.closest('body > [data-tellr-overlay]') !== null,
+        marked:
+          el.hasAttribute('data-tellr-point') || el.hasAttribute('data-tellr-edit') || el.classList.contains('slide'),
+        rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+        look: {
+          background: cs.backgroundColor,
+          border: ['top', 'right', 'bottom', 'left'].map(
+            (side) =>
+              `${cs.getPropertyValue(`border-${side}-width`)} ${cs.getPropertyValue(`border-${side}-style`)} ` +
+              cs.getPropertyValue(`border-${side}-color`),
+          ),
+          pointerEvents: cs.pointerEvents,
+          cursor: cs.cursor,
+        },
+      };
+    }),
+  );
+}
+
+/**
+ * H2: exactly the eight handles of `selector`, in the order nw n ne e se s sw w, each an overlay
+ * part `size` slide px square, centred on its point of the element's box.
+ */
+async function expectHandles(frame: FrameLocator, selector: string, size = 10): Promise<void> {
+  const box = await rectOf(frame, selector);
+  const handles = await handlesIn(frame);
+  expect(handles.map((h) => h.name), `${selector}: its handles, in order`).toEqual(HANDLE_ORDER);
+  for (const h of handles) {
+    const c = handleCentre(box, h.name as HandleName);
+    const what = `${selector}: the ${h.name} handle`;
+    expect(h.inOverlay, `${what} is in the overlay`).toBe(true);
+    expect(h.marked, `${what} is never a pointable, a unit or the slide`).toBe(false);
+    near(h.rect.width, size, 0.05, `${what} width`);
+    near(h.rect.height, size, 0.05, `${what} height`);
+    near(h.rect.x + h.rect.width / 2, c.x, 0.05, `${what} centre x`);
+    near(h.rect.y + h.rect.height / 2, c.y, 0.05, `${what} centre y`);
+  }
+}
+
+async function expectNoHandles(frame: FrameLocator, what: string): Promise<void> {
+  expect((await handlesIn(frame)).map((h) => h.name), `no handles: ${what}`).toEqual([]);
+}
+
+/**
+ * Where to press a handle of `selector`: its centre on the element's box, rounded to a whole px,
+ * or `point` when given. A harness check: the frame's element at that point is that handle.
+ */
+async function handlePress(frame: FrameLocator, selector: string, handle: HandleName, point?: Point): Promise<Point> {
+  let p = point;
+  if (!p) {
+    const c = handleCentre(await rectOf(frame, selector), handle);
+    p = at(c.x, c.y);
+  }
+  const hit = await frame
+    .locator('body')
+    .evaluate((_body, q) => document.elementFromPoint(q.x, q.y)?.getAttribute('data-tellr-handle') ?? null, p);
+  expect(hit, `a press at (${p.x}, ${p.y}) lands on the ${handle} handle of ${selector}`).toBe(handle);
+  return p;
+}
+
+type Axis = { S0: number; E: number; B0: number; M0: number };
+type ResizeStart = { rect: Rect; x: Axis; y: Axis; t0: number[]; style: string | null };
+
+/**
+ * What H5 reads as a resize goes live: the element's box; per axis the computed size S0 (the CSS
+ * width / height), E (the padding and borders when box-sizing is content-box, else 0), B0 = S0 + E
+ * and the computed margin-right / margin-bottom M0; its translate t0 (none or px here); and its
+ * style attribute.
+ */
+async function resizeStart(frame: FrameLocator, selector: string): Promise<ResizeStart> {
+  const s = await frame
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const content = cs.boxSizing === 'content-box';
+      const n = (property: string) => parseFloat(cs.getPropertyValue(property));
+      const axis = (size: string, a: string, b: string, margin: string) => {
+        const S0 = n(size);
+        const E = content
+          ? n(`padding-${a}`) + n(`padding-${b}`) + n(`border-${a}-width`) + n(`border-${b}-width`)
+          : 0;
+        return { S0, E, B0: S0 + E, M0: n(margin) };
+      };
+      const r = el.getBoundingClientRect();
+      const parts = cs.translate === 'none' ? [] : cs.translate.split(' ');
+      const pxOf = (v: string | undefined) => (v === undefined ? 0 : v.endsWith('px') ? parseFloat(v) : NaN);
+      return {
+        rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+        x: axis('width', 'left', 'right', 'margin-right'),
+        y: axis('height', 'top', 'bottom', 'margin-bottom'),
+        t0: [pxOf(parts[0]), pxOf(parts[1])],
+        style: el.getAttribute('style'),
+      };
+    });
+  // Harness: every number is finite, and B0 is the element's box.
+  for (const v of [s.x.S0, s.x.E, s.x.M0, s.y.S0, s.y.E, s.y.M0, ...s.t0]) {
+    expect(Number.isFinite(v), `${selector}: the resize start ${JSON.stringify(s)}`).toBe(true);
+  }
+  near(s.x.B0, s.rect.width, 0.05, `${selector}: B0 is its box's width`);
+  near(s.y.B0, s.rect.height, 0.05, `${selector}: B0 is its box's height`);
+  return s;
+}
+
+/** A whole px the way the bridge writes one (H5, C5): Math.round, and never -0px. */
+function px(n: number): string {
+  const r = Math.round(n);
+  return `${r === 0 ? 0 : r}px`;
+}
+
+/**
+ * H5's posted styles: for each axis set, its whole-px size S and the margin that keeps the
+ * footprint, M = round(M0 + S0 − S); flex and max-width none whenever the width is set; and the
+ * translate, in whole px, only when it differs from round(t0).
+ */
+function resizeStyles(
+  start: ResizeStart,
+  set: { width?: number; height?: number; translate?: number[] },
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (set.width !== undefined) {
+    out.width = px(set.width);
+    out['margin-right'] = px(start.x.M0 + start.x.S0 - Math.round(set.width));
+    out.flex = 'none';
+    out['max-width'] = 'none';
+  }
+  if (set.height !== undefined) {
+    out.height = px(set.height);
+    out['margin-bottom'] = px(start.y.M0 + start.y.S0 - Math.round(set.height));
+  }
+  if (set.translate) {
+    const [x, y] = set.translate.map((v) => Math.round(v));
+    if (x !== Math.round(start.t0[0]) || y !== Math.round(start.t0[1])) out.translate = `${px(x)} ${px(y)}`;
+  }
+  return out;
+}
+
+/**
+ * An edit-layout-change {kind: 'resize'} holding one item: the element's point id, its box now
+ * (after the release) and exactly `styles` (H5, H11). The stage's own checks take it as posted:
+ * parseBridgeMessage returns it whole, and validateHandStyles returns its styles unchanged, so
+ * every value is already canonical (C5, Global Constraints).
+ */
+async function expectResize(
+  page: Page,
+  frame: FrameLocator,
+  change: Msg,
+  selector: string,
+  styles: Record<string, string>,
+): Promise<void> {
+  expect(Object.keys(change).sort(), 'edit-layout-change keys').toEqual(['items', 'kind', 'type']);
+  expect(change.kind, 'edit-layout-change kind').toBe('resize');
+  const items = change.items as Array<Record<string, unknown>>;
+  expect(items.map((item) => item.pointId), 'one item: the resized element').toEqual([await pointIdOf(frame, selector)]);
+  expect(Object.keys(items[0]).sort(), `${selector}: item keys`).toEqual(['pointId', 'rect', 'styles']);
+  expect(items[0].styles, `${selector}: styles`).toEqual(styles);
+  expectRect(items[0].rect, await rectOf(frame, selector), `${selector} after the release`);
+  const checked = await page.evaluate(async (m) => {
+    const protocol = await import('/src/services/editBridgeProtocol.ts');
+    const hand = await import('/src/services/handLayout.ts');
+    const item = (m as unknown as { items: Array<{ styles: unknown }> }).items[0];
+    return { parsed: protocol.parseBridgeMessage(m), styles: hand.validateHandStyles(item.styles) };
+  }, change);
+  expect(checked.parsed, 'parseBridgeMessage accepts it whole').toEqual(change);
+  expect(checked.styles, 'validateHandStyles accepts its styles as posted').toEqual(styles);
+}
+
+/** The box of every pointable that is neither `selector` nor inside it, by point id. */
+async function boxesOutside(frame: FrameLocator, selector: string): Promise<Record<string, Rect>> {
+  return frame
+    .locator(selector)
+    .first()
+    .evaluate((target) => {
+      const out: Record<string, { x: number; y: number; width: number; height: number }> = {};
+      for (const el of Array.from(document.querySelectorAll('[data-tellr-point]'))) {
+        if (target.contains(el)) continue;
+        const r = el.getBoundingClientRect();
+        out[el.getAttribute('data-tellr-point')!] = { x: r.x, y: r.y, width: r.width, height: r.height };
+      }
+      return out;
+    });
+}
+
+/** H10: the same pointables, each box within 0.5 px of where it was. */
+function expectBoxesKept(after: Record<string, Rect>, before: Record<string, Rect>, what: string): void {
+  expect(Object.keys(after).sort(), `${what}: the same pointables`).toEqual(Object.keys(before).sort());
+  for (const [id, was] of Object.entries(before)) {
+    for (const key of ['x', 'y', 'width', 'height'] as const) {
+      const got = after[id][key];
+      expect(Math.abs(got - was[key]), `${what}: pointable ${id} ${key} is ${got}, was ${was[key]}`).toBeLessThanOrEqual(0.5);
+    }
+  }
+}
+
+/** How many lines the element's text sits on: the distinct tops of its line boxes. */
+async function lineCount(frame: FrameLocator, selector: string): Promise<number> {
+  return frame
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top))).size;
+    });
+}
+
+type GuideInfo = { axis: string | null; inOverlay: boolean; rect: Rect; background: string; pointerEvents: string };
+
+/** Every [data-tellr-guide] in the frame. */
+async function guidesIn(frame: FrameLocator): Promise<GuideInfo[]> {
+  return frame.locator('body').evaluate(() =>
+    Array.from(document.querySelectorAll('[data-tellr-guide]')).map((el) => {
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return {
+        axis: el.getAttribute('data-tellr-guide'),
+        inOverlay: el.closest('body > [data-tellr-overlay]') !== null,
+        rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+        background: cs.backgroundColor,
+        pointerEvents: cs.pointerEvents,
+      };
+    }),
+  );
+}
+
+/**
+ * H7: exactly one guide per [axis, coordinate] in `expected`, each an overlay part marking that x
+ * (a vertical line the slide's whole height) or that y (a horizontal line its whole width),
+ * 1 screen px (1 / scale slide px) thick, centred on the coordinate and kept inside the slide,
+ * #ec4899, and never hit-testable.
+ */
+async function expectGuides(
+  frame: FrameLocator,
+  expected: Array<['x' | 'y', number]>,
+  what: string,
+  scale = 1,
+): Promise<void> {
+  const t = 1 / scale;
+  const want = expected.map(([axis, c]) => ({
+    axis,
+    rect:
+      axis === 'x'
+        ? { x: Math.min(Math.max(c - t / 2, 0), 1280 - t), y: 0, width: t, height: 720 }
+        : { x: 0, y: Math.min(Math.max(c - t / 2, 0), 720 - t), width: 1280, height: t },
+  }));
+  const order = (g: { axis: string | null; rect: Rect }) => (g.axis === 'x' ? g.rect.x : 10000 + g.rect.y);
+  want.sort((a, b) => order(a) - order(b));
+  const got = (await guidesIn(frame)).sort((a, b) => order(a) - order(b));
+  expect(
+    got.map((g) => g.axis),
+    `${what}: the guides' axes (wanted ${JSON.stringify(expected)}, got ${JSON.stringify(got.map((g) => g.rect))})`,
+  ).toEqual(want.map((g) => g.axis));
+  got.forEach((g, i) => {
+    const label = `${what}: the ${g.axis} guide ${i}`;
+    expect(g.inOverlay, `${label} is in the overlay`).toBe(true);
+    expect(g.background, `${label} colour`).toBe(GUIDE_PINK);
+    expect(g.pointerEvents, `${label} pointer-events`).toBe('none');
+    for (const key of ['x', 'y', 'width', 'height'] as const) near(g.rect[key], want[i].rect[key], 0.05, `${label} ${key}`);
+  });
+}
+
+/**
+ * H6's snap targets for a gesture moving `moving`: x 0, 640, 1280 and y 0, 360, 720; the slide
+ * root's content box edges (its padding box, C13, inset by its padding); and the left, centre and
+ * right x and top, middle and bottom y of every pointable with boxes that is not a moving element,
+ * around one or inside one. Used to check a test's intended nearest pair.
+ */
+async function snapTargets(frame: FrameLocator, moving: string[]): Promise<{ x: number[]; y: number[] }> {
+  return frame.locator('body').evaluate((_body, selectors) => {
+    const movers = selectors.map((s) => document.querySelector(s)!);
+    const x = [0, 640, 1280];
+    const y = [0, 360, 720];
+    const root = document.querySelector('.slide') as HTMLElement;
+    const cs = getComputedStyle(root);
+    const r = root.getBoundingClientRect();
+    const left = r.left + root.clientLeft + parseFloat(cs.paddingLeft);
+    const top = r.top + root.clientTop + parseFloat(cs.paddingTop);
+    x.push(left, r.left + root.clientLeft + root.clientWidth - parseFloat(cs.paddingRight));
+    y.push(top, r.top + root.clientTop + root.clientHeight - parseFloat(cs.paddingBottom));
+    for (const el of Array.from(document.querySelectorAll('[data-tellr-point]'))) {
+      if (el.getClientRects().length === 0) continue;
+      if (movers.some((m) => m.contains(el) || el.contains(m))) continue;
+      const b = el.getBoundingClientRect();
+      x.push(b.left, b.left + b.width / 2, b.right);
+      y.push(b.top, b.top + b.height / 2, b.bottom);
+    }
+    return { x, y };
+  }, moving);
+}
+
+/** The (candidate, target) pair at the smallest distance on one axis (H6). */
+function nearestPair(candidates: number[], targets: number[]): { candidate: number; target: number; distance: number } {
+  let best = { candidate: NaN, target: NaN, distance: Infinity };
+  for (const candidate of candidates) {
+    for (const target of targets) {
+      const distance = Math.abs(target - candidate);
+      if (distance < best.distance) best = { candidate, target, distance };
+    }
+  }
+  return best;
+}
+
+test.describe('edit bridge: resize handles and snapping (movable boxes, Task 6)', () => {
+  // ── handles ──
+
+  test('no handles with two pointed; eight with one, on its box, and none while a box is open, after edit-pointed [] or with layout mode off (brief Step 1, spec §6.4, §8, H2, L1)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_1);
+    const thirdId = await pointIdOf(frame, CARD_3);
+    const noteId = await pointIdOf(frame, '.ad-note');
+    const noteUnit = await editIdOf(frame, '.ad-note');
+    await page.mouse.move(1500, 850); // off the frame: no hover outline
+    const reference = await slideBoxes(frame);
+    await expectNoHandles(frame, 'nothing pointed');
+
+    await setPointed(page, frame, [cardId]);
+    await expectHandles(frame, CARD_1);
+    // H2's look, inline on overlay parts (L1): a white square with a 1 px #2563eb border,
+    // hit-testable, with its resize cursor. Drawing them moves nothing (spec §8).
+    for (const h of await handlesIn(frame)) {
+      expect(h.look, `the ${h.name} handle's look`).toEqual({
+        background: 'rgb(255, 255, 255)',
+        border: [HANDLE_BORDER, HANDLE_BORDER, HANDLE_BORDER, HANDLE_BORDER],
+        pointerEvents: 'auto',
+        cursor: HANDLE_CURSOR[h.name as HandleName],
+      });
+    }
+    expect(await slideBoxes(frame)).toEqual(reference);
+
+    await setPointed(page, frame, [cardId, thirdId]);
+    await expectNoHandles(frame, 'two pointed');
+    await setPointed(page, frame, [thirdId]);
+    await expectHandles(frame, CARD_3);
+    await setPointed(page, frame, []);
+    await expectNoHandles(frame, 'after edit-pointed []');
+    await setPointed(page, frame, ['999']);
+    await expectNoHandles(frame, 'an id no element carries');
+
+    // A box open: no handles, the grab band instead. Closed again: the handles are back.
+    await setPointed(page, frame, [noteId]);
+    await expectHandles(frame, '.ad-note');
+    const p = await pointOnText(frame, '.ad-note', 'medians');
+    await page.mouse.click(p.x, p.y);
+    await waitForMsg(page, 'edit-start for the note', isType('start', noteUnit));
+    await expectNoHandles(frame, 'a box is open');
+    await expect(frame.locator('[data-tellr-band]')).toHaveCount(4);
+    await page.keyboard.press('Escape');
+    await waitForMsg(page, 'edit-end for the note', isType('end', noteUnit));
+    await expect(frame.locator('[data-tellr-band]')).toHaveCount(0);
+    await expectHandles(frame, '.ad-note');
+
+    // Layout mode off: none. On again: back.
+    await postFromParentAndSettle(page, frame, [LAYOUT_OFF]);
+    await expectNoHandles(frame, 'layout mode off');
+    await postFromParentAndSettle(page, frame, [LAYOUT_ON]);
+    await expectHandles(frame, '.ad-note');
+  });
+
+  test('the handles follow their element: every live write of a move, its release and an edit-apply (H2)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const thirdId = await pointIdOf(frame, CARD_3);
+    await setPointed(page, frame, [thirdId]);
+    await expectHandles(frame, CARD_3);
+    const before = await rectOf(frame, CARD_3);
+    const press = await paddingPoint(frame, CARD_3);
+    await expectPressOn(frame, press, CARD_3);
+    const from = (await msgs(page)).length;
+
+    await drag(page, press, at(press.x + 40, press.y + 20), { release: false });
+    near((await rectOf(frame, CARD_3)).x, before.x + 40, 0.01, 'the card follows the pointer');
+    await expectHandles(frame, CARD_3);
+    await page.mouse.up();
+    await waitForMsg(page, 'edit-layout-change for the card', isType('layout-change'), from);
+    await expectHandles(frame, CARD_3);
+
+    await postFromParentAndSettle(page, frame, [
+      { type: 'tellr:edit-apply', items: [{ pointId: thirdId, style: 'translate: -30px 10px' }] },
+    ]);
+    near((await rectOf(frame, CARD_3)).x, before.x - 30, 0.01, 'the card after edit-apply');
+    await expectHandles(frame, CARD_3);
+  });
+
+  test('a handle is 10 screen px: 20 slide px at scale 0.5 and 5 at scale 2, and a press anywhere on it resizes (H2, Global Constraints)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_1);
+    await setPointed(page, frame, [cardId]);
+    await expectHandles(frame, CARD_1, 10);
+
+    await postFromParentAndSettle(page, frame, [{ ...LAYOUT_ON, scale: 0.5 }]);
+    await expectHandles(frame, CARD_1, 20);
+    // 8 px right of the e handle's centre is on a 20 px handle; a 10 px one ends 5 px from it.
+    const start = await resizeStart(frame, CARD_1);
+    const c = handleCentre(start.rect, 'e');
+    const press = await handlePress(frame, CARD_1, 'e', at(c.x + 8, c.y));
+    const from = (await msgs(page)).length;
+    await drag(page, press, at(press.x - 60, press.y));
+    const { msg } = await waitForMsg(page, 'edit-layout-change at scale 0.5', isType('layout-change'), from);
+    await expectResize(
+      page,
+      frame,
+      msg,
+      CARD_1,
+      resizeStyles(start, { width: Math.round(start.x.B0 - 60 - start.x.E), height: Math.round(start.y.S0) }),
+    );
+
+    await postFromParentAndSettle(page, frame, [{ ...LAYOUT_ON, scale: 2 }]);
+    await expectHandles(frame, CARD_1, 5);
+  });
+
+  test('no handles on an element that takes no width or height: a table part, a non-replaced inline box, display contents or none (H3)', async ({ page }) => {
+    const frame = await mountLayout(page, KINDS);
+    const cases: Array<{ selector: string; display: string; resizable: boolean }> = [
+      { selector: '.v-p', display: 'block', resizable: true },
+      { selector: '.v-svg', display: 'inline', resizable: true }, // replaced: it takes a size
+      { selector: '.v-inline', display: 'inline', resizable: false },
+      { selector: '.v-ib', display: 'inline-block', resizable: true },
+      { selector: '.v-contents', display: 'contents', resizable: false },
+      { selector: '.v-in', display: 'block', resizable: true },
+      { selector: '.v-none', display: 'none', resizable: false },
+      { selector: '.v-table', display: 'table', resizable: true },
+      { selector: '.v-table > tbody', display: 'table-row-group', resizable: false },
+      { selector: '.v-table tr', display: 'table-row', resizable: false },
+      { selector: '.v-td', display: 'table-cell', resizable: false },
+    ];
+    for (const c of cases) {
+      // Harness: the computed display each case is about.
+      expect(await computedOf(frame, c.selector, 'display'), `${c.selector}: display`).toBe(c.display);
+      const id = await pointIdOf(frame, c.selector);
+      await setPointed(page, frame, [id]);
+      // Its pointed outline is as it always is.
+      expect(await pointedOn(frame), `${c.selector}: pointed`).toEqual(asPointed([id]));
+      if (c.resizable) await expectHandles(frame, c.selector);
+      else await expectNoHandles(frame, `${c.selector}, display ${c.display}`);
+    }
+  });
+
+  test('a press on a handle points at its element, is never additive, opens no box, and the click that ends a resize is swallowed (H4, L3, L4)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const noteId = await pointIdOf(frame, '.ad-note');
+    await setPointed(page, frame, [noteId]);
+    await expectHandles(frame, '.ad-note');
+    const note = await rectOf(frame, '.ad-note');
+    const press = await handlePress(frame, '.ad-note', 'e');
+
+    // A click on the handle, plain, with Shift and with ⌘/Ctrl, and a 3 px drag (under the
+    // threshold): one plain edit-point each, for the note, and nothing more.
+    let from = (await msgs(page)).length;
+    await page.mouse.click(press.x, press.y);
+    await withKeys(page, ['Shift'], () => page.mouse.click(press.x, press.y));
+    await withKeys(page, ['ControlOrMeta'], () => page.mouse.click(press.x, press.y));
+    await drag(page, press, at(press.x - 3, press.y), { steps: 3 });
+    await flush(page);
+    let posted = (await msgs(page)).slice(from);
+    expect(withPoints(posted)).toEqual([`point:${noteId}`, `point:${noteId}`, `point:${noteId}`, `point:${noteId}`]);
+    for (const point of posted.filter(isType('point'))) {
+      expect(point).toMatchObject({ pointId: noteId, additive: false });
+      expectRect(point.rect, note, 'the note, pressed on its handle');
+    }
+    expect(layoutChanges(posted)).toEqual([]);
+    expect(await editables(frame)).toEqual([]);
+    expect(await slideAttr(frame, '.ad-note', 'style')).toBeNull();
+    await expectHandles(frame, '.ad-note');
+
+    // The slide's own script listens for clicks.
+    await frame.locator('body').evaluate(() => {
+      const w = window as unknown as { __clicks: string[] };
+      w.__clicks = [];
+      document.addEventListener('click', () => w.__clicks.push('document'));
+    });
+    const clicks = () =>
+      frame.locator('body').evaluate(() => (window as unknown as { __clicks: string[] }).__clicks.slice());
+
+    // A resize with Shift held: Shift changes nothing (H4), and the click that ends it is swallowed.
+    const start = await resizeStart(frame, '.ad-note');
+    from = (await msgs(page)).length;
+    await withKeys(page, ['Shift'], () => drag(page, press, at(press.x - 400, press.y)));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the note', isType('layout-change'), from);
+    await expectResize(
+      page,
+      frame,
+      msg,
+      '.ad-note',
+      resizeStyles(start, { width: Math.round(start.x.B0 - 400 - start.x.E), height: Math.round(start.y.S0) }),
+    );
+    await flush(page);
+    posted = (await msgs(page)).slice(from);
+    expect(withPoints(posted)).toEqual([`point:${noteId}`]);
+    expect(posted.find(isType('point'))).toMatchObject({ pointId: noteId, additive: false });
+    expect(await editables(frame)).toEqual([]);
+    expect(await clicks()).toEqual([]);
+
+    // Control: a click on the slide background still reaches the slide's script.
+    await expectPressOn(frame, at(1200, 700), null);
+    await page.mouse.click(1200, 700);
+    await expect.poll(clicks).toEqual(['document']);
+  });
+
+  // ── resizing ──
+
+  test('resize from the east handle leaves every other element where it was (brief Step 1, spec §4, §6.4, H4, H5, H10, H11, C5)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_1);
+    const caption = `${CARD_1} > .ad-cap`;
+    await setPointed(page, frame, [cardId]);
+    await expectHandles(frame, CARD_1);
+    const start = await resizeStart(frame, CARD_1);
+    // Harness: the deck's content-box flex item (flex: 1), padded and bordered, with no margin,
+    // translate or style of its own.
+    expect(await computedOf(frame, CARD_1, 'flex')).toBe('1 1 0%');
+    expect(start.style).toBeNull();
+    expect(start.t0).toEqual([0, 0]);
+    expect([start.x.M0, start.y.M0]).toEqual([0, 0]);
+    expect(start.x.E).toBeGreaterThan(36);
+    const others = await boxesOutside(frame, CARD_1);
+    expect(Object.keys(others).length, 'pointables outside the card').toBeGreaterThan(15);
+    const captionLines = await lineCount(frame, caption);
+    const captionBox = await rectOf(frame, caption);
+    const captionFont = await computedOf(frame, caption, 'font-size');
+    const press = await handlePress(frame, CARD_1, 'e');
+    const from = (await msgs(page)).length;
+
+    // 111 px left: the right edge follows, so B = B0 − 111 and S = round(B − E). The height is
+    // pinned at round(S0) (H5).
+    const d = -111;
+    await drag(page, press, at(press.x + d, press.y));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the resize', isType('layout-change'), from);
+    const width = Math.round(start.x.B0 + d - start.x.E);
+    await expectResize(page, frame, msg, CARD_1, resizeStyles(start, { width, height: Math.round(start.y.S0) }));
+    // Its width changed by the drag; its left edge and height stayed.
+    const after = await rectOf(frame, CARD_1);
+    near(after.width, width + start.x.E, 0.05, 'the card width after the resize');
+    near(after.x + after.width, start.rect.x + start.rect.width + d, 0.5, 'the right edge followed the pointer');
+    near(after.x, start.rect.x, 0.01, 'the left edge stayed');
+    near(after.height, start.rect.height, 0.5, 'the height stayed');
+    // Its text rewrapped inside the new width, at the same size (spec §6.4).
+    expect(await lineCount(frame, caption), 'the caption wraps onto more lines').toBeGreaterThan(captionLines);
+    expect((await rectOf(frame, caption)).height).toBeGreaterThan(captionBox.height);
+    expect(await computedOf(frame, caption, 'font-size')).toBe(captionFont);
+    // Every other element where it was (spec §4, H10).
+    expectBoxesKept(await boxesOutside(frame, CARD_1), others, 'after the resize');
+
+    // The press posted a plain edit-point for the card (H4), and nothing opened.
+    await flush(page);
+    const posted = (await msgs(page)).slice(from);
+    expect(withPoints(posted)).toEqual([`point:${cardId}`]);
+    const point = posted.find(isType('point'))!;
+    expect(point).toMatchObject({ pointId: cardId, additive: false });
+    expectRect(point.rect, start.rect, 'the pressed card');
+    expect(layoutChanges(posted)).toHaveLength(1);
+    expect(await editables(frame)).toEqual([]);
+    // The handles followed the card (H2).
+    await expectHandles(frame, CARD_1);
+  });
+
+  test('an edge drag pins the other dimension: a narrowed title keeps its height, so the content below stays (spec §4, §6.4, H5)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const titleId = await pointIdOf(frame, '.ad-title');
+    await setPointed(page, frame, [titleId]);
+    await expectHandles(frame, '.ad-title');
+    const start = await resizeStart(frame, '.ad-title');
+    // Harness: the title spans the content box, with the deck's 36 px margin-bottom.
+    near(start.rect.width, 1104, 0.01, 'the title width');
+    expect(start.y.M0).toBe(36);
+    const linesBefore = await lineCount(frame, '.ad-title');
+    const fontSize = await computedOf(frame, '.ad-title', 'font-size');
+    const others = await boxesOutside(frame, '.ad-title');
+    const press = await handlePress(frame, '.ad-title', 'e');
+    const from = (await msgs(page)).length;
+
+    await drag(page, press, at(press.x - 500, press.y));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the title', isType('layout-change'), from);
+    const width = Math.round(start.x.B0 - 500 - start.x.E);
+    // The height is posted too, at round(S0), its margin-bottom kept at M0 + S0 − S.
+    await expectResize(page, frame, msg, '.ad-title', resizeStyles(start, { width, height: Math.round(start.y.S0) }));
+    expect(await lineCount(frame, '.ad-title'), 'the title rewraps').toBeGreaterThan(linesBefore);
+    expect(await computedOf(frame, '.ad-title', 'font-size'), 'at its font size').toBe(fontSize);
+    near((await rectOf(frame, '.ad-title')).height, start.rect.height, 0.5, 'the title keeps its height');
+    expectBoxesKept(await boxesOutside(frame, '.ad-title'), others, 'the content around the title');
+  });
+
+  test('the w and n handles keep the opposite edge where it was through translate, and nothing else moves (spec §4, H5 anchor)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_1);
+    await setPointed(page, frame, [cardId]);
+    await expectHandles(frame, CARD_1);
+    let start = await resizeStart(frame, CARD_1);
+    let others = await boxesOutside(frame, CARD_1);
+    let press = await handlePress(frame, CARD_1, 'w');
+    let from = (await msgs(page)).length;
+
+    // 50 px right: the left edge follows, B = B0 − 50. In flow the card's layout left stays, so the
+    // translate moves it by the right edge's drift, B0 − (S + E).
+    await drag(page, press, at(press.x + 50, press.y));
+    let { msg } = await waitForMsg(page, 'edit-layout-change for the w handle', isType('layout-change'), from);
+    const width = Math.round(start.x.B0 - 50 - start.x.E);
+    const shift = start.x.B0 - (width + start.x.E);
+    await expectResize(
+      page,
+      frame,
+      msg,
+      CARD_1,
+      resizeStyles(start, { width, height: Math.round(start.y.S0), translate: [shift, 0] }),
+    );
+    expect(Math.round(shift), 'harness: the translate is posted').toBe(50);
+    let after = await rectOf(frame, CARD_1);
+    near(after.x + after.width, start.rect.x + start.rect.width, 0.5, 'the right edge stayed');
+    near(after.x, start.rect.x + 50, 0.5, 'the left edge followed the pointer');
+    near(after.y, start.rect.y, 0.01, 'the top stayed');
+    expectBoxesKept(await boxesOutside(frame, CARD_1), others, 'after the w handle');
+
+    // The note's n handle, 20 px up: the top follows, B = B0 + 20. Its layout top stays, so the
+    // translate lifts it by the bottom edge's drift, B0 − (S + E).
+    const noteId = await pointIdOf(frame, '.ad-note');
+    await setPointed(page, frame, [noteId]);
+    await expectHandles(frame, '.ad-note');
+    start = await resizeStart(frame, '.ad-note');
+    others = await boxesOutside(frame, '.ad-note');
+    press = await handlePress(frame, '.ad-note', 'n');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x, press.y - 20));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the n handle', isType('layout-change'), from));
+    const height = Math.round(start.y.B0 + 20 - start.y.E);
+    const lift = start.y.B0 - (height + start.y.E);
+    await expectResize(
+      page,
+      frame,
+      msg,
+      '.ad-note',
+      resizeStyles(start, { width: Math.round(start.x.S0), height, translate: [0, lift] }),
+    );
+    after = await rectOf(frame, '.ad-note');
+    near(after.y + after.height, start.rect.y + start.rect.height, 0.5, 'the bottom edge stayed');
+    near(after.y, start.rect.y - 20, 0.5, 'the top edge followed the pointer');
+    near(after.x, start.rect.x, 0.01, 'the left edge stayed');
+    expectBoxesKept(await boxesOutside(frame, '.ad-note'), others, 'after the n handle');
+    await flush(page);
+    expect(lifecycle(await msgs(page))).toEqual([]);
+  });
+
+  test("the gantt bar's s handle keeps its top edge under the deck's translateY(-50%) (H5 anchor, Review Focus 1)", async ({ page }) => {
+    const frame = await mountLayout(page, GANTT);
+    const barId = await pointIdOf(frame, GANTT_BAR);
+    await setPointed(page, frame, [barId]);
+    await expectHandles(frame, GANTT_BAR);
+    // Harness: the deck's transform lifts the 22 px bar by half its height; it has no translate.
+    expect(await computedOf(frame, GANTT_BAR, 'transform')).toBe('matrix(1, 0, 0, 1, 0, -11)');
+    const start = await resizeStart(frame, GANTT_BAR);
+    expect(start.t0).toEqual([0, 0]);
+    expect(start.y.B0).toBe(22);
+    const others = await boxesOutside(frame, GANTT_BAR);
+    const press = await handlePress(frame, GANTT_BAR, 's');
+    const from = (await msgs(page)).length;
+
+    await drag(page, press, at(press.x, press.y + 20));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the bar', isType('layout-change'), from);
+    // B = 22 + 20. The taller bar's translateY(-50%) would lift its top by half the growth; the
+    // translate puts it back down by that much.
+    const height = Math.round(start.y.B0 + 20 - start.y.E);
+    const drop = (height + start.y.E - start.y.B0) / 2;
+    await expectResize(
+      page,
+      frame,
+      msg,
+      GANTT_BAR,
+      resizeStyles(start, { width: Math.round(start.x.S0), height, translate: [0, drop] }),
+    );
+    const after = await rectOf(frame, GANTT_BAR);
+    near(after.y, start.rect.y, 0.5, 'the top edge stayed');
+    near(after.height, 42, 0.01, 'the bar is 42 px tall');
+    near(after.x, start.rect.x, 0.01, 'the left edge stayed');
+    // The deck's own transform stays: now half of 42.
+    expect(await computedOf(frame, GANTT_BAR, 'transform')).toBe('matrix(1, 0, 0, 1, 0, -21)');
+    expect(await slideAttr(frame, GANTT_BAR, 'style')).not.toContain('transform');
+    expectBoxesKept(await boxesOutside(frame, GANTT_BAR), others, 'after the bar resize');
+  });
+
+  test('a corner on an image keeps its ratio, and an edge stretches one dimension (brief Step 1, spec §6.4, H5, C12)', async ({ page }) => {
+    const frame = await mountLayout(page, MEASURE);
+    const iconId = await pointIdOf(frame, '.m-icon');
+    await setPointed(page, frame, [iconId]);
+    await expectHandles(frame, '.m-icon');
+    // Harness: the 40×30 svg with its translate of 7px 5px, shown at (64, 122).
+    const style = (await slideAttr(frame, '.m-icon', 'style'))!;
+    expectRect(await rectOf(frame, '.m-icon'), { x: 64, y: 122, width: 40, height: 30 }, 'the svg');
+    let start = await resizeStart(frame, '.m-icon');
+    expect(start.t0).toEqual([7, 5]);
+
+    // se by (20, 3): x's candidate ratio, 60/40, is farther from 1 than y's, 33/30, so it sets the
+    // scale for both: 1.5, so 60×45. The left and top stay: no translate is posted.
+    let press = await handlePress(frame, '.m-icon', 'se');
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 20, press.y + 3));
+    let { msg } = await waitForMsg(page, 'edit-layout-change for se', isType('layout-change'), from);
+    await expectResize(page, frame, msg, '.m-icon', resizeStyles(start, { width: 60, height: 45, translate: [7, 5] }));
+    expectRect(await rectOf(frame, '.m-icon'), { x: 64, y: 122, width: 60, height: 45 }, 'the svg after se');
+
+    // nw by (−20, 2): the same scale from the other corner. The right and bottom stay, so the
+    // translate moves it by their drift: 7 − 20 and 5 − 15.
+    await applyStyle(page, frame, '.m-icon', style);
+    await expectHandles(frame, '.m-icon');
+    start = await resizeStart(frame, '.m-icon');
+    press = await handlePress(frame, '.m-icon', 'nw');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x - 20, press.y + 2));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for nw', isType('layout-change'), from));
+    await expectResize(page, frame, msg, '.m-icon', resizeStyles(start, { width: 60, height: 45, translate: [-13, -10] }));
+    expectRect(await rectOf(frame, '.m-icon'), { x: 44, y: 107, width: 60, height: 45 }, 'the svg after nw');
+
+    // e by 20: an edge stretches one dimension; the height stays 30.
+    await applyStyle(page, frame, '.m-icon', style);
+    start = await resizeStart(frame, '.m-icon');
+    press = await handlePress(frame, '.m-icon', 'e');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 20, press.y));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for e', isType('layout-change'), from));
+    await expectResize(page, frame, msg, '.m-icon', resizeStyles(start, { width: 60, height: 30 }));
+    expectRect(await rectOf(frame, '.m-icon'), { x: 64, y: 122, width: 60, height: 30 }, 'the svg after e');
+  });
+
+  test('a corner keeps the ratio of an element whose only element child is a canvas, and of no other box (H5)', async ({ page }) => {
+    const frame = await mountLayout(page, CHARTS);
+    const chartId = await pointIdOf(frame, '.c-chart');
+    const pairId = await pointIdOf(frame, '.c-pair');
+    // Harness: where CHARTS' CSS puts them.
+    expectRect(await rectOf(frame, '.c-chart'), { x: 40, y: 90, width: 200, height: 100 }, '.c-chart');
+    expectRect(await rectOf(frame, '.c-pair'), { x: 40, y: 210, width: 200, height: 120 }, '.c-pair');
+
+    // se by (100, 10) on the chart: x's 300/200 drives, so the scale is 1.5 for both: 300×150. The
+    // margin-bottom (M0 = 20) keeps its footprint, so the pair below stays.
+    await setPointed(page, frame, [chartId]);
+    await expectHandles(frame, '.c-chart');
+    let start = await resizeStart(frame, '.c-chart');
+    const others = await boxesOutside(frame, '.c-chart');
+    let press = await handlePress(frame, '.c-chart', 'se');
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 100, press.y + 10));
+    let { msg } = await waitForMsg(page, 'edit-layout-change for the chart', isType('layout-change'), from);
+    await expectResize(page, frame, msg, '.c-chart', resizeStyles(start, { width: 300, height: 150 }));
+    expectBoxesKept(await boxesOutside(frame, '.c-chart'), others, 'after the chart resize');
+
+    // The same corner on a box holding a canvas and a caption: each axis follows the pointer.
+    await setPointed(page, frame, [pairId]);
+    await expectHandles(frame, '.c-pair');
+    start = await resizeStart(frame, '.c-pair');
+    press = await handlePress(frame, '.c-pair', 'se');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 100, press.y + 10));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the pair', isType('layout-change'), from));
+    await expectResize(page, frame, msg, '.c-pair', resizeStyles(start, { width: 300, height: 130 }));
+  });
+
+  test('resize is clamped to 24×16 and to the slide (brief Step 1, H5 clamps)', async ({ page }) => {
+    const frame = await mountLayout(page, CLAMP);
+    const boxId = await pointIdOf(frame, '.k-box');
+    await setPointed(page, frame, [boxId]);
+    await expectHandles(frame, '.k-box');
+    expectRect(await rectOf(frame, '.k-box'), { x: 860, y: 300, width: 200, height: 120 }, 'harness: .k-box');
+    const cases: Array<{
+      what: string;
+      handle: HandleName;
+      press?: Point;
+      to: Point;
+      set: { width?: number; height?: number; translate?: number[] };
+      box: Rect;
+    }> = [
+      // Far up and left: the border box stops at 24×16.
+      { what: 'se, far up-left', handle: 'se', to: at(560, 120), set: { width: 24, height: 16 }, box: { x: 860, y: 300, width: 24, height: 16 } },
+      // Far right: the right edge stops at 1280.
+      { what: 'e, far right', handle: 'e', to: at(1460, 360), set: { width: 420, height: 120 }, box: { x: 860, y: 300, width: 420, height: 120 } },
+      // Far down: the bottom edge stops at 720.
+      { what: 's, far down', handle: 's', to: at(960, 820), set: { width: 200, height: 420 }, box: { x: 860, y: 300, width: 200, height: 420 } },
+      // Pressed 4 px right of the w handle's centre, so the pointer at x 0 is 4 px past the edge:
+      // the left edge stops at 0, and the translate keeps the right edge.
+      { what: 'w, past the left edge', handle: 'w', press: at(864, 360), to: at(0, 360), set: { width: 1060, height: 120, translate: [-860, 0] }, box: { x: 0, y: 300, width: 1060, height: 120 } },
+      // Likewise at the top.
+      { what: 'n, past the top edge', handle: 'n', press: at(960, 304), to: at(960, 0), set: { width: 200, height: 420, translate: [0, -300] }, box: { x: 860, y: 0, width: 200, height: 420 } },
+    ];
+    for (const c of cases) {
+      await applyStyle(page, frame, '.k-box', '');
+      await expectHandles(frame, '.k-box');
+      const start = await resizeStart(frame, '.k-box');
+      const press = await handlePress(frame, '.k-box', c.handle, c.press);
+      const from = (await msgs(page)).length;
+      await drag(page, press, c.to);
+      const { msg } = await waitForMsg(page, `edit-layout-change for ${c.what}`, isType('layout-change'), from);
+      await expectResize(page, frame, msg, '.k-box', resizeStyles(start, c.set));
+      expectRect(await rectOf(frame, '.k-box'), c.box, `.k-box after ${c.what}`);
+    }
+
+    // An element already smaller than the minimum can grow, but never shrinks.
+    const tinyId = await pointIdOf(frame, '.k-tiny');
+    await setPointed(page, frame, [tinyId]);
+    await expectHandles(frame, '.k-tiny');
+    const start = await resizeStart(frame, '.k-tiny');
+    expectRect(start.rect, { x: 200, y: 200, width: 20, height: 10 }, 'harness: .k-tiny');
+    const press = await handlePress(frame, '.k-tiny', 'se');
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x - 50, press.y - 50));
+    await flush(page);
+    expect(layoutChanges((await msgs(page)).slice(from)), 'a shrink below 20×10 changes nothing').toEqual([]);
+    expect(await slideAttr(frame, '.k-tiny', 'style')).toBeNull();
+    expectRect(await rectOf(frame, '.k-tiny'), start.rect, '.k-tiny after the shrink');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 30, press.y + 20));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for .k-tiny growing', isType('layout-change'), from);
+    await expectResize(page, frame, msg, '.k-tiny', resizeStyles(start, { width: 50, height: 30 }));
+  });
+
+  test("a resize keeps to the element's own px min-width, min-height and max-height, and lifts its max-width (H5 clamps)", async ({ page }) => {
+    const frame = await mountLayout(page, CLAMP);
+    const limId = await pointIdOf(frame, '.k-lim');
+    await setPointed(page, frame, [limId]);
+    expectRect(await rectOf(frame, '.k-lim'), { x: 200, y: 400, width: 200, height: 60 }, 'harness: .k-lim');
+    const cases: Array<{ what: string; handle: HandleName; by: Point; width: number; height: number }> = [
+      { what: 'e by −150: min-width 120', handle: 'e', by: { x: -150, y: 0 }, width: 120, height: 60 },
+      { what: "e by +100: past the deck's max-width 220", handle: 'e', by: { x: 100, y: 0 }, width: 300, height: 60 },
+      { what: 's by +100: max-height 100', handle: 's', by: { x: 0, y: 100 }, width: 200, height: 100 },
+      { what: 's by −50: min-height 40', handle: 's', by: { x: 0, y: -50 }, width: 200, height: 40 },
+    ];
+    for (const c of cases) {
+      await applyStyle(page, frame, '.k-lim', '');
+      await expectHandles(frame, '.k-lim');
+      const start = await resizeStart(frame, '.k-lim');
+      const press = await handlePress(frame, '.k-lim', c.handle);
+      const from = (await msgs(page)).length;
+      await drag(page, press, at(press.x + c.by.x, press.y + c.by.y));
+      const { msg } = await waitForMsg(page, `edit-layout-change for ${c.what}`, isType('layout-change'), from);
+      await expectResize(page, frame, msg, '.k-lim', resizeStyles(start, { width: c.width, height: c.height }));
+      // What is posted is what renders.
+      expectRect(await rectOf(frame, '.k-lim'), { x: 200, y: 400, width: c.width, height: c.height }, `.k-lim after ${c.what}`);
+    }
+  });
+
+  test("an undragged dimension outside the value range is neither pinned nor posted: the dashed arrow's 0 px height (H5)", async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const arrowId = await pointIdOf(frame, '.ad-darrow');
+    await setPointed(page, frame, [arrowId]);
+    await expectHandles(frame, '.ad-darrow');
+    const start = await resizeStart(frame, '.ad-darrow');
+    // Harness: a 0 px tall flex item under a 2 px dashed top border.
+    expect(start.y.S0).toBe(0);
+    expect(start.x.E).toBe(0);
+    const others = await boxesOutside(frame, '.ad-darrow');
+    // The box is 2 px tall, so its right-hand handles overlap: ne, e and se are centred 1 px apart,
+    // and a later one lies over an earlier one. Hit testing uses their pixel-snapped boxes, whose
+    // tops are round(top − 5), round(top − 4) and round(top − 3), so the px row round(top − 4) is on
+    // the e handle and not yet on se.
+    const c = handleCentre(start.rect, 'e');
+    const press = await handlePress(frame, '.ad-darrow', 'e', { x: Math.round(c.x), y: Math.round(start.rect.y - 4) });
+    const from = (await msgs(page)).length;
+    await drag(page, press, at(press.x - 40, press.y));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the arrow', isType('layout-change'), from);
+    // Width only: no height and no margin-bottom.
+    await expectResize(page, frame, msg, '.ad-darrow', resizeStyles(start, { width: Math.round(start.x.B0 - 40) }));
+    expectBoxesKept(await boxesOutside(frame, '.ad-darrow'), others, 'after the arrow resize');
+  });
+
+  test('switching layout mode off mid-resize restores the element exactly, takes its guides and handles away, and posts nothing (H8, spec §6.1, L8)', async ({ page }) => {
+    const frame = await mountLayout(page, SNAP);
+    // One element with the deck's own style attribute, one with none (restored as none, not as an
+    // empty attribute).
+    const cases = [
+      // 67 px right: the right edge, 297, snaps to .s-p's left, 300.
+      { selector: '.s-a', style: SNAP_A_STYLE as string | null, by: 67, edge: 297, target: 300 },
+      // 147 px right: the right edge, 1207, snaps to the content box's right edge, 1210.
+      { selector: '.s-b', style: null, by: 147, edge: 1207, target: 1210 },
+    ];
+    for (const c of cases) {
+      const id = await pointIdOf(frame, c.selector);
+      await setPointed(page, frame, [id]);
+      await expectHandles(frame, c.selector);
+      expect(await slideAttr(frame, c.selector, 'style'), `${c.selector}: style before`).toBe(c.style);
+      const before = await rectOf(frame, c.selector);
+      expect(nearestPair([c.edge], (await snapTargets(frame, [c.selector])).x)).toEqual({
+        candidate: c.edge,
+        target: c.target,
+        distance: 3,
+      });
+      const press = await handlePress(frame, c.selector, 'e');
+      const from = (await msgs(page)).length;
+
+      await drag(page, press, at(press.x + c.by, press.y), { snap: true, release: false });
+      near((await rectOf(frame, c.selector)).width, c.target - before.x, 0.01, `${c.selector}: mid-resize, snapped`);
+      await expectGuides(frame, [['x', c.target]], `${c.selector}: mid-resize`);
+      await expectHandles(frame, c.selector);
+
+      await postFromParentAndSettle(page, frame, [LAYOUT_OFF]);
+      expect(await slideAttr(frame, c.selector, 'style'), `${c.selector}: the style attribute, byte for byte`).toBe(c.style);
+      expectRect(await rectOf(frame, c.selector), before, `${c.selector} after the cancel`);
+      await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+      await expectGuides(frame, [], `${c.selector}: after the cancel`);
+      await expectNoHandles(frame, `${c.selector}: after the cancel`);
+
+      await page.mouse.up(); // the coming release does nothing
+      await flush(page);
+      const posted = (await msgs(page)).slice(from);
+      expect(layoutChanges(posted), `${c.selector}: no edit-layout-change`).toEqual([]);
+      expect(lifecycle(posted)).toEqual([]);
+      expect(await slideAttr(frame, c.selector, 'style'), `${c.selector}: style after the release`).toBe(c.style);
+
+      // On again: the handles are back on the element as it was, and no guide.
+      await postFromParentAndSettle(page, frame, [LAYOUT_ON]);
+      await expectHandles(frame, c.selector);
+      await expectGuides(frame, [], `${c.selector}: layout mode back on`);
+    }
+  });
+
+  test('a resize brought back to where it started restores the element exactly and posts nothing (H5 release)', async ({ page }) => {
+    const frame = await mountLayout(page, SNAP);
+    let press: Point;
+    let from: number;
+    // One element with the deck's own style attribute, one with none.
+    for (const c of [
+      { selector: '.s-a', style: SNAP_A_STYLE as string | null },
+      { selector: '.s-b', style: null },
+    ]) {
+      await setPointed(page, frame, [await pointIdOf(frame, c.selector)]);
+      await expectHandles(frame, c.selector);
+      const before = await rectOf(frame, c.selector);
+      // Harness: nothing to snap to within 6 px of the right edge's start, where the pointer returns.
+      expect(
+        nearestPair([before.x + before.width], (await snapTargets(frame, [c.selector])).x).distance,
+      ).toBeGreaterThan(6);
+      press = await handlePress(frame, c.selector, 'e');
+      from = (await msgs(page)).length;
+      await drag(page, press, at(press.x + 60, press.y), { release: false });
+      near((await rectOf(frame, c.selector)).width, before.width + 60, 0.01, `${c.selector}: the right edge follows`);
+      await page.mouse.move(press.x, press.y, { steps: 5 });
+      await page.mouse.up();
+      await flush(page);
+      expect(layoutChanges((await msgs(page)).slice(from)), `${c.selector}: nothing posted`).toEqual([]);
+      // The snapshot, byte for byte: not a CSSOM reserialisation, and no empty attribute.
+      expect(await slideAttr(frame, c.selector, 'style'), `${c.selector}: style`).toBe(c.style);
+      expectRect(await rectOf(frame, c.selector), before, `${c.selector} after the round trip`);
+      await expectHandles(frame, c.selector);
+      await expectGuides(frame, [], `${c.selector}: after the round trip`);
+    }
+
+    // In flow, with fractional sizes: card 2's sizes come back to round(S0), which counts as where it
+    // started, though S0 itself is not whole.
+    const mount = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(mount, CARD_2);
+    await setPointed(page, mount, [cardId]);
+    await expectHandles(mount, CARD_2);
+    const start = await resizeStart(mount, CARD_2);
+    expect(start.style).toBe(CARD_2_STYLE);
+    expect(nearestPair([start.rect.x + start.rect.width], (await snapTargets(mount, [CARD_2])).x).distance).toBeGreaterThan(6);
+    const others = await boxesOutside(mount, CARD_2);
+    press = await handlePress(mount, CARD_2, 'e');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x - 40, press.y), { release: false });
+    near((await rectOf(mount, CARD_2)).width, start.rect.width - 40, 0.5, 'card 2 follows the pointer');
+    await page.mouse.move(press.x, press.y, { steps: 5 });
+    await page.mouse.up();
+    await flush(page);
+    expect(layoutChanges((await msgs(page)).slice(from))).toEqual([]);
+    expect(await slideAttr(mount, CARD_2, 'style')).toBe(CARD_2_STYLE);
+    expectBoxesKept(await boxesOutside(mount, CARD_2), others, 'after the round trip');
+    expectRect(await rectOf(mount, CARD_2), start.rect, 'card 2 after the round trip');
+  });
+
+  // ── snapping and guides ──
+
+  test("snaps a box's centre to 640 and shows a guide during the drag, gone at the release (brief Step 1, spec §6.5, H6, H7)", async ({ page }) => {
+    const frame = await mountLayout(page, SNAP);
+    // Harness: the boxes where SNAP's CSS puts them, and the nearest pair of this drag.
+    expectRect(await rectOf(frame, '.s-a'), { x: 70, y: 140, width: 160, height: 80 }, '.s-a');
+    expectRect(await rectOf(frame, '.s-b'), { x: 860, y: 300, width: 200, height: 120 }, '.s-b');
+    expectRect(await rectOf(frame, '.s-p'), { x: 300, y: 480, width: 300, height: 160 }, '.s-p');
+    expectRect(await rectOf(frame, '.s-c'), { x: 400, y: 520, width: 100, height: 80 }, '.s-c');
+    const targets = await snapTargets(frame, ['.s-a']);
+    expect(nearestPair([557, 637, 717], targets.x)).toEqual({ candidate: 637, target: 640, distance: 3 });
+    expect(nearestPair([140, 180, 220], targets.y).distance).toBeGreaterThan(6);
+    const press = at(150, 180);
+    await expectPressOn(frame, press, '.s-a');
+    const from = (await msgs(page)).length;
+
+    // 487 px right: the centre, at 637, snaps 3 px on to 640.
+    await drag(page, press, at(press.x + 487, press.y), { snap: true, release: false });
+    near((await rectOf(frame, '.s-a')).x, 560, 0.01, 'during the drag, the centre is on 640');
+    await expectGuides(frame, [['x', 640]], 'during the drag');
+    await page.mouse.up();
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the snapped move', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: '.s-a', translate: '490px 0px' }]);
+    await expectGuides(frame, [], 'after the release');
+  });
+
+  test('Alt turns snapping off: the same drag with Alt is not snapped and draws no guide, read on every mousemove, in a move and a resize (brief Step 1, H6, H7)', async ({ page }) => {
+    const frame = await mountLayout(page, SNAP);
+    const press = at(150, 180);
+    await expectPressOn(frame, press, '.s-a');
+
+    // The same 487 px drag with Alt held throughout (drag's default): unsnapped, no guide.
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 487, press.y), { release: false });
+    near((await rectOf(frame, '.s-a')).x, 557, 0.01, 'during the Alt drag, unsnapped');
+    await expectGuides(frame, [], 'during the Alt drag');
+    await page.mouse.up();
+    let { msg } = await waitForMsg(page, 'edit-layout-change for the Alt drag', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: '.s-a', translate: '487px 0px' }]);
+    await expectGuides(frame, [], 'after the Alt drag');
+
+    // Alt pressed and released mid-drag: each mousemove reads it.
+    await applyStyle(page, frame, '.s-a', SNAP_A_STYLE);
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 487, press.y), { snap: true, release: false });
+    near((await rectOf(frame, '.s-a')).x, 560, 0.01, 'snapped');
+    await expectGuides(frame, [['x', 640]], 'snapped');
+    await page.keyboard.down('Alt');
+    await page.mouse.move(press.x + 488, press.y);
+    near((await rectOf(frame, '.s-a')).x, 558, 0.01, 'Alt down: unsnapped');
+    await expectGuides(frame, [], 'Alt down');
+    await page.keyboard.up('Alt');
+    await page.mouse.move(press.x + 487, press.y);
+    near((await rectOf(frame, '.s-a')).x, 560, 0.01, 'Alt up: snapped again');
+    await expectGuides(frame, [['x', 640]], 'Alt up');
+    await page.mouse.up();
+    ({ msg } = await waitForMsg(page, 'edit-layout-change after the Alt toggle', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: '.s-a', translate: '490px 0px' }]);
+
+    // A resize with Alt: the right edge, 297, stays where the pointer puts it.
+    await applyStyle(page, frame, '.s-a', SNAP_A_STYLE);
+    await setPointed(page, frame, [await pointIdOf(frame, '.s-a')]);
+    await expectHandles(frame, '.s-a');
+    const start = await resizeStart(frame, '.s-a');
+    const handle = await handlePress(frame, '.s-a', 'e');
+    from = (await msgs(page)).length;
+    await drag(page, handle, at(handle.x + 67, handle.y), { release: false });
+    await expectGuides(frame, [], 'during the Alt resize');
+    await page.mouse.up();
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the Alt resize', isType('layout-change'), from));
+    await expectResize(page, frame, msg, '.s-a', resizeStyles(start, { width: 227, height: 80 }));
+  });
+
+  test('snapping is 6 slide px at any scale, and a guide is 1 screen px thick (spec §6.5, H6, H7, L3)', async ({ page }) => {
+    const frame = await mountLayout(page, SNAP);
+    const press = at(150, 180);
+    await expectPressOn(frame, press, '.s-a');
+    const targets = await snapTargets(frame, ['.s-a']);
+    const cases: Array<{ scale: number; dx: number; distance: number; translate: string }> = [
+      // Scale 0.5: 6 slide px are 3 screen px. A centre 9 slide px from 640 is not snapped...
+      { scale: 0.5, dx: 481, distance: 9, translate: '481px 0px' },
+      // ...and one exactly 6 slide px away is, with a guide 2 slide px thick.
+      { scale: 0.5, dx: 484, distance: 6, translate: '490px 0px' },
+      // Scale 2: 6 slide px are 12 screen px. A centre 5 slide px away is snapped, its guide 0.5
+      // slide px thick.
+      { scale: 2, dx: 485, distance: 5, translate: '490px 0px' },
+    ];
+    for (const c of cases) {
+      const what = `scale ${c.scale}, ${c.distance} px from 640`;
+      expect(nearestPair([70 + c.dx, 150 + c.dx, 230 + c.dx], targets.x), `harness: ${what}`).toEqual({
+        candidate: 150 + c.dx,
+        target: 640,
+        distance: c.distance,
+      });
+      await applyStyle(page, frame, '.s-a', SNAP_A_STYLE);
+      await postFromParentAndSettle(page, frame, [{ ...LAYOUT_ON, scale: c.scale }]);
+      const from = (await msgs(page)).length;
+      await drag(page, press, at(press.x + c.dx, press.y), { snap: true, release: false });
+      await expectGuides(frame, c.distance <= 6 ? [['x', 640]] : [], what, c.scale);
+      await page.mouse.up();
+      const { msg } = await waitForMsg(page, `edit-layout-change at ${what}`, isType('layout-change'), from);
+      await expectMove(frame, msg, [{ selector: '.s-a', translate: c.translate }]);
+    }
+  });
+
+  test('a guide for each target coordinate a candidate lies within 0.5 px of, one per coordinate, in x and y; the marquee never snaps (H6, H7, L7)', async ({ page }) => {
+    // .s-d's left edge is at 560.25, a quarter px from where .s-a's left lands when its centre snaps to 640.
+    const frame = await mountLayout(
+      page,
+      snapSlide({
+        html: '<div class="s-d">D</div>',
+        css: '.s-d{position:absolute;left:560.25px;top:620px;width:40px;height:30px;background:#e5e7eb}',
+      }),
+    );
+    expectRect(await rectOf(frame, '.s-d'), { x: 560.25, y: 620, width: 40, height: 30 }, 'harness: .s-d');
+    const pressA = at(150, 180);
+    await expectPressOn(frame, pressA, '.s-a');
+
+    // .s-a by 487: the centre (3 px off) snaps to 640, which leaves the left edge 0.25 px from
+    // .s-d's 560.25 (it was 3.25): that alignment shows too.
+    let targets = await snapTargets(frame, ['.s-a']);
+    expect(nearestPair([557, 637, 717], targets.x)).toEqual({ candidate: 637, target: 640, distance: 3 });
+    let from = (await msgs(page)).length;
+    await drag(page, pressA, at(pressA.x + 487, pressA.y), { snap: true, release: false });
+    await expectGuides(frame, [['x', 560.25], ['x', 640]], 'a snap and an alignment');
+    await page.mouse.up();
+    let { msg } = await waitForMsg(page, 'edit-layout-change for .s-a', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: '.s-a', translate: '490px 0px' }]);
+    await expectGuides(frame, [], 'after the release');
+
+    // .s-a by 298: the centre (2 px off) snaps to 450, where both .s-p's and .s-c's centres are:
+    // one guide.
+    await applyStyle(page, frame, '.s-a', SNAP_A_STYLE);
+    expect(nearestPair([368, 448, 528], targets.x)).toEqual({ candidate: 448, target: 450, distance: 2 });
+    from = (await msgs(page)).length;
+    await drag(page, pressA, at(pressA.x + 298, pressA.y), { snap: true, release: false });
+    await expectGuides(frame, [['x', 450]], 'two targets on one coordinate');
+    await page.mouse.up();
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for .s-a again', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: '.s-a', translate: '300px 0px' }]);
+    await applyStyle(page, frame, '.s-a', SNAP_A_STYLE);
+
+    // .s-b 82 px up: its top (2 px off) snaps to .s-a's bottom, 220, and a y guide marks it.
+    targets = await snapTargets(frame, ['.s-b']);
+    expect(nearestPair([218, 278, 338], targets.y)).toEqual({ candidate: 218, target: 220, distance: 2 });
+    expect(nearestPair([860, 960, 1060], targets.x).distance).toBeGreaterThan(6);
+    const pressB = at(900, 380);
+    await expectPressOn(frame, pressB, '.s-b');
+    from = (await msgs(page)).length;
+    await drag(page, pressB, at(pressB.x, pressB.y - 82), { snap: true, release: false });
+    await expectGuides(frame, [['y', 220]], 'a y snap');
+    await page.mouse.up();
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for .s-b', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: '.s-b', translate: '0px -80px' }]);
+    await expectGuides(frame, [], 'after the y snap');
+
+    // The marquee never snaps: drawn to 3 px short of .s-a's right and bottom edges, it holds
+    // nothing, and draws no guide.
+    const start = at(40, 100);
+    await expectPressOn(frame, start, null);
+    from = (await msgs(page)).length;
+    await drag(page, start, at(227, 217), { snap: true, release: false });
+    await expectGuides(frame, [], 'during the marquee');
+    await page.mouse.up();
+    ({ msg } = await waitForMsg(page, 'edit-marquee', isType('marquee'), from));
+    expect(msg).toEqual({ type: 'tellr:edit-marquee', ids: [], additive: false });
+  });
+
+  test('a resize snaps its moving edge to another element, the root content box or the slide edge, with a guide; centres and the edge that stays never snap (spec §6.5, H6, H7)', async ({ page }) => {
+    const frame = await mountLayout(page, SNAP);
+    const aId = await pointIdOf(frame, '.s-a');
+    await setPointed(page, frame, [aId]);
+    await expectHandles(frame, '.s-a');
+    const targets = await snapTargets(frame, ['.s-a']);
+    // Harness: .s-a's left edge, which an e drag leaves where it is, sits on a target (the content
+    // box's left edge, 70).
+    expect(targets.x).toContain(70);
+    const cases: Array<{
+      what: string;
+      handle: HandleName;
+      by: Point;
+      nearest: { candidate: number; target: number; distance: number } | 'none';
+      guides: Array<['x' | 'y', number]>;
+      set: { width: number; height: number; translate?: number[] };
+    }> = [
+      // The right edge, 297, snaps to .s-p's left, 300. One guide: the edge that stays is no candidate.
+      { what: "e to .s-p's left edge", handle: 'e', by: { x: 67, y: 0 }, nearest: { candidate: 297, target: 300, distance: 3 }, guides: [['x', 300]], set: { width: 230, height: 80 } },
+      // The right edge, 733, is far from every target; the centre, 401.5, is 1.5 px from .s-c's
+      // left, but centres do not snap in a resize.
+      { what: 'e with only its centre near a target', handle: 'e', by: { x: 503, y: 0 }, nearest: 'none', guides: [], set: { width: 663, height: 80 } },
+      // The right edge, 1207, snaps to the content box's right edge, 1210.
+      { what: "e to the content box's right edge", handle: 'e', by: { x: 977, y: 0 }, nearest: { candidate: 1207, target: 1210, distance: 3 }, guides: [['x', 1210]], set: { width: 1140, height: 80 } },
+      // The top, 4, snaps to the slide's top edge, 0; its guide is kept inside the slide.
+      { what: "n to the slide's top edge", handle: 'n', by: { x: 0, y: -136 }, nearest: { candidate: 4, target: 0, distance: 4 }, guides: [['y', 0]], set: { width: 160, height: 220, translate: [0, -140] } },
+    ];
+    expect(nearestPair([401.5], targets.x).distance, 'harness: the centre of the second case is near a target').toBeLessThan(6);
+    for (const c of cases) {
+      const axis = c.handle === 'n' ? targets.y : targets.x;
+      const edge = c.handle === 'n' ? 140 + c.by.y : 230 + c.by.x;
+      if (c.nearest === 'none') expect(nearestPair([edge], axis).distance, `harness: ${c.what}`).toBeGreaterThan(6);
+      else expect(nearestPair([edge], axis), `harness: ${c.what}`).toEqual(c.nearest);
+      await applyStyle(page, frame, '.s-a', SNAP_A_STYLE);
+      await expectHandles(frame, '.s-a');
+      const start = await resizeStart(frame, '.s-a');
+      const press = await handlePress(frame, '.s-a', c.handle);
+      const from = (await msgs(page)).length;
+      await drag(page, press, at(press.x + c.by.x, press.y + c.by.y), { snap: true, release: false });
+      await expectGuides(frame, c.guides, c.what);
+      await page.mouse.up();
+      const { msg } = await waitForMsg(page, `edit-layout-change for ${c.what}`, isType('layout-change'), from);
+      await expectResize(page, frame, msg, '.s-a', resizeStyles(start, c.set));
+      await expectGuides(frame, [], `after ${c.what}`);
+    }
+  });
+
+  test('a ratio corner snaps only its driving edge (H5 aspect ratio, H6)', async ({ page }) => {
+    const frame = await mountLayout(page, RATIO_SNAP);
+    const iconId = await pointIdOf(frame, '.q-icon');
+    await setPointed(page, frame, [iconId]);
+    await expectHandles(frame, '.q-icon');
+    const start = await resizeStart(frame, '.q-icon');
+    expectRect(start.rect, { x: 400, y: 200, width: 60, height: 40 }, 'harness: the svg');
+    // se by (137, 10): x's candidate ratio, 197/60, is farther from 1 than y's, 50/40, so x drives.
+    // Its edge, 597, snaps to .q-box's left, 600: the scale is 200/60, so the height is 40 × 10/3,
+    // whose bottom edge, 333.3, is 3.3 px from .q-box's top. It follows the ratio, not a snap.
+    const targets = await snapTargets(frame, ['.q-icon']);
+    expect(nearestPair([597], targets.x)).toEqual({ candidate: 597, target: 600, distance: 3 });
+    expect(nearestPair([200 + (40 * 200) / 60], targets.y).distance).toBeLessThan(6);
+    const press = await handlePress(frame, '.q-icon', 'se');
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 137, press.y + 10), { snap: true, release: false });
+    await expectGuides(frame, [['x', 600]], 'the driving edge only');
+    await page.mouse.up();
+    let { msg } = await waitForMsg(page, 'edit-layout-change for the snapped corner', isType('layout-change'), from);
+    await expectResize(page, frame, msg, '.q-icon', resizeStyles(start, { width: 200, height: Math.round((40 * 200) / 60) }));
+
+    // With Alt, nothing snaps: the scale is 197/60.
+    await applyStyle(page, frame, '.q-icon', '');
+    await expectHandles(frame, '.q-icon');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 137, press.y + 10));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the Alt corner', isType('layout-change'), from));
+    await expectResize(page, frame, msg, '.q-icon', resizeStyles(start, { width: 197, height: Math.round((40 * 197) / 60) }));
+  });
+
+  test("a moving element never snaps to its own ancestor's or descendant's edges (spec §6.5, H6)", async ({ page }) => {
+    const frame = await mountLayout(page, SNAP);
+    // Harness: .s-c is centred in .s-p, so their centres (450, 560) coincide; after a 5 px move
+    // nothing else is within 6 px of either.
+    expectRect(await rectOf(frame, '.s-p'), { x: 300, y: 480, width: 300, height: 160 }, '.s-p');
+    expectRect(await rectOf(frame, '.s-c'), { x: 400, y: 520, width: 100, height: 80 }, '.s-c');
+    let targets = await snapTargets(frame, ['.s-c']);
+    expect(nearestPair([405, 455, 505], targets.x).distance).toBeGreaterThan(6);
+    expect(nearestPair([520, 560, 600], targets.y).distance).toBeGreaterThan(6);
+
+    // The child, 5 px right: its parent's centre, 5 px away, is no target, so it stays where the
+    // pointer put it. (Were it one, the centre would snap back and the move would post nothing.)
+    let press = at(420, 540);
+    await expectPressOn(frame, press, '.s-c');
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 5, press.y), { snap: true, release: false });
+    await expectGuides(frame, [], 'moving the child');
+    await page.mouse.up();
+    let { msg } = await waitForMsg(page, 'edit-layout-change for the child', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: '.s-c', translate: '5px 0px' }]);
+
+    // Control: the same child, 158 px up, does snap: its top (2 px off) to the slide's centre line.
+    await applyStyle(page, frame, '.s-c', '');
+    expect(nearestPair([362, 402, 442], targets.y)).toEqual({ candidate: 362, target: 360, distance: 2 });
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x, press.y - 158), { snap: true, release: false });
+    await expectGuides(frame, [['y', 360]], 'the child near the centre line');
+    await page.mouse.up();
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the child, snapped', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: '.s-c', translate: '0px -160px' }]);
+
+    // The parent, 5 px right: its child's centre is no target either.
+    await applyStyle(page, frame, '.s-c', '');
+    targets = await snapTargets(frame, ['.s-p']);
+    expect(nearestPair([305, 455, 605], targets.x).distance).toBeGreaterThan(6);
+    expect(nearestPair([480, 560, 640], targets.y).distance).toBeGreaterThan(6);
+    press = at(320, 500);
+    await expectPressOn(frame, press, '.s-p');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 5, press.y), { snap: true, release: false });
+    await expectGuides(frame, [], 'moving the parent');
+    await page.mouse.up();
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the parent', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: '.s-p', translate: '5px 0px' }]);
+
+    // Control: the same parent, 58 px up, does snap: its top (2 px off) to .s-b's bottom, 420.
+    await applyStyle(page, frame, '.s-p', '');
+    expect(nearestPair([422, 502, 582], targets.y)).toEqual({ candidate: 422, target: 420, distance: 2 });
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x, press.y - 58), { snap: true, release: false });
+    await expectGuides(frame, [['y', 420]], "the parent near .s-b's bottom");
+    await page.mouse.up();
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the parent, snapped', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: '.s-p', translate: '0px -60px' }]);
+  });
+
+  // ── the shared restore ──
+
+  test('a move brought back to its start on an element with no style attribute leaves none, not an empty one, and posts nothing (H13, L6)', async ({ page }) => {
+    // A dragged-back move posts nothing, so the stage sends no edit-apply: the frame must hold the
+    // stored element exactly, or the next text edit of a list rebuilds it bare (mergeUnitEdit,
+    // Addendum (Task 3)). The gesture reads nothing in the frame between the press and the
+    // release, as a user's drag does not.
+    const frame = await mountLayout(page, FLOW_ROW);
+    expect(await slideAttr(frame, '.ad-note', 'style')).toBeNull();
+    const before = await rectOf(frame, '.ad-note');
+    const press = await pointOnText(frame, '.ad-note', 'medians');
+    await expectPressOn(frame, press, '.ad-note');
+    const from = (await msgs(page)).length;
+
+    // 50 px right and 10 down, then back to the press, snapping off throughout.
+    await withKeys(page, ['Alt'], async () => {
+      await page.mouse.move(press.x, press.y);
+      await page.mouse.down();
+      await page.mouse.move(press.x + 50, press.y + 10, { steps: 10 });
+      await page.mouse.move(press.x, press.y, { steps: 5 });
+      await page.mouse.up();
+    });
+    await flush(page);
+    const posted = (await msgs(page)).slice(from);
+    expect(layoutChanges(posted), 'nothing posted').toEqual([]);
+    expect(lifecycle(posted), 'no box opened').toEqual([]);
+    expect(await slideAttr(frame, '.ad-note', 'style'), 'no style attribute at all').toBeNull();
+    expectRect(await rectOf(frame, '.ad-note'), before, '.ad-note after the round trip');
   });
 });
