@@ -14,8 +14,8 @@ What is pinned here:
   ``_run_migrations`` calls it.
 
 The tests run on the rollback suite's real, file-backed database (its ``env``
-fixture). Several seed or write the story with Task 1's plain ``htmlit_deck.save``
-(no fence, no deck row, no event), so the snapshot and restore pins fail on the
+fixture). Several seed or write the story with :func:`write_story_row` (a plain
+``htmlit_deck._write`` on the owner: no fence, no deck row, no event), so the snapshot and restore pins fail on the
 snapshot and restore code alone, not only on a missing ``save_story``.
 """
 
@@ -51,6 +51,18 @@ DEMO = json.loads((FIX / "demo_example.json").read_text())  # 10 topics
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def write_story_row(session_id: str, story: dict) -> int:
+    """The story row alone, on the deck owner: ``htmlit_deck._write`` with no fence,
+    no deck row and no mutation event. Test setup only; the one story writer in
+    ``src`` is ``save_story``."""
+    from src.core.database import get_db_session  # read at call time: the fixtures patch it
+
+    with get_db_session() as db:
+        owner = htmlit_deck._owner(db, session_id)
+        assert owner is not None, f"no session {session_id!r}"
+        return htmlit_deck._write(db, owner.id, story)
 
 
 def _pin(env, sid):
@@ -196,8 +208,8 @@ def test_contributor_save_lands_on_the_owner_and_is_attributed(env):
 
 def test_snapshot_holds_the_owners_story_at_enter(env):
     sid = env.new_session(created_by="owner@x", title="t")
-    htmlit_deck.save(sid, POV)
-    htmlit_deck.save(sid, dict(POV, title="MK-SECOND"))  # version 2
+    write_story_row(sid, POV)
+    write_story_row(sid, dict(POV, title="MK-SECOND"))  # version 2
     stored = _story_row(env, sid)
     rid = press_enter(env, sid)
     [snap] = env.snapshot_rows(rid)
@@ -210,7 +222,7 @@ def test_snapshot_holds_the_owners_story_at_enter(env):
 
 def test_snapshot_of_a_contributors_turn_holds_the_owners_story(env):
     owner = env.new_session(created_by="owner@x", title="t")
-    htmlit_deck.save(owner, POV)
+    write_story_row(owner, POV)
     contrib = env.contributor(owner)
     rid = press_enter(env, contrib)
     [snap] = env.snapshot_rows(rid)
@@ -251,7 +263,7 @@ def test_stop_removes_a_story_the_turn_wrote_with_no_deck_row(env):
     sid = env.new_session(created_by="owner@x", title="t")
     rid = press_enter(env, sid)
     with in_turn(rid):
-        htmlit_deck.save(sid, POV)
+        write_story_row(sid, POV)
     assert roll_back(rid, "cancelled", None, True) == RollbackResult.ROLLED_BACK
     assert htmlit_deck.load(sid) is None
     assert _story_rows(env) == []
@@ -274,13 +286,13 @@ def test_stop_after_save_on_an_edit_returns_the_previous_story(env):
 def test_stop_puts_back_the_exact_story_row(env):
     """Story JSON and version byte for byte, on the same row (only ``updated_at`` may move)."""
     sid = env.new_session(created_by="owner@x", title="t")
-    htmlit_deck.save(sid, POV)
-    htmlit_deck.save(sid, dict(POV, title="MK-AT-ENTER"))  # version 2 at Enter
+    write_story_row(sid, POV)
+    write_story_row(sid, dict(POV, title="MK-AT-ENTER"))  # version 2 at Enter
     at_enter = _story_row(env, sid)
     rid = press_enter(env, sid)
     with in_turn(rid):
-        htmlit_deck.save(sid, dict(DEMO, title="MK-TURN-1"))
-        htmlit_deck.save(sid, dict(DEMO, title="MK-TURN-2"))
+        write_story_row(sid, dict(DEMO, title="MK-TURN-1"))
+        write_story_row(sid, dict(DEMO, title="MK-TURN-2"))
     assert _story_row(env, sid)["version"] == 4
     assert roll_back(rid, "cancelled", None, True) == RollbackResult.ROLLED_BACK
     after = _story_row(env, sid)

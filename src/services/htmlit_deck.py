@@ -453,18 +453,6 @@ def load_deck_kind(session_factory, session_id: str) -> str:
         return session_kind(session_id, db=db)
 
 
-def session_kind_quietly(session_id: Optional[str]) -> str:
-    """:func:`session_kind` for ``GET /api/sessions/{id}/slides`` only: a lookup error
-    is logged and answers ``"slides"``."""
-    if not session_id:
-        return "slides"
-    try:
-        return session_kind(session_id)
-    except HtmlitKindUnavailableError:
-        logger.warning("html-it kind lookup failed; showing a Tellr slides deck", exc_info=True)
-        return "slides"
-
-
 def strip_for_legacy(
     agent_config: Optional[dict], deck_mode: Optional[str], db=None
 ) -> Optional[dict]:
@@ -520,16 +508,6 @@ def _write(db, owner_id: int, story: dict) -> int:
         row.updated_at = now
     db.flush()
     return row.version
-
-
-def save(session_id: str, story: dict) -> int:
-    from src.core.database import get_db_session
-
-    with get_db_session() as db:
-        owner = _owner(db, session_id)
-        if owner is None:
-            raise ValueError(f"no session {session_id!r}")
-        return _write(db, owner.id, story)
 
 
 def save_story(session_id: str, story: dict, *, graph_release_id: Optional[int]) -> int:

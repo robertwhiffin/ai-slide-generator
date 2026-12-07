@@ -58,6 +58,7 @@ from src.services import htmlit_deck
 from src.services.graph import nodes
 from src.services.graph.event_emitter import set_event_emitter
 from src.services.graph.state import scoped, scoped_vals
+from tests.unit.test_htmlit_storage import write_story_row
 from tests.unit.conftest_graph import (  # noqa: F401 — graph_env is a fixture
     _fake_db,
     architect_build,
@@ -154,7 +155,7 @@ def architect_harness(graph_env, monkeypatch):
     ) -> SimpleNamespace:
         story_dict = _story(story) if story else None
         if story_dict is not None:
-            htmlit_deck.save(env.session_id, story_dict)
+            write_story_row(env.session_id, story_dict)
         if seed_slides_deck is not None:
             from src.api.services.deck_level_writer import write_deck_level_columns
 

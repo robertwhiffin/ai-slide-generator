@@ -102,6 +102,7 @@ from src.services.persisted_graph_release import (
     ResolvedDefinition,
 )
 from tests.unit.test_htmlit_architect import architect_harness  # noqa: F401 (a fixture)
+from tests.unit.test_htmlit_storage import write_story_row
 from tests.unit.conftest_graph import (  # noqa: F401 — graph_env fixtures
     _fake_db,
     architect_build,
@@ -423,8 +424,8 @@ class WriterEnv:
         return _pin(self.base.factory, self.session_id)
 
     def store(self, story: dict) -> None:
-        """A story saved outside any turn (Task 1's plain save: no fence, no deck row)."""
-        htmlit_deck.save(self.session_id, story)
+        """A story saved outside any turn (the story row alone: no fence, no deck row)."""
+        write_story_row(self.session_id, story)
 
     def fresh(self) -> "WriterEnv":
         return WriterEnv(self.base, self.base.new_session())
