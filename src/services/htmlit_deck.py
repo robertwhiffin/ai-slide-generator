@@ -1,8 +1,13 @@
 """html-it decks in Tellr: html-it's own builder, template, runtime and presenter.
 
-A design system whose manifest sets ``"x-tellr-deck-kind": "htmlit"`` turns a
-session into an html-it deck. Tellr's slide agent does not run for it, and
-Tellr writes no slide HTML. Instead:
+The built-in design system row with ``created_by = "system:htmlit"``
+(:data:`CREATED_BY`) is the html-it row; :func:`session_kind` decides from it
+(and from the owner's story and slide rows) whether a session is an html-it
+deck. The row's manifest also carries ``"x-tellr-deck-kind": "htmlit"``, but
+that key makes nothing html-it: an imported manifest with it is an ordinary
+design system.
+Tellr's slide agent does not run for an html-it deck, and Tellr writes no slide
+HTML. Instead:
 
 1. **The story.** A build or edit turn on an html-it deck routes from the
    architect to the story writer node (``src/services/graph/story_writer.py``),
