@@ -230,6 +230,8 @@ export interface DesignSystemSummary {
   template_count: number;
   /** Brand font family names, for the picker's "font stack · N templates" subtitle. */
   font_families?: string[];
+  /** 'htmlit' marks the built-in html-it design system; null or absent for Tellr systems. */
+  deck_kind?: 'htmlit' | null;
   created_at: string;
   updated_at: string;
 }
