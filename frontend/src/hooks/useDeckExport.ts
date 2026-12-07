@@ -16,6 +16,8 @@ interface UseDeckExportReturn {
   isExportingPPTX: boolean;
   handleExportPDF: () => Promise<void>;
   handleExportPPTX: () => Promise<void>;
+  /** The html-it deck's editable PowerPoint, one slide per topic; `title` names the download. */
+  handleExportHtmlitPPTX: (title: string) => Promise<void>;
   handleSaveAsHTML: () => void;
 }
 
@@ -140,6 +142,48 @@ export function useDeckExport({
     }
   };
 
+  const handleExportHtmlitPPTX = async (title: string) => {
+    if (!sessionId || isExportingPPTX) return;
+
+    setIsExportingPPTX(true);
+    onExportStatusChange?.('Generating PPTX…');
+    try {
+      const result = await api.exportPptxHuashu(sessionId, 'htmlit');
+      const url = window.URL.createObjectURL(result.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${title || 'slides'}_${new Date().toISOString().slice(0, 10)}.pptx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(url);
+      onExportStatusChange?.(null);
+      if (result.failures.length === 0) {
+        showToast(`PPTX downloaded (${result.succeeded}/${result.totalSlides} slides)`, 'success');
+      } else {
+        // A partial export is loud, as the Tellr deck's is: the file is missing slides.
+        console.warn('[htmlit] per-topic failures:', result.failures);
+        const failedSlideNumbers = result.failures
+          .map((f) => f.slide_index + 1)
+          .sort((a, b) => a - b)
+          .join(', ');
+        const firstError = result.failures[0]?.error?.split('\n')[0] || 'unknown error';
+        showToast(
+          `PPTX incomplete: only ${result.succeeded} of ${result.totalSlides} slides exported. ` +
+            `Slide${result.failures.length > 1 ? 's' : ''} ${failedSlideNumbers} failed (${firstError}).`,
+          'error',
+          { persistent: true },
+        );
+      }
+    } catch (error) {
+      console.error('PPTX export failed:', error);
+      alert(error instanceof Error ? error.message : 'Failed to export PPTX. Please try again.');
+    } finally {
+      setIsExportingPPTX(false);
+      onExportStatusChange?.(null);
+    }
+  };
+
   const handleSaveAsHTML = () => {
     if (!slideDeck) return;
 
@@ -167,6 +211,7 @@ export function useDeckExport({
     isExportingPPTX,
     handleExportPDF,
     handleExportPPTX,
+    handleExportHtmlitPPTX,
     handleSaveAsHTML,
   };
 }
