@@ -2490,7 +2490,23 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(ev.source !== window.parent || !d || d.type !== 'htmlit:host-cmd') return;
       if(d.cmd === 'state'){ asked = true; tellHost(); }
       else if(d.cmd === 'builds' && ev.origin === location.origin && typeof d.value === 'boolean' && btnBuilds) setBuilds(d.value);
+      else if(ev.origin === location.origin && typeof d.cmd === 'string' && Object.prototype.hasOwnProperty.call(HOST_PRESS, d.cmd)) hostPress(d.cmd);
     });
+    /* tellr:host_toolbar */
+    // The host's bar runs the rest of the toolbar: each command presses the deck's own button or Print menu item,
+    // so html-it's code does the work and the state report above follows. Edit is not a host command.
+    var HOST_PRESS = {theme:'#btnTheme', notes:'#btnNotes', present:'#btnPresent', fit:'#btnFull',
+      pdf:'#printMenu [data-export="pdf"]', slides:'#printMenu [data-export="slides"]'};
+    function hostPress(cmd){ var b = document.querySelector(HOST_PRESS[cmd]); if(b) b.click(); }
+    /* tellr:present_via_host */
+    // Once the host has asked, a real click on the deck's own Present asks the host to open the presenter,
+    // so the presenter's opener is the host's window. Capture on window runs before the button's listener.
+    window.addEventListener('click', function(ev){
+      var b = ev.target && ev.target.closest && ev.target.closest('#btnPresent');
+      if(!b || !asked || !ev.isTrusted) return;
+      ev.stopImmediatePropagation(); ev.preventDefault();
+      try{ window.parent.postMessage({type:'htmlit:present', version:1}, HOST_TARGET); }catch(e){}
+    }, true);
     var watch = new MutationObserver(tellHost);
     watch.observe(root, {attributes:true, attributeFilter:['data-theme']});
     watch.observe(document.body, {attributes:true, attributeFilter:['class']});

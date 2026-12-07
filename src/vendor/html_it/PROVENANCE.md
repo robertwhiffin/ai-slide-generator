@@ -1,15 +1,18 @@
 # Vendored html-it kit
 
 These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr
-(`src/services/htmlit_deck.py`). They are copied from html-it unchanged. Do not edit them here:
-change html-it, then run `scripts/sync_html_it_kit.sh <html-it root>`.
+(`src/services/htmlit_deck.py`). They are copied from html-it unchanged, except for Tellr's local
+patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py), which
+change `examples/demo-package/DEMO_DECK.html` and `template-present-notes.html`. The checksums below are
+taken after the patches. Do not edit these files here: change html-it or a patch, then run
+`scripts/sync_html_it_kit.sh <html-it root>`.
 
 | | |
 |---|---|
 | Source | fe-html-it plugin, skills/html-it/resources |
 | Version | 0.5.3 |
 | Commit | 32c31cfc36f96158d5190cb2afa91ee81c557dfa |
-| Synced | 2026-12-04 |
+| Synced | 2026-12-07 |
 
 ## Files
 
@@ -22,8 +25,8 @@ change html-it, then run `scripts/sync_html_it_kit.sh <html-it root>`.
 | `positioning_data.json` | `ced616696d8d592620f02e2f83a6a61d99547a4a723eafad7259804c10c538a7` |
 | `demo_story.schema.json` | `47ed30284575c2901182047ee193705bf0bef6b06a7ca2291626cc609d24e569` |
 | `DEMO_PACKAGE.md` | `18b11199a05e451ea2e9d4e67e4d7f34e47199c902b7216ea036e06974371861` |
-| `template-present-notes.html` | `68e25472874fc8875eaed10dd80e695a3a73e12aba2f49caa83e2cc05d6f7951` |
+| `template-present-notes.html` | `4bd76f34b9bc4a7323b50d12f4e66493ed4ca114a6574fdc0e9d1f18a7ee40de` |
 | `template-reading-doc.html` | `5641fafab774eb3e7c9619d5b8ac0f29ded78abfdb32ac690927420eab7fb389` |
-| `examples/demo-package/DEMO_DECK.html` | `1dab396fdd40d0c253f023625a3b37a3289f93ede616986003b91747dd6e1853` |
+| `examples/demo-package/DEMO_DECK.html` | `f47f7cd81e618a4b81061adafc90d534bfdd7c3b9d6b727f96fe0c74a2cfdb68` |
 | `examples/demo-package/demo_story.json` | `236f248460cddc06d70b236f1b97feb5853ef849eb96256ffc90baf41227fdba` |
 | `examples/pov-package/pov_story.json` | `7d334f616b2741a3e9ba1a136956feb5d5368ce7265b3de04a6828fa06bb1c48` |
