@@ -92,7 +92,7 @@ from src.services.graph.progress import (
     turn_progress_scope,
     turn_progress_var,
 )
-from src.services.graph.state import scoped
+from src.services.graph.state import scoped, scoped_vals
 from src.services.graph_definition_manifest import (
     definition_content_hash,
     load_graph_v1_manifest,
@@ -101,6 +101,7 @@ from src.services.persisted_graph_release import (
     PinnedInvocationEndpointError,
     ResolvedDefinition,
 )
+from tests.unit.test_htmlit_architect import architect_harness  # noqa: F401 (a fixture)
 from tests.unit.conftest_graph import (  # noqa: F401 — graph_env fixtures
     _fake_db,
     architect_build,
@@ -1039,6 +1040,67 @@ def test_a_stopped_turn_saves_nothing(writer_env):
     )
     assert htmlit_deck.load(run.session_id) is None
     assert run.mutation_events == [] and run.replies == []
+
+
+# ---------------------------------------------------------------------------
+# Final review I3: a stored story the current kit cannot build
+# ---------------------------------------------------------------------------
+
+
+def test_an_edit_on_a_stored_story_the_kit_rejects_revises_it(
+    architect_harness, writer_env, monkeypatch
+):
+    """Spec "Kit upgrades": the next build or edit turn revises a stored story the
+    current kit rejects. The architect treats the deck as having no committed topics
+    (no ``current_deck_spec``, ``committed_slide_count`` 0) and does not raise; the
+    story writer still gets the old story as ``current_story``, and saves the new one."""
+    real_build_all = htmlit_deck._build_all
+
+    def rejecting(story):
+        if story == POV:  # the stored story; the writer's new story still builds
+            raise ValueError("the story is missing or misshapes a field the deck needs")
+        return real_build_all(story)
+
+    htmlit_deck.clear_build_cache()
+    monkeypatch.setattr(htmlit_deck, "_build_all", rejecting)
+    with pytest.raises(ValueError):
+        htmlit_deck.topic_count(POV)  # precondition: the kit rejects the stored story
+
+    arch = architect_harness(
+        htmlit=True,
+        story="pov_example.json",
+        message="Change topic 3 to lead with the repair plan",
+        answer={"intent": "edit", "target_positions": [2], "operations": []},
+    )
+
+    assert arch.story == POV
+    assert arch.model_calls == 1
+    assert arch.payload["current_deck_spec"] is None
+    assert arch.payload["committed_slide_count"] == 0
+    assert arch.updates["architect_intent"] == "edit"
+    assert arch.updates["error_state"] is None
+    assert "deck_spec" not in arch.updates  # no answer spec, and no view of a story that cannot build
+    changes = scoped_vals(arch.state_after, "htmlit_changes")
+    assert changes == {"target_positions": [2], "operations": [], "deck_changes": None}
+
+    run = writer_env.run(
+        answers=[{"story": DEMO}],
+        intent="edit",
+        user_request="Change topic 3 to lead with the repair plan",
+        htmlit_changes=changes,
+        deck_spec=arch.updates.get("deck_spec"),
+    )
+
+    assert run.model_calls == 1
+    assert run.payloads[0]["current_story"] == POV
+    assert run.payloads[0]["changes"] == changes
+    stored = htmlit_deck.load(run.session_id)
+    assert stored["story"] == DEMO and stored["version"] == 2
+    # The architect's own say sits earlier on this session; this turn's reply is the writer's.
+    [reply] = [r for r in run.replies if r.request_id == run.request_id]
+    assert reply.text == _revised(DEMO)
+    assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
+    htmlit_deck.clear_build_cache()
 
 
 # ---------------------------------------------------------------------------

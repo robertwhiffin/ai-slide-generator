@@ -4857,7 +4857,26 @@ def architect_node(state: dict) -> Dict[str, Any]:
     }
     # On an html-it deck a topic is a slide: the deck on screen has one position
     # per topic, and the payload counts them.
-    htmlit_topic_count = htmlit_deck.topic_count(htmlit_story) if htmlit_story else 0
+    #
+    # A stored story the current kit cannot build (a re-vendor tightened the
+    # builders) is a deck with no committed topics: no positions, no
+    # current_deck_spec.  ``htmlit_story`` itself is kept, so the story writer's
+    # revise prompt still carries it and this build or edit turn revises it
+    # (spec "Kit upgrades"; the fallback page promises exactly this).
+    htmlit_topic_count = 0
+    htmlit_view = None  # the stored story as a DeckSpec, when the kit builds it
+    if htmlit_story:
+        try:
+            htmlit_topic_count = htmlit_deck.topic_count(htmlit_story)
+            htmlit_view = htmlit_deck.architect_view(htmlit_story, htmlit_ds_id)
+        except ValueError:
+            logger.warning(
+                "The stored html-it story does not build with the current kit; "
+                "this turn revises it from no committed topics",
+                exc_info=True,
+            )
+            htmlit_topic_count = 0
+            htmlit_view = None
     if htmlit:
         committed_positions = set(range(htmlit_topic_count))
     prior_digest = compute_deck_digest(committed_htmls) if committed_htmls else None
@@ -4894,10 +4913,8 @@ def architect_node(state: dict) -> Dict[str, Any]:
     persisted_spec_dict = None
     if htmlit:
         # The deck as it is on screen, built in memory; nothing is written.
-        if htmlit_story is not None:
-            persisted_spec_dict = htmlit_deck.architect_view(
-                htmlit_story, htmlit_ds_id
-            ).model_dump()
+        if htmlit_view is not None:
+            persisted_spec_dict = htmlit_view.model_dump()
     else:
         try:
             persisted_spec_dict = read_deck_spec(session_id)
@@ -5263,8 +5280,8 @@ def architect_node(state: dict) -> Dict[str, Any]:
         # figures, and an edit's changes.
         if htmlit and intent in ("build", "edit"):
             spec_out = spec
-            if spec_out is None and htmlit_story is not None:
-                spec_out = htmlit_deck.architect_view(htmlit_story, htmlit_ds_id)
+            if spec_out is None and htmlit_view is not None:
+                spec_out = htmlit_view
             if spec_out is not None:
                 genie_figures = _code_owned_genie_figures(state, prior_spec)
                 if genie_figures:
