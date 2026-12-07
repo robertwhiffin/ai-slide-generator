@@ -2654,4 +2654,17 @@ describe('chartScriptGuarded: may a canvas go without breaking the other charts 
     expect(chartScriptGuarded(lines('// Canvas: x', "new Chart(slideEl.querySelector('#x')?.getContext('2d'), {});"), 'x')).toBe(true);
     expect(chartScriptGuarded(lines('// Canvas: x', "const a = getElementById('x');", 'if (a) { new Chart(a, {}); }'), 'x')).toBe(true);
   });
+
+  it('only a plain test of the variable guards: if (v) or if (v && …); a member read, a comparison, || or ?: does not (S9)', () => {
+    const block = (test: string) => lines('// Canvas: x', "const a = document.getElementById('x');", `${test} { new Chart(a, {}); }`);
+    // These throw on a missing canvas, or enter the branch anyway.
+    expect(chartScriptGuarded(block('if (a.getContext)'), 'x')).toBe(false);
+    expect(chartScriptGuarded(block('if (a === null)'), 'x')).toBe(false);
+    expect(chartScriptGuarded(block('if (a || window.Chart)'), 'x')).toBe(false);
+    expect(chartScriptGuarded(block('if (a ? 1 : 0)'), 'x')).toBe(false);
+    // These skip the chart when the canvas is gone.
+    expect(chartScriptGuarded(block('if (a)'), 'x')).toBe(true);
+    expect(chartScriptGuarded(block('if ( a )'), 'x')).toBe(true);
+    expect(chartScriptGuarded(block('if (a && window.Chart)'), 'x')).toBe(true);
+  });
 });

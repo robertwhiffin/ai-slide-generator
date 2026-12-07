@@ -758,7 +758,9 @@ export function chartScriptGuarded(scripts: string, canvasId: string): boolean {
     // A lookup that ends the statement and is stored: const v = document.getElementById('x')
     const stored = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[\w$.]+\s*\(\s*$/.exec(before);
     if (!stored || !/^\s*\)(?!\s*[.[(?])/.test(after)) return false;
-    const guard = new RegExp(`\\bif\\s*\\(\\s*${escapeRegExp(stored[1])}(?![\\w$])`);
+    // Only a plain test skips the chart when the canvas is gone: if (v) or if (v && …). A member
+    // read throws, and a comparison, || or ?: can enter the branch anyway.
+    const guard = new RegExp(`\\bif\\s*\\(\\s*${escapeRegExp(stored[1])}\\s*(?:\\)|&&)`);
     return guard.test(block.slice(at + ref[0].length, limit));
   });
 }
