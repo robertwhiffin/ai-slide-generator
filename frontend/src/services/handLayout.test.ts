@@ -2642,4 +2642,16 @@ describe('chartScriptGuarded: may a canvas go without breaking the other charts 
     // Without the ?. the same call is unguarded.
     expect(chartScriptGuarded(lines('// Canvas: x', "new Chart(document.getElementById('x').getContext('2d'), {});"), 'x')).toBe(false);
   });
+
+  it('only an element lookup (getElementById, querySelector) counts: the id passed to any other call is not guarded, even when its result is tested or ?.-chained (S9, S9a)', () => {
+    // A helper can look the canvas up and chain on it out of sight, so the block cannot show it is guarded.
+    expect(chartScriptGuarded(lines('// Canvas: x', "const c = makeChart('x');", 'if (c) { c.update(); }'), 'x')).toBe(false);
+    expect(chartScriptGuarded(lines('// Canvas: x', "const ctx = ctxFor('x');", 'if (ctx) { new Chart(ctx, {}); }'), 'x')).toBe(false);
+    expect(chartScriptGuarded(lines('// Canvas: x', "drawInto('x')?.update();"), 'x')).toBe(false);
+    expect(chartScriptGuarded(lines('// Canvas: x', "const a = document.querySelectorAll('#x');", 'if (a) { new Chart(a[0], {}); }'), 'x')).toBe(false);
+    // A lookup on any receiver is a lookup.
+    expect(chartScriptGuarded(lines('// Canvas: x', "const a = root.querySelector('#x');", 'if (a) { new Chart(a, {}); }'), 'x')).toBe(true);
+    expect(chartScriptGuarded(lines('// Canvas: x', "new Chart(slideEl.querySelector('#x')?.getContext('2d'), {});"), 'x')).toBe(true);
+    expect(chartScriptGuarded(lines('// Canvas: x', "const a = getElementById('x');", 'if (a) { new Chart(a, {}); }'), 'x')).toBe(true);
+  });
 });

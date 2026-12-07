@@ -714,6 +714,9 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** An element lookup, on any receiver, opened just before the id: `getElementById(` or `querySelector(`. */
+const LOOKUP_OPEN_RE = /(?:^|[^\w$])(?:getElementById|querySelector)\s*\(\s*$/;
+
 /**
  * Whether deleting the canvas `canvasId` leaves the other charts' script working. True when no
  * script names the id. Otherwise the id's block (from its `// Canvas: <id>` comment to the next
@@ -747,6 +750,9 @@ export function chartScriptGuarded(scripts: string, canvasId: string): boolean {
     const at = ref.index! - blockStart;
     if (at < 0 || at >= block.length) return false;
     const before = block.slice(0, at);
+    // Only an element lookup counts: any other call taking the id may chain on the element
+    // inside, out of sight.
+    if (!LOOKUP_OPEN_RE.test(before)) return false;
     const after = block.slice(at + ref[0].length);
     if (/^\s*\)\s*\?\./.test(after)) return true;
     // A lookup that ends the statement and is stored: const v = document.getElementById('x')
