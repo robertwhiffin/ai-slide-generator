@@ -45,6 +45,7 @@ from src.api.routes._authz import (
     _check_deck_permission_for_session,
     _require_slide_permission,
 )
+from src.api.routes._htmlit_guard import refuse_if_htmlit
 from src.api.routes.sessions import CONVERSATION_BUSY_DETAIL
 from src.api.services.chat_service import ArcReviewInFlightError, get_chat_service
 from src.api.services.session_manager import (
@@ -213,6 +214,7 @@ async def insert_slide(request: InsertSlideRequest, db: Session = Depends(get_db
             error
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
 
     session_manager = get_session_manager()
 
@@ -293,6 +295,7 @@ async def reorder_slides(request: ReorderRequest, db: Session = Depends(get_db))
         HTTPException: 403 if no permission, 400 for validation errors, 409 if session busy, 500 on error
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
     
     session_manager = get_session_manager()
 
@@ -364,6 +367,7 @@ async def update_slide(index: int, request: UpdateSlideRequest, db: Session = De
         HTTPException: 403 if no permission, 400 for validation errors, 409 if session busy, 500 on error
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
     session_manager = get_session_manager()
 
     try:
@@ -423,6 +427,7 @@ async def update_slide_notes(index: int, request: UpdateSlideNotesRequest, db: S
     Requires CAN_EDIT permission. Uses session locking like ``update_slide``.
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
     session_manager = get_session_manager()
 
     try:
@@ -492,6 +497,7 @@ async def duplicate_slide(index: int, request: SlideActionRequest, db: Session =
         HTTPException: 403 if no permission, 400 for validation errors, 409 if session busy, 500 on error
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
     
     session_manager = get_session_manager()
 
@@ -568,6 +574,7 @@ async def delete_slide(
         HTTPException: 403 if no permission, 400 for validation errors, 409 if session busy or version conflict, 500 on error
     """
     _require_slide_permission(session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, session_id)
     
     session_manager = get_session_manager()
 
@@ -645,6 +652,7 @@ async def update_slide_verification(index: int, request: UpdateVerificationReque
     """
     # SDR-4437 HIGH-1: version/verification writes require CAN_EDIT.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
 
     from src.utils.slide_hash import compute_slide_hash
 
@@ -824,6 +832,7 @@ async def update_version_verification(
     """
     # SDR-4437 HIGH-1: version/verification writes require CAN_EDIT.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
 
     try:
         session_manager = get_session_manager()
@@ -872,6 +881,7 @@ async def sync_latest_version_verification(request: SyncVerificationRequest):
     """
     # SDR-4437 HIGH-1: version/verification writes require CAN_EDIT.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
 
     try:
         session_manager = get_session_manager()

@@ -13,6 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from src.api.routes._htmlit_guard import refuse_if_htmlit
 from src.api.routes._authz import (
     _check_deck_permission_for_session,
     _require_export_job_access,
@@ -553,6 +554,7 @@ async def export_to_pptx(request: ExportPPTXRequest):
     """
     # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id, export=True)
     logger.info(
         "PPTX export requested",
         extra={"session_id": request.session_id, "use_screenshot": request.use_screenshot},
@@ -745,6 +747,7 @@ async def start_pptx_export_async(request: ExportPPTXRequest):
     """
     # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id, export=True)
     from src.api.services.export_job_queue import (
         enqueue_export_job,
         generate_job_id,
@@ -958,6 +961,7 @@ async def export_pptx_editable_from_records(request: ExportPPTXFromRecordsReques
     # SDR-4437 HIGH-1: when a session is referenced, the caller needs CAN_VIEW.
     if request.session_id:
         _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id, export=True)
     from src.services.pptx_from_records import build_pptx
 
     title = request.title or "slides"
@@ -1019,6 +1023,7 @@ async def export_pptx_screenshot_from_images(request: ExportPPTXFromImagesReques
     # SDR-4437 HIGH-1: when a session is referenced, the caller needs CAN_VIEW.
     if request.session_id:
         _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id, export=True)
     import base64, io, re
     from pptx import Presentation
     from pptx.util import Emu
@@ -1071,6 +1076,7 @@ async def export_pptx_editable(request: ExportPPTXEditableRequest):
     """
     # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id, export=True)
     from src.services.html_editable_exporter import (
         export as export_editable,
         EditableExportError,
@@ -1410,6 +1416,7 @@ def export_pptx_huashu_from_html(request: ExportPPTXEditableRequest):
     """
     # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    refuse_if_htmlit(request.session_id, export=True)
     from src.services.pptx_from_html_huashu import (
         HuashuBusyError,
         HuashuExportError,
