@@ -19,7 +19,8 @@ HTML. Instead:
    one code-owned model call through ``AgentRuntime.run_code_owned_prompt``
    with :func:`build_prompt`: html-it's own story guide (``DEMO_PACKAGE.md``),
    its schema and its two worked examples, plus Tellr's short rules. The
-   answer is a :class:`StoryAnswer`. :func:`check_story` runs the schema, URL,
+   answer is a :class:`StoryAnswer`; :func:`with_product_docs` then gives each
+   product a docs page from Tellr's checked list. :func:`check_story` runs the schema, URL,
    build and whole-slide checks; any problem gets one retry with the problems
    fed back. Whole-slide gaps are listed in the reply; any other error after
    the retry fails the turn with :class:`HtmlitStoryNotBuiltError`. A story that
@@ -40,6 +41,7 @@ and building again, as html-it's guide requires.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import html as _html
 import importlib.util
@@ -602,6 +604,138 @@ def story_in_message(message: str) -> Optional[dict]:
     return None
 
 
+# ---------------------------------------------------------------------------
+# Docs links on every product
+# ---------------------------------------------------------------------------
+# html-it's builder links a product's name on the platform topic only when the
+# product carries ``docs``. These are the only pages a written or revised story
+# may link: each was fetched live on 2026-12-07 and loads a page about that
+# product on the AWS docs. Add a page only after the same check.
+#
+# Each entry: the canonical name, its page, and the other names it goes by.
+_PRODUCT_DOC_ENTRIES: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
+    ("Unity Catalog", "https://docs.databricks.com/aws/en/data-governance/unity-catalog/", ("UC",)),
+    ("Row filters and column masks",
+     "https://docs.databricks.com/aws/en/data-governance/unity-catalog/filters-and-masks/",
+     ("Row filters", "Column masks", "Row filters and masks")),
+    ("Audit logs", "https://docs.databricks.com/aws/en/admin/account-settings/audit-logs",
+     ("Audit log", "Audit logging")),
+    ("System tables", "https://docs.databricks.com/aws/en/admin/system-tables/", ()),
+    ("Compute policies", "https://docs.databricks.com/aws/en/admin/clusters/policies",
+     ("Cluster policies",)),
+    ("Private Link", "https://docs.databricks.com/aws/en/security/network/classic/privatelink",
+     ("PrivateLink", "AWS PrivateLink")),
+    ("Customer-managed keys", "https://docs.databricks.com/aws/en/security/keys/customer-managed-keys",
+     ("Customer managed keys", "CMK")),
+    ("Genie", "https://docs.databricks.com/aws/en/genie/", ()),
+    ("Genie Agents", "https://docs.databricks.com/aws/en/genie-agents/",
+     ("Genie Agent", "Genie space", "Genie spaces")),
+    ("Genie One", "https://docs.databricks.com/aws/en/genie-one/", ()),
+    ("Genie Code", "https://docs.databricks.com/aws/en/genie-code/", ()),
+    ("AI/BI dashboards", "https://docs.databricks.com/aws/en/dashboards/",
+     ("AI/BI dashboard", "Dashboards", "Dashboard")),
+    ("Genie Ontology", "https://docs.databricks.com/aws/en/genie/genie-ontology", ()),
+    ("Agent Bricks", "https://docs.databricks.com/aws/en/agents", ()),
+    ("Knowledge Assistant",
+     "https://docs.databricks.com/aws/en/agents/agent-bricks/knowledge-assistant", ()),
+    ("Databricks Apps", "https://docs.databricks.com/aws/en/dev-tools/databricks-apps/",
+     ("Databricks App",)),
+    ("Lakebase", "https://docs.databricks.com/aws/en/oltp/projects", ("Lakebase Postgres",)),
+    ("Lakeflow pipelines", "https://docs.databricks.com/aws/en/ldp/",
+     ("Lakeflow pipeline", "Lakeflow Declarative Pipelines", "Lakeflow Spark Declarative Pipelines",
+      "Spark Declarative Pipelines", "Delta Live Tables", "DLT")),
+    ("Lakeflow Jobs", "https://docs.databricks.com/aws/en/jobs/",
+     ("Lakeflow Job", "Databricks Jobs")),
+    ("Lakeflow Connect", "https://docs.databricks.com/aws/en/ingestion/lakeflow-connect/", ()),
+    ("Lakeflow", "https://docs.databricks.com/aws/en/data-engineering/", ()),
+    ("Zerobus Ingest", "https://docs.databricks.com/aws/en/ingestion/zerobus-overview",
+     ("Zerobus",)),
+    ("Delta Lake", "https://docs.databricks.com/aws/en/delta/", ("Delta tables", "Delta")),
+    ("Apache Iceberg", "https://docs.databricks.com/aws/en/iceberg/",
+     ("Iceberg", "Iceberg tables")),
+    ("Databricks SQL", "https://docs.databricks.com/aws/en/sql/",
+     ("DBSQL", "SQL warehouse", "SQL warehouses")),
+    ("Model Serving", "https://docs.databricks.com/aws/en/machine-learning/model-serving/",
+     ("Mosaic AI Model Serving",)),
+    # The page reads "Databricks AI Search (formerly Databricks Vector Search)".
+    ("Vector Search", "https://docs.databricks.com/aws/en/ai-search/ai-search",
+     ("AI Search", "Databricks AI Search", "Mosaic AI Vector Search")),
+    ("MLflow", "https://docs.databricks.com/aws/en/mlflow/", ("Managed MLflow",)),
+    ("OpenSharing", "https://docs.databricks.com/aws/en/opensharing", ("Delta Sharing",)),
+    ("Metric views", "https://docs.databricks.com/aws/en/uc-semantics/metric-views",
+     ("Metric view", "Unity Catalog metric views")),
+    ("Serverless compute", "https://docs.databricks.com/aws/en/compute/serverless/",
+     ("Serverless",)),
+    ("Unity Gateway", "https://docs.databricks.com/aws/en/ai-gateway/",
+     ("Unity AI Gateway", "AI Gateway")),
+)
+
+#: Canonical product name -> its docs page (checked 2026-12-07).
+PRODUCT_DOCS: Dict[str, str] = {name: url for name, url, _ in _PRODUCT_DOC_ENTRIES}
+
+#: One page per layer in ``positioning_data.json``, for a product the table does
+#: not name (checked 2026-12-07).
+LAYER_DOC_PAGES: Dict[str, str] = {
+    "Open infrastructure": "https://docs.databricks.com/aws/en/lakehouse/",
+    "Agentic data": "https://docs.databricks.com/aws/en/data-engineering/",
+    "Unified governance": "https://docs.databricks.com/aws/en/data-governance/",
+    "Enterprise context": "https://docs.databricks.com/aws/en/genie/genie-ontology",
+    "Agentic work": "https://docs.databricks.com/aws/en/genie/",
+    "Agentic development": "https://docs.databricks.com/aws/en/agents",
+    "Agentic apps": "https://docs.databricks.com/aws/en/dev-tools/databricks-apps/",
+}
+
+_DOCS_URLS = frozenset(PRODUCT_DOCS.values()) | frozenset(LAYER_DOC_PAGES.values())
+
+
+def _doc_key(name: str) -> str:
+    return " ".join(name.split()).casefold()
+
+
+_DOCS_BY_NAME: Dict[str, str] = {
+    _doc_key(n): url for name, url, aliases in _PRODUCT_DOC_ENTRIES for n in (name, *aliases)
+}
+
+
+def product_docs_url(name: Any, layer: Any) -> Optional[str]:
+    """The docs page for a product: by name or alias (any case), else its layer's page."""
+    if isinstance(name, str) and _doc_key(name) in _DOCS_BY_NAME:
+        return _DOCS_BY_NAME[_doc_key(name)]
+    if isinstance(layer, str):
+        return LAYER_DOC_PAGES.get(layer)
+    return None
+
+
+def with_product_docs(story: Any) -> Any:
+    """A copy of *story* with a listed ``docs`` page on every product it can place.
+
+    A product keeps ``docs`` only when it is exactly a page in the table; any
+    other value is replaced from the table, by name and then by layer, and
+    dropped when neither is known. Anything that is not a story with a list of
+    products is returned unchanged. It never raises, so ``docs`` never fails a
+    turn. A pasted story does not come through here: it is saved as is."""
+    if not isinstance(story, dict) or not isinstance(story.get("products"), list):
+        return story
+    out = copy.deepcopy(story)
+    for product in out["products"]:
+        if not isinstance(product, dict) or product.get("docs") in _DOCS_URLS:
+            continue
+        url = product_docs_url(product.get("name"), product.get("layer"))
+        if url:
+            product["docs"] = url
+        else:
+            product.pop("docs", None)
+    return out
+
+
+def _docs_list() -> str:
+    return "\n".join(
+        [f"- {name}: {url}" for name, url in PRODUCT_DOCS.items()]
+        + ["Layer pages, for a product not named above:"]
+        + [f"- {layer}: {url}" for layer, url in LAYER_DOC_PAGES.items()]
+    )
+
+
 def _positioning_names() -> Tuple[List[str], List[str]]:
     pack = json.loads((KIT / "positioning_data.json").read_text(encoding="utf-8"))
     verticals = [v["vertical"] for v in pack.get("verticals", [])]
@@ -624,6 +758,9 @@ Follow html-it's story guide, its JSON Schema, and its worked example below.
 - "vertical" is exactly one of the VERTICALS below, or left out in POV mode
   when none fits. Each product's "layer" is one of the LAYERS below, and its
   "c" one of the C's that layer answers.
+- Every product carries "docs": the PRODUCT DOCS page for that product, or
+  its layer's page when the product is not listed. Choose only from PRODUCT
+  DOCS below. Never write any other docs address.
 - Write the optional "deck" block: a "title_lead" and "title_accent" for each
   topic, as a conclusion about this story, short spoken lines, and a
   "glossary" for every domain acronym the story uses.
@@ -659,6 +796,7 @@ def build_prompt(payload: dict, errors: Optional[List[str]] = None) -> str:
         WRITE_RULES,
         "VERTICALS:\n" + "\n".join(f"- {v}" for v in verticals),
         "LAYERS:\n" + "\n".join(f"- {l}" for l in layers),
+        "PRODUCT DOCS (the only docs pages a product may link):\n" + _docs_list(),
         "HTML-IT STORY GUIDE (DEMO_PACKAGE.md):\n" + (KIT / "DEMO_PACKAGE.md").read_text(encoding="utf-8"),
         "JSON SCHEMA (demo_story.schema.json):\n" + (KIT / "demo_story.schema.json").read_text(encoding="utf-8"),
         "WORKED EXAMPLE, POV MODE (examples/pov-package/pov_story.json), for a deck with no live demo."
