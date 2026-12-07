@@ -182,6 +182,14 @@ const ViewerBody = forwardRef<
   const freshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slideDeckRef = useRef(slideDeck);
   slideDeckRef.current = slideDeck;
+  // The deck version a text save sends (the server's optimistic lock). It follows each new deck prop,
+  // and a save's refetch, which can land before React renders that deck.
+  const deckVersionRef = useRef(slideDeck.version);
+  const versionDeckRef = useRef(slideDeck);
+  if (versionDeckRef.current !== slideDeck) {
+    versionDeckRef.current = slideDeck;
+    deckVersionRef.current = slideDeck.version;
+  }
 
   // Latest props for the async text-save and wait paths, which outlive the render that made them.
   const latestRef = useRef({ sessionId, onSlideChange, onVerificationComplete, onSendMessage, onAskTellr, insertDisabled, deckKey, showToast });
@@ -562,13 +570,17 @@ const ViewerBody = forwardRef<
       if (!change) return;
       try {
         const result = await api.getSlides(saveSessionId);
+        // Only this session's deck versions the next save (a session switch leaves the old deck's version).
+        if (result.slide_deck && latestRef.current.deckKey === saveDeckKey && latestRef.current.sessionId === saveSessionId) {
+          deckVersionRef.current = result.slide_deck.version;
+        }
         if (result.slide_deck && deckEditCounterRef.current === editId) change(result.slide_deck);
       } catch (refetchError) {
         console.error(`Failed to refetch the deck after ${what}:`, refetchError);
       }
     };
     try {
-      await api.updateSlide(index, html, saveSessionId);
+      await api.updateSlide(index, html, saveSessionId, deckVersionRef.current);
     } catch (error) {
       const copy = refusalCopy(error instanceof ApiError ? error.status : undefined, index + 1);
       if (copy !== null) {

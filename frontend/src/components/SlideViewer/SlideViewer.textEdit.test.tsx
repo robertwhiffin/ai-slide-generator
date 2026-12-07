@@ -24,6 +24,11 @@
  *
  * C21: today's stage document is built through the `reset` variable; this file never spells the
  * stage's own extraHeadStyle option literally (a Python parity scan counts that text).
+ *
+ * Movable boxes, Task 2 (PLAN-CORRECTIONS C4): a deck may carry a `version`. The fake server's
+ * `setVersion` moves the stored deck's version (the save that just landed, or another writer), so
+ * a refetch brings it; `sentCalls` reads all four updateSlide arguments, the fourth being the
+ * expected version. api.insertSlide is mocked too, only so a test can start a later deck edit.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -49,6 +54,7 @@ vi.mock('../../services/api', async (importOriginal) => {
       getSlides: vi.fn(),
       updateSlide: vi.fn(),
       verifySlide: vi.fn(),
+      insertSlide: vi.fn(),
     },
   };
 });
@@ -102,6 +108,9 @@ function deckOf(...specs: SlideSpec[]): SlideDeck {
 }
 
 const DECK = () => deckOf(['s1', H1], ['s2', H2], ['s3', H3]);
+
+/** A deck as the server versions it (SessionSlideDeck.version, the optimistic-lock counter). */
+const withVersion = (deck: SlideDeck, version: number): SlideDeck => ({ ...deck, version });
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -195,6 +204,12 @@ function fakeServer(decks: Record<string, SlideDeck>) {
     /** Another user (or the agent) changed the stored deck. */
     set(sessionId: string, deck: SlideDeck) {
       store.set(sessionId, clone(deck));
+    },
+    /** The stored deck's version moves; its slides stay as they are. */
+    setVersion(sessionId: string, version: number) {
+      const deck = store.get(sessionId);
+      if (!deck) throw new Error(`no deck for ${sessionId}`);
+      deck.version = version;
     },
     async resolve(i: number) {
       await act(async () => {
@@ -343,6 +358,8 @@ const imageAction = () => screen.getByTestId('stage-generate-image');
 const dialog = () => screen.queryByRole('dialog');
 const position = () => screen.getByTestId('stage-position');
 const updateCalls = () => vi.mocked(api.updateSlide).mock.calls.map(([i, h, s]) => [i, h, s]);
+/** Every updateSlide call with all four arguments: index, html, session, expected version. */
+const sentCalls = () => vi.mocked(api.updateSlide).mock.calls.map(([i, h, s, v]) => [i, h, s, v]);
 
 function goToSlide(n: number) {
   fireEvent.click(screen.getByTestId(`ribbon-thumb-${n - 1}`));
@@ -362,6 +379,7 @@ beforeEach(() => {
   vi.mocked(api.updateSlide).mockReset();
   vi.mocked(api.getSlides).mockReset();
   vi.mocked(api.verifySlide).mockReset();
+  vi.mocked(api.insertSlide).mockReset();
   // The refusal and failure paths log; keep the run readable.
   vi.spyOn(console, 'error').mockImplementation(noop);
   vi.spyOn(console, 'warn').mockImplementation(noop);
@@ -1197,5 +1215,223 @@ describe('S5: a session switch remounts the stage (T4-A8)', () => {
     expect(
       updateCalls().some(([, html, sessionId]) => sessionId === 'sess-B' && String(html).includes('A failed title')),
     ).toBe(false);
+  });
+});
+
+// ── Movable boxes Task 2: text saves send the deck version (C4) ─────────────────
+//
+// Each save carries the version of the latest deck the viewer knows: the deck prop, or the deck
+// the previous save's refetch returned. The next link of the save chain runs as soon as the save
+// before it settles, which is before React renders the refetched deck (onSlideChange only queues
+// the host's update), so the rendered deck's version is still the old one when it goes. The
+// stored versions below jump (7 → 12 → 30): other writes elsewhere in the deck land between a
+// save and its refetch, so no arithmetic on the last version sent stands in for the refetched one.
+describe('Movable boxes Task 2: text saves send the deck version (C4)', () => {
+  it('sends the deck version with a text save', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    mount({ deck: withVersion(DECK(), 7) });
+    await editBox(TITLE, 'New title', frameWin());
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'New title'), 'sess-1', 7]]);
+
+    await server.resolve(0);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('a deck at version 0 sends 0 (a real version), not no version', async () => {
+    fakeServer({ 'sess-1': withVersion(DECK(), 0) });
+    mount({ deck: withVersion(DECK(), 0) });
+    await editBox(TITLE, 'New title', frameWin());
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'New title'), 'sess-1', 0]]);
+  });
+
+  it('the next save in a chain carries the refetched version', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    // Three boxes, all committed while the first save is in flight: each later link runs straight
+    // after the save before it settles.
+    await editBox(TITLE, 'T-a', win);
+    await editBox(BODY, 'B-a', win);
+    await editBox(TITLE, 'T-b', win);
+    const first = withTitle(H1, 1, 'T-a');
+    const second = withBody(first, 1, 'B-a');
+    const third = withBody(withTitle(H1, 1, 'T-b'), 1, 'B-a');
+    expect(sentCalls()).toEqual([[0, first, 'sess-1', 7]]);
+
+    // The first save lands, and another write elsewhere in the deck lands before its refetch.
+    server.setVersion('sess-1', 12);
+    await server.resolve(0);
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    expect(v.spies.onSlideChange.mock.calls[0][0].version).toBe(12);
+    expect(sentCalls()).toEqual([
+      [0, first, 'sess-1', 7],
+      [0, second, 'sess-1', 12],
+    ]);
+
+    server.setVersion('sess-1', 30);
+    await server.resolve(1);
+    expect(sentCalls()).toEqual([
+      [0, first, 'sess-1', 7],
+      [0, second, 'sess-1', 12],
+      [0, third, 'sess-1', 30],
+    ]);
+
+    await server.resolve(2);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('the next save carries the refetched version even when a later deck edit superseded that refetch', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    // New slide is still in flight when the text save's refetch answers.
+    vi.mocked(api.insertSlide).mockImplementation(() => new Promise<never>(() => undefined));
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    await editBox(TITLE, 'T-a', win); // in flight
+    await editBox(BODY, 'B-a', win); // queued behind it
+    const first = withTitle(H1, 1, 'T-a');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('stage-insert-slide'));
+      await flush();
+    });
+    expect(api.insertSlide).toHaveBeenCalledTimes(1);
+
+    server.setVersion('sess-1', 12);
+    await server.resolve(0);
+    // The refetch answered, but the insert superseded it, so its deck is not handed up ...
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+    // ... and the version it brought is still the one the next save sends.
+    expect(sentCalls()).toEqual([
+      [0, first, 'sess-1', 7],
+      [0, withBody(first, 1, 'B-a'), 'sess-1', 12],
+    ]);
+  });
+
+  it('that refetched version outlasts a re-render with the older deck prop', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    let failInsert: (error: unknown) => void = noop;
+    vi.mocked(api.insertSlide).mockImplementation(
+      () => new Promise<never>((_resolve, reject) => { failInsert = reject; }),
+    );
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    await editBox(TITLE, 'T-a', frameWin()); // in flight; nothing queued behind it
+    const first = withTitle(H1, 1, 'T-a');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('stage-insert-slide'));
+      await flush();
+    });
+    server.setVersion('sess-1', 12);
+    await server.resolve(0);
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled(); // superseded: the prop stays at 7
+
+    // The insert fails: its toast and its button re-render the viewer, still with the deck at 7.
+    await act(async () => {
+      failInsert(new ApiError(500, 'Failed to insert slide'));
+      await flush();
+    });
+    expect(screen.getByText('Failed to insert slide')).toBeInTheDocument();
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+
+    // The server is at 12, as the refetch said: the next save sends 12, not the prop's 7.
+    await editBox(BODY, 'B-a', frameWin());
+    expect(sentCalls()).toEqual([
+      [0, first, 'sess-1', 7],
+      [0, withBody(first, 1, 'B-a'), 'sess-1', 12],
+    ]);
+  });
+
+  it('a deck that arrives as a prop gives the next save its version', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    await start(TITLE, win);
+    // While the box is open another user changes slide 2; the deck reaches the viewer as a prop.
+    const changed = withVersion(
+      deckOf(['s1', H1], ['s2', '<div class="slide"><h1>Their title</h1><p>Their body</p></div>'], ['s3', H3]),
+      9,
+    );
+    server.set('sess-1', changed);
+    v.set({ deck: changed });
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'New title'), 'sess-1', 9]]);
+  });
+
+  it('a 409 is still rejected', async () => {
+    // Another writer moved the stored deck to 12 (an AI turn in another tab changed slide 2). This
+    // viewer still holds 7, so its save is stale and the server refuses it.
+    const agent = '<div class="slide"><h1>Agent title</h1><p>Agent body</p></div>';
+    const server = fakeServer({
+      'sess-1': withVersion(deckOf(['s1', H1], ['s2', agent], ['s3', H3]), 12),
+    });
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    await editBox(TITLE, 'Stale title', frameWin());
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'Stale title'), 'sess-1', 7]]);
+
+    await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+    // rejected, as today: the busy toast and the refresh; no chip, no Retry, the refused text gone.
+    expect(screen.getByText(BUSY(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    const refreshed = v.spies.onSlideChange.mock.calls[0][0];
+    expect(refreshed.version).toBe(12);
+    expect(refreshed.slides[1].html).toBe(agent);
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+    expect(srcdoc()).not.toContain('Stale title');
+
+    // The next save, typed on the refreshed slide, sends the version the refusal's refresh brought,
+    // so it is not refused in turn.
+    await editBox(TITLE, 'Fresh title', frameWin());
+    expect(sentCalls()).toEqual([
+      [0, withTitle(H1, 1, 'Stale title'), 'sess-1', 7],
+      [0, withTitle(H1, 1, 'Fresh title'), 'sess-1', 12],
+    ]);
+    await server.resolve(1);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  it('a deck without a version still saves, and sends no version (not NaN, not 0)', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    mount();
+    const win = frameWin();
+    await editBox(TITLE, 'T-a', win); // in flight
+    await editBox(BODY, 'B-a', win); // queued: it goes after a refetch whose deck has no version
+    await server.resolve(0);
+    await server.resolve(1);
+    const first = withTitle(H1, 1, 'T-a');
+    expect(updateCalls()).toEqual([
+      [0, first, 'sess-1'],
+      [0, withBody(first, 1, 'B-a'), 'sess-1'],
+    ]);
+    for (const call of vi.mocked(api.updateSlide).mock.calls) expect(call[3]).toBeUndefined();
+    expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  it("a refetch that lands after a session switch never gives the new deck's saves the old deck's version", async () => {
+    // Deck B shares A's slide ids in another order, at its own version.
+    const deckA = withVersion(DECK(), 7);
+    const deckB = withVersion(deckOf(['s3', H3], ['s1', H1], ['s2', H2]), 3);
+    const server = fakeServer({ 'sess-A': deckA, 'sess-B': deckB });
+    const v = mount({ deck: deckA, deckKey: 'sess-A', sessionId: 'sess-A' });
+    await editBox(TITLE, 'Title in A', frameWin());
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'Title in A'), 'sess-A', 7]]);
+
+    v.set({ deckKey: 'sess-B', sessionId: 'sess-B', deck: deckB });
+    // A's save lands after the switch; its refetch brings deck A at 12.
+    server.setVersion('sess-A', 12);
+    await server.resolve(0);
+    expect(api.getSlides).toHaveBeenCalledWith('sess-A');
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+
+    // A save on deck B finds its slide in B and carries B's version.
+    await editBox(TITLE, 'Title in B', frameWin());
+    expect(sentCalls()).toEqual([
+      [0, withTitle(H1, 1, 'Title in A'), 'sess-A', 7],
+      [0, withTitle(H3, 3, 'Title in B'), 'sess-B', 3],
+    ]);
   });
 });
