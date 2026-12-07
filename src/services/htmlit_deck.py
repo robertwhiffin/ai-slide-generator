@@ -243,6 +243,110 @@ def topic_count(story: dict) -> int:
     return len(topics(story))
 
 
+# ---------------------------------------------------------------------------
+# Editable PowerPoint and Google Slides: one document per topic
+# ---------------------------------------------------------------------------
+# The huashu sidecar lays each document out in a 1280x720 px slide (LAYOUT_WIDE,
+# 13.333 in by 7.5 in at 96 dpi). html-it's canvas is 1360x765, so the topic's
+# canvas is zoomed to 1280 px wide, which is 720 px tall, and pinned to the corner.
+EXPORT_SIZE = (1280, 720)
+EXPORT_CANVAS = (1360, 765)
+EXPORT_ZOOM = EXPORT_SIZE[0] / EXPORT_CANVAS[0]
+# Each kit control that the kit's own export also hides (its skipChrome filter).
+EXPORT_CHROME = (".toolbar", ".rail", ".dots", ".hint", ".notes", ".export-status", ".edit-panel",
+                 ".detail-panel", ".captionbar", ".compare-controls", ".sim-controls")
+_TOPIC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$")
+_TAG_ANY = re.compile(r"<[a-zA-Z][^>]*>")
+_ANY_TAG = re.compile(r"<[^>]+>")
+_BUILD_NUMBER = re.compile(r'\sdata-b="(\d+)"')
+_NOTES_ASIDE = re.compile(r'<aside\b[^>]*\bclass="notes"[^>]*>(.*?)</aside>', re.S)
+
+
+def _attr_of(tag: str, name: str) -> Optional[str]:
+    m = re.search(rf'\s{name}="([^"]*)"', tag)
+    return _html.unescape(m.group(1)) if m else None
+
+
+def _topic_says(body: str, tid: str, attrs: str, saved: Dict[str, str]) -> str:
+    """The script the kit's own export puts in a topic's notes: the whole-slide script when the deck has one,
+    else each build's line in order and then the settled recap. A line the person saved wins over the deck's."""
+    whole = saved.get(f"{tid}/whole") or _attr_of(attrs, "data-whole-say")
+    if whole:
+        return whole
+    steps: Dict[int, str] = {}
+    for tag in _TAG_ANY.findall(body):
+        bm = _BUILD_NUMBER.search(tag)
+        if not bm:
+            continue
+        b = int(bm.group(1))
+        said = _attr_of(tag, "data-say") or _attr_of(tag, "data-caption")
+        if said and b not in steps:
+            steps[b] = said
+    parts: List[str] = []
+    for b in sorted(steps):
+        text = saved.get(f"{tid}/{b}") or steps[b]
+        if text and text not in parts:
+            parts.append(text)
+    settled = saved.get(f"{tid}/settled") or _attr_of(attrs, "data-settled-say") or _attr_of(attrs, "data-settled-caption")
+    if settled and settled not in parts:
+        parts.append(settled)
+    return "\n\n".join(parts)
+
+
+def _topic_notes(body: str, tid: str, attrs: str, saved: Dict[str, str]) -> str:
+    """A topic's speaker notes as plain text: its script, then its notes block, as the kit's export writes them."""
+    aside = _NOTES_ASIDE.search(body)
+    extra = " ".join(_html.unescape(_ANY_TAG.sub(" ", aside.group(1))).split()) if aside else ""
+    return "\n\n".join(part for part in (_topic_says(body, tid, attrs, saved), extra) if part)
+
+
+def _topic_document(deck_html: str, tid: str) -> str:
+    """The whole deck, opened on one topic settled, with the kit's capture class, the chrome hidden and the canvas
+    zoomed to the export size. The hash is written through JSON, so an id never breaks out of the script."""
+    hash_js = json.dumps(f"#{tid}/settled")
+    head = (
+        "<script>document.documentElement.classList.add('htmlit-capture');"
+        f"history.replaceState(null,'',{hash_js});</script>"
+        "<style>"
+        f"{', '.join(EXPORT_CHROME)}{{display:none!important}}"
+        "html.htmlit-capture,html.htmlit-capture body{margin:0!important;padding:0!important;"
+        f"width:{EXPORT_SIZE[0]}px!important;height:{EXPORT_SIZE[1]}px!important;overflow:hidden!important}}"
+        "html.htmlit-capture .deck{position:absolute!important;left:0!important;top:0!important;"
+        "margin:0!important;transform:none!important;border:0!important;box-shadow:none!important;"
+        f"width:{EXPORT_CANVAS[0]}px!important;height:{EXPORT_CANVAS[1]}px!important;aspect-ratio:auto!important;"
+        f"zoom:{EXPORT_ZOOM!r}!important}}"
+        "</style>"
+    )
+    at = deck_html.find("<head>")
+    if at < 0:
+        raise ValueError("the built deck has no <head>")
+    return deck_html[:at] + "<head>" + head + deck_html[at + len("<head>"):]
+
+
+def export_documents(story: Any) -> List[Dict[str, str]]:
+    """One ``{"html", "notes"}`` per topic of a story, the shape ``build_pptx_huashu`` takes. Each ``html`` is the
+    deck opened on that topic settled (:func:`_topic_document`); ``notes`` is what the presenter reads for it,
+    with a person's saved lines in place of the deck's own."""
+    deck_html = render(story, "deck.html")
+    saved = lines(story)
+    documents: List[Dict[str, str]] = []
+    for m in _SECTION.finditer(deck_html):
+        attrs, body = m.group(1), m.group(2)
+        sid = _ATTR("data-slide-id").search(attrs)
+        if not sid:
+            continue
+        tid = _html.unescape(sid.group(1))
+        if not _TOPIC_ID.match(tid):
+            raise ValueError(f"the topic id {tid[:80]!r} is not a plain id, so it cannot be exported")
+        documents.append({
+            "html": _topic_document(deck_html, tid),
+            "notes": _topic_notes(body, tid, attrs, saved),
+        })
+    if not documents:
+        raise ValueError("the built deck has no topics to export")
+    return documents
+
+
 def architect_view(story: dict, htmlit_design_system_id: Optional[int]):
     """The deck as the architect sees it: a ``DeckSpec`` built in memory from *story*.
 

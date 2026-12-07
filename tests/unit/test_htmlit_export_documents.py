@@ -1,0 +1,105 @@
+"""The html-it editable export's topic documents (``htmlit_deck.export_documents``).
+
+One document per topic, each the whole deck opened on that topic settled: the hash names the topic's settled
+state, the kit's capture class is on <html>, the deck's chrome is hidden, and the canvas is zoomed from the kit's
+1360x765 to the sidecar's 1280x720 slide. Each document's notes are the presenter's script for the topic, with a
+person's saved lines in place of the deck's own. No browser and no network: the kit only builds the story.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import pathlib
+
+import pytest
+
+from src.services import htmlit_deck
+
+FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
+DEMO = json.loads((FIX / "demo_example.json").read_text())
+
+
+def _story(**deck_extra):
+    story = copy.deepcopy(DEMO)
+    story.setdefault("deck", {}).update(deck_extra)
+    return story
+
+
+def _head(doc: str) -> str:
+    return doc[: doc.index("</head>")]
+
+
+def test_one_document_per_topic_in_deck_order() -> None:
+    docs = htmlit_deck.export_documents(DEMO)
+    assert len(docs) == htmlit_deck.topic_count(DEMO)
+    assert len(docs) == 10
+
+
+def test_each_document_opens_on_its_own_topic_settled() -> None:
+    docs = htmlit_deck.export_documents(DEMO)
+    for doc, topic in zip(docs, htmlit_deck.topics(DEMO)):
+        assert f'"#{topic.id}/settled"' in _head(doc["html"])
+        assert "replaceState" in _head(doc["html"])
+
+
+def test_each_document_carries_the_kit_capture_class_in_its_head() -> None:
+    for doc in htmlit_deck.export_documents(DEMO):
+        assert "document.documentElement.classList.add('htmlit-capture')" in _head(doc["html"])
+
+
+def test_the_chrome_the_kit_export_hides_is_hidden() -> None:
+    head = _head(htmlit_deck.export_documents(DEMO)[0]["html"])
+    for selector in (".toolbar", ".rail", ".dots", ".hint", ".notes", ".captionbar", ".edit-panel"):
+        assert selector in head
+    assert "display:none!important" in head
+
+
+def test_the_canvas_is_zoomed_to_the_sidecar_slide_size() -> None:
+    head = _head(htmlit_deck.export_documents(DEMO)[0]["html"])
+    assert "width:1280px!important;height:720px!important" in head
+    assert "width:1360px!important;height:765px!important" in head
+    assert f"zoom:{1280 / 1360!r}!important" in head
+    assert "left:0!important;top:0!important" in head
+
+
+def test_a_saved_line_is_applied_to_the_deck_and_read_as_the_notes() -> None:
+    story = _story(lines={"title/settled": "Our own opening line."})
+    docs = htmlit_deck.export_documents(story)
+    assert docs[0]["notes"].startswith("Our own opening line.")
+    assert 'id="tellr-lines"' in docs[0]["html"]
+
+
+def test_a_saved_whole_line_replaces_the_whole_slide_script() -> None:
+    story = _story(lines={"big-picture/whole": "Saved whole-slide script."})
+    docs = htmlit_deck.export_documents(story)
+    assert docs[1]["notes"].startswith("Saved whole-slide script.")
+
+
+def test_notes_carry_the_notes_block_as_plain_text() -> None:
+    docs = htmlit_deck.export_documents(DEMO)
+    assert "Open outside in" in docs[1]["notes"]
+    assert "<" not in docs[1]["notes"] and ">" not in docs[1]["notes"]
+
+
+def test_a_saved_line_cannot_break_out_of_the_head_script() -> None:
+    hostile = "</script><script>alert(1)</script>"
+    story = _story(lines={"title/settled": hostile})
+    doc = htmlit_deck.export_documents(story)[0]["html"]
+    assert hostile not in doc
+    assert "</script><script>alert" not in doc
+    assert htmlit_deck.export_documents(story)[0]["notes"].startswith(hostile)
+
+
+def test_a_topic_id_that_is_not_plain_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = htmlit_deck.render(DEMO, "deck.html")
+    hostile = real.replace('data-slide-id="title"', 'data-slide-id="x&quot;&gt;evil"', 1)
+    monkeypatch.setattr(htmlit_deck, "render", lambda story, which: hostile)
+    with pytest.raises(ValueError, match="not a plain id"):
+        htmlit_deck.export_documents(DEMO)
+
+
+def test_a_deck_with_no_topics_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(htmlit_deck, "render", lambda story, which: "<html><head></head><body></body></html>")
+    with pytest.raises(ValueError, match="no topics"):
+        htmlit_deck.export_documents(DEMO)
