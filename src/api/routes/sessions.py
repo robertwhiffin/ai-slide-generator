@@ -735,6 +735,8 @@ async def duplicate_session(
         ) from e
     except HTTPException:
         raise
+    except htmlit_deck.HtmlitKindUnavailableError:
+        raise
     except ValueError as e:
         logger.warning(f"Validation error in duplicate_session: {e}")
         raise HTTPException(status_code=400, detail=str(e))

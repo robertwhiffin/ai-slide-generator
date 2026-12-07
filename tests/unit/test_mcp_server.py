@@ -2324,6 +2324,95 @@ class TestGetDeckStatusReportsAgentTurns:
         _assert_ready_payload(status)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("intent", ["build", "edit"])
+    async def test_status_of_an_html_it_turn_that_saved_its_story_reports_a_changed_deck(
+        self, fake_request, identity, intent
+    ):
+        """Task 10: an html-it turn's COMPLETE carries ``htmlit_deck`` and
+        ``htmlit_saved``. A saved story is a changed deck."""
+        turn = _turn(
+            ("user", "user_query", "Make a deck on Q3 revenue"),
+            ("assistant", "llm_response", _STARTER_REPLY),
+        )
+
+        status = await _agent_status(
+            fake_request,
+            identity,
+            result_metadata={**_graph_metadata(intent), "htmlit_deck": True, "htmlit_saved": True},
+            turn=turn,
+        )
+        result = status.payload
+
+        assert result["reply"] == _STARTER_REPLY
+        assert result["deck_changed"] is True
+        assert result["metadata"] == _agent_turn_metadata(
+            clarification_needed=False, clarification=None
+        )
+        _assert_ready_payload(status)
+
+    @pytest.mark.asyncio
+    async def test_status_of_an_html_it_build_that_saved_no_story_reports_an_unchanged_deck(
+        self, fake_request, identity
+    ):
+        """Task 10: on an html-it deck a ``build`` intent alone is not a change; only
+        a saved story is. The reply is then surfaced as the turn's question."""
+        reply = "Which quarter should the deck cover, Q3 or the full year?"
+        turn = _turn(
+            ("user", "user_query", "Make a deck on revenue"),
+            ("assistant", "llm_response", reply),
+        )
+
+        status = await _agent_status(
+            fake_request,
+            identity,
+            result_metadata={**_graph_metadata("build"), "htmlit_deck": True, "htmlit_saved": False},
+            turn=turn,
+        )
+        result = status.payload
+
+        assert result["reply"] == reply
+        assert result["deck_changed"] is False
+        assert result["metadata"] == _agent_turn_metadata(
+            clarification_needed=True, clarification=reply
+        )
+        _assert_ready_payload(status)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("intent", "htmlit", "changed"),
+        [
+            pytest.param("build", None, True, id="slides-build-no-htmlit-keys"),
+            pytest.param("build", False, True, id="slides-build-htmlit-false"),
+            pytest.param("discuss", True, False, id="htmlit-discuss-saved-flag-ignored"),
+        ],
+    )
+    async def test_status_of_a_slides_build_still_reports_a_changed_deck(
+        self, fake_request, identity, intent, htmlit, changed
+    ):
+        """Task 10 regression guard: a slides turn (no ``htmlit_deck`` key, or a
+        false one) reads ``deck_changed`` from the intent as before, and the
+        html-it flags never turn a ``discuss`` into a change."""
+        turn = _turn(
+            ("user", "user_query", "Make a deck on Q3 revenue"),
+            ("assistant", "llm_response", _STARTER_REPLY),
+        )
+        result_metadata = _graph_metadata(intent)
+        if htmlit is not None:
+            result_metadata = {**result_metadata, "htmlit_deck": htmlit, "htmlit_saved": True}
+
+        status = await _agent_status(
+            fake_request, identity, result_metadata=result_metadata, turn=turn
+        )
+        result = status.payload
+
+        assert result["deck_changed"] is changed
+        assert result["metadata"] == _agent_turn_metadata(
+            clarification_needed=not changed,
+            clarification=None if changed else _STARTER_REPLY,
+        )
+        _assert_ready_payload(status)
+
+    @pytest.mark.asyncio
     async def test_status_of_an_agent_edit_reports_the_reply_and_a_changed_deck(
         self, fake_request, identity
     ):

@@ -941,6 +941,9 @@ async def _get_deck_status_impl(
                 deck_changed = result_metadata.get("architect_intent") in (
                     "build",
                     "edit",
+                ) and (
+                    not result_metadata.get("htmlit_deck")
+                    or result_metadata.get("htmlit_saved") is True
                 )
                 clarification_needed = not deck_changed
                 clarification = reply if clarification_needed else None
