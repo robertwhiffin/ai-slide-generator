@@ -36,6 +36,7 @@ import {
   deckLook,
   deleteElements,
   duplicateElements,
+  handAttrOf,
   readHandStyles,
   setHandStyles,
   slideRootRef,
@@ -1117,6 +1118,36 @@ describe('styleAttrOf: the whole style attribute exactly as stored (R7)', () => 
     expect(styleAttrOf(FLOW_ROW, { path: '', tag: 'body' })).toBe('');
     const pointed = annotatePointables(annotateEditableUnits(GANTT).html).html;
     expect(styleAttrOf(pointed, refIn(GANTT, '.gantt-bar', 2))).toBe('left:72%;width:28%;background:#ff3621');
+  });
+});
+
+describe('handAttrOf: the data-tellr-hand marker exactly as stored (Task 7, G5)', () => {
+  it('returns the raw marker text, as setHandStyles wrote it or as the slide carries it', () => {
+    const ref = refIn(FLOW_ROW, '.ad-card', 1);
+    const marked = mustSet(FLOW_ROW, ref, { translate: '0px 48px', width: '200px' });
+    expect(handAttrOf(marked, ref)).toBe('translate width');
+    const { html, ref: box } = oneBox('data-tellr-hand="  width\ttranslate "');
+    expect(handAttrOf(html, box)).toBe('  width\ttranslate ');
+    // The marker only: data-tellr-hand-made is another attribute.
+    const made = oneBox('data-tellr-hand-made="box" data-tellr-hand="width"');
+    expect(handAttrOf(made.html, made.ref)).toBe('width');
+  });
+
+  it("'' when the element has no marker, an empty one, or is not found; the same on annotated variants", () => {
+    expect(handAttrOf(FLOW_ROW, refIn(FLOW_ROW, '.ad-card', 1))).toBe('');
+    const made = oneBox('data-tellr-hand-made="box"');
+    expect(handAttrOf(made.html, made.ref)).toBe('');
+    const empty = oneBox('data-tellr-hand=""');
+    expect(handAttrOf(empty.html, empty.ref)).toBe('');
+    expect(handAttrOf(FLOW_ROW, { path: '0.2.99', tag: 'div' })).toBe('');
+    expect(handAttrOf(FLOW_ROW, { path: '0.x', tag: 'div' })).toBe('');
+    expect(handAttrOf(FLOW_ROW, { path: '', tag: 'body' })).toBe('');
+    const ref = refIn(FLOW_ROW, '.ad-card', 2);
+    const marked = mustSet(FLOW_ROW, ref, { 'background-color': '#ff0000' });
+    // The wrong tag at the right path is not found.
+    expect(handAttrOf(marked, { path: ref.path, tag: 'span' })).toBe('');
+    const pointed = annotatePointables(annotateEditableUnits(marked).html).html;
+    expect(handAttrOf(pointed, ref)).toBe('background-color');
   });
 });
 

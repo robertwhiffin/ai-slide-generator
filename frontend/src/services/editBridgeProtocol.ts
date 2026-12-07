@@ -117,7 +117,9 @@ export interface LayoutChangeItem {
  *   - edit-exit: the user clicked away while the menu held the box; close it and commit.
  *   - edit-pointed: outline exactly the elements with these point ids (Ask Tellr), with or
  *     without a box open. The bridge sets data-tellr-pointed-on on them only, and keeps it off
- *     every commit.
+ *     every commit. In layout mode `handles: false` also keeps the resize handles off the one
+ *     pointed element until the next edit-pointed (the stage sends whether the set is armed;
+ *     absent or true leaves the handle rule as it is). Outlines are unaffected.
  * Layout mode (movable boxes), each obeyed with or without a box open:
  *   - edit-layout: switch layout mode on (a press selects and a drag moves; scale is the stage's
  *     zoom, so the drag threshold and the grab band stay in screen px) or off (a running
@@ -135,7 +137,7 @@ export type ParentToBridge =
   | { type: 'tellr:edit-hold'; seq: number }
   | { type: 'tellr:edit-resume' }
   | { type: 'tellr:edit-exit' }
-  | { type: 'tellr:edit-pointed'; ids: string[] }
+  | { type: 'tellr:edit-pointed'; ids: string[]; handles?: boolean }
   | { type: 'tellr:edit-layout'; enabled: boolean; scale: number }
   | { type: 'tellr:edit-measure'; seq: number; ids: string[] }
   | {

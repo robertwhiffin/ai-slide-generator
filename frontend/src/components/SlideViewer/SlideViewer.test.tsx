@@ -17,11 +17,12 @@
  * Starting closed prevents the effect from firing — `seen` stays empty — so the
  * filter is the only thing distinguishing fixed from open.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { api } from '../../services/api';
 import { SlideViewer } from './SlideViewer';
 import { ToastProvider } from '../../contexts/ToastContext';
 import { SEEN_STORAGE_KEY } from './seenState';
+import { POINT_ID_ATTR } from '../../services/pointing';
 import type { SlideDeck } from '../../types/slide';
 import type { DrawerCallbacks, SlideFinding } from '../../types/finding';
 
@@ -430,5 +431,143 @@ describe('SlideViewer: Talk track and Notes tabs (presenter Task 4)', () => {
     expect(screen.getByTestId('drawer-notes')).toHaveTextContent('N2');
     showTalkTab();
     expect(screen.getByTestId('drawer-talk')).toHaveTextContent('T2');
+  });
+});
+
+// ── Movable boxes, Task 7: the viewer and the stage's hand-layout keys (G11, G15) ──
+//
+// The REAL SlideStage under the viewer. jsdom never loads srcdoc, so a bridge message is simulated
+// with window.dispatchEvent, `source` the stage frame's contentWindow; a point id is read from the
+// stage's own srcdoc. Paging is read from the stage's position chip.
+//   - G11: the viewer's window keydown listener returns at once on `e.defaultPrevented`, so an arrow
+//     the stage nudged (and prevented on its root) does not also page.
+//   - G15: SlideViewer passes `handLayoutTools` to the stage as `layoutTools`; with layout mode on,
+//     the stage answers an edit-ready with `tellr:edit-layout {enabled: true, scale}` (G1).
+
+describe('SlideViewer: hand layout keys and handLayoutTools (movable boxes Task 7)', () => {
+  /** Two slides; the first holds a box (a card with block children, so no text unit). */
+  function makeBoxDeck(): SlideDeck {
+    return {
+      title: 'Box Deck',
+      slide_count: 2,
+      css: '',
+      external_scripts: [],
+      scripts: '',
+      slides: [
+        {
+          index: 0,
+          slide_id: 'box-1',
+          html: '<div class="slide"><div class="card"><h3>North</h3><p>Up 4%</p></div></div>',
+          scripts: '',
+        },
+        { index: 1, slide_id: 'box-2', html: '<div class="slide"><h1>Two</h1></div>', scripts: '' },
+      ],
+    };
+  }
+
+  function renderHandViewer({ handLayoutTools, readOnly = false }: { handLayoutTools?: boolean; readOnly?: boolean }) {
+    return render(
+      <ToastProvider>
+        <SlideViewer
+          slideDeck={makeBoxDeck()}
+          deckKey="hand-deck"
+          findings={[]}
+          callbacks={callbacks}
+          onReorder={noop}
+          sessionId="s1"
+          onSlideChange={vi.fn()}
+          onAskTellr={vi.fn()}
+          readOnly={readOnly}
+          {...(handLayoutTools === undefined ? {} : { handLayoutTools })}
+        />
+      </ToastProvider>,
+    );
+  }
+
+  const stageRoot = () => screen.getByTestId('slide-stage');
+  const stagePosition = () => screen.getByTestId('stage-position');
+  function stageFrameWin(): Window {
+    const w = (screen.getByTestId('slide-stage-frame') as HTMLIFrameElement).contentWindow;
+    if (!w) throw new Error('stage frame has no contentWindow');
+    return w;
+  }
+  function pointIdOf(selector: string): string {
+    const doc = new DOMParser().parseFromString(
+      screen.getByTestId('slide-stage-frame').getAttribute('srcdoc') ?? '',
+      'text/html',
+    );
+    const id = doc.querySelector(selector)?.getAttribute(POINT_ID_ATTR);
+    if (id == null) throw new Error(`no ${POINT_ID_ATTR} on ${selector} in the stage's frame document`);
+    return id;
+  }
+  async function fromFrame(data: unknown, source: MessageEventSource) {
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data, source }));
+    });
+  }
+  function layoutPosts(spy: { mock: { calls: unknown[][] } }) {
+    return spy.mock.calls
+      .map(([m]) => m as { type?: unknown } | null)
+      .filter((m) => m?.type === 'tellr:edit-layout');
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.getSlides).mockResolvedValue({ slide_deck: null } as never);
+  });
+
+  it('the viewer does not page on a keydown the stage prevented', async () => {
+    renderHandViewer({ handLayoutTools: true });
+    // Control: nothing selected, so the stage leaves the arrow alone and the viewer pages.
+    act(() => stageRoot().focus());
+    fireEvent.keyDown(stageRoot(), { key: 'ArrowRight' });
+    expect(stagePosition()).toHaveTextContent('2 / 2');
+    fireEvent.keyDown(stageRoot(), { key: 'ArrowLeft' });
+    expect(stagePosition()).toHaveTextContent('1 / 2');
+
+    // A press on the box selects and arms it: the stage nudges and prevents the same arrow.
+    await fromFrame(
+      {
+        type: 'tellr:edit-point',
+        pointId: pointIdOf('.card'),
+        rect: { x: 200, y: 200, width: 300, height: 200 },
+        additive: false,
+      },
+      stageFrameWin(),
+    );
+    act(() => stageRoot().focus());
+    fireEvent.keyDown(stageRoot(), { key: 'ArrowRight' });
+    expect(stagePosition()).toHaveTextContent('1 / 2');
+    fireEvent.keyDown(stageRoot(), { key: 'ArrowDown', shiftKey: true });
+    expect(stagePosition()).toHaveTextContent('1 / 2');
+  });
+
+  it('the window listener ignores a keydown already default-prevented, and pages on the same key otherwise', () => {
+    renderHandViewer({ handLayoutTools: true });
+    const prevented = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+    prevented.preventDefault();
+    act(() => {
+      window.dispatchEvent(prevented);
+    });
+    expect(stagePosition()).toHaveTextContent('1 / 2');
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(stagePosition()).toHaveTextContent('2 / 2');
+  });
+
+  it("passes handLayoutTools through as the stage's layoutTools: an edit-layout on edit-ready only when given", async () => {
+    const cases: Array<[{ handLayoutTools?: boolean; readOnly?: boolean }, unknown[]]> = [
+      [{}, []],
+      [{ handLayoutTools: false }, []],
+      // A read-only viewer's stage is not editable, so layout mode stays off whatever it is given.
+      [{ handLayoutTools: true, readOnly: true }, []],
+      [{ handLayoutTools: true }, [{ type: 'tellr:edit-layout', enabled: true, scale: 1 }]],
+    ];
+    for (const [props, expected] of cases) {
+      const r = renderHandViewer(props);
+      const win = stageFrameWin();
+      const spy = vi.spyOn(win, 'postMessage');
+      await fromFrame({ type: 'tellr:edit-ready', unitCount: 2 }, win);
+      expect(layoutPosts(spy), JSON.stringify(props)).toEqual(expected);
+      r.unmount();
+    }
   });
 });

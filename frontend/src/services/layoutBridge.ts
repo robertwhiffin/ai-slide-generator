@@ -4,9 +4,10 @@
  *
  * LAYOUT_BRIDGE_CHUNK is plain browser JS, spliced inside EDIT_BRIDGE_SCRIPT's IIFE
  * (slideDocument.ts), so it shares the bridge's `session`, `pointed`, `start`, `exit`, `post`,
- * `unitOf`, `postPoint`, `isStringArray` and constants. It is written like the bridge (`var`,
- * `function`, no arrow functions), with no backtick, no `${` but the interpolation of HAND_ATTR,
- * no backslash and no closing script tag, because it is a template literal inside a <script>.
+ * `unitOf`, `postPoint`, `isStringArray` and constants; the bridge's edit-pointed handler sets this
+ * chunk's `pointedHandles`. It is written like the bridge (`var`, `function`, no arrow functions),
+ * with no backtick, no `${` but the interpolation of HAND_ATTR, no backslash and no closing script
+ * tag, because it is a template literal inside a <script>.
  * It imports nothing from slideDocument.ts (PLAN-CORRECTIONS C6).
  *
  * The stage switches it on with `tellr:edit-layout {enabled: true, scale}` (window.parent only).
@@ -18,17 +19,19 @@
  *     element is in it), written live through each element's inline `translate`, so the deck's own
  *     `transform` stays, and clamped so the union stays inside 1280x720. The release posts one
  *     `tellr:edit-layout-change`. A release without movement on text opens its box, with the
- *     caret at the press.
+ *     caret at the press, focused during that mouseup, so the next key is the box's.
  *   - With exactly one element pointed (the last `tellr:edit-pointed`) and no box open, eight
  *     handles sit on its outline, unless it takes no width or height (a table part, display
- *     contents, a non-replaced inline box). A press on one points at the element (never
- *     additively), and a drag resizes it: the dragged edge follows the pointer and the other size
- *     is pinned, both through the element's own width and height; margin-right / margin-bottom,
- *     `flex: none` and `max-width: none` keep its footprint, so nothing else moves; and a translate
- *     holds the opposite edge still (also under a deck transform that depends on the size). A
- *     corner keeps the proportions of an img, an svg, a canvas or a box holding only a canvas. It
- *     is clamped to 24x16 (never below its start), to the slide and to its own px min and max
- *     sizes. The release posts `tellr:edit-layout-change {kind: 'resize'}` with every property set.
+ *     contents, a non-replaced inline box) or that edit-pointed carried `handles: false` (the
+ *     stage's set is not armed: a click that opened text). A press on one points at the element
+ *     (never additively), and a drag resizes it: the dragged edge follows the pointer and the
+ *     other size is pinned, both through the element's own width and height; margin-right /
+ *     margin-bottom, `flex: none` and `max-width: none` keep its footprint, so nothing else moves;
+ *     and a translate holds the opposite edge still (also under a deck transform that depends on
+ *     the size). A corner keeps the proportions of an img, an svg, a canvas or a box holding only
+ *     a canvas. It is clamped to 24x16 (never below its start), to the slide and to its own px min
+ *     and max sizes. The release posts `tellr:edit-layout-change {kind: 'resize'}` with every
+ *     property set.
  *   - A move or a resize snaps, within 6 slide px, to the slide's edges and centre lines, the slide
  *     root's content box, and the edges and centres of the other pointables (not the moving
  *     elements, their ancestors or their descendants): a move snaps its union's edges and centres,
@@ -116,6 +119,9 @@ export const LAYOUT_BRIDGE_CHUNK = `
   var band = null; // the grab band's four strips while a box is open in layout mode
   var handles = null; // the eight resize handles, in HANDLES order, while they show
   var handled = null; // the element the handles are on
+  // False while the last tellr:edit-pointed carried handles: false (the stage's set is not armed),
+  // set by the bridge's edit-pointed handler: then no handles show, whatever is pointed.
+  var pointedHandles = true;
   var guides = []; // the guides of the last live write of a move or a resize
   // The press being followed until its release:
   //   { kind: 'move' | 'resize' | 'marquee', x0, y0, target, additive, opens, targets, handle, live,
@@ -275,9 +281,9 @@ export const LAYOUT_BRIDGE_CHUNK = `
   }
 
   // The element the handles go on: the one pointed element while no box is open, when it has a
-  // box and takes a size; else null.
+  // box and takes a size and the last edit-pointed did not say handles: false; else null.
   function handleTarget() {
-    if (!layout.enabled || !overlay || session || pointed.length !== 1) return null;
+    if (!layout.enabled || !overlay || session || pointed.length !== 1 || !pointedHandles) return null;
     var el = pointablesById()[pointed[0]];
     return el && el.getClientRects().length > 0 && resizable(el) ? el : null;
   }
@@ -878,14 +884,31 @@ export const LAYOUT_BRIDGE_CHUNK = `
     return ids;
   }
 
+  // A click on text, as its box opens: the press was default-prevented, so nothing has focused the
+  // frame or placed a caret. Both happen now, inside the release, so a key pressed right after the
+  // click is the box's and never reaches the parent page. start's own timeout then finds the caret
+  // in the unit and leaves it. Called after start, which has taken the handles off the slide.
+  function focusAtPress(unit, x, y) {
+    var range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    unit.focus({ preventScroll: true });
+    if (range && unit.contains(range.startContainer)) {
+      var sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+  }
+
   // byMouseup: the browser's click follows this release (a release outside the frame has none).
   function release(byMouseup) {
     var g = gesture;
     gesture = null;
     if (!g.live) {
-      // A click: on text, the box opens now, with the caret at the press.
+      // A click: on text, the box opens now, focused, with the caret at the press.
       var unit = g.opens ? unitOf(g.target) : null;
-      if (unit) start(unit, g.x0, g.y0);
+      if (unit) {
+        start(unit, g.x0, g.y0);
+        focusAtPress(unit, g.x0, g.y0);
+      }
       return;
     }
     swallowClick = byMouseup;

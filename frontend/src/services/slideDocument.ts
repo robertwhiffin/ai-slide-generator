@@ -688,6 +688,8 @@ ${LAYOUT_BRIDGE_CHUNK}
     if (data.type === 'tellr:edit-pointed') {
       if (!isStringArray(data.ids)) return;
       pointed = data.ids.slice();
+      // Layout mode: handles: false (an unarmed set) keeps the resize handles off until the next.
+      pointedHandles = data.handles !== false;
       applyPointed();
       placeParts(); // layout mode's resize handles follow the pointed set (layoutBridge.ts)
       return;

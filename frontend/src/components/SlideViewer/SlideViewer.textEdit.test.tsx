@@ -43,7 +43,8 @@ import {
   stripEditAnnotations,
 } from '../../services/inlineEdit';
 import { buildSlideDocument, SLIDE_PREVIEW_RESET_STYLE } from '../../services/slideDocument';
-import type { Slide, SlideDeck } from '../../types/slide';
+import { POINT_ID_ATTR } from '../../services/pointing';
+import type { Slide, SlideDeck, StageElementRef } from '../../types/slide';
 import type { DrawerCallbacks } from '../../types/finding';
 
 vi.mock('../../services/api', async (importOriginal) => {
@@ -240,15 +241,21 @@ interface HostState {
   withSend: boolean;
   insertDisabled: boolean;
   imageGenerationAvailable: boolean;
+  /** Movable boxes Task 7: pass onAskTellr (off by default, so every older test's props are today's). */
+  withAsk?: boolean;
+  /** Movable boxes Task 7: pass handLayoutTools (off by default). */
+  handLayoutTools?: boolean;
 }
 
 type SendFn = (content: string, ctx?: { indices: number[]; slide_htmls: string[] }) => void;
+type AskTellrFn = (message: string, elements: StageElementRef[]) => void;
 
 interface Spies {
   onSlideChange: Mock<(deck: SlideDeck) => void>;
   onSendMessage: Mock<SendFn>;
   onVerificationComplete: Mock<() => void>;
   onStageActivity: Mock<() => void>;
+  onAskTellr: Mock<AskTellrFn>;
 }
 
 function mount(initial: Partial<HostState> = {}) {
@@ -257,6 +264,7 @@ function mount(initial: Partial<HostState> = {}) {
     onSendMessage: vi.fn<SendFn>(),
     onVerificationComplete: vi.fn<() => void>(),
     onStageActivity: vi.fn<() => void>(),
+    onAskTellr: vi.fn<AskTellrFn>(),
   };
   const first: HostState = {
     deck: DECK(),
@@ -298,6 +306,8 @@ function mount(initial: Partial<HostState> = {}) {
           insertDisabled={s.insertDisabled}
           imageGenerationAvailable={s.imageGenerationAvailable}
           onStageActivity={spies.onStageActivity}
+          {...(s.withAsk ? { onAskTellr: spies.onAskTellr } : {})}
+          {...(s.handLayoutTools ? { handLayoutTools: true } : {})}
         />
       </ToastProvider>
     );
@@ -1433,5 +1443,142 @@ describe('Movable boxes Task 2: text saves send the deck version (C4)', () => {
       [0, withTitle(H1, 1, 'Title in A'), 'sess-A', 7],
       [0, withTitle(H3, 3, 'Title in B'), 'sess-B', 3],
     ]);
+  });
+});
+
+// ── Movable boxes Task 7: hand saves ride the viewer's save chain (G7, G14) ──────
+//
+// The host passes onAskTellr and handLayoutTools (withAsk / handLayoutTools), so the stage is in
+// layout mode. A plain point at the title (no box open) arms the slide (G8), and a forwarded arrow
+// nudges it 1 px; that save waits 600 ms of idle (G6), so it is still pending when the test acts.
+//   - G7: SlideStage is keyed by deckKey, so a session switch unmounts it, and its unmount flush
+//     sends the pending nudge. handleCommitText takes the session from its own render, so the save
+//     meets saveText's "you left the deck" guard instead of writing the old slide into the new
+//     session (a duplicated deck shares slide ids).
+//   - G14: an Ask Tellr send flushes the pending nudge before onAsk, so handleAskTellr's existing
+//     wait for text saves holds the ask until that save settles.
+
+describe('Movable boxes Task 7: hand saves on the viewer chain (G7, G14)', () => {
+  function pointIdOf(selector: string): string {
+    const doc = new DOMParser().parseFromString(srcdoc() ?? '', 'text/html');
+    const id = doc.querySelector(selector)?.getAttribute(POINT_ID_ATTR);
+    if (id == null) throw new Error(`no ${POINT_ID_ATTR} on ${selector} in the stage's frame document`);
+    return id;
+  }
+  const pointAtTitle = (source: Source) =>
+    post(
+      {
+        type: 'tellr:edit-point',
+        pointId: pointIdOf('h1'),
+        rect: { x: 100, y: 100, width: 400, height: 60 },
+        additive: false,
+      },
+      source,
+    );
+  const arrow = (k: string, source: Source) =>
+    post({ type: 'tellr:edit-key', key: k, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }, source);
+
+  /** Every node of a body-context parse, attributes sorted, so attribute order is not compared. */
+  function domDump(html: string): string[] {
+    const lines: string[] = [];
+    const walk = (node: Node, path: string) => {
+      Array.from(node.childNodes).forEach((child, i) => {
+        const at = `${path}/${i}`;
+        if (child.nodeType === Node.ELEMENT_NODE) {
+          const el = child as Element;
+          const attrs = Array.from(el.attributes).map((a) => `${a.name}=${JSON.stringify(a.value)}`).sort();
+          lines.push(`${at} <${el.localName}> ${attrs.join(' ')}`);
+          walk(el, at);
+        } else {
+          lines.push(`${at} #${child.nodeType} ${JSON.stringify(child.nodeValue)}`);
+        }
+      });
+    };
+    walk(new DOMParser().parseFromString('<!DOCTYPE html><body>' + html, 'text/html').body, '');
+    return lines;
+  }
+
+  /** `html` with its title carrying the hand translate, written by this test, not the stage. */
+  function withTitleTranslate(html: string, translate: string): string {
+    const body = new DOMParser().parseFromString('<!DOCTYPE html><body>' + html, 'text/html').body;
+    const h1 = body.querySelector('h1')!;
+    h1.setAttribute('style', `translate: ${translate}`);
+    h1.setAttribute('data-tellr-hand', 'translate');
+    return body.innerHTML;
+  }
+
+  it('G7: a nudge still pending when the session switches is never sent to the new session, and the user is told', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-07T12:00:00Z'));
+    // Deck B is a duplicate of A: the same slide ids, so A's slide 1 would land on B's slide 1.
+    fakeServer({ 'sess-A': DECK(), 'sess-B': DECK() });
+    const v = mount({ deckKey: 'sess-A', sessionId: 'sess-A', withAsk: true, handLayoutTools: true });
+    const win = frameWin();
+    await pointAtTitle(win);
+    await arrow('ArrowRight', win);
+    expect(position()).toHaveTextContent('1 / 3'); // nudged, not paged
+    expect(api.updateSlide).not.toHaveBeenCalled(); // still waiting for 600 ms of idle
+
+    v.set({ deckKey: 'sess-B', sessionId: 'sess-B', deck: DECK() });
+    await act(async () => {
+      await flush();
+    });
+    expect(updateCalls().filter(([, , sessionId]) => sessionId === 'sess-B')).toEqual([]);
+    expect(screen.getByText(LEFT(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    await act(async () => {
+      await flush();
+    });
+    expect(api.updateSlide).not.toHaveBeenCalled();
+
+    // Control: a nudge made on deck B is saved to deck B.
+    const winB = frameWin();
+    await pointAtTitle(winB);
+    await arrow('ArrowRight', winB);
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    await act(async () => {
+      await flush();
+    });
+    expect(updateCalls()).toHaveLength(1);
+    const [index, html, sessionId] = updateCalls()[0];
+    expect([index, sessionId]).toEqual([0, 'sess-B']);
+    expect(domDump(String(html))).toEqual(domDump(withTitleTranslate(H1, '1px 0px')));
+  });
+
+  it('G14: an Ask Tellr send with a nudge pending reaches onAskTellr only after that save settles', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount({ withAsk: true, handLayoutTools: true });
+    const win = frameWin();
+    await pointAtTitle(win);
+    await arrow('ArrowRight', win);
+    expect(position()).toHaveTextContent('1 / 3'); // nudged, not paged
+    expect(api.updateSlide).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('ask-tellr-button'));
+    const input = screen.getByTestId('ask-tellr-input');
+    fireEvent.change(input, { target: { value: 'Make it pop' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await act(async () => {
+      await flush();
+    });
+    // The pending nudge went first, on the chain, and the ask waits for it.
+    expect(updateCalls()).toHaveLength(1);
+    const [index, html, sessionId] = updateCalls()[0];
+    expect([index, sessionId]).toEqual([0, 'sess-1']);
+    expect(domDump(String(html))).toEqual(domDump(withTitleTranslate(H1, '1px 0px')));
+    expect(v.spies.onAskTellr).not.toHaveBeenCalled();
+
+    await server.resolve(0);
+    expect(v.spies.onAskTellr).toHaveBeenCalledTimes(1);
+    expect(v.spies.onAskTellr.mock.calls[0]).toStrictEqual([
+      'Make it pop',
+      [{ path: '0.0', tag: 'h1', label: 'Title', text: 'Title 1', name: 'Title 1' }],
+    ]);
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
   });
 });

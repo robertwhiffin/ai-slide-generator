@@ -14,11 +14,23 @@ import {
 import {
   parseBridgeMessage,
   type FormatCommand,
+  type LayoutChangeItem,
   type ParentToBridge,
   type SelectionRect,
   type SelectionTextStyle,
   type TextStyleProperty,
 } from '../../services/editBridgeProtocol';
+import {
+  handAttrOf,
+  readHandStyles,
+  setHandStyles,
+  styleAttrOf,
+  validateHandStyles,
+  type ElementRef,
+  type HandStyles,
+  type Measured,
+  type RootMeasured,
+} from '../../services/handLayout';
 import { deckSwatches, normaliseColor } from '../../services/textStyle';
 import {
   annotatePointables,
@@ -32,6 +44,8 @@ import {
 } from '../../services/pointing';
 import { FormatBar } from './FormatBar';
 import { AskTellr } from './AskTellr';
+import { nudgeStep, outermost, parseTranslate, unitPlace, type UnitPlace } from './stageLayout';
+import { isTypingTarget } from './typingTarget';
 
 /**
  * The viewer's answer to one text commit (`onCommitText`).
@@ -76,6 +90,12 @@ interface SlideStageProps {
    * it the stage points at nothing and behaves exactly as it did before pointing existed (Y1).
    */
   onAsk?: (message: string, elements: PointedElement[]) => void;
+  /**
+   * Hand layout (movable boxes): the frame moves and resizes what is pointed at, and arrow keys
+   * nudge it. Layout mode needs an editable stage with `onAsk` too; without it the stage behaves
+   * exactly as it did before hand layout existed (G1).
+   */
+  layoutTools?: boolean;
 }
 
 /** Slides author against a fixed 1280x720 canvas (the size ThumbnailRibbon and PresentationMode also assume). */
@@ -105,6 +125,19 @@ const EDIT_GRACE_MS = 1000;
 const BAR_GAP = 8;
 /** The server rejects more than 20 stage elements in one request (C34). */
 const MAX_POINTED = 20;
+/** A burst of nudges is one hand save, this long after the last (spec §6.6). */
+const HAND_SAVE_IDLE_MS = 600;
+/** How long the selection rectangle's "too many" hint stays up. */
+const HINT_MS = 3000;
+/** Arrow key → nudge direction (spec §6.6): 1 slide px, or 10 with Shift. */
+const NUDGES: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+/** A selection-rectangle item's rect until the frame measures it (G10). */
+const UNMEASURED: SelectionRect = { x: 0, y: 0, width: 0, height: 0 };
 
 const FAILED: TextCommitResult = { status: 'failed' };
 
@@ -247,6 +280,34 @@ const described = ({ path, tag, label, text, name }: PointItem): PointedElement 
   text,
   name,
 });
+
+/** The element a description names, as hand layout addresses it (handLayout.ts). */
+const targetOf = ({ path, tag }: PointedElement): ElementRef => ({ path, tag });
+
+/** One hand change (applyHand). */
+interface HandChange {
+  target: ElementRef;
+  styles: HandStyles;
+  /**
+   * The element's point id in the frame on screen, when the frame must be told the stored style
+   * and marker (edit-apply, G5). Omitted when the frame already shows the change it made.
+   */
+  pointId?: string;
+}
+
+/** G6: one slide's coalesced hand save, waiting for HAND_SAVE_IDLE_MS of idle. */
+interface PendingHandSave {
+  record: LiveRecord;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/** G12: the one outstanding tellr:edit-measure. */
+interface MeasureRequest {
+  seq: number;
+  /** The frame window it was posted to: only its answer counts. */
+  source: Window;
+  onAnswer: (items: Measured[], root: RootMeasured) => void;
+}
 
 function removeOne(list: string[], value: string): void {
   const i = list.indexOf(value);
@@ -559,6 +620,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   onActivity,
   onRetryConflict,
   onAsk,
+  layoutTools,
 }) => {
   const { currentIndex, next, prev, first, last } = useViewer();
   const lastWheelRef = useRef(0);
@@ -569,6 +631,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
 
   const canEdit = editable && !!onCommitText;
   const pointing = !!onAsk;
+  // G1: hand layout. Off, the stage posts no tellr:edit-layout and ignores every layout message.
+  const layoutMode = canEdit && pointing && !!layoutTools;
 
   // Editing state. The refs are what message handlers read and write synchronously (several
   // bridge messages can arrive before React renders); the state mirrors drive the render.
@@ -611,6 +675,24 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   /** Bumped when a rejected save drops the record, so the frame reloads even on equal srcDoc (C6). */
   const [rebuilds, setRebuilds] = useState(0);
   const chip = useSaveStatus();
+
+  // Hand layout state, read and written by handlers like the refs above.
+  /** G8: slide_id → whether arrows nudge that slide's set. Only layout mode arms. */
+  const armedRef = useRef(new Map<string, boolean>());
+  /** G6: slide_id → its pending coalesced hand save (at most one per slide). */
+  const handSavesRef = useRef(new Map<string, PendingHandSave>());
+  const measureRef = useRef<MeasureRequest | null>(null);
+  const measureSeqRef = useRef(0);
+  /** G1: the frame window that last said edit-ready in layout mode; a scale change goes only to it. */
+  const layoutReadyRef = useRef<Window | null>(null);
+  // G10: the selection rectangle's "too many" hint.
+  const [hintShown, setHintShown] = useState(false);
+  const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The latest render's hand-save functions, for timers and effects (G6: never a stale closure). */
+  const handRef = useRef<{ flush: () => Promise<void>; due: (slideId: string) => void }>({
+    flush: () => Promise.resolve(),
+    due: () => {},
+  });
 
   // Fit the 1280x720 slide inside the stage, preserving aspect ratio. The iframe
   // must lay out at its intrinsic size and be transform-scaled (the approach
@@ -718,6 +800,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   // Commit the record this render shows. Handlers read it from the refs.
   useLayoutEffect(() => {
     const records = recordsRef.current;
+    // G6: the record on screen is changing (paging by any path, a rebuild, editing switched off),
+    // so a pending nudge goes now, while its record is still its slide's cached one.
+    if (record !== recordRef.current) void handRef.current.flush();
     if (record && inputs && recordSrcDoc !== null) {
       record.srcDoc = recordSrcDoc;
       if (remounting && record.pointed && remountHtml !== undefined) record.frameHtml = remountHtml;
@@ -733,6 +818,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     for (const id of Array.from(pointedRef.current.keys())) {
       if (!ids.has(id)) pointedRef.current.delete(id);
     }
+    for (const id of Array.from(armedRef.current.keys())) {
+      if (!ids.has(id)) armedRef.current.delete(id);
+    }
   });
 
   // Y2: turning Ask Tellr on or off rebuilds every record (canReuse) and forgets every set.
@@ -741,9 +829,37 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     if (prevPointingRef.current === pointing) return;
     prevPointingRef.current = pointing;
     pointedRef.current.clear();
+    armedRef.current.clear();
     setAskOpenFor(null);
     bumpPointed((n) => n + 1);
   }, [pointing]);
+
+  // G1, G6: layout mode turning off, for any reason, tells the frame on screen (the bridge drops a
+  // running gesture, spec §6.1) and sends a pending nudge at once. A scale change while it stays on
+  // gives a bridge that has said edit-ready the new scale; a frame still loading gets it with its
+  // edit-ready, so nothing is posted at mount.
+  const prevLayoutRef = useRef({ on: layoutMode, scale });
+  useLayoutEffect(() => {
+    const was = prevLayoutRef.current;
+    prevLayoutRef.current = { on: layoutMode, scale };
+    const win = frameRef.current?.contentWindow ?? null;
+    if (was.on && !layoutMode) {
+      win?.postMessage({ type: 'tellr:edit-layout', enabled: false, scale } satisfies ParentToBridge, '*');
+      void handRef.current.flush();
+    } else if (layoutMode && was.on && was.scale !== scale && win !== null && win === layoutReadyRef.current) {
+      win.postMessage({ type: 'tellr:edit-layout', enabled: true, scale } satisfies ParentToBridge, '*');
+    }
+  }, [layoutMode, scale]);
+
+  // G6: a pending nudge is saved on unmount too; the hint's timer does not outlive the stage.
+  useEffect(() => {
+    const hand = handRef;
+    const hintTimer = hintTimerRef;
+    return () => {
+      if (hintTimer.current) clearTimeout(hintTimer.current);
+      void hand.current.flush();
+    };
+  }, []);
 
   const closeSession = useCallback(() => {
     const wasOpen = sessionRef.current !== null;
@@ -809,8 +925,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     chip.settle(save, result.status);
   };
 
-  const submit = (draft: Omit<SaveTicket, 'seq'>) => {
-    if (!onCommitText) return;
+  /** Sends one save; resolves once its result is settled (flushHandSaves waits on it). */
+  const submit = (draft: Omit<SaveTicket, 'seq'>): Promise<void> => {
+    if (!onCommitText) return Promise.resolve();
     const save: SaveTicket = { ...draft, seq: ++seqRef.current };
     // C3: registered before the await, so a refresh that lands first keeps the frame.
     save.record?.pendingKeys.push(save.html);
@@ -821,7 +938,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     } catch {
       pending = Promise.resolve(FAILED);
     }
-    pending.then(
+    return pending.then(
       (result) => settleSave(save, result),
       () => settleSave(save, FAILED),
     );
@@ -891,6 +1008,109 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     });
   };
 
+  // ── hand layout: applying and saving ──
+
+  /**
+   * G6: a hand save of a record, as a text save from it: the stored slide with every box and hand
+   * change on it, through the viewer's chain (so it carries expected_version). A record a rejected
+   * save dropped since (C6) sends nothing: the user was told already.
+   */
+  const sendHandSave = (rec: LiveRecord): Promise<void> => {
+    if (recordsRef.current.get(rec.slideId) !== rec) return Promise.resolve();
+    return submit({
+      slideId: rec.slideId,
+      html: stripEditAnnotations(rec.annotatedHtml),
+      record: rec,
+      unitEdits: new Map(rec.unitEdits),
+    });
+  };
+
+  /** Takes a slide's pending coalesced save off the clock (and returns it). */
+  const takeHandSave = (slideId: string): PendingHandSave | undefined => {
+    const pending = handSavesRef.current.get(slideId);
+    if (pending) {
+      clearTimeout(pending.timer);
+      handSavesRef.current.delete(slideId);
+    }
+    return pending;
+  };
+
+  /**
+   * G6: sends every pending coalesced hand save now, before it returns, and resolves once they
+   * settle. Called before the record on screen changes, when layout mode turns off, before an Ask
+   * Tellr send and on unmount; Task 8 calls it before its structural ops and its undo.
+   */
+  const flushHandSaves = (): Promise<void> => {
+    const due = Array.from(handSavesRef.current.keys()).flatMap((id) => takeHandSave(id)?.record ?? []);
+    return Promise.all(due.map(sendHandSave)).then(() => undefined);
+  };
+
+  handRef.current = {
+    flush: flushHandSaves,
+    due: (slideId) => {
+      const pending = takeHandSave(slideId);
+      if (pending) void sendHandSave(pending.record);
+    },
+  };
+
+  /**
+   * G5: tells the frame on screen the stored style text and marker of each element (edit-apply),
+   * so its live elements equal the stored ones (a list text edit compares them exactly).
+   */
+  const pushHand = (rec: LiveRecord, targets: ReadonlyArray<{ pointId: string; target: ElementRef }>) => {
+    if (targets.length === 0 || rec !== recordRef.current) return;
+    frameRef.current?.contentWindow?.postMessage(
+      {
+        type: 'tellr:edit-apply',
+        items: targets.map(({ pointId, target }) => ({
+          pointId,
+          style: styleAttrOf(rec.annotatedHtml, target),
+          hand: handAttrOf(rec.annotatedHtml, target),
+        })),
+      } satisfies ParentToBridge,
+      '*',
+    );
+  };
+
+  /**
+   * G4: writes hand changes into a slide's cached record and saves them; false (nothing changed)
+   * when there is no record or any target refuses. The stored slide takes every change or none;
+   * then the frame copy, and the base of a box open on the record (C20, so its commit keeps them),
+   * take each change they can. A change with a pointId is pushed to the frame (G5). The save goes
+   * now (taking any pending one with it) or after HAND_SAVE_IDLE_MS of idle (G6).
+   */
+  const applyHand = (slideId: string, changes: readonly HandChange[], how: 'now' | 'coalesce'): boolean => {
+    const rec = recordsRef.current.get(slideId);
+    if (!rec) return false;
+    let stored = rec.annotatedHtml;
+    for (const { target, styles } of changes) {
+      const next = setHandStyles(stored, target, styles);
+      if (next === null) return false;
+      stored = next;
+    }
+    const eachTaken = (html: string) =>
+      changes.reduce((h, { target, styles }) => setHandStyles(h, target, styles) ?? h, html);
+    rec.annotatedHtml = stored;
+    rec.frameHtml = eachTaken(rec.frameHtml);
+    const s = sessionRef.current;
+    if (s !== null && s.record === rec) s.baseAnnotatedHtml = eachTaken(s.baseAnnotatedHtml);
+
+    pushHand(
+      rec,
+      changes.flatMap(({ target, pointId }) => (pointId === undefined ? [] : [{ pointId, target }])),
+    );
+
+    takeHandSave(slideId);
+    if (how === 'now') void sendHandSave(rec);
+    else {
+      handSavesRef.current.set(slideId, {
+        record: rec,
+        timer: setTimeout(() => handRef.current.due(slideId), HAND_SAVE_IDLE_MS),
+      });
+    }
+    return true;
+  };
+
   // ── pointed set (Ask Tellr) ──
 
   /** The record on screen when pointing is live there, else null. */
@@ -899,19 +1119,55 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     return live !== null && live.pointed && onAskRef.current ? live : null;
   };
 
-  /** Replaces a slide's set, tells the frame on screen which elements to outline, and renders. */
-  const setPointedItems = (live: LiveRecord, items: PointItem[]) => {
-    if (items.length > 0) pointedRef.current.set(live.slideId, items);
-    else {
+  /**
+   * Tells the frame on screen which elements of the live slide's set to outline. In layout mode it
+   * also says whether that set is armed: the bridge shows resize handles only on an armed set
+   * (G20), so a text click's set gets none. Off, the message is exactly as before layout mode.
+   */
+  const postPointed = (live: LiveRecord) => {
+    const ids = (pointedRef.current.get(live.slideId) ?? []).map((i) => i.id);
+    const msg: ParentToBridge = layoutMode
+      ? { type: 'tellr:edit-pointed', ids, handles: armedRef.current.get(live.slideId) === true }
+      : { type: 'tellr:edit-pointed', ids };
+    // '*': the sandboxed frame has an opaque origin, as with every other message to it.
+    frameRef.current?.contentWindow?.postMessage(msg, '*');
+  };
+
+  /**
+   * Replaces a slide's set, tells the frame on screen which elements to outline, and renders.
+   * `armed` is the slide's arming with the new set (G8; it defaults to the arming it has), set
+   * before the frame is told so one message carries both (G20). An empty set is never armed.
+   */
+  const setPointedItems = (
+    live: LiveRecord,
+    items: PointItem[],
+    armed = armedRef.current.get(live.slideId) === true,
+  ) => {
+    if (items.length > 0) {
+      pointedRef.current.set(live.slideId, items);
+      if (armed) armedRef.current.set(live.slideId, true);
+      else armedRef.current.delete(live.slideId);
+    } else {
       pointedRef.current.delete(live.slideId);
+      // G8: an empty set (by any path) disarms its slide.
+      armedRef.current.delete(live.slideId);
       setAskOpenFor(null);
     }
     bumpPointed((n) => n + 1);
-    // '*': the sandboxed frame has an opaque origin, as with every other message to it.
-    frameRef.current?.contentWindow?.postMessage(
-      { type: 'tellr:edit-pointed', ids: items.map((i) => i.id) } satisfies ParentToBridge,
-      '*',
-    );
+    postPointed(live);
+  };
+
+  /**
+   * G8: arms or disarms a slide whose set stays as it is. G20: when that changes the arming of a
+   * non-empty set in layout mode, the frame is told again (same ids), so its handles follow.
+   */
+  const setArmed = (live: LiveRecord, armed: boolean) => {
+    const was = armedRef.current.get(live.slideId) === true;
+    if (armed) armedRef.current.set(live.slideId, true);
+    else armedRef.current.delete(live.slideId);
+    if (was !== armed && layoutMode && (pointedRef.current.get(live.slideId)?.length ?? 0) > 0) {
+      postPointed(live);
+    }
   };
 
   /** Y3: describes each item again from the frame copy by its id; an item whose id is gone drops. */
@@ -949,6 +1205,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     if (id === null) {
       onActivityRef.current?.();
       if (!additive && items.length > 0) setPointedItems(live, []);
+      if (layoutMode) focusStage(live); // G13, G13a: a background press, additive or not
       return;
     }
     // Only ids the frame copy has: the slide's own scripts can post anything (spec §7). And only
@@ -958,9 +1215,46 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     if (!d || rect === null) return;
     onActivityRef.current?.();
     const item: PointItem = { ...d, id, rect };
-    if (!additive) setPointedItems(live, [item]);
-    else if (items.some((i) => i.id === id)) setPointedItems(live, items.filter((i) => i.id !== id));
-    else if (items.length < MAX_POINTED) setPointedItems(live, [...items, item]);
+    let next = items; // unchanged: an additive point at a new element when the set is full
+    if (!additive) next = [item];
+    else if (items.some((i) => i.id === id)) next = items.filter((i) => i.id !== id);
+    else if (items.length < MAX_POINTED) next = [...items, item];
+    if (!layoutMode) {
+      if (next !== items) setPointedItems(live, next);
+      return;
+    }
+    const place = unitPlace(live.frameHtml, id);
+    const armed = pointArms(live, place, additive, next);
+    if (next !== items) setPointedItems(live, next, armed);
+    else setArmed(live, armed);
+    // G13, G13a: an additive point never opens a box, and nor does a point outside every text unit,
+    // so either takes focus to the stage. A plain point on text may open a box on release, and the
+    // bridge focuses that box itself.
+    if (additive || (place !== null && place.own === null && place.inside === null)) focusStage(live);
+  };
+
+  /**
+   * G8: whether an accepted point at an element leaves the live slide armed (layout mode), given
+   * the set it leaves.
+   *   - Additive: armed while the set is not empty.
+   *   - Plain: the set is that element, armed unless it is the open box's unit or inside it (a
+   *     click placing the caret in open text never arms, spec §6.6), even after an earlier arming.
+   */
+  const pointArms = (live: LiveRecord, place: UnitPlace | null, additive: boolean, next: PointItem[]) => {
+    if (additive) return next.length > 0;
+    const s = sessionRef.current;
+    return !(isBoxOpen(s, live) && place !== null && (place.own === s.unitId || place.inside === s.unitId));
+  };
+
+  /**
+   * G13: in layout mode the bridge default-prevents a press outside a box, so the frame does not
+   * take focus. A layout press with no box open gives the stage root focus, unless focus is
+   * already in the stage (the frame is inside it), so arrows reach the stage, not the chat box.
+   */
+  const focusStage = (live: LiveRecord) => {
+    const stageEl = stageRef.current;
+    if (!stageEl || isBoxOpen(sessionRef.current, live) || stageEl.contains(document.activeElement)) return;
+    stageEl.focus({ preventScroll: true });
   };
 
   /** Y8: Escape with no box and no input open. */
@@ -974,8 +1268,157 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     const items = live ? pointedRef.current.get(live.slideId) : undefined;
     const text = message.trim();
     if (!live || !items || items.length === 0 || text === '') return;
+    // G14: a pending nudge goes onto the viewer's save chain first, so the ask waits for it.
+    void flushHandSaves();
     onAskRef.current?.(text, items.map(described));
     setPointedItems(live, []);
+  };
+
+  // ── hand layout: messages from the frame ──
+
+  /**
+   * G3: a finished move or resize. Every id must name exactly one element of the frame copy and
+   * every item's styles must validate, or nothing is saved and the frame is told the stored style
+   * of each element it names. Accepted, it is saved now, and its items become the armed set.
+   */
+  const layoutChanged = (live: LiveRecord, items: LayoutChangeItem[]) => {
+    onActivityRef.current?.();
+    const known = items.map((item) => ({ item, d: describeUniquePoint(live.frameHtml, item.pointId) }));
+    const changes = known.flatMap(({ item, d }): HandChange[] => {
+      const styles = d ? validateHandStyles(item.styles) : null;
+      if (!d || !styles) return [];
+      // G5: the frame shows its own change, but a target inside a text unit must also carry the
+      // stored style text exactly (a list text edit compares it), so that one is pushed.
+      const insideUnit = (unitPlace(live.frameHtml, item.pointId)?.inside ?? null) !== null;
+      return [{ target: targetOf(d), styles, ...(insideUnit ? { pointId: item.pointId } : {}) }];
+    });
+    if (changes.length !== items.length || !applyHand(live.slideId, changes, 'now')) {
+      pushHand(
+        live,
+        known.flatMap(({ item, d }) => (d ? [{ pointId: item.pointId, target: targetOf(d) }] : [])),
+      );
+      return;
+    }
+    // Addendum (Task 5): the press's own plain edit-point may have shrunk the set to one.
+    const selection: PointItem[] = [];
+    for (const { item, d } of known) {
+      if (d && !selection.some((i) => i.id === item.pointId)) selection.push({ ...d, id: item.pointId, rect: item.rect });
+    }
+    setPointedItems(live, selection, true);
+    focusStage(live);
+  };
+
+  /**
+   * G10: a selection rectangle. Its ids the frame copy holds once, repeats dropped, become the set
+   * (or join it, additive). Over MAX_POINTED the set stays as it is and the hint shows. New items
+   * have no rect until the frame measures them.
+   */
+  const marqueed = (live: LiveRecord, ids: string[], additive: boolean) => {
+    onActivityRef.current?.();
+    const current = pointedRef.current.get(live.slideId) ?? [];
+    const kept = additive ? current : [];
+    const added: PointItem[] = [];
+    for (const id of ids) {
+      if (kept.length + added.length > MAX_POINTED) break; // over the cap already: stop describing
+      if (kept.some((i) => i.id === id) || added.some((i) => i.id === id)) continue;
+      const d = describeUniquePoint(live.frameHtml, id);
+      if (d) added.push({ ...d, id, rect: UNMEASURED });
+    }
+    const next = [...kept, ...added];
+    if (next.length > MAX_POINTED) showHint();
+    else {
+      if (next.length > 0 || current.length > 0) setPointedItems(live, next, next.length > 0);
+      if (added.length > 0) {
+        measure(added.map((i) => i.id), (answer) => takeRects(live.slideId, answer));
+      }
+    }
+    focusStage(live);
+  };
+
+  const showHint = () => {
+    if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
+    setHintShown(true);
+    hintTimerRef.current = setTimeout(() => {
+      hintTimerRef.current = null;
+      setHintShown(false);
+    }, HINT_MS);
+  };
+
+  /**
+   * G12: asks the frame on screen to measure elements, and hands its answer to `onAnswer`. One
+   * request is outstanding at a time: a newer one supersedes it, and the older answer is ignored.
+   */
+  const measure = (ids: string[], onAnswer: MeasureRequest['onAnswer']) => {
+    const win = frameRef.current?.contentWindow;
+    if (!win) return;
+    const seq = ++measureSeqRef.current;
+    measureRef.current = { seq, source: win, onAnswer };
+    win.postMessage({ type: 'tellr:edit-measure', seq, ids } satisfies ParentToBridge, '*');
+  };
+
+  /** G12: the answer to the outstanding request, from the window it was posted to, counts once. */
+  const measured = (source: Window, seq: number, items: Measured[], root: RootMeasured) => {
+    const req = measureRef.current;
+    if (!req || req.seq !== seq || req.source !== source) return;
+    measureRef.current = null;
+    onActivityRef.current?.();
+    req.onAnswer(items, root);
+  };
+
+  /** G10: each measured rect replaces the rect of the set item it names; other ids are ignored. */
+  const takeRects = (slideId: string, answer: Measured[]) => {
+    const items = pointedRef.current.get(slideId);
+    if (!items) return;
+    const rects = new Map(answer.map((m) => [m.pointId, m.rect]));
+    pointedRef.current.set(
+      slideId,
+      items.map((i) => ({ ...i, rect: rects.get(i.id) ?? i.rect })),
+    );
+    bumpPointed((n) => n + 1);
+  };
+
+  // ── hand layout: nudging ──
+
+  /**
+   * G9: an arrow nudges the live slide's armed set 1 slide px (10 with Shift), when no box and no
+   * Ask Tellr input is open; ⌘/Ctrl/Alt change nothing. True when the key was the stage's, even if
+   * nothing could move (the slide clamp, a stored translate it cannot read); false when the arrow
+   * keeps today's meaning. Only the outermost items move; every item's rect follows.
+   */
+  const nudge = (key: string, shift: boolean): boolean => {
+    const dir = NUDGES[key];
+    const live = layoutMode ? livePointing() : null;
+    if (!dir || !live || !armedRef.current.get(live.slideId)) return false;
+    const items = pointedRef.current.get(live.slideId);
+    if (!items || items.length === 0) return false;
+    if (isBoxOpen(sessionRef.current, live) || askOpenFor === live.slideId) return false;
+
+    const moved = outermost(items);
+    const translates: Array<[number, number]> = [];
+    for (const item of moved) {
+      const t = parseTranslate(readHandStyles(live.annotatedHtml, targetOf(item)).translate);
+      if (t === null) return true; // refused rather than jump: nothing moves, nothing saves
+      translates.push(t);
+    }
+    const size = shift ? 10 : 1;
+    const slideBox = { width: SLIDE_WIDTH, height: SLIDE_HEIGHT };
+    const [dx, dy] = nudgeStep(items.map((i) => i.rect), translates, dir[0] * size, dir[1] * size, slideBox);
+    if (dx === 0 && dy === 0) return true;
+
+    const changes = moved.map((item, k): HandChange => ({
+      target: targetOf(item),
+      styles: { translate: `${translates[k][0] + dx}px ${translates[k][1] + dy}px` },
+      pointId: item.id,
+    }));
+    if (applyHand(live.slideId, changes, 'coalesce')) {
+      // The next clamp, and the Ask Tellr control, follow the move.
+      pointedRef.current.set(
+        live.slideId,
+        items.map((i) => ({ ...i, rect: { ...i.rect, x: i.rect.x + dx, y: i.rect.y + dy } })),
+      );
+      bumpPointed((n) => n + 1);
+    }
+    return true;
   };
 
   // ── bridge messages ──
@@ -994,6 +1437,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       detached: false,
     };
     sessionRef.current = s;
+    // G8: a box opening disarms its slide (the click that opened it pointed at text); G20: its
+    // set, still pointed for Ask Tellr, loses its handles.
+    setArmed(live, false);
     setSession(s);
     setSelection(null);
     setHoldReady(false);
@@ -1117,7 +1563,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         if (!isBoxOpen(sessionRef.current, recordRef.current)) {
           // Y8: Escape with no box open (a box's own Escape cancelled it first).
           if (msg.key === 'Escape') clearPointed();
-          pageByKey(msg.key);
+          // G9: an arrow that nudges an armed set does not page.
+          if (!nudge(msg.key, msg.shiftKey)) pageByKey(msg.key);
         }
         break;
       case 'tellr:edit-wheel':
@@ -1128,9 +1575,25 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         pointAt(msg.pointId, msg.rect, msg.additive);
         break;
       case 'tellr:edit-ready': {
+        // G1: a (re)loaded frame learns layout mode first, so the remap's outline meets it on.
+        if (layoutMode) {
+          layoutReadyRef.current = frameWin;
+          frameWin.postMessage({ type: 'tellr:edit-layout', enabled: true, scale } satisfies ParentToBridge, '*');
+        }
         // Y5: a (re)built frame has new point ids. No activity: the user did nothing.
         const live = livePointing();
         if (live) remapPointed(live);
+        break;
+      }
+      // G2: layout messages count only in layout mode (and, as above, from the frame on screen).
+      case 'tellr:edit-layout-change':
+      case 'tellr:edit-marquee':
+      case 'tellr:edit-measured': {
+        const live = layoutMode ? livePointing() : null;
+        if (!live) return;
+        if (msg.type === 'tellr:edit-layout-change') layoutChanged(live, msg.items);
+        else if (msg.type === 'tellr:edit-marquee') marqueed(live, msg.ids, msg.additive);
+        else measured(frameWin, msg.seq, msg.items, msg.root);
         break;
       }
       default:
@@ -1253,9 +1716,16 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       tabIndex={-1}
       className="relative flex flex-1 items-center justify-center overflow-hidden bg-muted/30 p-4 outline-none"
       onWheel={handleWheel}
-      // Y8: Escape with focus on the stage itself (after a box or the input closed) clears the set.
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && e.target === e.currentTarget) clearPointed();
+        // G11: a key typed in a field inside the stage (Ask Tellr's input, a format menu's) is its own.
+        if (isTypingTarget(e.target instanceof Element ? e.target : null)) return;
+        if (e.key === 'Escape') {
+          // Y8: Escape with focus on the stage itself (after a box or the input closed) clears the set.
+          if (e.target === e.currentTarget) clearPointed();
+        } else if (nudge(e.key, e.shiftKey)) {
+          // G11: the viewer's window listener skips a prevented key, so a nudge does not page too.
+          e.preventDefault();
+        }
       }}
     >
       <Button
@@ -1367,7 +1837,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         <ChevronRight className="size-4" />
       </Button>
 
-      <div role="status" className="absolute right-2 top-2 z-10">
+      <div role="status" className="absolute right-2 top-2 z-10 flex flex-col items-end gap-1">
         {chip.status && (
           <div
             data-testid="stage-edit-status"
@@ -1389,6 +1859,14 @@ export const SlideStage: React.FC<SlideStageProps> = ({
                 </Button>
               </>
             )}
+          </div>
+        )}
+        {hintShown && (
+          <div
+            data-testid="stage-hint"
+            className="rounded bg-background/90 px-2 py-1 text-xs text-muted-foreground shadow-sm"
+          >
+            Select at most 20 things at once.
           </div>
         )}
       </div>

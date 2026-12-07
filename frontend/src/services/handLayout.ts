@@ -361,6 +361,14 @@ export function styleAttrOf(html: string, target: ElementRef): string {
   return resolveRef(parseBody(html), target)?.getAttribute('style') ?? '';
 }
 
+/**
+ * The target's data-tellr-hand marker exactly as stored: what edit-apply's `hand` carries beside
+ * styleAttrOf. '' when it has none or is not found.
+ */
+export function handAttrOf(html: string, target: ElementRef): string {
+  return resolveRef(parseBody(html), target)?.getAttribute(HAND_ATTR) ?? '';
+}
+
 /** The element findSlideRoot picks: `{ path: '', tag: 'body' }` when the slide has no .slide. */
 export function slideRootRef(html: string): ElementRef {
   const body = parseBody(html);

@@ -5405,3 +5405,157 @@ test.describe('edit bridge: resize handles and snapping (movable boxes, Task 6)'
     expectRect(await rectOf(frame, '.ad-note'), before, '.ad-note after the refused resize');
   });
 });
+
+// ── movable boxes, Task 7 round 2: rulings G19 and G20 (task-7-context.md) ───────────────────
+//
+// G19: in layout mode the press on text is default-prevented and the box opens on release. A key
+// pressed right after the click reached the parent page while start() focused the unit only in a
+// setTimeout(0) (inline-text-edit.spec.ts:354, Defect A). So the release of a click on text focuses
+// the unit and puts the caret at the press point synchronously, inside that mouseup handler. The
+// test records the frame's state from a window bubble-phase mouseup listener added before the
+// click: the bridge's mouseup listener is a document capture-phase one, so it has run by then, in
+// the same dispatch, and a setTimeout(0) has not.
+// G20: tellr:edit-pointed gains an optional `handles`. With `handles: false` the bridge draws no
+// resize handles on the one pointed element (the outline stays); absent or true keeps H2 exactly.
+
+type MouseupState = {
+  editable: string | null;
+  /** The frame's focus is on some unit (any data-tellr-edit element). */
+  unitFocused: boolean;
+  /** The frame's focus is on the recorded unit. */
+  focused: boolean;
+  inUnit: boolean;
+  collapsed: boolean;
+  text: string | null;
+  offset: number;
+};
+
+/** Records, at each mouseup, the unit's state and where the selection starts (G19). */
+async function recordAtMouseup(frame: FrameLocator, unitSelector: string): Promise<void> {
+  await frame.locator('body').evaluate((_body, selector) => {
+    const w = window as unknown as { __atMouseup: unknown[] };
+    w.__atMouseup = [];
+    window.addEventListener('mouseup', () => {
+      const unit = document.querySelector(selector)!;
+      const sel = getSelection();
+      const r = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      w.__atMouseup.push({
+        editable: unit.getAttribute('contenteditable'),
+        unitFocused: !!document.activeElement && document.activeElement.hasAttribute('data-tellr-edit'),
+        focused: document.activeElement === unit,
+        inUnit: !!r && unit.contains(r.startContainer),
+        collapsed: !!r && r.collapsed,
+        text: r && r.startContainer.nodeType === Node.TEXT_NODE ? r.startContainer.nodeValue : null,
+        offset: r ? r.startOffset : -1,
+      });
+    });
+  }, unitSelector);
+}
+
+async function atMouseup(frame: FrameLocator): Promise<MouseupState[]> {
+  return frame.locator('body').evaluate(() => (window as unknown as { __atMouseup: MouseupState[] }).__atMouseup);
+}
+
+async function clearAtMouseup(frame: FrameLocator): Promise<void> {
+  await frame.locator('body').evaluate(() => {
+    (window as unknown as { __atMouseup: unknown[] }).__atMouseup.length = 0;
+  });
+}
+
+test.describe('edit bridge: Task 7 round 2 (movable boxes, G19, G20)', () => {
+  test('G19: a click on text in layout mode focuses its box with the caret at the press during the mouseup itself', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const unit = await editIdOf(frame, '.ad-body');
+    await recordAtMouseup(frame, '.ad-body');
+
+    // Control: a click on a box, and a press on text that becomes a move, open no box and focus no
+    // unit at their release.
+    const card = await paddingPoint(frame, CARD_1);
+    await expectPressOn(frame, card, CARD_1);
+    await page.mouse.click(card.x, card.y);
+    const note = await pointOnText(frame, '.ad-note', 'medians');
+    await expectPressOn(frame, note, '.ad-note');
+    await drag(page, note, at(note.x + 40, note.y + 20));
+    await flushFromFrame(page, frame);
+    expect((await atMouseup(frame)).map((r) => r.unitFocused)).toEqual([false, false]);
+    expect(await editables(frame)).toEqual([]);
+    await clearAtMouseup(frame);
+
+    const p = await pointOnText(frame, '.ad-body', 'prediction');
+    await expectPressOn(frame, p, '.ad-body');
+    await page.mouse.click(p.x, p.y);
+    await waitForMsg(page, 'edit-start for the p', isType('start', unit));
+    expect(await atMouseup(frame)).toEqual([
+      {
+        editable: 'true',
+        unitFocused: true,
+        focused: true,
+        inUnit: true,
+        collapsed: true,
+        text: BODY_TEXT,
+        offset: BODY_TEXT.indexOf('prediction'),
+      },
+    ]);
+    // And it is the box the user then types into, where they clicked.
+    await page.keyboard.type('X');
+    await expect.poll(() => innerHtml(frame, '.ad-body')).toBe(BODY_TEXT.replace('prediction', 'Xprediction'));
+  });
+
+  test('G19: the same for a bullet: the list box has focus and the caret is in that bullet at the press, during the mouseup', async ({ page }) => {
+    const frame = await mountLayout(page, POSITIONED_SECTION);
+    const unit = await editIdOf(frame, '.ps-list');
+    const BULLET = 'Median query latency under 400 ms';
+    const p = await pointOnText(frame, '.ps-list > li:nth-child(2)', 'latency');
+    await expectPressOn(frame, p, '.ps-list > li:nth-child(2)');
+    await recordAtMouseup(frame, '.ps-list');
+
+    await page.mouse.click(p.x, p.y);
+    await waitForMsg(page, 'edit-start for the list', isType('start', unit));
+    expect(await atMouseup(frame)).toEqual([
+      {
+        editable: 'true',
+        unitFocused: true,
+        focused: true,
+        inUnit: true,
+        collapsed: true,
+        text: BULLET,
+        offset: BULLET.indexOf('latency'),
+      },
+    ]);
+  });
+
+  test('G20: edit-pointed with handles: false shows no resize handles on its element, and the outline stays; absent or true shows them (H2 unchanged)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_3);
+    const noteUnit = await editIdOf(frame, '.ad-note');
+    await page.mouse.move(1500, 850); // off the frame: no hover outline
+
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-pointed', ids: [cardId], handles: false }]);
+    expect(await pointedOn(frame)).toEqual(asPointed([cardId]));
+    expect(await outlined(frame)).toEqual([cardId]);
+    await expectNoHandles(frame, 'edit-pointed with handles: false');
+    // Nothing that places the overlay again brings them back while that edit-pointed is the latest:
+    // layout mode posted again, an edit-apply on the element, a box opening and closing.
+    await postFromParentAndSettle(page, frame, [LAYOUT_ON]);
+    await expectNoHandles(frame, 'after layout mode is posted again');
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-apply', items: [{ pointId: cardId, style: '' }] }]);
+    await expectNoHandles(frame, 'after an edit-apply');
+    const p = await pointOnText(frame, '.ad-note', 'medians');
+    await page.mouse.click(p.x, p.y);
+    await waitForMsg(page, 'edit-start for the note', isType('start', noteUnit));
+    await page.keyboard.press('Escape');
+    await waitForMsg(page, 'edit-end for the note', isType('end', noteUnit));
+    await expectNoHandles(frame, 'after a box opened and closed');
+    expect(await pointedOn(frame)).toEqual(asPointed([cardId]));
+
+    // Absent: H2's rule, exactly.
+    await setPointed(page, frame, [cardId]);
+    await expectHandles(frame, CARD_3);
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-pointed', ids: [cardId], handles: false }]);
+    await expectNoHandles(frame, 'handles: false again');
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-pointed', ids: [cardId], handles: true }]);
+    await expectHandles(frame, CARD_3);
+    await page.mouse.move(1500, 850);
+    expect(await outlined(frame)).toEqual([cardId]);
+  });
+});

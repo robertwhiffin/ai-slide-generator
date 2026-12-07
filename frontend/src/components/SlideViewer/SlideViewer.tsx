@@ -15,6 +15,7 @@ import type { VerificationResult } from '../../types/verification';
 import { DECK_LEVEL_CRITERIA, type DrawerCallbacks, type SlideFinding } from '../../types/finding';
 import { ViewerProvider, useViewer, type DrawerTab } from '../../contexts/ViewerContext';
 import { SlideStage, type TextCommitResult } from './SlideStage';
+import { isTypingTarget } from './typingTarget';
 import { ThumbnailRibbon } from './ThumbnailRibbon';
 import { FeedbackDrawer } from './FeedbackDrawer';
 import { loadSeen, markSeen } from './seenState';
@@ -56,6 +57,11 @@ interface SlideViewerProps {
   onSendMessage?: (content: string, slideContext?: SlideContext) => void;
   /** Ask Tellr: a message about the elements pointed at on the stage. Offered only on an editable stage. */
   onAskTellr?: (message: string, elements: StageElementRef[]) => void;
+  /**
+   * Hand layout on the stage (move, resize, nudge). AppLayout gives it under the Ask Tellr gate (an
+   * Agent deck on the current graph); the stage also needs to be editable and offer Ask Tellr.
+   */
+  handLayoutTools?: boolean;
   readOnly?: boolean;
   lockedBy?: string | null;
   onVerificationComplete?: () => void;
@@ -77,47 +83,13 @@ export interface SlideViewerHandle {
   getStageSlide: () => StageSlideContext | undefined;
 }
 
-/**
- * True when focus is somewhere that consumes arrow keys, so paging must not fire.
- * Checked on the active element rather than relying on stopPropagation, so any
- * typing target in the parent document is covered automatically.
- *
- * Shadow roots: if a shadow host is focused, document.activeElement is the host
- * element, not the inner shadow element. For this app there are no shadow-DOM inputs
- * in the viewer, so this is a non-issue — a shadow host is not a typing target.
- *
- * Iframes: keydown inside the slide iframe fires in the iframe's own browsing
- * context and never reaches this parent window listener, and in the parent
- * document.activeElement is then the <iframe> element itself, so this check never
- * sees typing in the slide. The stage handles the frame itself (SlideStage.tsx, and
- * docs/technical/slide-viewer.md "In-place text editing"):
- *   - The read-only stage's iframe has pointer-events: none, and every stage iframe
- *     has tabIndex={-1}, so neither a click nor a Tab can put focus in a frame with
- *     no bridge. The ribbon's preview iframes do the same.
- *   - The editable stage's iframe takes pointer input, so a click can open a text
- *     box and focus moves into the frame. Its edit bridge forwards keys
- *     (tellr:edit-key) and wheel (tellr:edit-wheel) while no box is open, and the
- *     stage pages from them with this handler's key map; while a box is open nothing
- *     is forwarded, so typing never pages.
- *   - The stage root (tabIndex={-1}) takes focus after Escape closes a box and when
- *     editing is switched off while the frame holds focus, so this handler pages
- *     again at once.
- */
-function isTypingTarget(el: Element | null): boolean {
-  if (!el) return false;
-  const node = el as HTMLElement;
-  if (node.isContentEditable) return true;
-  const tag = node.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
-
 // Internal: renders the viewer body, always within a ViewerProvider.
 const ViewerBody = forwardRef<
   SlideViewerHandle,
   Omit<SlideViewerProps, 'slideDeck'> & { slideDeck: SlideDeck }
 >(({
   slideDeck, deckKey, findings, callbacks, onReorder,
-  onSlideChange, onSendMessage, onAskTellr, readOnly = false, lockedBy = null,
+  onSlideChange, onSendMessage, onAskTellr, handLayoutTools, readOnly = false, lockedBy = null,
   onVerificationComplete, sessionId, insertDisabled = false, imageGenerationAvailable = false,
   onStageActivity,
 }, ref) => {
@@ -304,6 +276,8 @@ const ViewerBody = forwardRef<
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // The stage handled it (an arrow that nudged the armed selection on its root, G11).
+      if (e.defaultPrevented) return;
       if (isTypingTarget(document.activeElement)) return;
       // Finding 4: suppress paging while the delete confirm dialog is open.
       if (showDeleteConfirm) return;
@@ -600,7 +574,13 @@ const ViewerBody = forwardRef<
   // Saves run one at a time, in commit order: the server's session lock does not wait, so a second
   // PATCH in flight would 409. The ref holds the tail and is cleared only by that tail.
   const handleCommitText = (slideId: string, html: string): Promise<TextCommitResult> => {
-    const { sessionId: saveSessionId, deckKey: saveDeckKey } = latestRef.current;
+    // G7: the session of the render that made this callback, not the latest. The stage is keyed by
+    // deckKey, so in one stage instance the two are always equal; but a session switch unmounts the
+    // old stage after this viewer re-rendered with the new session, and that stage's unmount flush
+    // of a pending nudge must meet saveText's "you left the deck" guard, not write the old slide
+    // into the new session (a duplicated deck shares slide ids).
+    const saveSessionId = sessionId;
+    const saveDeckKey = deckKey;
     if (!saveSessionId) return Promise.resolve({ status: 'failed' });
     const typedAt = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
     const previous = pendingTextSaveRef.current;
@@ -981,6 +961,7 @@ const ViewerBody = forwardRef<
             externalScripts={slideDeck.external_scripts}
             editable={stageEditable}
             onAsk={stageEditable && onAskTellr ? handleAskTellr : undefined}
+            layoutTools={handLayoutTools}
             onCommitText={handleCommitText}
             onEditingChange={handleEditingChange}
             onHoldChange={(held) => {
