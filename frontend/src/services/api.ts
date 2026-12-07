@@ -1866,13 +1866,14 @@ export const api = {
     }
   },
 
-  async exportPptxHuashu(sessionId: string): Promise<{
+  async exportPptxHuashu(sessionId: string, route: 'from-html' | 'htmlit' = 'from-html'): Promise<{
     blob: Blob;
     totalSlides: number;
     succeeded: number;
     failures: Array<{ slide_index: number; error: string }>;
   }> {
-    const response = await fetch(`${API_BASE_URL}/api/export/pptx/editable/huashu/from-html`, {
+    // 'htmlit' builds an html-it deck's topics on the server (one slide per topic).
+    const response = await fetch(`${API_BASE_URL}/api/export/pptx/editable/huashu/${route}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ session_id: sessionId }),
@@ -2080,6 +2081,38 @@ export const api = {
     const { presentation_id, presentation_url, total_slides, succeeded, failures } =
       await response.json();
     onProgress?.(total, total, 'Done!');
+    return {
+      presentation_id,
+      presentation_url,
+      alreadyOpened: false,
+      totalSlides: total_slides ?? null,
+      succeeded: succeeded ?? null,
+      failures: Array.isArray(failures) ? failures : [],
+    };
+  },
+
+  /**
+   * Google Slides export of an html-it deck: one slide per topic, built on the server and converted by Drive,
+   * the same way exportToGoogleSlides converts a Tellr slides deck. No records fallback: an html-it deck has none.
+   */
+  async exportHtmlitToGoogleSlides(sessionId: string): Promise<{
+    presentation_id: string;
+    presentation_url: string;
+    alreadyOpened: boolean;
+    totalSlides: number | null;
+    succeeded: number | null;
+    failures: Array<{ slide_index: number; error: string }>;
+  }> {
+    const response = await fetch(`${API_BASE_URL}/api/export/google-slides/from-htmlit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new ApiError(response.status, error.detail || 'Google Slides export failed');
+    }
+    const { presentation_id, presentation_url, total_slides, succeeded, failures } = await response.json();
     return {
       presentation_id,
       presentation_url,
