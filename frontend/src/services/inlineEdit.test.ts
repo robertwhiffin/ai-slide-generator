@@ -1410,3 +1410,166 @@ describe('hand markers through a text edit (Task 3: R11 revised)', () => {
     expect(stripEditAnnotations(result.html)).toBe(canon(`<div class="slide"><h1>Title</h1>${box}Hello <b>world</b></div></div>`));
   });
 });
+
+// ── Hand layout (movable boxes, Task 4): hand-made units and list spacers ─────
+//
+// A new text box or box (data-tellr-hand-made="text" / "box") must open for typing even while
+// it is empty, so annotateEditableUnits makes it a text unit whenever it is inline-only, as a
+// child of <body> too; the loop's own guards (inside a SKIP element, inside another unit) still
+// apply. Every other element keeps today's rule: an empty copy or a spacer is not a unit.
+//
+// A delete leaves a spacer of the deleted element's own tag (C11), so an li spacer sits in a
+// list. The sanitiser keeps an li that matched an original li of the unit exactly (its
+// signature) and is marked spacer, empty, in its place, so a text edit of another bullet does
+// not close the gap. An li that matched no original is built bare, so a pasted spacer li still
+// has no marker and is dropped when empty: a text edit never introduces a spacer.
+//
+// Sources: the task-4 brief (Files, Step 1), PLAN-CORRECTIONS C11 and Addendum (Task 3), then
+// supervisor ruling S8. Tests that pass before Task 4 are marked "pin". The attribute names
+// are literals, as above.
+
+const HAND_TEXT_BOX =
+  '<div class="ad-body" data-tellr-hand-made="text" data-tellr-hand="width height position left top" ' +
+  'style="box-sizing: border-box; margin: 0px; width: 400px; height: 64px; position: absolute; left: 440px; top: 328px">';
+const HAND_BOX =
+  '<div class="ad-card" data-tellr-hand-made="box" data-tellr-hand="width height position left top" ' +
+  'style="box-sizing: border-box; margin: 0px; width: 320px; height: 200px; position: absolute; left: 480px; top: 260px">';
+const HAND_FALLBACK_BOX =
+  '<div data-tellr-hand-made="box" data-tellr-hand="width height background-color border-color border-width border-style position left top" ' +
+  'style="box-sizing: border-box; margin: 0px; width: 320px; height: 200px; background-color: #ffffff; border-color: #e5e7eb; ' +
+  'border-width: 1px; border-style: solid; position: absolute; left: 480px; top: 260px">';
+const SPACER_LI =
+  '<li data-tellr-hand-made="spacer" aria-hidden="true" style="visibility: hidden; box-sizing: border-box; ' +
+  'margin: 0px 0px 0px 0px; width: 600px; height: 33px; flex: none" data-tellr-hand="width height flex"></li>';
+
+/** positioned_section.html (tests/fixtures/hand_layout) with its second bullet deleted in flow. */
+const SPACED_LIST_SLIDE = readFileSync(resolve(__dirname, '../../../tests/fixtures/hand_layout/positioned_section.html'), 'utf8').replace(
+  '<li>Median query latency under 400 ms</li>',
+  SPACER_LI,
+);
+
+describe('hand-made text boxes and list spacers (movable boxes Task 4: S8)', () => {
+  it('hand-made text and box are units even when empty (brief Step 1, S8)', () => {
+    const slide =
+      `<div class="slide"><h1>Title</h1>${HAND_TEXT_BOX}</div>${HAND_BOX}</div>${HAND_FALLBACK_BOX}  \n </div>` +
+      `${HAND_TEXT_BOX}Text</div></div>`;
+    const annotated = annotateEditableUnits(slide);
+    expect(unitSummary(annotated.html)).toEqual([
+      ['h1', 'text', 'Title'],
+      ['div', 'text', ''],
+      ['div', 'text', ''],
+      ['div', 'text', ''],
+      ['div', 'text', 'Text'],
+    ]);
+    expect(annotated.unitCount).toBe(5);
+    expect(stripEditAnnotations(annotated.html)).toBe(canon(slide));
+
+    // Typing into the empty ones lands, and their own markers and style stay.
+    const typed = mustMerge(annotated.html, '1', 'Hello <b>world</b>');
+    expect(typed.changed).toBe(true);
+    const boxed = mustMerge(typed.html, '2', 'Note');
+    expect(stripEditAnnotations(boxed.html)).toBe(
+      canon(
+        `<div class="slide"><h1>Title</h1>${HAND_TEXT_BOX}Hello <b>world</b></div>${HAND_BOX}Note</div>${HAND_FALLBACK_BOX}  \n </div>` +
+          `${HAND_TEXT_BOX}Text</div></div>`,
+      ),
+    );
+  });
+
+  it('a hand-made text box or box is a unit as a child of <body> too, on a slide with no .slide (S8)', () => {
+    const slide = `<div class="frame"><p>Body</p></div>${HAND_TEXT_BOX}Text</div>${HAND_BOX}</div>`;
+    expect(unitSummary(annotateEditableUnits(slide).html)).toEqual([
+      ['p', 'text', 'Body'],
+      ['div', 'text', 'Text'],
+      ['div', 'text', ''],
+    ]);
+  });
+
+  it('a hand-made box holding a block is not a unit itself, and the loop guards still apply: inside a SKIP element or another unit (pin, S8)', () => {
+    const slide =
+      '<div class="slide">' +
+      '<div data-tellr-hand-made="box"><p>Inner</p></div>' +
+      '<p>Lead <span data-tellr-hand-made="text"></span></p>' +
+      '<button><div data-tellr-hand-made="box"></div></button>' +
+      '</div>';
+    expect(unitSummary(annotateEditableUnits(slide).html)).toEqual([
+      ['p', 'text', 'Inner'],
+      ['p', 'text', 'Lead'],
+    ]);
+  });
+
+  it('only the exact values text and box count: other spellings stay under the normal rule (pin, S8)', () => {
+    const slide =
+      '<div class="slide">' +
+      '<div data-tellr-hand-made="Text"></div><div data-tellr-hand-made="box "></div><div data-tellr-hand-made=""></div>' +
+      '<div data-tellr-hand-made="textbox"></div><div data-tellr-hand="width"></div>' +
+      '</div>';
+    expect(unitSummary(annotateEditableUnits(slide).html)).toEqual([]);
+  });
+
+  it('an empty copy or a spacer is not a unit; a copy with text is one by the normal rule, never as a child of <body> (pin, S8)', () => {
+    const slide =
+      '<div class="slide">' +
+      '<div data-tellr-hand-made="copy" style="position: absolute"></div>' +
+      '<div data-tellr-hand-made="spacer" aria-hidden="true" style="visibility: hidden"></div>' +
+      '<div data-tellr-hand-made="copy" style="position: absolute">Copied</div>' +
+      '</div>';
+    expect(unitSummary(annotateEditableUnits(slide).html)).toEqual([['div', 'text', 'Copied']]);
+    const top = '<div class="frame"><p>x</p></div><div data-tellr-hand-made="copy">Copied</div><div data-tellr-hand-made="spacer"></div>';
+    expect(unitSummary(annotateEditableUnits(top).html)).toEqual([['p', 'text', 'x']]);
+  });
+
+  it('a list holding a spacer li is still one list unit (pin, S8)', () => {
+    const list = parse(annotateEditableUnits(SPACED_LIST_SLIDE).html).querySelector('ul')!;
+    expect(list.getAttribute('data-tellr-edit-kind')).toBe('list');
+    expect(list.querySelectorAll('[data-tellr-edit]')).toHaveLength(0);
+  });
+
+  it('a list keeps its spacer li, empty and in place, through a text edit of another bullet (S8)', () => {
+    expect(SPACED_LIST_SLIDE).toContain('data-tellr-hand-made="spacer"');
+    expect(POINTING, 'pointing.ts exists and exports annotatePointables').toBeDefined();
+    // From the point-annotated frame, as the stage sends it, and from the bare annotated copy.
+    for (const annotated of [annotateEditableUnits(SPACED_LIST_SLIDE).html, POINTING!.annotatePointables(annotateEditableUnits(SPACED_LIST_SLIDE).html).html]) {
+      const list = parse(annotated).querySelector('ul')!;
+      const id = list.getAttribute('data-tellr-edit')!;
+      for (const [from, to] of [
+        ['down by a third', 'down by half'],
+        ['above 50k', 'above 60k'],
+      ]) {
+        const edited = list.innerHTML.replace(from, to);
+        expect(edited).toContain('data-tellr-hand-made="spacer"');
+        const result = mustMerge(annotated, id, edited);
+        expect(result.changed).toBe(true);
+        expect(stripEditAnnotations(result.html)).toBe(canon(SPACED_LIST_SLIDE.replace(from, to)));
+      }
+      // Its own content merged back is no change.
+      expect(mustMerge(annotated, id, list.innerHTML).changed).toBe(false);
+    }
+  });
+
+  it('a list with a spacer keeps that one only: a second spacer li whose attributes match no original is dropped (S8)', () => {
+    const annotated = annotateEditableUnits(SPACED_LIST_SLIDE).html;
+    const list = parse(annotated).querySelector('ul')!;
+    const pasted = SPACER_LI.replace('width: 600px', 'width: 300px');
+    const edited = list.innerHTML.replace('<li>Support', `${pasted}<li>Support`);
+    expect(edited.split('data-tellr-hand-made="spacer"')).toHaveLength(3);
+    const saved = stripEditAnnotations(mustMerge(annotated, list.getAttribute('data-tellr-edit')!, edited).html);
+    expect(saved).toBe(canon(SPACED_LIST_SLIDE));
+  });
+
+  it('a pasted spacer li that matches no original is still dropped: a text edit cannot introduce one (pin, S8)', () => {
+    const slide = '<div class="slide"><ul class="dk-list"><li>One</li><li>Two</li></ul></div>';
+    const { saved } = saveEdit(slide, '0', `<li>One</li>${SPACER_LI}<li>Two!</li>`);
+    expect(saved).toBe(canon('<div class="slide"><ul class="dk-list"><li>One</li><li>Two!</li></ul></div>'));
+    expect(saved).not.toContain('data-tellr-hand-made');
+  });
+
+  it('an empty li kept by signature with any other hand-made value is still dropped, as today (pin, S8)', () => {
+    const copyLi = '<li class="hi" data-tellr-hand-made="copy" style="position: absolute; left: 4px; top: 4px"></li>';
+    const slide = `<div class="slide"><ul class="dk-list"><li class="hi">One</li>${copyLi}<li class="hi">Two</li></ul></div>`;
+    const annotated = annotateEditableUnits(slide).html;
+    const list = parse(annotated).querySelector('ul')!;
+    const saved = stripEditAnnotations(mustMerge(annotated, list.getAttribute('data-tellr-edit')!, list.innerHTML.replace('>Two<', '>Two!<')).html);
+    expect(saved).toBe(canon('<div class="slide"><ul class="dk-list"><li class="hi">One</li><li class="hi">Two!</li></ul></div>'));
+  });
+});

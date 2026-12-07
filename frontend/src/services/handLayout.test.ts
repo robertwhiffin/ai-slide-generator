@@ -31,14 +31,22 @@ import {
   HAND_EDIT_PREFIX,
   HAND_MADE_ATTR,
   HAND_PROPERTIES,
+  addHandElement,
+  chartScriptGuarded,
+  deckLook,
+  deleteElements,
+  duplicateElements,
   readHandStyles,
   setHandStyles,
   slideRootRef,
   stackingStyles,
   styleAttrOf,
   validateHandStyles,
+  type DeckLook,
   type ElementRef,
   type HandStyles,
+  type Measured,
+  type RootMeasured,
 } from './handLayout';
 
 // ── fixtures ──────────────────────────────────────────────────────────────────
@@ -1298,5 +1306,1340 @@ describe('stackingStyles front and back (brief Step 1, R9)', () => {
       expect(readHandStyles(out, targets[1])).toEqual({ 'z-index': to === 'front' ? '6' : '-4' });
       expect(readHandStyles(out, { path: '0', tag: 'div' })).toEqual(to === 'back' ? { isolation: 'isolate' } : {});
     }
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Task 4: hand-made elements, duplicate and delete as stored-HTML operations
+// ══════════════════════════════════════════════════════════════════════════════
+//
+// Sources, with later ones overriding earlier ones: the task-4 brief (Interfaces, Step 1), the
+// Global Constraints (markers, numbers, value rules), PLAN-CORRECTIONS C8-C14 and its
+// Addendum (Task 3), then supervisor rulings S1-S9. Each test name ends with the source it pins.
+//
+// The assertions compare whole slides. expectSameSlide parses both sides in body context and
+// compares every node, text and attribute (attribute order aside, which no ruling pins), so a
+// result that is right on the target but changes anything else fails. The expected slide is
+// built from the input with plain DOM steps (append this literal element, replace that element
+// with this literal), never with the function under test. Styles are compared as attribute
+// text, never through the CSSOM (C5).
+
+const FLOW_CSS = handFile('flow_row.css');
+const GANTT_CSS = handFile('gantt.css');
+const POSITIONED_CSS = handFile('positioned_section.css');
+const TWO_CHARTS_CSS = handFile('two_charts.css');
+const UNGUARDED_CSS = handFile('unguarded_chart.css');
+const TWO_CHARTS_JS = handFile('two_charts.js');
+const UNGUARDED_JS = handFile('unguarded_chart.js');
+const GOLD3 = GOLD[3][1];
+const GOLD6 = GOLD[6][1];
+const GOLD3_JS = readFileSync(resolve(GOLD_DIR, '3.js'), 'utf8');
+const GOLD6_JS = readFileSync(resolve(GOLD_DIR, '6.js'), 'utf8');
+
+/** The chart scripts that belong to a slide in ALL_SLIDES, by its name there. */
+const SLIDE_SCRIPTS: Record<string, string> = {
+  'two_charts.html': TWO_CHARTS_JS,
+  'unguarded_chart.html': UNGUARDED_JS,
+  'gold 3.html': GOLD3_JS,
+  'gold 6.html': GOLD6_JS,
+};
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const FALLBACK_LINE = '#e5e7eb';
+/** The marker of a new text box, a new card-class box and every copy with no other hand marks. */
+const PLACED = 'width height position left top';
+/** The marker of a new box with no card class. */
+const FALLBACK_MARKED = 'width height background-color border-color border-width border-style position left top';
+const SPACER_MARKED = 'width height flex';
+
+// ── helpers (Task 4) ──────────────────────────────────────────────────────────
+
+/** Every node of the slide, attributes and all (sorted), in document order. */
+function fullTree(html: string): string[] {
+  return treeLines(parse(html).body, null);
+}
+
+/** `actual` and `expected` are the same slide: same nodes, text, comments and attributes. */
+function expectSameSlide(actual: string, expected: string, where?: string): void {
+  expect(fullTree(actual), where).toEqual(fullTree(expected));
+}
+
+function attrMap(el: Element): Record<string, string> {
+  return Object.fromEntries(Array.from(el.attributes).map((a) => [a.name, a.value]));
+}
+
+/** An element as markup, attributes in the given order, values escaped. */
+function markup(tag: string, attrs: Array<[string, string]>, inner = ''): string {
+  const text = attrs.map(([k, v]) => ` ${k}="${v.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`).join('');
+  return `<${tag}${text}>${inner}</${tag}>`;
+}
+
+/** `html` with `added` parsed in place and appended after every child of the element at `parent`. */
+function appendInto(html: string, parent: ElementRef, added: string): string {
+  const body = parse(html).body;
+  const el = resolveIn(body, parent);
+  if (!el) throw new Error(`no parent at ${JSON.stringify(parent)}`);
+  el.insertAdjacentHTML('beforeend', added);
+  return body.innerHTML;
+}
+
+/** `html` with the element at `ref` replaced by `replacement` ('' removes it). */
+function replaceAt(html: string, ref: ElementRef, replacement: string): string {
+  const body = parse(html).body;
+  const el = resolveIn(body, ref);
+  if (!el) throw new Error(`no element at ${JSON.stringify(ref)}`);
+  el.insertAdjacentHTML('afterend', replacement);
+  el.remove();
+  return body.innerHTML;
+}
+
+function measured(over: Partial<Measured> = {}): Measured {
+  return {
+    pointId: '0',
+    rect: { x: 0, y: 0, width: 100, height: 50 },
+    offset: { left: 0, top: 0 },
+    size: { width: 100, height: 50 },
+    margin: { top: 0, right: 0, bottom: 0, left: 0 },
+    border: { width: 0, style: 'none' },
+    position: 'static',
+    inFlow: true,
+    translate: [0, 0],
+    ...over,
+  };
+}
+
+function rootAt(x: number, y: number, positioned: boolean): RootMeasured {
+  return { rect: { x, y, width: 1280 - 2 * x, height: 720 - 2 * y }, positioned };
+}
+
+type Duplicated = { html: string; copies: ElementRef[] };
+
+function mustDuplicate(html: string, items: Array<{ target: ElementRef; measured: Measured }>): Duplicated {
+  const result = duplicateElements(html, items);
+  expect(result, 'duplicateElements returned null').not.toBeNull();
+  expect(result, 'duplicateElements refused').not.toHaveProperty('refused');
+  return result as Duplicated;
+}
+
+function mustDelete(html: string, items: Array<{ target: ElementRef; measured: Measured }>, scripts: string): string {
+  const result = deleteElements(html, items, scripts);
+  expect(result, 'deleteElements returned null').not.toBeNull();
+  expect(result, 'deleteElements refused').not.toHaveProperty('refused');
+  return (result as { html: string }).html;
+}
+
+function handleCounts(html: string): number[] {
+  return ['{{image:abc123}}', '{{slide:number}}', '{{slide:count}}', '{{ds-asset:'].map((h) => html.split(h).length);
+}
+
+/** S3's number rule, for the model below: Math.round, then clamp; -0 is written 0. */
+function pxIn(n: number, lo: number, hi: number): string {
+  return `${Math.min(hi, Math.max(lo, Math.round(n))) + 0}px`;
+}
+
+/** S6's copy, built independently: the stored element cloned, ids and annotations gone, re-placed. */
+function modelCopy(el: Element, m: Measured): Element {
+  const copy = el.cloneNode(true) as Element;
+  for (const node of [copy, ...Array.from(copy.querySelectorAll('*'))]) {
+    for (const name of node.getAttributeNames()) {
+      if (name === 'id' || name.startsWith('data-tellr-edit') || name.startsWith('data-tellr-point') || name === 'contenteditable') {
+        node.removeAttribute(name);
+      }
+    }
+  }
+  const made = el.getAttribute(HAND_MADE);
+  copy.setAttribute(HAND_MADE, made === 'text' || made === 'box' ? made : 'copy');
+  const dropped = /^(?:translate|margin|margin-.*|flex|width|height|left|top|position|box-sizing)$/;
+  const kept = declarations(el.getAttribute('style')).filter((d) => !dropped.test(propName(d)));
+  const placed = ['width', 'height', 'position', 'left', 'top'];
+  copy.setAttribute(
+    'style',
+    [
+      ...kept,
+      'box-sizing: border-box',
+      'margin: 0px',
+      `width: ${pxIn(m.size.width, 1, 1280)}`,
+      `height: ${pxIn(m.size.height, 1, 720)}`,
+      'position: absolute',
+      `left: ${pxIn(m.offset.left + m.translate[0] + 16, -1280, 1280)}`,
+      `top: ${pxIn(m.offset.top + m.translate[1] + 16, -1280, 1280)}`,
+    ].join('; '),
+  );
+  const listed = (el.getAttribute(HAND) ?? '').split(/[\t\n\f\r ]+/);
+  const declared = new Set(kept.map(propName));
+  copy.setAttribute(
+    HAND,
+    EXPECTED_PROPERTIES.filter((p) => placed.includes(p) || (listed.includes(p) && declared.has(p))).join(' '),
+  );
+  return copy;
+}
+
+/**
+ * S7a: what a spacer keeps of the deleted element's attributes. The class, plus colspan and rowspan on
+ * a td or th and value on an li, because without them the cells after it shift or the items after
+ * it are renumbered.
+ */
+function spacerKeeps(el: Element, name: string): boolean {
+  if (name === 'class') return true;
+  const tag = el.localName;
+  if (tag === 'td' || tag === 'th') return name === 'colspan' || name === 'rowspan';
+  return tag === 'li' && name === 'value';
+}
+
+/** S7's spacer, built independently: the element's own tag and the attributes S7a keeps, nothing else of it. */
+function modelSpacer(el: Element, m: Measured): Element {
+  const spacer = el.cloneNode(false) as Element;
+  for (const name of spacer.getAttributeNames()) if (!spacerKeeps(el, name)) spacer.removeAttribute(name);
+  spacer.setAttribute(HAND_MADE, 'spacer');
+  spacer.setAttribute('aria-hidden', 'true');
+  const g = m.margin;
+  const r = (n: number) => `${Math.round(n) + 0}px`;
+  spacer.setAttribute(
+    'style',
+    `visibility: hidden; box-sizing: border-box; margin: ${r(g.top)} ${r(g.right)} ${r(g.bottom)} ${r(g.left)}; ` +
+      `width: ${r(m.size.width)}; height: ${r(m.size.height)}; flex: none`,
+  );
+  spacer.setAttribute(HAND, SPACER_MARKED);
+  return spacer;
+}
+
+/**
+ * Every cell of every row group, as "<group>:<text>@<row>:<first column>". Positions follow the HTML
+ * table model: a cell takes the first column its row has free, colspan widens it, and rowspan reserves
+ * its columns in the rows below. An empty cell (a spacer) is written "(spacer)".
+ */
+function cellColumns(html: string): string[] {
+  const out: string[] = [];
+  for (const group of Array.from(parse(html).querySelectorAll('thead, tbody, tfoot'))) {
+    const taken: boolean[][] = [];
+    Array.from(group.children).forEach((row, r) => {
+      let col = 0;
+      for (const cell of Array.from(row.children) as HTMLTableCellElement[]) {
+        while (taken[r]?.[col]) col += 1;
+        for (let dr = 0; dr < Math.max(1, cell.rowSpan); dr += 1) {
+          for (let dc = 0; dc < cell.colSpan; dc += 1) (taken[r + dr] ??= [])[col + dc] = true;
+        }
+        out.push(`${group.localName}:${cell.textContent || '(spacer)'}@${r}:${col}`);
+        col += cell.colSpan;
+      }
+    });
+  }
+  return out;
+}
+
+/**
+ * The first ol's items as "<text>=<number>", numbered as HTML numbers them: counting from `start`
+ * (default 1), where a value attribute sets that item's number and the count goes on from it.
+ */
+function itemNumbers(html: string): string[] {
+  const ol = parse(html).querySelector('ol')!;
+  const start = ol.getAttribute('start');
+  let n = (start !== null && /^\s*-?\d/.test(start) ? parseInt(start, 10) : 1) - 1;
+  return Array.from(ol.children).map((li) => {
+    const value = li.getAttribute('value');
+    n = value !== null && /^\s*-?\d/.test(value) ? parseInt(value, 10) : n + 1;
+    return `${li.textContent || '(spacer)'}=${n}`;
+  });
+}
+
+function hasCanvas(el: Element): boolean {
+  return el.localName === 'canvas' || el.querySelector('canvas') !== null;
+}
+
+/** Every element a hand tool could name: all but <body>'s own children (C9, S5). */
+function targetsOf(html: string): Element[] {
+  const body = parse(html).body;
+  return Array.from(body.querySelectorAll('*')).filter((el) => el.parentElement !== body);
+}
+
+// ── deckLook ──────────────────────────────────────────────────────────────────
+
+describe('deckLook: the deck classes and line colour a new element takes (brief Interfaces, S1, S2, C8)', () => {
+  it('flow_row: card class ad-card, text class ad-body, line #e8eeed (S2, C8)', () => {
+    expect(deckLook(FLOW_CSS, FLOW_ROW)).toEqual({ cardClass: 'ad-card', textClass: 'ad-body', line: '#e8eeed' });
+  });
+
+  it('gantt: no card class, no text class, and the fallback line #e5e7eb, since #d5dedc is too dark (S2, C8)', () => {
+    expect(deckLook(GANTT_CSS, GANTT)).toEqual({ cardClass: null, textClass: null, line: FALLBACK_LINE });
+  });
+
+  it.each<[string, string, string, ReturnType<typeof deckLook>]>([
+    ['positioned_section', POSITIONED_CSS, POSITIONED, { cardClass: null, textClass: null, line: '#f4f7f6' }],
+    ['two_charts', TWO_CHARTS_CSS, TWO_CHARTS, { cardClass: null, textClass: null, line: FALLBACK_LINE }],
+    ['unguarded_chart', UNGUARDED_CSS, UNGUARDED, { cardClass: null, textClass: null, line: FALLBACK_LINE }],
+    ['no css and no slide', '', '', { cardClass: null, textClass: null, line: FALLBACK_LINE }],
+  ])('%s gives its exact look (S2)', (_name, css, html, expected) => {
+    expect(deckLook(css, html)).toEqual(expected);
+  });
+
+  it('reads class names from selector preludes only: comments, @-statements and declaration blocks never count, @media rules do (S2)', () => {
+    const css = [
+      '@charset "utf-8";',
+      '@import url(theme.card.css);',
+      '@import url(a.body);',
+      '/* .old-card and .old-text are gone */',
+      '.hero{background:url(img/hero.card) no-repeat;font:12px/1.5 x.body}',
+      '.hero::after{content:".x-card"}',
+      '@media (min-width: 600px){.wide{padding:1.5px}.wide-card{border:1px solid #333333;color:#000000}}',
+      '.lead-text{font-size:20px}',
+    ].join('\n');
+    expect(deckLook(css, '')).toEqual({ cardClass: 'wide-card', textClass: 'lead-text', line: FALLBACK_LINE });
+  });
+
+  it('the first matching class wins, in source order and left to right; the name must match exactly, case-sensitively (S2)', () => {
+    const css =
+      '.Ad-Card,.ad-card-title,.meridian-ds-card,.x_card,.cards{color:#000000}\n' +
+      '.grid .b-card > .a-card{color:#000000}\n' +
+      '.card{color:#000000}\n' +
+      '.ad-text-lg, .ad-BODY, .Body, .bodytext{color:#000000}\n' +
+      '.q-text, .p-body{color:#000000}\n' +
+      '.text{color:#000000}';
+    expect(deckLook(css, '')).toEqual({ cardClass: 'b-card', textClass: 'q-text', line: FALLBACK_LINE });
+    // A bare name and a one-word prefix both match.
+    expect(deckLook('.card{a:b}.body{a:b}', '')).toEqual({ cardClass: 'card', textClass: 'body', line: FALLBACK_LINE });
+    expect(deckLook('.k2-card{a:b}.dk-text{a:b}', '')).toEqual({ cardClass: 'k2-card', textClass: 'dk-text', line: FALLBACK_LINE });
+  });
+
+  it('classes come from the CSS only: a class used in the slide but not in the CSS does not count (brief Interfaces)', () => {
+    expect(deckLook(GANTT_CSS, FLOW_ROW)).toMatchObject({ cardClass: null, textClass: null });
+  });
+
+  it('line: the first deckSwatches colour with WCAG luminance strictly inside (0.8, 1), in swatch order (S1, S2)', () => {
+    // #e7e7e7 is 0.7991 (out), #e8e8e8 is 0.807 (in), #fefefe is lighter still but comes later.
+    const css = '.a{color:#e7e7e7}.b{color:#e7e7e7}.c{color:#e7e7e7}.d{color:#e8e8e8}.e{color:#e8e8e8}.f{color:#fefefe}';
+    expect(deckLook(css, '').line).toBe('#e8e8e8');
+    // White (1) never qualifies, however often it is used.
+    expect(deckLook('.a{color:#ffffff}.b{color:#ffffff}.c{color:#f0f0f0}', '').line).toBe('#f0f0f0');
+    expect(deckLook('.a{color:#ffffff}.b{color:#1b3139}', '').line).toBe(FALLBACK_LINE);
+    // The slide's own colours count too (deckSwatches reads both).
+    expect(deckLook('.a{color:#1b3139}', '<div class="slide"><p style="border:1px solid #e8eeed">x</p></div>').line).toBe('#e8eeed');
+    // rgb() colours are read as deckSwatches writes them; alpha is ignored for the luminance.
+    expect(deckLook('.a{border-color:rgb(232, 238, 237)}', '').line).toBe('#e8eeed');
+    expect(deckLook('.a{border-color:rgba(232, 238, 237, 0.5)}', '').line).toBe('#e8eeed80');
+  });
+
+  it('line: only the swatches deckSwatches gives at its default size count (S2)', () => {
+    // Ten darker colours used twice each fill the swatch list; the light one used once is not in it.
+    const dark = ['#100000', '#200000', '#300000', '#400000', '#500000', '#600000', '#700000', '#800000', '#900000', '#a00000'];
+    const css = dark.map((c, i) => `.d${i}{color:${c}}.e${i}{color:${c}}`).join('') + '.light{border-color:#e8eeed}';
+    expect(deckLook(css, '').line).toBe(FALLBACK_LINE);
+    // With fewer darker colours, the same light one is in the list and wins.
+    const fewer = dark.slice(0, 5).map((c, i) => `.d${i}{color:${c}}.e${i}{color:${c}}`).join('') + '.light{border-color:#e8eeed}';
+    expect(deckLook(fewer, '').line).toBe('#e8eeed');
+  });
+});
+
+// ── addHandElement ────────────────────────────────────────────────────────────
+
+describe('addHandElement: a new text box or box, from a trusted template (brief Step 1, S3, S4, C9, C10, C13)', () => {
+  const FLOW_LOOK: DeckLook = { textClass: 'ad-body', cardClass: 'ad-card', line: '#e8eeed' };
+  const AT_ORIGIN: RootMeasured = { rect: { x: 0, y: 0, width: 1280, height: 720 }, positioned: true };
+  const textStyle = (left: number, top: number) =>
+    `box-sizing: border-box; margin: 0px; width: 400px; height: 64px; position: absolute; left: ${left}px; top: ${top}px`;
+  const cardBoxStyle = (left: number, top: number) =>
+    `box-sizing: border-box; margin: 0px; width: 320px; height: 200px; position: absolute; left: ${left}px; top: ${top}px`;
+  const fallbackBoxStyle = (left: number, top: number, line: string) =>
+    'box-sizing: border-box; margin: 0px; width: 320px; height: 200px; background-color: #ffffff; ' +
+    `border-color: ${line}; border-width: 1px; border-style: solid; position: absolute; left: ${left}px; top: ${top}px`;
+
+  /** The input with the root made position: relative as setHandStyles writes it (when asked), then `added` appended to it. */
+  function expectedAdd(html: string, positionRoot: boolean, added: string): string {
+    const rootRef = slideRootRef(html);
+    const base = positionRoot && rootRef.tag !== 'body' ? mustSet(html, rootRef, { position: 'relative' }) : html;
+    return appendInto(base, rootRef, added);
+  }
+
+  it('adds a text box at the centre (brief Step 1)', () => {
+    const look = deckLook(FLOW_CSS, FLOW_ROW);
+    expect(look.textClass, 'flow_row.css defines a body class').toBe('ad-body');
+    const { html, added } = addHandElement(FLOW_ROW, 'text', look, AT_ORIGIN);
+    expect(added).toEqual({ path: '0.6', tag: 'div' });
+    const el = elementAt(html, added);
+    expect(attrMap(el)).toEqual({
+      class: 'ad-body',
+      [HAND_MADE]: 'text',
+      style: 'box-sizing: border-box; margin: 0px; width: 400px; height: 64px; position: absolute; left: 440px; top: 328px',
+      [HAND]: PLACED,
+    });
+    expect(Array.from(el.childNodes).map((n) => [n.nodeType, n.nodeValue])).toEqual([[Node.TEXT_NODE, 'Text']]);
+    expect(el.parentElement).toBe(findSlideRoot(el.ownerDocument));
+    expect(el.parentElement!.lastChild, 'the last child of the root').toBe(el);
+    expect(readHandStyles(html, added)).toEqual({ width: '400px', height: '64px', position: 'absolute', left: '440px', top: '328px' });
+    expectSameSlide(
+      html,
+      expectedAdd(FLOW_ROW, false, markup('div', [['class', 'ad-body'], [HAND_MADE, 'text'], ['style', textStyle(440, 328)], [HAND, PLACED]], 'Text')),
+    );
+    expect(handleCounts(html)).toEqual(handleCounts(FLOW_ROW));
+  });
+
+  it('adds at the centre of a padded positioned section: on the static root, which gains a hand-marked position: relative; left/top from the root rect (brief Step 1, C9, C13)', () => {
+    const look: DeckLook = { textClass: null, cardClass: null, line: '#f4f7f6' };
+    const root: RootMeasured = { rect: { x: 40, y: 24, width: 1200, height: 672 }, positioned: false };
+
+    const text = addHandElement(POSITIONED, 'text', look, root);
+    expect(text.added).toEqual({ path: '0.1', tag: 'div' });
+    const doc = parse(text.html);
+    const rootEl = resolveIn(doc.body, { path: '0', tag: 'div' })!;
+    expect(attrMap(rootEl)).toEqual({ class: 'slide', style: 'position: relative', [HAND]: 'position' });
+    const el = resolveIn(doc.body, text.added)!;
+    expect(el.parentElement, 'appended to the root, not to the positioned section').toBe(rootEl);
+    expect(attrMap(el)).toEqual({ [HAND_MADE]: 'text', style: textStyle(400, 304), [HAND]: PLACED });
+    expect(el.textContent).toBe('Text');
+    expectSameSlide(
+      text.html,
+      expectedAdd(POSITIONED, true, markup('div', [[HAND_MADE, 'text'], ['style', textStyle(400, 304)], [HAND, PLACED]], 'Text')),
+    );
+
+    const box = addHandElement(POSITIONED, 'box', look, root);
+    expect(box.added).toEqual({ path: '0.1', tag: 'div' });
+    expect(attrMap(elementAt(box.html, box.added))).toEqual({
+      [HAND_MADE]: 'box',
+      style: fallbackBoxStyle(440, 236, '#f4f7f6'),
+      [HAND]: FALLBACK_MARKED,
+    });
+    expectSameSlide(
+      box.html,
+      expectedAdd(POSITIONED, true, markup('div', [[HAND_MADE, 'box'], ['style', fallbackBoxStyle(440, 236, '#f4f7f6')], [HAND, FALLBACK_MARKED]])),
+    );
+  });
+
+  it('a box with no card class gets the fallback look (brief Step 1, S4)', () => {
+    const look: DeckLook = { textClass: null, cardClass: null, line: FALLBACK_LINE };
+    const { html, added } = addHandElement(GANTT, 'box', look, AT_ORIGIN);
+    expect(added).toEqual({ path: '0.4', tag: 'div' });
+    const el = elementAt(html, added);
+    expect(attrMap(el)).toEqual({
+      [HAND_MADE]: 'box',
+      style:
+        'box-sizing: border-box; margin: 0px; width: 320px; height: 200px; background-color: #ffffff; ' +
+        'border-color: #e5e7eb; border-width: 1px; border-style: solid; position: absolute; left: 480px; top: 260px',
+      [HAND]: FALLBACK_MARKED,
+    });
+    expect(el.childNodes).toHaveLength(0);
+    expect(readHandStyles(html, added)).toEqual({
+      width: '320px',
+      height: '200px',
+      'background-color': '#ffffff',
+      'border-color': '#e5e7eb',
+      'border-width': '1px',
+      'border-style': 'solid',
+      position: 'absolute',
+      left: '480px',
+      top: '260px',
+    });
+    expectSameSlide(html, expectedAdd(GANTT, false, markup('div', [[HAND_MADE, 'box'], ['style', fallbackBoxStyle(480, 260, FALLBACK_LINE)], [HAND, FALLBACK_MARKED]])));
+
+    // The border colour is the look's line, whatever it is.
+    const lined = addHandElement(GANTT, 'box', { textClass: 'x-body', cardClass: null, line: '#e8eeed' }, AT_ORIGIN);
+    expect(attrMap(elementAt(lined.html, lined.added))).toEqual({
+      [HAND_MADE]: 'box',
+      style: fallbackBoxStyle(480, 260, '#e8eeed'),
+      [HAND]: FALLBACK_MARKED,
+    });
+  });
+
+  it('a box with a card class takes that class and no fill or border of its own (S4)', () => {
+    const { html, added } = addHandElement(FLOW_ROW, 'box', FLOW_LOOK, AT_ORIGIN);
+    expect(added).toEqual({ path: '0.6', tag: 'div' });
+    const el = elementAt(html, added);
+    expect(attrMap(el)).toEqual({ class: 'ad-card', [HAND_MADE]: 'box', style: cardBoxStyle(480, 260), [HAND]: PLACED });
+    expect(el.childNodes).toHaveLength(0);
+    expectSameSlide(html, expectedAdd(FLOW_ROW, false, markup('div', [['class', 'ad-card'], [HAND_MADE, 'box'], ['style', cardBoxStyle(480, 260)], [HAND, PLACED]])));
+  });
+
+  it('a text box takes the text class only: never the card class or the line; with no text class it has no class attribute (S4)', () => {
+    const { html, added } = addHandElement(FLOW_ROW, 'text', { textClass: null, cardClass: 'ad-card', line: '#e8eeed' }, AT_ORIGIN);
+    expect(attrMap(elementAt(html, added))).toEqual({ [HAND_MADE]: 'text', style: textStyle(440, 328), [HAND]: PLACED });
+    expectSameSlide(html, expectedAdd(FLOW_ROW, false, markup('div', [[HAND_MADE, 'text'], ['style', textStyle(440, 328)], [HAND, PLACED]], 'Text')));
+  });
+
+  it("positioned: true leaves the root untouched; false gives it position: relative exactly as setHandStyles writes it, keeping its declarations and marker (S4)", () => {
+    const slide =
+      '<div class="slide" data-x="keep" style="padding:8px;position:static; isolation: isolate" data-tellr-hand="isolation">' +
+      '<p class="k-body">Hello</p></div>';
+    const look: DeckLook = { textClass: 'k-body', cardClass: null, line: '#e8eeed' };
+    const rootRef: ElementRef = { path: '0', tag: 'div' };
+
+    const kept = addHandElement(slide, 'text', look, { rect: { x: 0, y: 0, width: 1280, height: 720 }, positioned: true });
+    expect(attrMap(elementAt(kept.html, rootRef))).toEqual(attrMap(elementAt(slide, rootRef)));
+    expectSameSlide(kept.html, appendInto(slide, rootRef, markup('div', [['class', 'k-body'], [HAND_MADE, 'text'], ['style', textStyle(440, 328)], [HAND, PLACED]], 'Text')));
+
+    const moved = addHandElement(slide, 'text', look, { rect: { x: 0, y: 0, width: 1280, height: 720 }, positioned: false });
+    expect(attrMap(elementAt(moved.html, rootRef))).toEqual({
+      class: 'slide',
+      'data-x': 'keep',
+      style: 'padding:8px; isolation: isolate; position: relative',
+      [HAND]: 'position isolation',
+    });
+    expect(attrMap(elementAt(moved.html, rootRef))).toEqual(attrMap(elementAt(mustSet(slide, rootRef, { position: 'relative' }), rootRef)));
+    expectSameSlide(moved.html, expectedAdd(slide, true, markup('div', [['class', 'k-body'], [HAND_MADE, 'text'], ['style', textStyle(440, 328)], [HAND, PLACED]], 'Text')));
+  });
+
+  it("the root is slideRootRef's element: with a .slide inside a wrapper, the wrapper takes the new element and the position (S4, C6)", () => {
+    const slide =
+      '<section data-label="Ground"><div class="slide"><h1>Title</h1><p>Body</p></div></section>';
+    expect(slideRootRef(slide)).toEqual({ path: '0', tag: 'section' });
+    const { html, added } = addHandElement(slide, 'text', { textClass: null, cardClass: null, line: FALLBACK_LINE }, rootAt(0, 0, false));
+    expect(added).toEqual({ path: '0.1', tag: 'div' });
+    expect(attrMap(elementAt(html, { path: '0', tag: 'section' }))).toEqual({ 'data-label': 'Ground', style: 'position: relative', [HAND]: 'position' });
+    expectSameSlide(
+      html,
+      '<section data-label="Ground" style="position: relative" data-tellr-hand="position"><div class="slide"><h1>Title</h1><p>Body</p></div>' +
+        markup('div', [[HAND_MADE, 'text'], ['style', textStyle(440, 328)], [HAND, PLACED]], 'Text') +
+        '</section>',
+    );
+  });
+
+  it('a slide with no .slide: the new element is the last child of <body>, and nothing else changes even when positioned is false (S4)', () => {
+    const slide = '<div class="frame" style="padding:4px"><p class="t-body">a</p></div>\n';
+    const look: DeckLook = { textClass: 't-body', cardClass: 't-card', line: '#e8eeed' };
+    const text = addHandElement(slide, 'text', look, rootAt(10, 20, false));
+    expect(text.added).toEqual({ path: '1', tag: 'div' });
+    expectSameSlide(text.html, slide + markup('div', [['class', 't-body'], [HAND_MADE, 'text'], ['style', textStyle(430, 308)], [HAND, PLACED]], 'Text'));
+    const body = parse(text.html).body;
+    expect(body.lastChild, 'the last child of <body>').toBe(resolveIn(body, text.added));
+
+    const box = addHandElement(slide, 'box', look, rootAt(10, 20, false));
+    expect(box.added).toEqual({ path: '1', tag: 'div' });
+    expectSameSlide(box.html, slide + markup('div', [['class', 't-card'], [HAND_MADE, 'box'], ['style', cardBoxStyle(470, 240)], [HAND, PLACED]]));
+  });
+
+  it('left and top are rounded with Math.round, -0 is 0px, and both are clamped to [-1280, 1280], so they pass validateHandStyles (S3)', () => {
+    const look: DeckLook = { textClass: null, cardClass: 'ad-card', line: '#e8eeed' };
+    const cases: Array<['text' | 'box', number, number, string, string]> = [
+      // 640 - 200 - 13.5 = 426.5 → 427 (half up); 360 - 32 - 3.5 = 324.5 → 325.
+      ['text', 13.5, 3.5, '427px', '325px'],
+      // 640 - 200 - 442.5 = -2.5 → -2 (Math.round, not half away from zero).
+      ['text', 442.5, 330.5, '-2px', '-2px'],
+      ['text', 440.4, 328.4, '0px', '0px'],
+      ['text', -5000, 5000, '1280px', '-1280px'],
+      ['box', 5000, -5000, '-1280px', '1280px'],
+      ['box', 0.5, 0.5, '480px', '260px'],
+    ];
+    for (const [kind, x, y, left, top] of cases) {
+      const where = `${kind} at (${x}, ${y})`;
+      const { html, added } = addHandElement(FLOW_ROW, kind, look, { rect: { x, y, width: 100, height: 100 }, positioned: true });
+      const hand = readHandStyles(html, added);
+      expect({ left: hand.left, top: hand.top }, where).toEqual({ left, top });
+      expect(validateHandStyles(hand), where).toEqual(hand);
+      const size = kind === 'text' ? 'width: 400px; height: 64px' : 'width: 320px; height: 200px';
+      expect(elementAt(html, added).getAttribute('style'), where).toBe(
+        `box-sizing: border-box; margin: 0px; ${size}; position: absolute; left: ${left}; top: ${top}`,
+      );
+    }
+  });
+
+  it('on the edit- and point-annotated slide: the annotations stay where they were and the new element carries none (S4)', () => {
+    const pointed = annotatePointables(annotateEditableUnits(FLOW_ROW).html).html;
+    const { html, added } = addHandElement(pointed, 'text', FLOW_LOOK, AT_ORIGIN);
+    expect(added).toEqual({ path: '0.6', tag: 'div' });
+    expectSameSlide(html, appendInto(pointed, { path: '0', tag: 'div' }, markup('div', [['class', 'ad-body'], [HAND_MADE, 'text'], ['style', textStyle(440, 328)], [HAND, PLACED]], 'Text')));
+    expect(annotationMap(html)).toEqual(annotationMap(pointed));
+    expect(stripEditAnnotations(html)).toBe(stripEditAnnotations(addHandElement(FLOW_ROW, 'text', FLOW_LOOK, AT_ORIGIN).html));
+  });
+
+  it.each(ALL_SLIDES)('%s: text and box, positioned or not, only the new element (and the root position) change (S4)', (_name, html) => {
+    const look: DeckLook = { textClass: 'k-body', cardClass: null, line: '#e8eeed' };
+    const rootRef = slideRootRef(html);
+    const rootEl = resolveIn(parse(html).body, rootRef)!;
+    const expectedRef: ElementRef = {
+      path: rootRef.path === '' ? String(rootEl.children.length) : `${rootRef.path}.${rootEl.children.length}`,
+      tag: 'div',
+    };
+    for (const positioned of [true, false]) {
+      const root = rootAt(24, 16, positioned);
+      const text = addHandElement(html, 'text', look, root);
+      expect(text.added).toEqual(expectedRef);
+      expectSameSlide(
+        text.html,
+        expectedAdd(html, !positioned, markup('div', [['class', 'k-body'], [HAND_MADE, 'text'], ['style', textStyle(416, 312)], [HAND, PLACED]], 'Text')),
+        `text, positioned ${positioned}`,
+      );
+      const box = addHandElement(html, 'box', look, root);
+      expect(box.added).toEqual(expectedRef);
+      expectSameSlide(
+        box.html,
+        expectedAdd(html, !positioned, markup('div', [[HAND_MADE, 'box'], ['style', fallbackBoxStyle(456, 244, '#e8eeed')], [HAND, FALLBACK_MARKED]])),
+        `box, positioned ${positioned}`,
+      );
+      expect(handleCounts(text.html)).toEqual(handleCounts(html));
+    }
+  });
+});
+
+// ── duplicateElements ─────────────────────────────────────────────────────────
+
+describe('duplicateElements: copies from the stored HTML (brief Step 1, S3, S5, S6, C12)', () => {
+  /** flow_row with ids on the third card and on its title. */
+  const FLOW_IDS = FLOW_ROW.replace('<div class="ad-card">\n      <img', '<div class="ad-card" id="c3">\n      <img').replace(
+    '<div class="ad-card-title">Train</div>',
+    '<div class="ad-card-title" id="t3">Train</div>',
+  );
+  const ROW: ElementRef = { path: '0.2', tag: 'div' };
+  const ROOT: ElementRef = { path: '0', tag: 'div' };
+  const card = (i: number, html = FLOW_ROW) => refIn(html, '.ad-card', i);
+
+  it('the test slide has its two ids, on the third card and its title (fixture check, brief Step 1)', () => {
+    expect(FLOW_IDS.match(/ id="/g)).toHaveLength(2);
+    expect(card(2, FLOW_IDS)).toEqual({ path: '0.2.4', tag: 'div' });
+  });
+
+  it('duplicate copies a card, strips ids, offsets 16 px and appends it to the parent (brief Step 1)', () => {
+    const target = card(2, FLOW_IDS);
+    const m = measured({ offset: { left: 520, top: 180 }, size: { width: 200.4, height: 159.6 } });
+    const { html, copies } = mustDuplicate(FLOW_IDS, [{ target, measured: m }]);
+    expect(copies).toEqual([{ path: '0.2.7', tag: 'div' }]);
+    const style = 'box-sizing: border-box; margin: 0px; width: 200px; height: 160px; position: absolute; left: 536px; top: 196px';
+    const copy =
+      `<div class="ad-card" data-tellr-hand-made="copy" style="${style}" data-tellr-hand="${PLACED}">\n` +
+      '      <img class="ad-icon" src="{{image:abc123}}" alt="Training cluster">\n' +
+      '      <div class="ad-card-title">Train</div>\n' +
+      '      <div class="ad-cap">Every run is tracked with its data</div>\n' +
+      '    </div>';
+    expectSameSlide(html, appendInto(FLOW_IDS, ROW, copy));
+
+    const el = elementAt(html, copies[0]);
+    expect(attrMap(el)).toEqual({ class: 'ad-card', [HAND_MADE]: 'copy', style, [HAND]: PLACED });
+    expect(el.querySelectorAll('[id]')).toHaveLength(0);
+    expect(el.parentElement!.lastChild, 'the last child of the original parent').toBe(el);
+    expect(el.querySelector('img')!.getAttribute('src')).toBe('{{image:abc123}}');
+    expect(html.split('src="{{image:abc123}}"')).toHaveLength(3);
+    const original = elementAt(html, target);
+    expect(original.getAttribute('id')).toBe('c3');
+    expect(original.querySelector('#t3')).not.toBeNull();
+  });
+
+  it("the copy keeps every other attribute, the descendants' hand markers and data-tellr-style included; annotations go from the copy only (S6)", () => {
+    const slide =
+      '<div class="slide"><div class="row">' +
+      '<div class="card" id="k" data-tellr-point="4" data-tellr-pointed-on="" data-x="1" aria-label="Card">' +
+      '<h3 class="t" data-tellr-edit="0" data-tellr-edit-kind="text" data-tellr-point="5" contenteditable="true" ' +
+      'data-tellr-hand="translate" style="translate: 0px 4px">Title <span data-tellr-style="" style="color: #ff0000;">red</span></h3>' +
+      '<p data-tellr-pointed="" id="p1" data-tellr-hand-made="copy" data-tellr-hand="position left top" ' +
+      'style="position: absolute; left: 4px; top: 4px">Page <span data-tellr-slide="number">{{slide:number}}</span> of {{slide:count}}</p>' +
+      '<img src="{{ds-asset:logo1}}" alt="" data-tellr-point="6">' +
+      '</div></div></div>';
+    const target = refIn(slide, '.card');
+    expect(target).toEqual({ path: '0.0.0', tag: 'div' });
+    const { html, copies } = mustDuplicate(slide, [{ target, measured: measured({ offset: { left: 10, top: 20 }, size: { width: 300, height: 150 } }) }]);
+    expect(copies).toEqual([{ path: '0.0.1', tag: 'div' }]);
+    const copy =
+      '<div class="card" data-x="1" aria-label="Card" data-tellr-hand-made="copy" ' +
+      `style="box-sizing: border-box; margin: 0px; width: 300px; height: 150px; position: absolute; left: 26px; top: 36px" data-tellr-hand="${PLACED}">` +
+      '<h3 class="t" data-tellr-hand="translate" style="translate: 0px 4px">Title <span data-tellr-style="" style="color: #ff0000;">red</span></h3>' +
+      '<p data-tellr-hand-made="copy" data-tellr-hand="position left top" style="position: absolute; left: 4px; top: 4px">' +
+      'Page <span data-tellr-slide="number">{{slide:number}}</span> of {{slide:count}}</p>' +
+      '<img src="{{ds-asset:logo1}}" alt="">' +
+      '</div>';
+    expectSameSlide(html, appendInto(slide, { path: '0.0', tag: 'div' }, copy));
+    // Every handle is inside the card, so each now appears twice.
+    expect(handleCounts(html)).toEqual(handleCounts(slide + slide));
+  });
+
+  it("the copy's style: the original's declarations minus translate, margin and margin-*, flex, width, height, left, top, position and box-sizing (any case), byte for byte and in order; then the fixed and the hand ones (S3, S6)", () => {
+    const style =
+      '  Color : red ;MARGIN-left : 4px;translate: 3px 4px; font-family:"A;B", serif;Flex:1 1 0;WIDTH:50%;height: 10px;' +
+      'Left:1px; top:2px;position:relative;Box-Sizing:content-box;margin:0 auto;' +
+      'background:url(data:image/png;base64,AAA=) no-repeat;max-width: none;z-index: 3;margin-block-start: 2px;;';
+    const { html, ref } = oneBox(`data-tellr-hand="translate max-width z-index color width margin-right" style='${style}'`);
+    expect(attrsAt(html, ref).style, 'the fixture parses as written').toBe(style);
+    const m = measured({ offset: { left: 100.5, top: 20.4 }, size: { width: 239.6, height: 90.4 }, translate: [0, 0.2] });
+    const { html: out, copies } = mustDuplicate(html, [{ target: ref, measured: m }]);
+    expect(copies).toEqual([{ path: '0.1', tag: 'div' }]);
+    expect(attrsAt(out, copies[0])).toEqual({
+      style:
+        'Color : red; font-family:"A;B", serif; background:url(data:image/png;base64,AAA=) no-repeat; max-width: none; z-index: 3; ' +
+        'box-sizing: border-box; margin: 0px; width: 240px; height: 90px; position: absolute; left: 117px; top: 37px',
+      hand: 'width height max-width position left top z-index',
+      made: 'copy',
+    });
+    // The original is untouched, its odd style text included.
+    expectSameSlide(out, appendInto(html, ROOT, elementAt(out, copies[0]).outerHTML));
+    expect(attrsAt(out, ref).style).toBe(style);
+  });
+
+  it('a moved element is copied where it shows: left/top add the measured translate and 16 px, and translate is not copied (S6)', () => {
+    const moved = mustSet(FLOW_ROW, card(1), { translate: '0px 48px', 'background-color': '#ff3621' });
+    const m = measured({ offset: { left: 300, top: 200 }, size: { width: 180, height: 140 }, translate: [0, 48] });
+    const { html, copies } = mustDuplicate(moved, [{ target: card(1), measured: m }]);
+    expect(copies).toEqual([{ path: '0.2.7', tag: 'div' }]);
+    expect(attrsAt(html, copies[0])).toEqual({
+      style:
+        'padding:12px; background-color: #ff3621; box-sizing: border-box; margin: 0px; width: 180px; height: 140px; ' +
+        'position: absolute; left: 316px; top: 264px',
+      hand: 'width height background-color position left top',
+      made: 'copy',
+    });
+    expectSameSlide(html, appendInto(moved, ROW, modelCopy(elementAt(moved, card(1)), m).outerHTML));
+
+    // A gantt bar's own left/width percentages give way to the measured place and size.
+    const bar = refIn(GANTT, '.gantt-bar', 1);
+    const barM = measured({ offset: { left: 210, top: 15 }, size: { width: 412.7, height: 22 }, translate: [-4, 0] });
+    const dup = mustDuplicate(GANTT, [{ target: bar, measured: barM }]);
+    expect(attrsAt(dup.html, dup.copies[0])).toEqual({
+      style: 'background:#15846e; box-sizing: border-box; margin: 0px; width: 413px; height: 22px; position: absolute; left: 222px; top: 31px',
+      hand: PLACED,
+      made: 'copy',
+    });
+  });
+
+  it('a copy of a hand-made text box or box keeps its kind (so it stays a text unit), its kept hand marks, and its content (S6, S8)', () => {
+    const textBox =
+      '<div class="ad-body" data-tellr-hand-made="text" data-tellr-hand="translate width height position left top" ' +
+      'style="box-sizing: border-box; margin: 0px; width: 400px; height: 64px; position: absolute; left: 440px; top: 328px; translate: 12px -8px">Text</div>';
+    const box =
+      '<div data-tellr-hand-made="box" data-tellr-hand="width height background-color border-color border-width border-style position left top z-index" ' +
+      'style="box-sizing: border-box; margin: 0px; width: 320px; height: 200px; background-color: #ffffff; border-color: #e5e7eb; ' +
+      'border-width: 1px; border-style: solid; position: absolute; left: 480px; top: 260px; z-index: 2"></div>';
+    const slide = appendInto(FLOW_ROW, ROOT, textBox + box);
+    const { html, copies } = mustDuplicate(slide, [
+      { target: { path: '0.6', tag: 'div' }, measured: measured({ offset: { left: 440, top: 328 }, size: { width: 400, height: 64 }, translate: [12, -8] }) },
+      { target: { path: '0.7', tag: 'div' }, measured: measured({ offset: { left: 480, top: 260 }, size: { width: 320, height: 200 } }) },
+    ]);
+    expect(copies).toEqual([
+      { path: '0.8', tag: 'div' },
+      { path: '0.9', tag: 'div' },
+    ]);
+    const textCopy = markup(
+      'div',
+      [
+        ['class', 'ad-body'],
+        [HAND_MADE, 'text'],
+        [HAND, PLACED],
+        ['style', 'box-sizing: border-box; margin: 0px; width: 400px; height: 64px; position: absolute; left: 468px; top: 336px'],
+      ],
+      'Text',
+    );
+    const boxCopy = markup('div', [
+      [HAND_MADE, 'box'],
+      [HAND, 'width height background-color border-color border-width border-style position left top z-index'],
+      [
+        'style',
+        'background-color: #ffffff; border-color: #e5e7eb; border-width: 1px; border-style: solid; z-index: 2; ' +
+          'box-sizing: border-box; margin: 0px; width: 320px; height: 200px; position: absolute; left: 496px; top: 276px',
+      ],
+    ]);
+    expectSameSlide(html, appendInto(slide, ROOT, textCopy + boxCopy));
+  });
+
+  it('a copy of anything else is marked copy: a copy, a spacer, or an unknown kind (S6)', () => {
+    const slide =
+      '<div class="slide"><div class="row">' +
+      '<div class="a" data-tellr-hand-made="copy">A</div>' +
+      '<div class="b" data-tellr-hand-made="spacer" aria-hidden="true" style="visibility: hidden"></div>' +
+      '<div class="c" data-tellr-hand-made="TEXT">C</div>' +
+      '</div></div>';
+    const m = measured();
+    const { copies, html } = mustDuplicate(slide, [0, 1, 2].map((i) => ({ target: { path: `0.0.${i}`, tag: 'div' }, measured: m })));
+    expect(copies.map((ref) => attrsAt(html, ref).made)).toEqual(['copy', 'copy', 'copy']);
+  });
+
+  it('an inline <svg> is copied as SVG, its ids removed from the whole subtree (C12, S6)', () => {
+    const slide =
+      '<div class="slide"><div class="icons">' +
+      '<svg class="ic" id="s1" viewBox="0 0 24 24" width="24" height="24" data-tellr-point="3"><path id="p1" d="M0 0h24v24H0z" fill="#ff3621"></path></svg>' +
+      '<span>Label</span></div></div>';
+    const target = refIn(slide, 'svg');
+    expect(target).toEqual({ path: '0.0.0', tag: 'svg' });
+    const { html, copies } = mustDuplicate(slide, [{ target, measured: measured({ offset: { left: 40, top: 12 }, size: { width: 24, height: 24 } }) }]);
+    expect(copies).toEqual([{ path: '0.0.2', tag: 'svg' }]);
+    const copy =
+      `<svg class="ic" viewBox="0 0 24 24" width="24" height="24" data-tellr-hand-made="copy" ` +
+      `style="box-sizing: border-box; margin: 0px; width: 24px; height: 24px; position: absolute; left: 56px; top: 28px" data-tellr-hand="${PLACED}">` +
+      '<path d="M0 0h24v24H0z" fill="#ff3621"></path></svg>';
+    expectSameSlide(html, appendInto(slide, { path: '0.0', tag: 'div' }, copy));
+    const el = elementAt(html, copies[0]);
+    expect(el.namespaceURI).toBe(SVG_NS);
+    expect(el.firstElementChild!.namespaceURI).toBe(SVG_NS);
+    expect(el.getAttribute('viewBox')).toBe('0 0 24 24');
+  });
+
+  it('duplicate refuses a chart: the canvas, a box holding one at any depth, or a selection with one in it (brief Step 1, S5)', () => {
+    const m = measured();
+    const refused = { refused: 'chart' };
+    const one = (html: string, ...refs: ElementRef[]) => duplicateElements(html, refs.map((target) => ({ target, measured: m })));
+    expect(one(TWO_CHARTS, refIn(TWO_CHARTS, 'canvas', 0))).toEqual(refused);
+    expect(one(TWO_CHARTS, refIn(TWO_CHARTS, '.tc-chart', 1))).toEqual(refused);
+    expect(one(TWO_CHARTS, refIn(TWO_CHARTS, '.tc-panel', 0))).toEqual(refused);
+    expect(one(TWO_CHARTS, refIn(TWO_CHARTS, '.tc-grid'))).toEqual(refused);
+    expect(one(TWO_CHARTS, refIn(TWO_CHARTS, '.tc-label', 0), refIn(TWO_CHARTS, '.tc-chart', 0))).toEqual(refused);
+    expect(one(TWO_CHARTS, refIn(TWO_CHARTS, '.tc-chart', 0), refIn(TWO_CHARTS, '.tc-label', 1))).toEqual(refused);
+    expect(one(GOLD3, refIn(GOLD3, 'div[style]'))).toEqual(refused);
+    expect(one(GOLD3, refIn(GOLD3, '.grid-2'))).toEqual(refused);
+    expect(one(GOLD6, refIn(GOLD6, 'canvas'))).toEqual(refused);
+    // Without a chart in the selection, the same slides duplicate as usual.
+    expect(mustDuplicate(TWO_CHARTS, [{ target: refIn(TWO_CHARTS, '.tc-label', 0), measured: m }]).copies).toHaveLength(1);
+    expect(mustDuplicate(GOLD3, [{ target: refIn(GOLD3, '.content'), measured: m }]).copies).toHaveLength(1);
+  });
+
+  it('every target is resolved against the input first: one that is not found gives null, even beside a chart or after an earlier copy (S5)', () => {
+    const m = measured();
+    expect(duplicateElements(TWO_CHARTS, [{ target: refIn(TWO_CHARTS, 'canvas'), measured: m }, { target: { path: '0.2.9', tag: 'div' }, measured: m }])).toBeNull();
+    // 0.2.7 is where the first copy would land: it does not exist in the input.
+    expect(duplicateElements(FLOW_ROW, [{ target: card(0), measured: m }, { target: { path: '0.2.7', tag: 'div' }, measured: m }])).toBeNull();
+  });
+
+  it('null for no items, a target not found, the body, the slide root or another direct child of <body> (S5)', () => {
+    const m = measured();
+    const dup = (html: string, ...refs: ElementRef[]) => duplicateElements(html, refs.map((target) => ({ target, measured: m })));
+    expect(duplicateElements(FLOW_ROW, [])).toBeNull();
+    expect(dup(FLOW_ROW, { path: '0.2.99', tag: 'div' })).toBeNull();
+    expect(dup(FLOW_ROW, { path: '0.2.2', tag: 'p' })).toBeNull();
+    expect(dup(FLOW_ROW, { path: '0..2', tag: 'div' })).toBeNull();
+    expect(dup(FLOW_ROW, { path: '', tag: 'body' })).toBeNull();
+    expect(dup(FLOW_ROW, { path: '0', tag: 'div' })).toBeNull();
+    expect(dup(LEADING_STYLE_SLIDE, { path: '0', tag: 'style' })).toBeNull();
+    expect(dup(LEADING_STYLE_SLIDE, { path: '1', tag: 'div' })).toBeNull();
+    const frame = '<div class="frame"><div class="box">a</div></div><p>top</p>';
+    expect(dup(frame, { path: '0', tag: 'div' })).toBeNull();
+    expect(dup(frame, { path: '1', tag: 'p' })).toBeNull();
+    // One bad target spoils the whole call.
+    expect(dup(FLOW_ROW, card(0), { path: '0', tag: 'div' })).toBeNull();
+    expect(dup(FLOW_ROW, card(0), { path: '0.2.99', tag: 'div' })).toBeNull();
+    // A child of the root, or of a non-.slide top-level element, is fine.
+    expect(mustDuplicate(frame, [{ target: { path: '0.0', tag: 'div' }, measured: m }]).copies).toEqual([{ path: '0.1', tag: 'div' }]);
+  });
+
+  it('a target inside another is covered by it, and a repeated target counts once; the rest are copied in item order (S5, S6)', () => {
+    const m = (left: number) => measured({ offset: { left, top: 100 }, size: { width: 200, height: 160 } });
+    const body = parse(FLOW_ROW).body;
+    const el = (ref: ElementRef) => resolveIn(body, ref)!;
+
+    // The image and the title are inside the third card: one copy, of the card.
+    const nested = mustDuplicate(FLOW_ROW, [
+      { target: refIn(FLOW_ROW, 'img'), measured: m(1) },
+      { target: card(2), measured: m(2) },
+      { target: refIn(FLOW_ROW, '.ad-card-title', 2), measured: m(3) },
+    ]);
+    expect(nested.copies).toEqual([{ path: '0.2.7', tag: 'div' }]);
+    expectSameSlide(nested.html, appendInto(FLOW_ROW, ROW, modelCopy(el(card(2)), m(2)).outerHTML));
+
+    // Repeats count once; order is item order.
+    const repeated = mustDuplicate(FLOW_ROW, [
+      { target: card(3), measured: m(4) },
+      { target: card(0), measured: m(5) },
+      { target: card(3), measured: m(4) },
+    ]);
+    expect(repeated.copies).toEqual([
+      { path: '0.2.7', tag: 'div' },
+      { path: '0.2.8', tag: 'div' },
+    ]);
+    expectSameSlide(repeated.html, appendInto(FLOW_ROW, ROW, modelCopy(el(card(3)), m(4)).outerHTML + modelCopy(el(card(0)), m(5)).outerHTML));
+    expect(elementAt(repeated.html, repeated.copies[0]).textContent).toContain('Serve');
+    expect(elementAt(repeated.html, repeated.copies[1]).textContent).toContain('Ingest');
+
+    // Different parents: each copy goes to its own original's parent, and copies[i] follows the items.
+    const note = refIn(FLOW_ROW, '.ad-note');
+    const apart = mustDuplicate(FLOW_ROW, [
+      { target: note, measured: m(6) },
+      { target: card(1), measured: m(7) },
+    ]);
+    expect(apart.copies).toEqual([
+      { path: '0.6', tag: 'p' },
+      { path: '0.2.7', tag: 'div' },
+    ]);
+    const expected = appendInto(appendInto(FLOW_ROW, ROOT, modelCopy(el(note), m(6)).outerHTML), ROW, modelCopy(el(card(1)), m(7)).outerHTML);
+    expectSameSlide(apart.html, expected);
+  });
+
+  it("the copy's hand values are rounded with Math.round and clamped, so they pass validateHandStyles (S3)", () => {
+    const cases: Array<[Partial<Measured>, string]> = [
+      [{ offset: { left: -18.5, top: -18.5 }, size: { width: 0.3, height: 900 } }, 'width: 1px; height: 720px; position: absolute; left: -2px; top: -2px'],
+      [{ offset: { left: 5000, top: -5000 }, size: { width: 2000, height: 0.6 } }, 'width: 1280px; height: 1px; position: absolute; left: 1280px; top: -1280px'],
+      [{ offset: { left: -16.4, top: 0 }, size: { width: 10.5, height: 10.5 }, translate: [0, -16] }, 'width: 11px; height: 11px; position: absolute; left: 0px; top: 0px'],
+    ];
+    for (const [over, hand] of cases) {
+      const { html, copies } = mustDuplicate(FLOW_ROW, [{ target: card(0), measured: measured(over) }]);
+      const where = JSON.stringify(over);
+      expect(attrsAt(html, copies[0]).style, where).toBe(`box-sizing: border-box; margin: 0px; ${hand}`);
+      const styles = readHandStyles(html, copies[0]);
+      expect(validateHandStyles(styles), where).toEqual(styles);
+    }
+  });
+
+  it.each(ALL_SLIDES)('%s: every element in turn: a chart is refused, anything else gets one copy at the end of its parent and nothing else changes (S5, S6)', (name, html) => {
+    const els = targetsOf(html);
+    expect(els.length).toBeGreaterThanOrEqual(2);
+    const m = measured({ offset: { left: 100, top: 50 }, size: { width: 200, height: 80 }, translate: [3, -2] });
+    for (const el of els) {
+      const ref = refOf(el);
+      const where = `${name} ${JSON.stringify(ref)}`;
+      const result = duplicateElements(html, [{ target: ref, measured: m }]);
+      if (hasCanvas(el)) {
+        expect(result, where).toEqual({ refused: 'chart' });
+        continue;
+      }
+      expect(result, where).not.toBeNull();
+      expect(result, where).not.toHaveProperty('refused');
+      const { html: out, copies } = result as Duplicated;
+      const parentRef = refOf(el.parentElement!);
+      expectSameSlide(out, appendInto(html, parentRef, modelCopy(el, m).outerHTML), where);
+      expect(copies, where).toEqual([{ path: `${parentRef.path}.${el.parentElement!.children.length}`, tag: el.localName.toLowerCase() }]);
+    }
+  });
+});
+
+// ── deleteElements ────────────────────────────────────────────────────────────
+
+describe('deleteElements: the gap stays (brief Step 1, S3, S5, S7, C11)', () => {
+  const spacerStyle = (margin: string, width: number, height: number) =>
+    `visibility: hidden; box-sizing: border-box; margin: ${margin}; width: ${width}px; height: ${height}px; flex: none`;
+  const card = (i: number, html = FLOW_ROW) => refIn(html, '.ad-card', i);
+  const inFlow = (over: Partial<Measured> = {}) => measured({ size: { width: 200, height: 80 }, ...over });
+  const outOfFlow = (over: Partial<Measured> = {}) => measured({ position: 'absolute', inFlow: false, ...over });
+
+  it('delete leaves a spacer with the footprint (brief Step 1, S7)', () => {
+    const slide = FLOW_ROW.replace('<div class="ad-card" style="padding:12px">', '<div class="ad-card" id="c2" style="padding:12px">');
+    const target = card(1, slide);
+    expect(target).toEqual({ path: '0.2.2', tag: 'div' });
+    expect(elementAt(slide, target).getAttribute('id')).toBe('c2');
+    const html = mustDelete(slide, [{ target, measured: inFlow({ size: { width: 200, height: 80 }, margin: { top: 0, right: 8, bottom: 0, left: 0 } }) }], '');
+    const spacer = elementAt(html, target);
+    expect(attrMap(spacer)).toEqual({
+      class: 'ad-card',
+      [HAND_MADE]: 'spacer',
+      'aria-hidden': 'true',
+      style: 'visibility: hidden; box-sizing: border-box; margin: 0px 8px 0px 0px; width: 200px; height: 80px; flex: none',
+      [HAND]: 'width height flex',
+    });
+    expect(spacer.childNodes).toHaveLength(0);
+    expectSameSlide(
+      html,
+      replaceAt(
+        slide,
+        target,
+        '<div class="ad-card" data-tellr-hand-made="spacer" aria-hidden="true" style="visibility: hidden; box-sizing: border-box; ' +
+          'margin: 0px 8px 0px 0px; width: 200px; height: 80px; flex: none" data-tellr-hand="width height flex"></div>',
+      ),
+    );
+    expect(readHandStyles(html, target)).toEqual({ width: '200px', height: '80px', flex: 'none' });
+  });
+
+  it("the spacer is the deleted element's own tag, keeping its class: an li with no class, an li with one, a td, an inline svg (S7, C11)", () => {
+    const m = inFlow({ size: { width: 600.2, height: 33 } });
+    const SPACED = (tag: string, cls: string | null, inner = '') =>
+      markup(
+        tag,
+        [...(cls === null ? [] : ([['class', cls]] as Array<[string, string]>)), [HAND_MADE, 'spacer'], ['aria-hidden', 'true'], ['style', spacerStyle('0px 0px 0px 0px', 600, 33)], [HAND, SPACER_MARKED]],
+        inner,
+      );
+
+    // positioned_section's second bullet (no class): the list keeps three items.
+    const li = refIn(POSITIONED, 'li', 1);
+    const liOut = mustDelete(POSITIONED, [{ target: li, measured: m }], '');
+    expectSameSlide(liOut, replaceAt(POSITIONED, li, SPACED('li', null)));
+    expect(attrMap(elementAt(liOut, li))).toEqual({ [HAND_MADE]: 'spacer', 'aria-hidden': 'true', style: spacerStyle('0px 0px 0px 0px', 600, 33), [HAND]: SPACER_MARKED });
+
+    // An ol item with a class, an id, a data attribute and a style: only the class stays, and it stays an li.
+    const ol = '<div class="slide"><ol class="steps"><li class="hi" id="s1" style="color:red" data-x="1">One</li><li>Two</li></ol></div>';
+    const olOut = mustDelete(ol, [{ target: refIn(ol, 'li', 0), measured: m }], '');
+    expectSameSlide(olOut, replaceAt(ol, refIn(ol, 'li', 0), SPACED('li', 'hi')));
+
+    // A td stays a td (a div would be moved out of the table when the slide is parsed again).
+    const table = '<div class="slide"><table class="t"><tbody><tr><td class="num" id="a" style="color:red" data-x="1">1</td><td>2</td></tr></tbody></table></div>';
+    const td = refIn(table, 'td', 0);
+    const tdOut = mustDelete(table, [{ target: td, measured: m }], '');
+    expectSameSlide(tdOut, replaceAt(table, td, SPACED('td', 'num')));
+    expect(elementAt(tdOut, td).parentElement!.localName).toBe('tr');
+    expect(refIn(tdOut, 'td', 1)).toEqual({ path: '0.0.0.0.1', tag: 'td' });
+
+    // An svg inside a paragraph stays an svg (a div would close the paragraph).
+    const para = '<div class="slide"><p class="lead">Go <svg class="ic" id="s1" viewBox="0 0 24 24" width="24"><path d="M0 0h24"></path></svg> now</p></div>';
+    const svg = refIn(para, 'svg');
+    const svgOut = mustDelete(para, [{ target: svg, measured: m }], '');
+    expectSameSlide(svgOut, replaceAt(para, svg, SPACED('svg', 'ic')));
+    const svgSpacer = elementAt(svgOut, svg);
+    expect(svgSpacer.namespaceURI).toBe(SVG_NS);
+    expect(svgSpacer.parentElement!.localName).toBe('p');
+    expect(svgSpacer.childNodes).toHaveLength(0);
+  });
+
+  /** The attributes every spacer carries in the S7a cases below (size 400 × 40, no margin). */
+  const SPACER_OWN: Array<[string, string]> = [
+    [HAND_MADE, 'spacer'],
+    ['aria-hidden', 'true'],
+    ['style', 'visibility: hidden; box-sizing: border-box; margin: 0px 0px 0px 0px; width: 400px; height: 40px; flex: none'],
+    [HAND, SPACER_MARKED],
+  ];
+  const spanM = () => inFlow({ size: { width: 400, height: 40 } });
+
+  it('a td or th spacer keeps its colspan and rowspan exactly as written, so the cells after it keep their columns (S7a, C11)', () => {
+    const table =
+      '<div class="slide"><table class="t">' +
+      '<thead><tr><th class="h" colspan="2" id="h1" data-x="1">Head</th><th>C</th></tr></thead>' +
+      '<tbody><tr><td class="wide" colspan="2" rowspan="2" id="a" style="color:red" data-x="1">1</td><td>2</td></tr>' +
+      '<tr><td>3</td></tr><tr><td>4</td><td>5</td><td>6</td></tr></tbody>' +
+      '</table></div>';
+    expect(cellColumns(table)).toEqual([
+      'thead:Head@0:0',
+      'thead:C@0:2',
+      'tbody:1@0:0',
+      'tbody:2@0:2',
+      'tbody:3@1:2',
+      'tbody:4@2:0',
+      'tbody:5@2:1',
+      'tbody:6@2:2',
+    ]);
+
+    // The td: colspan and rowspan stay, so "2" stays in column 2 and "3" (under the rowspan) too.
+    const td = refIn(table, 'td', 0);
+    const tdOut = mustDelete(table, [{ target: td, measured: spanM() }], '');
+    expect(attrMap(elementAt(tdOut, td))).toEqual(Object.fromEntries([['class', 'wide'], ['colspan', '2'], ['rowspan', '2'], ...SPACER_OWN]));
+    expectSameSlide(tdOut, replaceAt(table, td, markup('td', [['class', 'wide'], ['colspan', '2'], ['rowspan', '2'], ...SPACER_OWN])));
+    expect(cellColumns(tdOut)).toEqual(cellColumns(table).map((c) => c.replace(/^tbody:1@/, 'tbody:(spacer)@')));
+
+    // The th: its colspan stays, so "C" stays in column 2.
+    const th = refIn(table, 'th', 0);
+    const thOut = mustDelete(table, [{ target: th, measured: spanM() }], '');
+    expect(attrMap(elementAt(thOut, th))).toEqual(Object.fromEntries([['class', 'h'], ['colspan', '2'], ...SPACER_OWN]));
+    expectSameSlide(thOut, replaceAt(table, th, markup('th', [['class', 'h'], ['colspan', '2'], ...SPACER_OWN])));
+    expect(cellColumns(thOut)).toEqual(cellColumns(table).map((c) => c.replace(/^thead:Head@/, 'thead:(spacer)@')));
+
+    // Exactly as written: the text of the attribute, not the number it parses to.
+    const odd = '<div class="slide"><table><tbody><tr><td colspan="02">1</td><td>2</td></tr></tbody></table></div>';
+    const oddOut = mustDelete(odd, [{ target: refIn(odd, 'td', 0), measured: spanM() }], '');
+    expect(attrMap(elementAt(oddOut, refIn(odd, 'td', 0)))).toEqual(Object.fromEntries([['colspan', '02'], ...SPACER_OWN]));
+  });
+
+  it('an li spacer keeps its value exactly as written, so the items after it keep their numbers (S7a, C11)', () => {
+    const ol =
+      '<div class="slide"><ol class="steps" start="3"><li>Three</li>' +
+      '<li class="hi" value="05" id="s5" data-x="1" style="color:red">Five</li><li>Six</li><li>Seven</li></ol></div>';
+    expect(itemNumbers(ol)).toEqual(['Three=3', 'Five=5', 'Six=6', 'Seven=7']);
+    const target = refIn(ol, 'li', 1);
+    const out = mustDelete(ol, [{ target, measured: spanM() }], '');
+    expect(attrMap(elementAt(out, target))).toEqual(Object.fromEntries([['class', 'hi'], ['value', '05'], ...SPACER_OWN]));
+    expectSameSlide(out, replaceAt(ol, target, markup('li', [['class', 'hi'], ['value', '05'], ...SPACER_OWN])));
+    expect(itemNumbers(out)).toEqual(['Three=3', '(spacer)=5', 'Six=6', 'Seven=7']);
+  });
+
+  it('every other attribute is still dropped from the spacer: id, data-*, style, title, aria-*, headers, scope and the rest (S7a)', () => {
+    const slide =
+      '<div class="slide"><table><tbody><tr>' +
+      '<th scope="row" id="r1" headers="h" abbr="R" title="t" aria-label="row" data-x="1" style="color:red" lang="fr" tabindex="0" hidden="">R</th>' +
+      '<td class="v" colspan="1" rowspan="1" id="c1" data-n="2" headers="r1" title="t" aria-describedby="r1" style="color:blue" dir="rtl">9</td>' +
+      '</tr></tbody></table>' +
+      '<ol><li class="b" value="2" id="l1" data-x="1" title="t" aria-label="item" style="color:red" lang="fr">A</li><li>B</li></ol></div>';
+    const th = refIn(slide, 'th');
+    const td = refIn(slide, 'td');
+    const li = refIn(slide, 'li', 0);
+    const out = mustDelete(slide, [th, td, li].map((target) => ({ target, measured: spanM() })), '');
+    expect(attrMap(elementAt(out, th))).toEqual(Object.fromEntries(SPACER_OWN));
+    expect(attrMap(elementAt(out, td))).toEqual(Object.fromEntries([['class', 'v'], ['colspan', '1'], ['rowspan', '1'], ...SPACER_OWN]));
+    expect(attrMap(elementAt(out, li))).toEqual(Object.fromEntries([['class', 'b'], ['value', '2'], ...SPACER_OWN]));
+    for (const ref of [th, td, li]) expect(elementAt(out, ref).childNodes, JSON.stringify(ref)).toHaveLength(0);
+  });
+
+  it('delete removes an absolute footer without a spacer (brief Step 1, S7)', () => {
+    const footer = refIn(FLOW_ROW, '.footer');
+    expect(footer).toEqual({ path: '0.5', tag: 'div' });
+    const html = mustDelete(FLOW_ROW, [{ target: footer, measured: outOfFlow() }], '');
+    expectSameSlide(html, replaceAt(FLOW_ROW, footer, ''));
+    expect(html).not.toContain(HAND_MADE);
+    expect(parse(html).querySelector('.footer')).toBeNull();
+
+    // A hand-made box takes no space in the flow either: it goes with no spacer.
+    const withBox = appendInto(FLOW_ROW, { path: '0', tag: 'div' }, '<div data-tellr-hand-made="box" style="position: absolute; left: 4px; top: 4px; width: 40px; height: 40px"></div>');
+    const boxGone = mustDelete(withBox, [{ target: { path: '0.6', tag: 'div' }, measured: outOfFlow() }], '');
+    expectSameSlide(boxGone, FLOW_ROW);
+  });
+
+  it('measured.inFlow decides, not the position: a relative box in flow leaves a spacer, a hidden static one leaves none (S7)', () => {
+    const note = refIn(FLOW_ROW, '.ad-note');
+    const relative = inFlow({ position: 'relative', size: { width: 900, height: 18 } });
+    expectSameSlide(mustDelete(FLOW_ROW, [{ target: note, measured: relative }], ''), replaceAt(FLOW_ROW, note, modelSpacer(elementAt(FLOW_ROW, note), relative).outerHTML));
+    expectSameSlide(mustDelete(FLOW_ROW, [{ target: note, measured: measured({ position: 'static', inFlow: false }) }], ''), replaceAt(FLOW_ROW, note, ''));
+  });
+
+  it('several targets are all resolved first, so a removal never shifts which element a later item names (S5, S7)', () => {
+    const chev = refIn(FLOW_ROW, '.ad-chev', 0); // 0.2.1, just before card 1 (0.2.2)
+    expect([chev, card(1)]).toEqual([
+      { path: '0.2.1', tag: 'div' },
+      { path: '0.2.2', tag: 'div' },
+    ]);
+    const m = inFlow({ size: { width: 180, height: 120 }, margin: { top: 0, right: 0, bottom: 0, left: 0 } });
+    const body = parse(FLOW_ROW).body;
+    const cardEl = resolveIn(body, card(1))!;
+    cardEl.replaceWith(modelSpacer(cardEl, m));
+    resolveIn(body, chev)!.remove();
+    const expected = body.innerHTML;
+    for (const order of [
+      [
+        { target: chev, measured: outOfFlow() },
+        { target: card(1), measured: m },
+      ],
+      [
+        { target: card(1), measured: m },
+        { target: chev, measured: outOfFlow() },
+      ],
+    ]) {
+      expectSameSlide(mustDelete(FLOW_ROW, order, ''), expected);
+    }
+    // Spacers for three cards at once: every one in its own place.
+    const three = mustDelete(FLOW_ROW, [0, 2, 3].map((i) => ({ target: card(i), measured: m })), '');
+    const all = parse(FLOW_ROW).body;
+    for (const i of [0, 2, 3]) {
+      const el = resolveIn(all, card(i))!;
+      el.replaceWith(modelSpacer(el, m));
+    }
+    expectSameSlide(three, all.innerHTML);
+  });
+
+  it('delete refuses an unguarded chart (brief Step 1, S5, S9)', () => {
+    const refused = { refused: 'unguarded-chart' };
+    const holder = refIn(UNGUARDED, '.uc-chart');
+    const canvas = refIn(UNGUARDED, 'canvas');
+    const note = refIn(UNGUARDED, '.uc-note');
+    expect(deleteElements(UNGUARDED, [{ target: holder, measured: inFlow() }], UNGUARDED_JS)).toEqual(refused);
+    expect(deleteElements(UNGUARDED, [{ target: canvas, measured: inFlow() }], UNGUARDED_JS)).toEqual(refused);
+    expect(deleteElements(UNGUARDED, [{ target: note, measured: inFlow() }, { target: holder, measured: inFlow() }], UNGUARDED_JS)).toEqual(refused);
+    expect(deleteElements(UNGUARDED, [{ target: holder, measured: inFlow() }, { target: canvas, measured: inFlow() }], UNGUARDED_JS)).toEqual(refused);
+    expect(deleteElements(UNGUARDED, [{ target: refIn(UNGUARDED, '.uc-chart'), measured: outOfFlow() }], UNGUARDED_JS)).toEqual(refused);
+    // The refusal comes from the script: with no script naming x, the chart goes like anything else.
+    const free = mustDelete(UNGUARDED, [{ target: holder, measured: inFlow() }], '');
+    expectSameSlide(free, replaceAt(UNGUARDED, holder, modelSpacer(elementAt(UNGUARDED, holder), inFlow()).outerHTML));
+    // The rest of the slide deletes as usual.
+    expect(mustDelete(UNGUARDED, [{ target: note, measured: inFlow() }], UNGUARDED_JS)).toContain('id="x"');
+  });
+
+  it('allows a guarded one (brief Step 1, S7, S9)', () => {
+    const m = inFlow({ size: { width: 420, height: 340 } });
+    // The revenue chart's holder: one spacer, and the margin chart and its id stay.
+    const holder = refIn(TWO_CHARTS, '.tc-chart', 0);
+    const html = mustDelete(TWO_CHARTS, [{ target: holder, measured: m }], TWO_CHARTS_JS);
+    expectSameSlide(html, replaceAt(TWO_CHARTS, holder, markup('div', [['class', 'tc-chart'], [HAND_MADE, 'spacer'], ['aria-hidden', 'true'], ['style', spacerStyle('0px 0px 0px 0px', 420, 340)], [HAND, SPACER_MARKED]])));
+    expect(Array.from(parse(html).querySelectorAll('canvas')).map((c) => c.id)).toEqual(['marginChart']);
+
+    // The canvas itself: its spacer is a canvas with no id, so the guarded script skips it (C11).
+    const canvas = refIn(TWO_CHARTS, 'canvas', 1);
+    const byCanvas = mustDelete(TWO_CHARTS, [{ target: canvas, measured: m }], TWO_CHARTS_JS);
+    expectSameSlide(byCanvas, replaceAt(TWO_CHARTS, canvas, markup('canvas', [[HAND_MADE, 'spacer'], ['aria-hidden', 'true'], ['style', spacerStyle('0px 0px 0px 0px', 420, 340)], [HAND, SPACER_MARKED]])));
+    expect(Array.from(parse(byCanvas).querySelectorAll('canvas')).map((c) => c.id)).toEqual(['revenueChart', '']);
+
+    // Both charts at once.
+    const both = mustDelete(TWO_CHARTS, [0, 1].map((i) => ({ target: refIn(TWO_CHARTS, '.tc-chart', i), measured: m })), TWO_CHARTS_JS);
+    expect(parse(both).querySelectorAll('canvas')).toHaveLength(0);
+
+    // Gold 3's holder (an inline-styled div with no class) with gold 3.js, and gold 6's canvas with 6.js.
+    const gold = refIn(GOLD3, 'div[style]');
+    const gold3 = mustDelete(GOLD3, [{ target: gold, measured: m }], GOLD3_JS);
+    expectSameSlide(gold3, replaceAt(GOLD3, gold, markup('div', [[HAND_MADE, 'spacer'], ['aria-hidden', 'true'], ['style', spacerStyle('0px 0px 0px 0px', 420, 340)], [HAND, SPACER_MARKED]])));
+    expect(mustDelete(GOLD6, [{ target: refIn(GOLD6, 'canvas'), measured: m }], GOLD6_JS)).not.toContain('wcagCompareChart');
+  });
+
+  it('a canvas with no id, or an empty one, is deleted whatever the scripts hold (S5)', () => {
+    const slide = '<div class="slide"><div class="c"><canvas></canvas></div><div class="c"><canvas id=""></canvas></div><p>x</p></div>';
+    // These scripts reference the empty id (and '#') with no block for it, and hold an unguarded block.
+    const scripts = "const label = '';\nconst hash = '#';\n" + UNGUARDED_JS;
+    const m = inFlow({ size: { width: 300, height: 150 } });
+    const targets = [refIn(slide, '.c', 0), refIn(slide, '.c', 1)];
+    const html = mustDelete(slide, targets.map((target) => ({ target, measured: m })), scripts);
+    const body = parse(slide).body;
+    for (const t of targets) {
+      const el = resolveIn(body, t)!;
+      el.replaceWith(modelSpacer(el, m));
+    }
+    expectSameSlide(html, body.innerHTML);
+    expectSameSlide(mustDelete(slide, [{ target: refIn(slide, 'canvas', 1), measured: m }], scripts), replaceAt(slide, refIn(slide, 'canvas', 1), modelSpacer(elementAt(slide, refIn(slide, 'canvas', 1)), m).outerHTML));
+  });
+
+  it('null for no items, a target not found, the body, the slide root or another direct child of <body>; resolution comes before the chart check (S5)', () => {
+    const del = (html: string, scripts: string, ...refs: ElementRef[]) => deleteElements(html, refs.map((target) => ({ target, measured: inFlow() })), scripts);
+    expect(deleteElements(FLOW_ROW, [], '')).toBeNull();
+    expect(del(FLOW_ROW, '', { path: '0.2.99', tag: 'div' })).toBeNull();
+    expect(del(FLOW_ROW, '', { path: '0.2.2', tag: 'p' })).toBeNull();
+    expect(del(FLOW_ROW, '', { path: '0.x', tag: 'div' })).toBeNull();
+    expect(del(FLOW_ROW, '', { path: '', tag: 'body' })).toBeNull();
+    expect(del(FLOW_ROW, '', { path: '0', tag: 'div' })).toBeNull();
+    expect(del(LEADING_STYLE_SLIDE, '', { path: '0', tag: 'style' })).toBeNull();
+    expect(del('<div class="frame"><p>a</p></div><p>top</p>', '', { path: '1', tag: 'p' })).toBeNull();
+    expect(del(FLOW_ROW, '', card(0), { path: '0', tag: 'div' })).toBeNull();
+    expect(del(UNGUARDED, UNGUARDED_JS, refIn(UNGUARDED, 'canvas'), { path: '0.9', tag: 'div' })).toBeNull();
+  });
+
+  it('nested and repeated targets: the outer one is handled once, and an inner one not on its own (S5, S7)', () => {
+    const m = inFlow({ size: { width: 420, height: 340 } });
+    const holder = refIn(TWO_CHARTS, '.tc-chart', 0);
+    const canvas = refIn(TWO_CHARTS, 'canvas', 0);
+    const expected = replaceAt(TWO_CHARTS, holder, modelSpacer(elementAt(TWO_CHARTS, holder), m).outerHTML);
+    expectSameSlide(mustDelete(TWO_CHARTS, [{ target: holder, measured: m }, { target: canvas, measured: m }], TWO_CHARTS_JS), expected);
+    expectSameSlide(mustDelete(TWO_CHARTS, [{ target: canvas, measured: m }, { target: holder, measured: m }], TWO_CHARTS_JS), expected);
+    expectSameSlide(mustDelete(TWO_CHARTS, [{ target: holder, measured: m }, { target: holder, measured: m }], TWO_CHARTS_JS), expected);
+    // An out-of-flow outer target goes whole; its in-flow child leaves no spacer behind.
+    const cardTitle = refIn(FLOW_ROW, '.ad-card-title', 1);
+    expectSameSlide(
+      mustDelete(FLOW_ROW, [{ target: cardTitle, measured: m }, { target: card(1), measured: outOfFlow() }], ''),
+      replaceAt(FLOW_ROW, card(1), ''),
+    );
+  });
+
+  it('the spacer numbers: margins rounded with Math.round, negatives kept, -0 as 0px; width and height rounded (S3, S7)', () => {
+    const m = inFlow({ size: { width: 200.5, height: 79.5 }, margin: { top: -4.5, right: 8.4, bottom: 2.5, left: -0.2 } });
+    const html = mustDelete(FLOW_ROW, [{ target: card(0), measured: m }], '');
+    expect(attrsAt(html, card(0))).toEqual({
+      style: 'visibility: hidden; box-sizing: border-box; margin: -4px 8px 3px 0px; width: 201px; height: 80px; flex: none',
+      hand: SPACER_MARKED,
+      made: 'spacer',
+    });
+  });
+
+  it('a zero-size in-flow element leaves a 0px spacer: never below 0px (S7; S3 would clamp to 1px, see the report)', () => {
+    const slide = '<div class="slide"><div class="gap"></div><p>x</p></div>';
+    const html = mustDelete(slide, [{ target: refIn(slide, '.gap'), measured: inFlow({ size: { width: 0.4, height: 0 } }) }], '');
+    expect(attrsAt(html, refIn(slide, '.gap')).style).toBe(spacerStyle('0px 0px 0px 0px', 0, 0));
+  });
+
+  it("a spacer's width and height are clamped to 1280 and 720 (S3)", () => {
+    const html = mustDelete(FLOW_ROW, [{ target: card(0), measured: inFlow({ size: { width: 1500.6, height: 900 } }) }], '');
+    expect(attrsAt(html, card(0)).style).toBe(spacerStyle('0px 0px 0px 0px', 1280, 720));
+  });
+
+  it.each(ALL_SLIDES)('%s: every element in turn: an unguarded chart is refused, an in-flow one leaves its spacer, an out-of-flow one leaves nothing (S5, S7)', (name, html) => {
+    const scripts = SLIDE_SCRIPTS[name] ?? '';
+    const els = targetsOf(html);
+    expect(els.length).toBeGreaterThanOrEqual(2);
+    const flowing = inFlow({ size: { width: 210, height: 90 }, margin: { top: 4, right: 0, bottom: 12, left: 0 } });
+    els.forEach((el, i) => {
+      const ref = refOf(el);
+      const where = `${name} ${JSON.stringify(ref)}`;
+      const unguarded = name === 'unguarded_chart.html' && hasCanvas(el);
+      const m = i % 2 === 0 ? flowing : outOfFlow();
+      const result = deleteElements(html, [{ target: ref, measured: m }], scripts);
+      if (unguarded) {
+        expect(result, where).toEqual({ refused: 'unguarded-chart' });
+        return;
+      }
+      expect(result, where).not.toBeNull();
+      expect(result, where).not.toHaveProperty('refused');
+      const expected = replaceAt(html, ref, m.inFlow ? modelSpacer(el, m).outerHTML : '');
+      expectSameSlide((result as { html: string }).html, expected, where);
+    });
+  });
+});
+
+// ── chartScriptGuarded ────────────────────────────────────────────────────────
+
+describe('chartScriptGuarded: may a canvas go without breaking the other charts (brief Interfaces, S9, C14)', () => {
+  const lines = (...ls: string[]) => ls.join('\n');
+
+  it('the fixtures: two_charts.js guards both charts, unguarded_chart.js does not guard x, gold 3.js and 6.js guard theirs (brief Step 1, S9, C14)', () => {
+    expect(chartScriptGuarded(TWO_CHARTS_JS, 'revenueChart')).toBe(true);
+    expect(chartScriptGuarded(TWO_CHARTS_JS, 'marginChart')).toBe(true);
+    expect(chartScriptGuarded(UNGUARDED_JS, 'x')).toBe(false);
+    expect(chartScriptGuarded(GOLD3_JS, 'deviceRenderChart')).toBe(true);
+    expect(chartScriptGuarded(GOLD6_JS, 'wcagCompareChart')).toBe(true);
+    // All the slide's scripts together, as Slide.scripts holds them.
+    expect(chartScriptGuarded(`${TWO_CHARTS_JS}\n${UNGUARDED_JS}`, 'revenueChart')).toBe(true);
+    expect(chartScriptGuarded(`${TWO_CHARTS_JS}\n${UNGUARDED_JS}`, 'x')).toBe(false);
+  });
+
+  it('true when no script references the id, even one that is only part of a longer string (brief Step 1, S9)', () => {
+    for (const scripts of ['', TWO_CHARTS_JS, UNGUARDED_JS, GOLD3_JS, GOLD6_JS]) {
+      for (const id of ['nope', 'Chart', 'revenue', 'xy', 'deviceRender']) {
+        expect(chartScriptGuarded(scripts, id), `${id} in ${scripts.slice(0, 30)}`).toBe(true);
+      }
+    }
+  });
+
+  it('a block starts only at "// Canvas: <id>" followed by whitespace or the end of the line, anywhere on it: x is not xy (S9, C14)', () => {
+    const xyFirst = lines(
+      '// Canvas: xy',
+      "new Chart(document.getElementById('xy').getContext('2d'), {});",
+      '// Canvas: x',
+      "const a = document.getElementById('x');",
+      'if (a) { new Chart(a, {}); }',
+    );
+    expect(chartScriptGuarded(xyFirst, 'x')).toBe(true);
+    expect(chartScriptGuarded(xyFirst, 'xy')).toBe(false);
+    expect(chartScriptGuarded(xyFirst.replace(/\n/g, '\r\n'), 'x')).toBe(true);
+    expect(chartScriptGuarded(xyFirst.replace(/\n/g, '\r\n'), 'xy')).toBe(false);
+    const xFirst = lines(
+      '// Canvas: x',
+      "new Chart(document.getElementById('x').getContext('2d'), {});",
+      '// Canvas: xy',
+      "const b = document.getElementById('xy');",
+      'if (b) { new Chart(b, {}); }',
+    );
+    expect(chartScriptGuarded(xFirst, 'x')).toBe(false);
+    expect(chartScriptGuarded(xFirst, 'xy')).toBe(true);
+    // Text after a space still starts the block; a dash does not.
+    expect(chartScriptGuarded(lines('// Canvas: x (weekly users)', "const a = document.getElementById('x');", 'if (a) { new Chart(a, {}); }'), 'x')).toBe(true);
+    expect(chartScriptGuarded(lines('// Canvas: x-old', "const a = document.getElementById('x');", 'if (a) { new Chart(a, {}); }'), 'x')).toBe(false);
+    // Indented inside a wrapper (the gold shape), with no space after the colon.
+    expect(chartScriptGuarded(lines('(function() {', '          //Canvas:x', "const a = document.getElementById('x');", 'if (a) { new Chart(a, {}); }', '        })();'), 'x')).toBe(true);
+    // The id is matched literally: a.b's block is not aXb's.
+    const dotted = lines(
+      '// Canvas: aXb',
+      "new Chart(document.getElementById('aXb').getContext('2d'), {});",
+      '// Canvas: a.b',
+      "const c = document.getElementById('a.b');",
+      'if (c) { new Chart(c, {}); }',
+    );
+    expect(chartScriptGuarded(dotted, 'a.b')).toBe(true);
+    expect(chartScriptGuarded(dotted, 'aXb')).toBe(false);
+  });
+
+  it('a reference outside the block, or no block at all, gives false (S9)', () => {
+    expect(chartScriptGuarded(lines("const early = document.getElementById('x');", '// Canvas: x', 'if (early) { new Chart(early, {}); }'), 'x')).toBe(false);
+    expect(
+      chartScriptGuarded(
+        lines(
+          '// Canvas: x',
+          "const a = document.getElementById('x');",
+          'if (a) { new Chart(a, {}); }',
+          '// Canvas: y',
+          "const b = document.getElementById('y');",
+          'if (b) { new Chart(b, {}); }',
+          "document.querySelector('#x').style.opacity = '1';",
+        ),
+        'x',
+      ),
+    ).toBe(false);
+    expect(chartScriptGuarded(lines("const a = document.getElementById('x');", 'if (a) { new Chart(a, {}); }'), 'x')).toBe(false);
+    expect(chartScriptGuarded("const ids = ['x'];", 'x')).toBe(false);
+  });
+
+  it('the block ends at the next "// Canvas:" line: an if in the next block does not guard this id (S9)', () => {
+    const split = lines('// Canvas: x', "const a = document.getElementById('x');", '// Canvas: y', 'if (a) { new Chart(a, {}); }');
+    expect(chartScriptGuarded(split, 'x')).toBe(false);
+    // The same lines with no second comment are one block, and guarded.
+    expect(chartScriptGuarded(lines('// Canvas: x', "const a = document.getElementById('x');", 'if (a) { new Chart(a, {}); }'), 'x')).toBe(true);
+  });
+
+  it('guarded by an if on the variable before the block\'s first new Chart: const, let or var; any quotes; #id; spaces in the if (S9)', () => {
+    const block = (decl: string, test: string) => lines('// Canvas: x', decl, `${test} { new Chart(a, {}); }`);
+    expect(chartScriptGuarded(block("const a = document.getElementById('x');", 'if (a)'), 'x')).toBe(true);
+    expect(chartScriptGuarded(block('let a = document.getElementById("x");', 'if ( a )'), 'x')).toBe(true);
+    expect(chartScriptGuarded(block('var a = document.querySelector(`#x`);', 'if (a && window.Chart)'), 'x')).toBe(true);
+    expect(chartScriptGuarded(block("const a = document.querySelector('#x');", 'if (a)'), 'x')).toBe(true);
+    // A block with no new Chart: the if must come before the block's end.
+    expect(chartScriptGuarded(lines('// Canvas: x', "const a = document.getElementById('x');", 'if (a) { a.width = 10; }'), 'x')).toBe(true);
+  });
+
+  it('if (!v), an if on another name, an if after new Chart or before the lookup, or a second bare reference does not guard (S9)', () => {
+    expect(chartScriptGuarded(lines('// Canvas: x', "const a = document.getElementById('x');", "if (!a) console.log('missing');", 'new Chart(a, {});'), 'x')).toBe(false);
+    expect(chartScriptGuarded(lines('// Canvas: x', "const a = document.getElementById('x');", 'if (ab) { new Chart(a, {}); }'), 'x')).toBe(false);
+    expect(chartScriptGuarded(lines('// Canvas: x', "const a = document.getElementById('x');", 'new Chart(a, {});', 'if (a) { a.width = 1; }'), 'x')).toBe(false);
+    expect(chartScriptGuarded(lines('// Canvas: x', 'if (a) {}', "const a = document.getElementById('x');", 'new Chart(a, {});'), 'x')).toBe(false);
+    expect(
+      chartScriptGuarded(
+        lines('// Canvas: x', "const a = document.getElementById('x');", 'if (a) { new Chart(a, {}); }', "document.getElementById('x').style.border = '0';"),
+        'x',
+      ),
+    ).toBe(false);
+  });
+
+  it('a lookup that is chained before its variable is tested is not guarded: it throws first (S9 "when in doubt, false"; see the report)', () => {
+    expect(chartScriptGuarded(lines('// Canvas: x', "const ctx = document.getElementById('x').getContext('2d');", 'if (ctx) { new Chart(ctx, {}); }'), 'x')).toBe(false);
+  });
+
+  it('a lookup followed directly by ?. guards itself (S9)', () => {
+    expect(chartScriptGuarded(lines('// Canvas: x', "new Chart(document.getElementById('x')?.getContext('2d'), {});"), 'x')).toBe(true);
+    expect(chartScriptGuarded(lines('// Canvas: x', "const ctx = document.querySelector('#x')?.getContext('2d');", 'new Chart(ctx, {});'), 'x')).toBe(true);
+    expect(
+      chartScriptGuarded(lines('(function() {', '          // Canvas: x', 'new Chart(document.getElementById("x")?.getContext("2d"), {});', '        })();'), 'x'),
+    ).toBe(true);
+    // Without the ?. the same call is unguarded.
+    expect(chartScriptGuarded(lines('// Canvas: x', "new Chart(document.getElementById('x').getContext('2d'), {});"), 'x')).toBe(false);
   });
 });

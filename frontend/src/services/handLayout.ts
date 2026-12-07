@@ -30,7 +30,8 @@
  * This module imports nothing but textStyle.ts: the layout bridge interpolates HAND_PROPERTIES
  * when slideDocument.ts loads, so importing slideDocument.ts here would make a cycle.
  */
-import { normaliseColor } from './textStyle';
+import type { SelectionRect } from './editBridgeProtocol';
+import { deckSwatches, normaliseColor, parseColor } from './textStyle';
 
 /** Lists the inline-style properties the user set on an element, space-separated. Saved. */
 export const HAND_ATTR = 'data-tellr-hand';
@@ -313,6 +314,16 @@ export function setHandStyles(html: string, target: ElementRef, styles: HandStyl
   const el = resolveRef(body, target);
   if (!el) return null;
 
+  applyHandStyles(el, valid);
+  return body.innerHTML;
+}
+
+/**
+ * Writes already canonical hand styles into `el`'s inline style text and keeps its marker in
+ * step (the rules on setHandStyles). Every writer in this module goes through it, so there is
+ * one format of style text.
+ */
+function applyHandStyles(el: Element, valid: HandStyles): void {
   const keys = new Set<string>(Object.keys(valid));
   const kept = splitDeclarations(el.getAttribute('style') ?? '').filter((d) => !keys.has(propertyOf(d)));
   const added = HAND_PROPERTIES.flatMap((name) => {
@@ -330,8 +341,6 @@ export function setHandStyles(html: string, target: ElementRef, styles: HandStyl
   );
   if (marker.length > 0) el.setAttribute(HAND_ATTR, marker.join(' '));
   else el.removeAttribute(HAND_ATTR);
-
-  return body.innerHTML;
 }
 
 /**
@@ -398,4 +407,352 @@ export function stackingStyles(
     if (root !== body) entries.push({ target: refOf(root, body), styles: { isolation: 'isolate' } });
   }
   return entries;
+}
+
+// ── hand-made elements, copies and spacers ────────────────────────────────────
+
+/** What the frame measured on one element: all in slide px, layout box without transforms. */
+export interface Measured {
+  pointId: string;
+  /** getBoundingClientRect. */
+  rect: SelectionRect;
+  /** offsetLeft / offsetTop. */
+  offset: { left: number; top: number };
+  /** offsetWidth / offsetHeight. */
+  size: { width: number; height: number };
+  margin: { top: number; right: number; bottom: number; left: number };
+  /** The computed top border. */
+  border: { width: number; style: string };
+  position: 'static' | 'relative' | 'absolute' | 'fixed' | 'sticky';
+  /** display is not none and position is static, relative or sticky. */
+  inFlow: boolean;
+  /** The current computed translate. */
+  translate: [number, number];
+}
+
+/** The slide root as the frame measured it: its padding box (the origin of `left`/`top`). */
+export interface RootMeasured {
+  rect: SelectionRect;
+  positioned: boolean;
+}
+
+/** What a new element borrows from the deck so it looks like it belongs. */
+export interface DeckLook {
+  textClass: string | null;
+  cardClass: string | null;
+  line: string;
+}
+
+const NEW_TEXT_SIZE = { width: 400, height: 64 };
+const NEW_BOX_SIZE = { width: 320, height: 200 };
+const SLIDE_CENTRE = { x: 640, y: 360 };
+const DUPLICATE_OFFSET = 16;
+const FALLBACK_LINE = '#e5e7eb';
+const CARD_CLASS_RE = /^(?:[a-z0-9]+-)?card$/;
+const TEXT_CLASS_RE = /^(?:[a-z0-9]+-)?(?:body|text)$/;
+const CLASS_SELECTOR_RE = /\.(-?[_a-zA-Z][_a-zA-Z0-9-]*)/g;
+
+/** WCAG 2 relative luminance of a colour, alpha ignored; 0 when it does not parse. */
+function luminance(value: string): number {
+  const c = parseColor(value);
+  if (!c) return 0;
+  const lin = (v: number): number => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+}
+
+/**
+ * The selector preludes of a stylesheet, in source order: the text before each `{`. Comments and
+ * `@…;` statements are removed first, and declaration blocks are never scanned, so a `1.5px` or
+ * `url(x.card)` inside one is not read as a class.
+ */
+function selectorPreludes(css: string): string[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@[^;{}]*;/g, '');
+  const preludes: string[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '{') {
+      preludes.push(text.slice(start, i));
+      start = i + 1;
+    } else if (ch === '}' || ch === ';') start = i + 1;
+  }
+  return preludes;
+}
+
+/**
+ * The classes and line colour a new element borrows from the deck: the first card class and
+ * the first body/text class its selectors name (`null` when none), and the first of the deck's
+ * swatches that is a light, non-white colour (luminance in (0.8, 1)) for a border, else
+ * #e5e7eb.
+ */
+export function deckLook(css: string, html: string): DeckLook {
+  const classes = selectorPreludes(css).flatMap((p) => Array.from(p.matchAll(CLASS_SELECTOR_RE), (m) => m[1]));
+  const line = deckSwatches(css, html).find((hex) => {
+    const l = luminance(hex);
+    return l > 0.8 && l < 1;
+  });
+  return {
+    cardClass: classes.find((c) => CARD_CLASS_RE.test(c)) ?? null,
+    textClass: classes.find((c) => TEXT_CLASS_RE.test(c)) ?? null,
+    line: line ?? FALLBACK_LINE,
+  };
+}
+
+/** `<n>px`, rounded and kept in [min, max]; -0 is written 0px. */
+function pxIn(n: number, min: number, max: number): string {
+  return `${Math.max(min, Math.min(max, Math.round(n))) + 0}px`;
+}
+
+const WIDTH = (n: number): string => pxIn(n, 1, 1280);
+const HEIGHT = (n: number): string => pxIn(n, 1, 720);
+const OFFSET = (n: number): string => pxIn(n, -1280, 1280);
+
+/**
+ * Gives `el` a fresh style: `kept` declarations, then `fixed` ones (written but never listed in
+ * the marker, C10), then `hand` properties through applyHandStyles, which lists them. The
+ * element's existing marker is the starting list, so a copy keeps its still-declared names.
+ */
+function writeStyle(el: Element, kept: string[], fixed: string[], hand: HandStyles): void {
+  const base = [...kept, ...fixed];
+  if (base.length > 0) el.setAttribute('style', base.join('; '));
+  else el.removeAttribute('style');
+  applyHandStyles(el, hand);
+}
+
+/**
+ * The slide with a new hand-made text box or box added as the last child of the slide root,
+ * centred on the slide, and its ref. `left`/`top` are measured from the root's padding box, and
+ * a root that is not positioned gets a hand-marked `position: relative` so they mean that.
+ * Text takes the deck's body class and the text `Text`; a box takes its card class, or, with
+ * none, a white fill and a thin line. `margin: 0px` stops a class margin pushing it off centre.
+ */
+export function addHandElement(
+  html: string,
+  kind: 'text' | 'box',
+  look: DeckLook,
+  root: RootMeasured,
+): { html: string; added: ElementRef } {
+  const body = parseBody(html);
+  const rootEl = slideRootOf(body);
+  const size = kind === 'text' ? NEW_TEXT_SIZE : NEW_BOX_SIZE;
+  const className = kind === 'text' ? look.textClass : look.cardClass;
+
+  const el = body.ownerDocument.createElement('div');
+  if (className !== null) el.setAttribute('class', className);
+  el.setAttribute(HAND_MADE_ATTR, kind);
+  const hand: HandStyles = { width: WIDTH(size.width), height: HEIGHT(size.height) };
+  if (kind === 'box' && className === null) {
+    hand['background-color'] = '#ffffff';
+    hand['border-color'] = look.line;
+    hand['border-width'] = '1px';
+    hand['border-style'] = 'solid';
+  }
+  hand.position = 'absolute';
+  hand.left = OFFSET(SLIDE_CENTRE.x - size.width / 2 - root.rect.x);
+  hand.top = OFFSET(SLIDE_CENTRE.y - size.height / 2 - root.rect.y);
+  writeStyle(el, [], ['box-sizing: border-box', 'margin: 0px'], hand);
+  if (kind === 'text') el.appendChild(body.ownerDocument.createTextNode('Text'));
+  rootEl.appendChild(el);
+
+  if (!root.positioned && rootEl !== body) applyHandStyles(rootEl, { position: 'relative' });
+  return { html: body.innerHTML, added: refOf(el, body) };
+}
+
+/**
+ * The elements `items` name, outermost and distinct, in item order, each with the measurement of
+ * the first item that named it; null when there are none, one is not found, or one is the body
+ * or a direct child of it (the slide root and top-level nodes are never pointable). `all` is
+ * every distinct target, inner ones included, for the refusal checks.
+ */
+function resolveTargets(
+  body: HTMLElement,
+  items: Array<{ target: ElementRef; measured: Measured }>,
+): { outer: Array<{ el: Element; measured: Measured }>; all: Element[] } | null {
+  const found = new Map<Element, Measured>();
+  for (const item of items) {
+    const el = resolveRef(body, item.target);
+    if (!el || el.parentElement === body) return null;
+    if (!found.has(el)) found.set(el, item.measured);
+  }
+  if (found.size === 0) return null;
+  const all = Array.from(found.keys());
+  const outer = all
+    .filter((el) => !all.some((other) => other !== el && other.contains(el)))
+    .map((el) => ({ el, measured: found.get(el)! }));
+  return { outer, all };
+}
+
+function holdsCanvas(el: Element): boolean {
+  return tagOf(el) === 'canvas' || el.querySelector('canvas') !== null;
+}
+
+/** Declarations of these properties never survive on a copy: it is positioned afresh. */
+function isLayoutProperty(name: string): boolean {
+  return (
+    name === 'translate' ||
+    name === 'margin' ||
+    name.startsWith('margin-') ||
+    ['flex', 'width', 'height', 'left', 'top', 'position', 'box-sizing'].includes(name)
+  );
+}
+
+/** Removes ids and the edit and point annotations from `el` and everything under it. */
+function stripCopyAttributes(el: Element): void {
+  for (const node of [el, ...Array.from(el.querySelectorAll('*'))]) {
+    for (const name of node.getAttributeNames()) {
+      if (
+        name === 'id' ||
+        name === 'contenteditable' ||
+        name.startsWith('data-tellr-edit') ||
+        name.startsWith('data-tellr-point')
+      ) {
+        node.removeAttribute(name);
+      }
+    }
+  }
+}
+
+/**
+ * The slide with a copy of each target appended as the last child of the original's parent,
+ * 16 px down and right of where the original sits, and the copies' refs in item order. A copy is
+ * made from the stored element: ids and annotations removed, everything else (handles, the
+ * descendants' hand markers) kept. It is positioned absolutely at the original's size.
+ *
+ * Null when `items` is empty, a target is not found, or a target is the slide root or the body.
+ * A target inside another target is covered by it. `{ refused: 'chart' }` when a target is or
+ * holds a canvas: a copy's chart script would not find its own canvas.
+ */
+export function duplicateElements(
+  html: string,
+  items: Array<{ target: ElementRef; measured: Measured }>,
+): { html: string; copies: ElementRef[] } | { refused: 'chart' } | null {
+  const body = parseBody(html);
+  const targets = resolveTargets(body, items);
+  if (!targets) return null;
+  if (targets.all.some(holdsCanvas)) return { refused: 'chart' };
+
+  // Every copy is cloned before any is appended, so a copy never holds another copy.
+  const made = targets.outer.map(({ el, measured }) => {
+    const copy = el.cloneNode(true) as Element;
+    stripCopyAttributes(copy);
+    const original = el.getAttribute(HAND_MADE_ATTR);
+    copy.setAttribute(HAND_MADE_ATTR, original === 'text' || original === 'box' ? original : 'copy');
+    const kept = splitDeclarations(copy.getAttribute('style') ?? '').filter((d) => !isLayoutProperty(propertyOf(d)));
+    writeStyle(copy, kept, ['box-sizing: border-box', 'margin: 0px'], {
+      width: WIDTH(measured.size.width),
+      height: HEIGHT(measured.size.height),
+      position: 'absolute',
+      left: OFFSET(measured.offset.left + measured.translate[0] + DUPLICATE_OFFSET),
+      top: OFFSET(measured.offset.top + measured.translate[1] + DUPLICATE_OFFSET),
+    });
+    return { parent: el.parentElement!, copy };
+  });
+  for (const { parent, copy } of made) parent.appendChild(copy);
+  return { html: body.innerHTML, copies: made.map(({ copy }) => refOf(copy, body)) };
+}
+
+/** Attributes a spacer keeps besides `class`: they place it in a table or a numbered list. */
+const SPACER_KEPT_ATTRS = ['class', 'colspan', 'rowspan', 'value'];
+
+/** An empty stand-in for `el`, of its own tag and class, that takes up the space `measured` says. */
+function spacerFor(el: Element, measured: Measured): Element {
+  const spacer = el.cloneNode(false) as Element;
+  for (const name of spacer.getAttributeNames()) {
+    if (!SPACER_KEPT_ATTRS.includes(name)) spacer.removeAttribute(name);
+  }
+  spacer.setAttribute(HAND_MADE_ATTR, 'spacer');
+  spacer.setAttribute('aria-hidden', 'true');
+  const { top, right, bottom, left } = measured.margin;
+  writeStyle(
+    spacer,
+    [],
+    [
+      'visibility: hidden',
+      'box-sizing: border-box',
+      `margin: ${[top, right, bottom, left].map((n) => pxIn(n, -Infinity, Infinity)).join(' ')}`,
+    ],
+    { width: pxIn(measured.size.width, 0, 1280), height: pxIn(measured.size.height, 0, 720), flex: 'none' },
+  );
+  return spacer;
+}
+
+/**
+ * The slide with each target deleted. An in-flow target is replaced by an empty spacer of the
+ * same tag and class that keeps its footprint, so the neighbours do not move; any other target
+ * is removed. Null when `items` is empty, a target is not found, or a target is the slide root
+ * or the body. A target inside another target is covered by it.
+ *
+ * `{ refused: 'unguarded-chart' }` when a target holds a canvas whose chart script
+ * (`scripts`) would fail without it: deleting would break the other charts.
+ */
+export function deleteElements(
+  html: string,
+  items: Array<{ target: ElementRef; measured: Measured }>,
+  scripts: string,
+): { html: string } | { refused: 'unguarded-chart' } | null {
+  const body = parseBody(html);
+  const targets = resolveTargets(body, items);
+  if (!targets) return null;
+  for (const el of targets.all) {
+    const canvases = tagOf(el) === 'canvas' ? [el] : Array.from(el.querySelectorAll('canvas'));
+    if (canvases.some((c) => c.id !== '' && !chartScriptGuarded(scripts, c.id))) {
+      return { refused: 'unguarded-chart' };
+    }
+  }
+  // Every element is resolved above, so replacing or removing one never shifts another.
+  for (const { el, measured } of targets.outer) {
+    if (measured.inFlow) el.replaceWith(spacerFor(el, measured));
+    else el.remove();
+  }
+  return { html: body.innerHTML };
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Whether deleting the canvas `canvasId` leaves the other charts' script working. True when no
+ * script names the id. Otherwise the id's block (from its `// Canvas: <id>` comment to the next
+ * such comment) must be the only place that names it, and every use of the id there must be
+ * guarded: a lookup followed by `?.`, or a lookup stored in a variable that an `if (<variable>`
+ * tests before the block's first `new Chart`. A lookup followed by `.` throws first, so it is not
+ * guarded. When in doubt the answer is false, because a wrong true breaks the other charts.
+ */
+export function chartScriptGuarded(scripts: string, canvasId: string): boolean {
+  const id = escapeRegExp(canvasId);
+  const refs = Array.from(scripts.matchAll(new RegExp(`(['"\`])#?${id}\\1`, 'g')));
+  if (refs.length === 0) return true;
+
+  const marker = new RegExp(`//\\s*Canvas:\\s*${id}(?=\\s|$)`);
+  const lines = scripts.split('\n');
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    starts.push(offset);
+    offset += line.length + 1;
+  }
+  const first = lines.findIndex((line) => marker.test(line));
+  if (first < 0) return false;
+  const next = lines.findIndex((line, i) => i > first && /\/\/\s*Canvas:/.test(line));
+  const blockStart = starts[first];
+  const block = scripts.slice(blockStart, next < 0 ? scripts.length : starts[next]);
+  const newChart = block.search(/\bnew\s+Chart\b/);
+  const limit = newChart < 0 ? block.length : newChart;
+
+  return refs.every((ref) => {
+    const at = ref.index! - blockStart;
+    if (at < 0 || at >= block.length) return false;
+    const before = block.slice(0, at);
+    const after = block.slice(at + ref[0].length);
+    if (/^\s*\)\s*\?\./.test(after)) return true;
+    // A lookup that ends the statement and is stored: const v = document.getElementById('x')
+    const stored = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[\w$.]+\s*\(\s*$/.exec(before);
+    if (!stored || !/^\s*\)(?!\s*[.[(?])/.test(after)) return false;
+    const guard = new RegExp(`\\bif\\s*\\(\\s*${escapeRegExp(stored[1])}(?![\\w$])`);
+    return guard.test(block.slice(at + ref[0].length, limit));
+  });
 }
