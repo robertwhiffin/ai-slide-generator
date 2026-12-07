@@ -1481,6 +1481,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                         sessionId={sessionId}
                         info={htmlit}
                         onPresent={handlePresent}
+                        // The page header shows Present except to a viewer, so the deck's bar shows it only then.
+                        presentButton={viewOnly}
                         readOnly={isReadOnly}
                         onVersion={handleHtmlitLineVersion}
                       />
