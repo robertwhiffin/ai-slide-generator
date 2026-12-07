@@ -518,11 +518,23 @@ describe('the Export menu (real PageHeader)', () => {
 
   it('the note replaces export actions even if a callback slips through', async () => {
     const PageHeader = await realPageHeader();
-    const onExportPPTX = vi.fn();
-    render(<PageHeader title="Deck" exportNote={EXPORT_LINES} onExportPPTX={onExportPPTX} />);
+    // Every one of the four callbacks slips through: the note still replaces all four actions.
+    render(
+      <PageHeader
+        title="Deck"
+        exportNote={EXPORT_LINES}
+        onExportPPTX={vi.fn()}
+        onExportPDF={vi.fn()}
+        onExportHTML={vi.fn()}
+        onExportGoogleSlides={vi.fn()}
+      />,
+    );
     const menu = await openExportMenu();
-    expect(within(menu).queryByText('Download PPTX')).toBeNull();
-    expect(within(menu).getByText(EXPORT_LINES[0])).toBeInTheDocument();
+    for (const action of ['Download PPTX', 'Download PDF', 'Save as HTML', 'Export to Google Slides']) {
+      expect(within(menu).queryByText(action)).toBeNull();
+    }
+    expect((menu.textContent ?? '').replace(/\s+/g, '')).toBe(EXPORT_LINES.join('').replace(/\s+/g, ''));
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
   });
 
   it('shows no Export menu in view-only mode', async () => {
