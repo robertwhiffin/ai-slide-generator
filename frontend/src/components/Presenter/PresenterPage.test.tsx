@@ -607,3 +607,72 @@ describe('PresenterPage', () => {
     expect(screen.queryByRole('button', { name: /save/i })).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// Task 14: opened directly for an html-it deck, Tellr's presenter shows one line and a link back (spec "Viewing,
+// presenting, and editing"; Task 14 binding ruling 7). It reads `htmlit` from the SAME getSlides result it already
+// loads, so there is exactly one getSlides call.
+//
+// SABOTAGE targets:
+//   - a second getSlides call to read `htmlit`                       -> "exactly one getSlides call" RED.
+//   - link back to `/sessions/s1` (no such route)                    -> "Back to the deck" RED.
+//   - render the slide view under the note                           -> "only the note and the link" RED.
+const HTMLIT_NOTE = 'This deck presents from its own Present button.';
+const HTMLIT_BLOCK = { version: 2, title: 'Churn story', mode: 'demo', updated_at: '2026-12-07T10:00:00Z', kit_version: '0.5.3' };
+
+describe('PresenterPage on an html-it deck', () => {
+  it('shows only the note and a Back to the deck link to the editor', async () => {
+    getSlides.mockResolvedValue({ session_id: 's1', slide_deck: null, htmlit: HTMLIT_BLOCK } as never);
+    const { container } = await renderPresenter();
+
+    expect(screen.getByText(HTMLIT_NOTE)).toBeInTheDocument();
+    const back = screen.getByRole('link', { name: 'Back to the deck' });
+    expect(back.getAttribute('href')).toBe('/sessions/s1/edit');
+
+    // Only those two: no slide view, no bottom bar, no hint, no empty or error states, no previews.
+    expect(screen.queryByText('Read aloud')).toBeNull();
+    expect(screen.queryByText('Coming up')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^next/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^back/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /notes/i })).toBeNull();
+    expect(screen.queryByText(HINT)).toBeNull();
+    expect(screen.queryByText('This deck has no slides yet.')).toBeNull();
+    expect(screen.queryByText(/Could not load the slides/)).toBeNull();
+    expect(screen.queryByText(/Loading slides/)).toBeNull();
+    expect(container.querySelectorAll('iframe')).toHaveLength(0);
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+  });
+
+  it('makes exactly one getSlides call', async () => {
+    getSlides.mockResolvedValue({ session_id: 's1', slide_deck: null, htmlit: HTMLIT_BLOCK } as never);
+    await renderPresenter();
+    await advance(5000);
+    expect(getSlides).toHaveBeenCalledTimes(1);
+    expect(getSlides).toHaveBeenCalledWith('s1');
+  });
+
+  it('shows the note, not the slides, even when the read also carries a slide deck', async () => {
+    getSlides.mockResolvedValue({ session_id: 's1', slide_deck: deck(), htmlit: HTMLIT_BLOCK } as never);
+    const { container } = await renderPresenter();
+
+    expect(screen.getByText(HTMLIT_NOTE)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to the deck' }).getAttribute('href')).toBe('/sessions/s1/edit');
+    expect(screen.queryByText('Revenue up')).toBeNull();
+    expect(screen.queryByText('Slide 1 of 3')).toBeNull();
+    expect(screen.queryByText('Beat 1a.')).toBeNull();
+    expect(container.querySelectorAll('iframe')).toHaveLength(0);
+    expect(getSlides).toHaveBeenCalledTimes(1);
+  });
+
+  it('a slides deck (htmlit null) is unchanged: the slide view, and no note (control)', async () => {
+    getSlides.mockResolvedValue({ session_id: 's1', slide_deck: deck(), htmlit: null } as never);
+    await renderPresenter();
+
+    expect(screen.getByText('Slide 1 of 3')).toBeInTheDocument();
+    expect(screen.getByText('Revenue up')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^next/i })).toBeInTheDocument();
+    expect(screen.queryByText(HTMLIT_NOTE)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Back to the deck' })).toBeNull();
+    expect(getSlides).toHaveBeenCalledTimes(1);
+  });
+});

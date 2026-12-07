@@ -30,7 +30,9 @@ import { ProfileProvider } from '../../contexts/ProfileContext';
 import { useVersionCheck } from '../../hooks/useVersionCheck';
 import { useToast } from '../../contexts/ToastContext';
 import { useGoogleOAuthPopup } from '../../hooks/useGoogleOAuthPopup';
-import { api } from '../../services/api';
+import { api, type HtmlitDeckInfo } from '../../services/api';
+import { HtmlitDeckFrame } from '../HtmlitDeck/HtmlitDeckFrame';
+import { HTMLIT_EXPORT_LINES, openHtmlitPresenter } from '../HtmlitDeck/presentBridge';
 import { configApi } from '../../api/config';
 import { applyFindingRequest, discussFindingRequest } from '../../utils/findingText';
 import { Button } from '@/ui/button';
@@ -225,6 +227,30 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
   sessionIdRef.current = sessionId;
   const { updateAvailable, latestVersion, updateType, dismissed, dismiss } = useVersionCheck();
   const { showToast } = useToast();
+  // The built html-it deck behind this session (null for a slides deck). Re-read when a turn ends,
+  // because a turn may have built a new version.
+  const [htmlit, setHtmlit] = useState<HtmlitDeckInfo | null>(null);
+  const htmlitFrameRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (!sessionId) {
+      setHtmlit(null);
+      return;
+    }
+    if (isGenerating) return;
+    let cancelled = false;
+    // Wrapped in a promise chain so a synchronous failure also lands in the catch.
+    Promise.resolve()
+      .then(() => api.getSlides(sessionId))
+      .then((result) => {
+        if (!cancelled) setHtmlit(result?.htmlit ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setHtmlit(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, isGenerating]);
   const { openOAuthPopup } = useGoogleOAuthPopup();
   const { showSurvey, closeSurvey, onGenerationComplete, onGenerationStart } = useSurveyTrigger();
 
@@ -950,8 +976,20 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
   }, [sessionId, slideDeck, showToast, openOAuthPopup]);
 
   const handlePresent = useCallback(() => {
+    if (htmlit) {
+      // An html-it deck presents from its own presenter; never fall back to Tellr's presentation mode.
+      const frame = htmlitFrameRef.current;
+      if (!frame) {
+        showToast('The deck is not loaded yet.', 'error');
+        return;
+      }
+      openHtmlitPresenter(frame).catch((err: unknown) => {
+        showToast(err instanceof Error ? err.message : 'Could not open the presenter.', 'error');
+      });
+      return;
+    }
     slideViewerRef.current?.openPresentationMode();
-  }, []);
+  }, [htmlit, showToast]);
 
   const handleViewChange = useCallback(
     (view: ViewMode) => {
@@ -1160,11 +1198,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                 isDuplicating={isDuplicating}
                 duplicateTitle={duplicateTitle}
                 duplicateHint={duplicateHint}
-                onExportPPTX={slideDeck ? handleExportPPTX : undefined}
-                onExportPDF={slideDeck ? handleExportPDF : undefined}
-                onExportHTML={slideDeck ? handleExportHTML : undefined}
-                onExportGoogleSlides={slideDeck ? handleExportGoogleSlides : undefined}
-                onPresent={slideDeck ? handlePresent : undefined}
+                onExportPPTX={slideDeck && !htmlit ? handleExportPPTX : undefined}
+                onExportPDF={slideDeck && !htmlit ? handleExportPDF : undefined}
+                onExportHTML={slideDeck && !htmlit ? handleExportHTML : undefined}
+                onExportGoogleSlides={slideDeck && !htmlit ? handleExportGoogleSlides : undefined}
+                exportNote={htmlit ? HTMLIT_EXPORT_LINES : undefined}
+                onPresent={slideDeck || htmlit ? handlePresent : undefined}
                 isGenerating={isGenerating}
                 viewOnly={viewOnly}
                 exportStatus={exportStatus}
@@ -1368,6 +1407,9 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     // had — width from the block, height from h-full.
                     className={showSpec ? 'hidden' : 'min-h-0 flex-1'}
                   >
+                    {htmlit && sessionId ? (
+                      <HtmlitDeckFrame ref={htmlitFrameRef} sessionId={sessionId} info={htmlit} />
+                    ) : (
                     <SlideViewer
                       ref={slideViewerRef}
                       key={versionKey}
@@ -1391,6 +1433,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                       insertDisabled={isGenerating}
                       imageGenerationAvailable={imageGenerationAvailable}
                     />
+                    )}
                   </div>
 
                   {/* Also hidden rather than unmounted, so the two panes are

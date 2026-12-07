@@ -27,6 +27,8 @@ interface PageHeaderProps {
   onExportPDF?: () => void
   onExportHTML?: () => void
   onExportGoogleSlides?: () => void
+  /** Plain lines the Export menu shows instead of export actions (an html-it deck exports from its own Print menu). */
+  exportNote?: readonly string[]
   onPresent?: () => void
   onTitleChange?: (newTitle: string) => void
   savePointDropdown?: React.ReactNode
@@ -54,6 +56,7 @@ export function PageHeader({
   onExportPDF,
   onExportHTML,
   onExportGoogleSlides,
+  exportNote,
   onPresent,
   onTitleChange,
   savePointDropdown,
@@ -62,7 +65,8 @@ export function PageHeader({
   isGenerating = false,
   viewOnly = false,
 }: PageHeaderProps) {
-  const hasExportMenu = !viewOnly && (onExportPPTX ?? onExportPDF ?? onExportHTML ?? onExportGoogleSlides)
+  const hasExportMenu =
+    !viewOnly && (exportNote || onExportPPTX || onExportPDF || onExportHTML || onExportGoogleSlides)
   const [isEditing, setIsEditing] = useState(false)
   const [editedTitle, setEditedTitle] = useState(title)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -175,25 +179,30 @@ export function PageHeader({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                {onExportPPTX && (
+                {exportNote?.map((line) => (
+                  <div key={line} className="max-w-xs px-2 py-1.5 text-sm text-muted-foreground">
+                    {line}
+                  </div>
+                ))}
+                {!exportNote && onExportPPTX && (
                   <DropdownMenuItem onClick={onExportPPTX} disabled={isGenerating}>
                     <FileDown className="size-3.5 mr-2" />
                     Download PPTX
                   </DropdownMenuItem>
                 )}
-                {onExportPDF && (
+                {!exportNote && onExportPDF && (
                   <DropdownMenuItem onClick={onExportPDF} disabled={isGenerating}>
                     <FileText className="size-3.5 mr-2" />
                     Download PDF
                   </DropdownMenuItem>
                 )}
-                {onExportHTML && (
+                {!exportNote && onExportHTML && (
                   <DropdownMenuItem onClick={onExportHTML} disabled={isGenerating}>
                     <Code className="size-3.5 mr-2" />
                     Save as HTML
                   </DropdownMenuItem>
                 )}
-                {onExportGoogleSlides && (
+                {!exportNote && onExportGoogleSlides && (
                   <DropdownMenuItem onClick={onExportGoogleSlides} disabled={isGenerating}>
                     <Presentation className="size-3.5 mr-2" />
                     Export to Google Slides
