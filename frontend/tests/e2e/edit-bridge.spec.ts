@@ -3322,6 +3322,33 @@ test.describe('edit bridge: layout mode (movable boxes, Task 5)', () => {
     }, 'the child of the transformed box');
   });
 
+  test('measure answers getBoundingClientRect, offsets, margins and root: a child of a box moved by translate alone is measured from that box (L11 as built: translate, rotate and scale make a containing block, as transform does)', async ({ page }) => {
+    // A hand move gives a static box exactly this inline translate and no transform. The box is
+    // then the containing block of an absolute copy appended beside its child (CSS Transforms 2),
+    // so the child's offset is from the box's padding edge, not from the root.
+    const frame = await mountLayout(page, {
+      html:
+        '<div class="slide"><div class="h-moved" style="translate: 30px 10px" data-tellr-hand="translate">' +
+        '<div class="h-child">Child</div></div></div>',
+      css: '.slide{display:block}.h-moved{margin:50px 0 0 60px;padding:7px;width:300px}.h-child{height:20px}',
+    });
+    // Harness: the box's padding edge is laid out at (60, 50) and shown at (90, 60) by its
+    // translate; the child sits 7 px inside it.
+    const child = await rectOf(frame, '.h-child');
+    expectRect(child, { x: 97, y: 67, width: 300, height: 20 }, 'the child of the moved box');
+    expect(await computedOf(frame, '.h-moved', 'transform')).toBe('none');
+    expect(await computedOf(frame, '.h-moved', 'position')).toBe('static');
+    const childId = await pointIdOf(frame, '.h-child');
+
+    const msg = await measure(page, 13, [childId]);
+    expect(msg.root).toEqual(FRAME_ROOT);
+    // From the moved box's padding edge, not from the root (97, 67).
+    expectMeasured((msg.items as MeasuredMsg[])[0], {
+      pointId: childId, rect: child, offset: { left: 7, top: 7 }, size: { width: 300, height: 20 },
+      translate: [0, 0], margin: ZERO_MARGIN, border: NO_BORDER, position: 'static', inFlow: true,
+    }, 'the child of a box moved by translate');
+  });
+
   test('measure answers getBoundingClientRect, offsets, margins and root: on a slide with no .slide the root is the frame, and edit-apply never touches <body> (L11, L12, Addendum (Task 4))', async ({ page }) => {
     const frame = await mountLayout(page, BODY_ROOT);
     const boxId = await pointIdOf(frame, '.b-box');
