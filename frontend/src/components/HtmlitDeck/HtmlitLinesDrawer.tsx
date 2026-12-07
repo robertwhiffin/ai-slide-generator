@@ -118,7 +118,8 @@ export function HtmlitLinesDrawer({ where, readOnly, onSave }: Props) {
         </button>
       </div>
       {open && (
-        <div role="tabpanel" aria-label={label} className="max-h-48 min-h-20 overflow-y-auto px-3 pb-3">
+        // pr-20 keeps the Edit and Save buttons clear of Tellr's floating feedback button (bottom-6 right-6, w-12).
+        <div role="tabpanel" aria-label={label} className="max-h-48 min-h-20 overflow-y-auto pb-3 pl-3 pr-20">
           {!where ? (
             <p className="py-3 text-xs text-muted-foreground">Step through the deck to see its lines here.</p>
           ) : editing && editing.tab === tab ? (
