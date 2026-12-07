@@ -16,7 +16,7 @@ python3 -I scripts/html_it_kit_patches/<patch>.py src/vendor/html_it
 
 | Patch | File it changes | What it does |
 |---|---|---|
-| `host_toolbar.py` | `examples/demo-package/DEMO_DECK.html` | The host page may send `{type:'htmlit:host-cmd', cmd}` for `theme`, `notes`, `present`, `fit`, `pdf` and `slides` (the .pptx). The deck presses its own matching button or Print menu item. 0.5.3 took only `state` and `builds`. Edit is not a host command, because Tellr handles no `htmlit:edit-request`. |
+| `host_toolbar.py` | `examples/demo-package/DEMO_DECK.html` | The host page may send `{type:'htmlit:host-cmd', cmd}` for `theme`, `notes`, `present`, `fit`, `pdf` and `slides` (the .pptx). The deck presses its own matching button or Print menu item. `{cmd:'toolbar', value:false}` hides the deck's own toolbar, so Tellr's page shows one bar. 0.5.3 took only `state` and `builds`. Edit is not a host command, because Tellr handles no `htmlit:edit-request`. |
 | `present_via_host.py` | `examples/demo-package/DEMO_DECK.html` | Once the host has asked for the deck's state, a real click on the deck's own Present posts `{type:'htmlit:present'}` to the host, which opens the presenter itself. Both Present buttons then give the presenter Tellr's window as its opener. |
 | `presenter_link.py` | `template-present-notes.html` | For a framed deck, "deck: linked" posts `{type:'htmlit:host-back'}` to the host page, then opens `''` in the window named `htmlit-deck-<token>`. Tellr names its window that way before it opens the presenter, so Tellr's tab comes forward and shows the presented deck. 0.5.3 called only `focus()`, which Chrome ignores from a pop-up. |
 

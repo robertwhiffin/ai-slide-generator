@@ -5,7 +5,8 @@ comes back only on hover, so people miss it. Tellr's deck header now carries the
 API already reports the toolbar's state ({type:'htmlit:host-state'}) and runs {cmd:'builds', value:true|false}, but
 nothing else. This patch adds the rest: theme, notes, present, fit, and the Print menu's two items, pdf and slides
 (the .pptx). Each command presses the deck's own button, so html-it's own code does the work and the state report
-follows as it already does. Ported from Enrich's and Solution Builder's host_toolbar.py (Enrich 3ba7bc9), cut down to
+follows as it already does. A last command, {cmd:'toolbar', value:false}, hides the deck's own toolbar, so a page
+whose bar runs these commands shows one bar, not two. Ported from Enrich's and Solution Builder's host_toolbar.py (Enrich 3ba7bc9), cut down to
 what 0.5.3 lacks: Builds off, the state report and the presenter link are upstream in 0.5.3.
 
 Security, kept from html-it's host block: a command is heard only from window.parent, only from the deck's own web
@@ -29,6 +30,7 @@ OLD = """      if(d.cmd === 'state'){ asked = true; tellHost(); }
 """
 NEW = """      if(d.cmd === 'state'){ asked = true; tellHost(); }
       else if(d.cmd === 'builds' && ev.origin === location.origin && typeof d.value === 'boolean' && btnBuilds) setBuilds(d.value);
+      else if(d.cmd === 'toolbar' && ev.origin === location.origin && d.value === false) hideToolbar();
       else if(ev.origin === location.origin && typeof d.cmd === 'string' && Object.prototype.hasOwnProperty.call(HOST_PRESS, d.cmd)) hostPress(d.cmd);
     });
     """ + MARKER + """
@@ -37,6 +39,9 @@ NEW = """      if(d.cmd === 'state'){ asked = true; tellHost(); }
     var HOST_PRESS = {theme:'#btnTheme', notes:'#btnNotes', present:'#btnPresent', fit:'#btnFull',
       pdf:'#printMenu [data-export="pdf"]', slides:'#printMenu [data-export="slides"]'};
     function hostPress(cmd){ var b = document.querySelector(HOST_PRESS[cmd]); if(b) b.click(); }
+    // A host whose own bar runs the toolbar sends {cmd:'toolbar', value:false}, so the page shows one bar. Only the bar
+    // hides: the host still presses its buttons, and the deck's keys still work.
+    function hideToolbar(){ var t = document.querySelector('.toolbar'); if(t) t.style.setProperty('display', 'none', 'important'); }
 """
 
 
