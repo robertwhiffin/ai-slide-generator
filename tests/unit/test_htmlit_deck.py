@@ -682,5 +682,5 @@ def test_pov_story_builds_with_no_demo_material(pov_story):
 
 
 def test_story_writer_shows_the_pov_example_first():
-    prompt = htmlit_deck.build_prompt("A point of view on leakage for a water utility")
+    prompt = htmlit_deck.build_prompt({"request": "A point of view on leakage for a water utility"})
     assert prompt.index("POV MODE") < prompt.index("DEMO MODE")

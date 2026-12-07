@@ -13,6 +13,8 @@ const PHASE_LABELS: Record<Exclude<TurnPhase, 'building'>, string> = {
   gathering_data: `Gathering the data${ELLIPSIS}`,
   checking_slides: `Checking the slides against the new brief${ELLIPSIS}`,
   reviewing_deck: `Reviewing the narrative${ELLIPSIS}`,
+  writing_story: `Writing the story${ELLIPSIS}`,
+  building_deck: `Building the deck${ELLIPSIS}`,
 };
 
 const isPositions = (v: unknown): v is number[] =>
