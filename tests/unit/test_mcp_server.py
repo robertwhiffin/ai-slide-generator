@@ -4542,3 +4542,38 @@ async def test_get_deck_slides_reply_is_unchanged_and_never_reads_a_story(fake_r
     assert _STRIP_COPY in result.preview_html
     assert "<div class='slide'>1</div>" in result.preview_html
     assert _HTMLIT_PREVIEW_LINE not in result.preview_html
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["get_deck_status", "get_deck"])
+async def test_htmlit_reply_stays_under_the_whole_result_budget(fake_request, identity, tool):
+    """Task 13 review: the html-it preview honours the same whole-result budget as the
+    slides preview. A long non-ASCII ``reply`` (status) or title (get_deck) leaves no room
+    beside item 1, so the reply is the JSON part alone, with the too-large note and the
+    topic count, and the whole result stays within 150 000 UTF-8 bytes."""
+    from src.services import htmlit_deck
+
+    story = _htmlit_story()
+    long_text = "€" * 49_500  # 148 500 bytes
+    with _htmlit_kind(loaded=_loaded(story)):
+        if tool == "get_deck":
+            reply = await _reply_for(
+                tool, fake_request, identity, _HTMLIT_DECK_ROW, session_title=long_text
+            )
+        else:
+            reply = await _reply_for(
+                tool, fake_request, identity, _HTMLIT_DECK_ROW, reply_text=long_text
+            )
+
+    [item] = _assert_one_item(reply)
+    assert long_text in item.text
+    assert _result_bytes(reply) <= _RESULT_BUDGET_BYTES
+    assert list(reply.payload) == (_GET_DECK_KEYS if tool == "get_deck" else _READY_KEY_ORDER)
+    assert reply.payload["slide_count"] == htmlit_deck.topic_count(story)
+    assert reply.payload["preview"] == {
+        "included": False,
+        "slides_shown": 0,
+        "slides_total": htmlit_deck.topic_count(story),
+        "images_hidden": 0,
+        "note": "This deck is too large to preview here. Open the full deck in tellr.",
+    }
