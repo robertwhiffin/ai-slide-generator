@@ -80,7 +80,7 @@ EXPECTED_V2_PROTECTED_PROMPT_DIGEST = (
     "cb940ea3b990e12483eb660aca60f624e45711f4bcde6679ea928ae3391d3854"
 )
 EXPECTED_SCHEMA_DIGESTS = {
-    "architect": "ba70181315fea46e5eed33f7afefbce3d60ea6ce2e98c7cf655a7c5a4a2ad7ab",
+    "architect": "4b2a1c2441a66ac659a3bc3cc978b8f37cfde9c347a56e754cdc4c254f5cd274",
     "data_analyst": "610545fe1d094f2544a5c602c2ebb45f542b813bf47e347e96ba7e22a6bfc281",
     "builder": "fc4bd6a9020b228a79cc0d933066478225947605916e05bd6f44ba7eccc82387",
     "fixer": "7a4e984c602d16ea73c2f5f3f26ac385c440527001fa14b1cfb5c1245de12297",

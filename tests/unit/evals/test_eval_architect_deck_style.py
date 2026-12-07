@@ -254,7 +254,9 @@ TODAY = {
 # Re-pinned again when ``data_sources`` entered every payload (Task 7), only for that key;
 # re-pinned again by the architect stage context when ``"stage_slide": null`` entered every
 # payload.json (production shape), and only for that key; re-pinned by the merge of the two,
-# whose payloads carry both keys.
+# whose payloads carry both keys; re-pinned when ``"instruction": null`` entered every
+# operation (of any kind) in a reference or calibration (Ask Tellr, Task 1), and only for
+# that key.
 EXISTING_CASE_DIGESTS = {
     ("train", "add_slide_anchor"): "2f984cfd6528eec2f8000be789ca33d89e90650139f389745c646bd4528f3e44",
     ("train", "add_slide_and_revise"): "707dcc8f43b1656cc5763c7b33bbf3b19f504b6292a3daaa837c225b66b3b499",
@@ -263,7 +265,7 @@ EXISTING_CASE_DIGESTS = {
     ("train", "ask_data"): "7b81db5c9c69d0f2da81879978eff240d96c5b45ea7a650bca47853f444e5a14",
     ("train", "build_request"): "8b12e35445ba4e8b53bda6bf29682a1a448c7dc29180c268096e2879d48aeac6",
     ("train", "confirm_design"): "dfd4a93d372396f1f08ec4ecfaf9666b65c7cd0b319913f3d9319432f6c20c36",
-    ("train", "delete_slide"): "84d2d4ce15d9769ee535b293bfb3b2073ae40d6293ac341b02d81b194b9b0a68",
+    ("train", "delete_slide"): "139aed45f7d746d205fad0b5ec52fdf29a264455f0d0bba6f9edef5a2f7320d2",
     ("train", "discuss"): "e468b6f0196d93522cab01116f613d304800cd3d9db5dc0a122c5499dfa8001e",
     ("train", "discuss_slide_question"): "338847be0058130cc04f8de33d700f54d41c7a162567e44f6e31666be42ba859",
     ("train", "edit_beside_blank"): "6b402267d94fdd2c8bd64bb4b7017a453dd77f72d465b028b6401392d160f29c",
@@ -272,10 +274,10 @@ EXISTING_CASE_DIGESTS = {
     ("train", "edit_polite_ordinal"): "e7b58346b0814f85363c11fdb215f36affd72184465b5ac198f563c2f181e1cd",
     ("train", "edit_request"): "bcf9048a5819742481f6d06e6da07bf1143fe8161cd78909b5d9442bba2716f7",
     ("train", "fill_blank_slide"): "e339fb1490a28929e0a9a68d7bb67fa465d1e00c2a933e1bcb5840f85b793ffd",
-    ("train", "mixed_operations"): "24ec64636d6e25b6356c547794bf1ac3f8898f826b764e4656cfc0e87e31a58a",
-    ("train", "move_slide"): "3f855c9aa5cb59f2fc19835cb2cf52b4754b1c955b57c70ccb6b176c99157678",
+    ("train", "mixed_operations"): "bc48c640c1c01ebd42e700c03bb8b14708970b1d220ed451f0cd2b9acc93a929",
+    ("train", "move_slide"): "61a08594dd9031b27848d9cc6b9b32710a728480363ae940fcb46bc9d9115af9",
     ("train", "redescribe_deck"): "9cdd63a8bbae576b7c8f34a2decefd57c899b5320434ad07719b73fca5117f87",
-    ("train", "replace_slide_expand"): "95f914401ce8baf42d3a296b3b432d6123c8027fa2cd3566ac7fb74d86407d85",
+    ("train", "replace_slide_expand"): "8ada6a30beb0358fcd6978b4a9e9d2ba1e928860dad11ccb915e0c345fb0d5f4",
     ("heldout", "add_slide_anchor"): "12f08d6e5ee8b0f89ef549dcc9610446f5ddd22ac9a1b66446910218d67e83c6",
     ("heldout", "add_slide_and_revise"): "abf782121fd0d02cf64a32d5f8c04094087d8fc812b75ec039e72541d85bb110",
     ("heldout", "add_slide_as_number"): "bef34b944b0c41c0782b3391b033c93d369ddb52cf79d69c4764febe78863eb4",
@@ -283,7 +285,7 @@ EXISTING_CASE_DIGESTS = {
     ("heldout", "ask_data"): "9e1ce7b2feb82380cbe1e85f8e441cba57c6fe0b2d0217d84e7d354a7ea3514c",
     ("heldout", "build_request"): "11279261de5c026136eb172994edb7cef54d32e242f6633dc3c8b0bec80f8ffe",
     ("heldout", "confirm_design"): "702d0f2e56ebf1ab34ae646ba7fefbbad0a6d85cf93be5fa811f168f437ed77a",
-    ("heldout", "delete_slide"): "226644dc981ac65b85093c3053ac6b37e95974fe3de3a7be593a8aa1745caf2a",
+    ("heldout", "delete_slide"): "a83e649afcccd86dc31869a3c6817d838101ea895ed960e1815fb4e4299f7299",
     ("heldout", "discuss"): "f0a1ae0bad1ea2344a39a93d3d2c9c9f20d910926f5090f501ab10898ace588d",
     ("heldout", "discuss_slide_question"): "c16437d2b2b05700f8aa8ea43d65f3bd94780f122264d9ec851e7ef360c31e10",
     ("heldout", "edit_beside_blank"): "d71282f1ebb0beeda8183ef21a64dfc389b27c1af09204d64779ca5f857dac50",
@@ -292,10 +294,10 @@ EXISTING_CASE_DIGESTS = {
     ("heldout", "edit_polite_ordinal"): "87019c001a1f568fbd78b0812cd326639663924b17b6b23db8155da7ae9c98d1",
     ("heldout", "edit_request"): "1d13ee7a3bf42164afb6b260ecfbe6f33f5711516ce54eb3485675db659f41b0",
     ("heldout", "fill_blank_slide"): "8e17de0879c5e82b723833da2104972372014c767e5e7cf0d874eaffc4c19e9c",
-    ("heldout", "mixed_operations"): "bfe12f31faeafd8acd806155239068d6bd5af263ad4f7d7a5f0d4a83f48ce27c",
-    ("heldout", "move_slide"): "2b6af2e1d5842683251406b502a6d1ed9f4abc82d3ee28f1a2f78a2920f6f273",
+    ("heldout", "mixed_operations"): "e62845f2c87aa8601efdf54cc226aee8f7fffdca27693b257ba86dd13c6ac99e",
+    ("heldout", "move_slide"): "9cc87ad66851f862235ef0b0ce8a83fa2593d956a9acd8d315a36845ee9259d4",
     ("heldout", "redescribe_deck"): "507db9b47ef8b02018458ba8ccd03ddd193df3d1b06ca12d6eeb47605d8101f1",
-    ("heldout", "replace_slide_expand"): "9d755abf5a72986d012818993d147ef0cc35ad21984907553ff840eb93d82298",
+    ("heldout", "replace_slide_expand"): "41490db160c33607bddf5d6da388d82ea7375d8a9d264f1126cdccf96695dbc2",
 }
 
 

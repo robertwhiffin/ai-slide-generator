@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import pathlib
 import sys
 import warnings
 
@@ -79,16 +80,52 @@ def _print_trust_table(agent_key: str, rows: list[dict]) -> None:
 
 def _heldout_summary(agent_key: str, run_id: str) -> str:
     """One aggregate line read back from the MLflow run: no case ids, rationales, payloads or
-    references."""
+    references. The ``edit_scope`` pass rate is appended when the run logged it."""
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient(tracking_uri=mlflow_run.default_tracking_uri())
     metrics = client.get_run(run_id).data.metrics
     pr = metrics.get("pass_rate")
     pr_s = f"{pr:.3f}" if pr is not None else "n/a"
-    return (f"{agent_key}: run_id={run_id} pass_rate={pr_s} "
+    line = (f"{agent_key}: run_id={run_id} pass_rate={pr_s} "
             f"infra_error_count={int(metrics.get('infra_error_count', 0))} "
             f"judge_error_count={int(metrics.get('judge_error_count', 0))}")
+    edit_scope = metrics.get(mlflow_run.EDIT_SCOPE_METRIC)
+    if edit_scope is not None:
+        line += f" {mlflow_run.EDIT_SCOPE_METRIC}={edit_scope:.3f}"
+    return line
+
+
+def _logged_metrics(run_id: str) -> dict:
+    """The metrics logged on ``run_id``, read back from the tracking store; empty when the store
+    holds no such run. A local sqlite store that does not exist holds no run, and looking must not
+    create it (MLflow creates and migrates a missing database on first use)."""
+    from mlflow.exceptions import MlflowException
+    from mlflow.tracking import MlflowClient
+
+    uri = mlflow_run.default_tracking_uri()
+    prefix = "sqlite:///"
+    if uri.startswith(prefix) and not pathlib.Path(uri[len(prefix):]).exists():
+        return {}
+    try:
+        return dict(MlflowClient(tracking_uri=uri).get_run(run_id).data.metrics)
+    except MlflowException:
+        return {}
+
+
+def _train_summary(agent_key: str, run_id: str) -> str:
+    """The train line: the run id, and for a builder run that logged the ``edit_scope`` pass rate
+    (it swept an edit case), its pass rate and that rate, read back from the MLflow run."""
+    line = f"{agent_key}: run_id={run_id}"
+    if agent_key != "builder":
+        return line
+    metrics = _logged_metrics(run_id)
+    edit_scope = metrics.get(mlflow_run.EDIT_SCOPE_METRIC)
+    if edit_scope is None:
+        return line
+    pr = metrics.get("pass_rate")
+    pr_s = f"{pr:.3f}" if pr is not None else "n/a"
+    return f"{line} pass_rate={pr_s} {mlflow_run.EDIT_SCOPE_METRIC}={edit_scope:.3f}"
 
 
 def _image_tool_summary(agent_key: str, run_id: str) -> str:
@@ -196,7 +233,7 @@ def main(argv: list[str] | None = None):
         if args.split == "train" and (cfg.image_tool or cfg.data_tools or args.case_set is not None):
             print(_image_tool_summary(a, run_id))
         elif args.split == "train":
-            print(f"{a}: run_id={run_id}")
+            print(_train_summary(a, run_id))
         else:
             print(_heldout_summary(a, run_id))
     if not ran:

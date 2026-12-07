@@ -23,7 +23,7 @@ The pipeline narrative below focuses on the shared HTML/CSS/script path that con
    - REST endpoints in `src/api/routes/slides.py` expose deck operations (get, reorder, update, duplicate, delete).
 4. **Frontend Consumption**
    - `frontend/src/services/api.ts` uses chat streaming or async/polling and the `/api/slides` endpoints.
-   - `ChatPanel` feeds new decks into React state; `SlidePanel` renders individual slides using `slide.scripts`.
+   - `ChatPanel` feeds new decks into React state; `SlideViewer`'s stage (`SlideStage`) renders the slide on screen using its own `slide.scripts`.
 
 ---
 
@@ -269,37 +269,32 @@ export const api = {
 - `frontend/src/components/Layout/AppLayout.tsx` keeps `slideDeck` and `rawHtml` in React state.
 - `ChatPanel` receives only `rawHtml`; once the backend responds, it calls `onSlidesGenerated(deck, raw)` to update global state.
 
-#### 5.2 SlideTile Rendering
+#### 5.2 Stage Rendering
 
-Each slide is rendered in its own `<iframe>` using **only that slide's scripts** (no IIFE needed since each iframe has isolated scope):
+The viewer's stage renders the slide on screen in its own `<iframe>` using **only that slide's scripts** (no IIFE needed since each iframe has isolated scope). `buildSlideDocument` (`frontend/src/services/slideDocument.ts`) writes the CSP, the external scripts and the deck CSS into the head, and the slide's scripts after its html:
 
 ```tsx
-// frontend/src/components/SlidePanel/SlideTile.tsx
-const slideHTML = useMemo(() => {
-  const slideScripts = slide.scripts || '';
-  return `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  ${slideDeck.external_scripts.map(src => `<script src="${src}"></script>`).join('\n')}
-  <style>${slideDeck.css}</style>
-</head>
-<body>
-  ${slide.html}
-  ${slideScripts ? `<script>${slideScripts}</script>` : ''}
-</body>
-</html>`.trim();
-}, [slide.html, slide.scripts, slideDeck.css, slideDeck.external_scripts]);
+// frontend/src/components/SlideViewer/SlideStage.tsx (stageDocument)
+buildSlideDocument(html, {
+  css: inputs.css,
+  externalScripts: inputs.externalScripts,
+  scripts: inputs.scripts, // slide.scripts
+  extraHeadStyle: SLIDE_PREVIEW_RESET_STYLE,
+  includeEditBridge, // true only for the editable stage (in-place text editing)
+});
 ```
+
+(The old per-slide `SlideTile.tsx` list built the same kind of document by hand; it was removed.)
 
 Key improvement: No more try-catch around scripts—each slide only runs its own code.
 
-#### 5.3 Presentation Mode & Raw HTML
+#### 5.3 Thumbnails and Standalone HTML
 
-For presentation mode and raw HTML views, all slides are rendered together. These use `slideDeck.scripts` which returns IIFE-wrapped aggregated scripts:
+Presentation mode runs only the current slide's `slide.scripts`, as the stage does. The thumbnail ribbon and the standalone "Save as HTML" document use `slideDeck.scripts`, the IIFE-wrapped aggregate of every slide's scripts:
 
 ```tsx
-// Used in PresentationMode.tsx, SlidePanel.tsx (raw view)
+// Used in ThumbnailRibbon.tsx (inside a try/catch per thumbnail) and
+// buildStandaloneDeckDocument in services/slideDocument.ts
 ${slideDeck.scripts}  // IIFE-wrapped, safe for shared scope
 ```
 
@@ -345,7 +340,7 @@ ${slideDeck.scripts}  // IIFE-wrapped, safe for shared scope
 | Agent response extraction | `src/services/agent.py` (`_parse_slide_replacements`) |
 | Chat orchestration & replacements | `src/api/services/chat_service.py` |
 | REST endpoints | `src/api/routes/slides.py`, `src/api/routes/chat.py` |
-| React state & views | `frontend/src/components/Layout/AppLayout.tsx`, `frontend/src/components/ChatPanel`, `frontend/src/components/SlidePanel` |
+| React state & views | `frontend/src/components/Layout/AppLayout.tsx`, `frontend/src/components/ChatPanel`, `frontend/src/components/SlideViewer` |
 | API client | `frontend/src/services/api.ts` |
 | TypeScript types | `frontend/src/types/slide.ts` |
 | Tests | `tests/unit/test_html_utils.py`, `tests/unit/test_slide_deck.py`, `tests/unit/test_slide_replacements.py` |
@@ -358,7 +353,7 @@ ${slideDeck.scripts}  // IIFE-wrapped, safe for shared scope
 - Scoped CSS: consider prefixing selectors per-slide to prevent style leakage between slides.
 - Global scripts: add a `SlideDeck.global_scripts` field for truly shared utility functions.
 
-With these pieces, contributors can trace exactly how HTML is parsed, transformed, and rendered across the stack. For deeper dives, start with `Slide` and `SlideDeck`, then follow the API responses into `ChatPanel` and `SlidePanel`. See the companion overview docs for broader context on how the UI and API are structured around this pipeline.
+With these pieces, contributors can trace exactly how HTML is parsed, transformed, and rendered across the stack. For deeper dives, start with `Slide` and `SlideDeck`, then follow the API responses into `ChatPanel` and `SlideViewer`. See the companion overview docs for broader context on how the UI and API are structured around this pipeline.
 
 ---
 

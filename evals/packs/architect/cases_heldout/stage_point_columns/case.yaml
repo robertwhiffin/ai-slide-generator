@@ -1,0 +1,19 @@
+kind: mutation
+fault: 'putting the pointed bullets of slide 6 (position 5) in two columns is a layout
+  change of that one slide: an instructed update; splitting it into two slides is
+  a replace'
+expect:
+  intent: edit
+  positions:
+  - 5
+  inserted: []
+  layout:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  instructed:
+  - 5
+design_system_active: true

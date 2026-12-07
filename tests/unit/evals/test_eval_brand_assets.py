@@ -693,12 +693,17 @@ def _slide(html):
     return {"position": 4, "html": html, "scripts": ""}
 
 
-@pytest.mark.parametrize("role", ["builder", "fixer"])
-def test_the_html_roles_keep_their_three_scorers(monkeypatch, role):
+@pytest.mark.parametrize(("role", "want"), [
+    # Ask Tellr (Task 5) adds the builder's edit_scope (test_edit_scope_scorer.py); the brand
+    # rule still adds no scorer.
+    ("builder", ["contract", "render_measures", "edit_scope", "judge"]),
+    ("fixer", ["contract", "render_measures", "judge"]),
+])
+def test_the_html_roles_keep_their_three_scorers(monkeypatch, role, want):
     """A15's choice: the brand rule folds into render_measures; no scorer is added."""
     _patch_judge(monkeypatch)
     names = [s.name for s in mlflow_run.build_scorers(role, judge_endpoint=JUDGE_EP)]
-    assert names == ["contract", "render_measures", "judge"]
+    assert names == want
 
 
 def test_render_measures_ands_the_brand_asset_use(monkeypatch):

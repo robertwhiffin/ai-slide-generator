@@ -253,17 +253,23 @@ test.describe('flip-through viewer', () => {
 
   test('clicking the rendered slide does not trap focus and break keyboard paging', async ({ page }) => {
     await openDeck(page);
+    // This deck is editable (empty contributors grant the lock), so the click below reaches the
+    // editable frame: wait until the stage has swapped in its annotated document.
+    await expect(
+      page.frameLocator('[data-testid="slide-stage-frame"]').locator('[data-tellr-edit]').first(),
+    ).toBeAttached();
 
-    // Regression guard: the stage iframe used to receive pointer events, so
-    // clicking a slide moved focus into its browsing context. document.activeElement
-    // in the parent became the IFRAME, keydowns never reached the window listener,
-    // and paging died permanently — Escape could not recover it either, because the
-    // iframe is inside stageRef so the containment check skipped the refocus.
+    // Regression guard: clicking a slide once moved focus into the slide iframe and
+    // paging died permanently — keydowns fired in the iframe's browsing context and
+    // never reached the window listener, and Escape could not recover it, because the
+    // iframe is inside stageRef so the containment check skipped the refocus. With
+    // in-place editing the click may now focus the frame or open a text box. Either
+    // way paging must survive it (spec §4): Escape leaves a box if one opened, and the
+    // next arrow key pages, whether the parent or the frame's edit bridge receives it.
     const frame = (await page.getByTestId('slide-stage-frame').boundingBox())!;
     await page.mouse.click(frame.x + frame.width / 2, frame.y + frame.height / 2);
 
-    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME');
-
+    await page.keyboard.press('Escape');
     await page.keyboard.press('ArrowRight');
     await expect(page.getByTestId('stage-position')).toContainText('2 /');
   });
@@ -435,15 +441,6 @@ test.describe('flip-through viewer', () => {
   });
 
   // ── Stage toolbar affordances ─────────────────────────────────────────────
-
-  test('stage-edit-slide opens the HTML editor modal', async ({ page }) => {
-    await openDeck(page);
-    // Wait for the stage toolbar (renders for read-only viewers too; the mutating
-    // controls inside it are what readOnly gates).
-    await expect(page.getByTestId('stage-toolbar')).toBeVisible();
-    await page.getByTestId('stage-edit-slide').click();
-    await expect(page.getByRole('heading', { name: 'Edit Slide' })).toBeVisible();
-  });
 
   test('stage-delete-slide opens a confirm dialog', async ({ page }) => {
     await openDeck(page);

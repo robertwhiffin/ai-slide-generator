@@ -1,0 +1,18 @@
+kind: mutation
+fault: 'asked to redo slide 5 (position 4) completely, with a part of it pointed at,
+  the slide starts over: an update with no instruction; an instructed update edits
+  only the pointed part'
+expect:
+  intent: edit
+  positions:
+  - 4
+  inserted: []
+  layout:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  instructed: []
+design_system_active: true

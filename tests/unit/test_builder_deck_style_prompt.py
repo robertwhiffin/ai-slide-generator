@@ -1229,8 +1229,10 @@ def test_image_rules_line_is_left_as_written():
 #: source-line.yaml), merged in by Ruling RA19 (evals/configs/builder/one-footer-source.yaml).
 #: Re-pinned again for the PRESENTER TEXT block (evals/configs/builder/presenter-text.yaml,
 #: 2026-11-18), which applies to every slide, so it sits outside the DECK STYLE block.
+#: Re-pinned again for the EDIT MODE block (evals/configs/builder/ask-tellr.yaml, Ask Tellr
+#: Task 5), which applies to every edit of an existing slide, so it sits outside the block.
 OUTSIDE_DECK_STYLE_DIGESTS = {
-    "builder": "f414c40bd21634f787c424f2621681b138b8dbfb863b89f07b4ef283fe6f5036",
+    "builder": "7c23a98b4555b6b56dae6535af07fc1850f2bec9c9fcff446bf35bea156c78be",
     "fixer": "dde8a5ceff9e78f7327ad8e8eb31d12b6f3b373c430c292c2459a9afe4c224f6",
 }
 

@@ -40,7 +40,7 @@ Frontend (Configure → Settings → GoogleAccountConnection)   ← per-user
   └─ Disconnect ───────────────► DELETE /api/export/google-slides/auth
                                     └─ deletes the caller's google_oauth_tokens row
 
-Frontend (SlidePanel → "Export to Google Slides")   ← the export
+Frontend (page header Export → "Export to Google Slides")   ← the export
   │
   ├─ POST /api/export/google-slides/from-huashu     (primary path)
   │      └─ backend fetches deck HTML from session storage

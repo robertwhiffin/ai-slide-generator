@@ -52,11 +52,21 @@ ARCHITECT_MODEL_KEYS = frozenset(
 )
 ARCHITECT_RETRY_MODEL_KEYS = ARCHITECT_MODEL_KEYS | {"rejected_edit"}
 
-# Keys a role's payload carries ONLY when the deck has a deck style.  The per-call
-# sets in this module are the no-deck-style truth (the old-deck oracle); the
-# projection in ``agent_model_payload`` must allow these on top.
+# Keys a role's payload carries only in some turns, on top of the per-call sets in
+# this module (which are the truth for a turn without them, the old-deck oracle);
+# the projection in ``agent_model_payload`` must allow these on top:
+# ``deck_style`` only when the deck has a deck style, and the architect's
+# ``pointed_elements`` (Ask Tellr) only when the user pointed at parts of a stage
+# slide that resolved.  The builder's ``current_html``, ``current_scripts`` and
+# ``edit_instruction`` (Ask Tellr edit mode) travel together, on every builder call
+# of a position (its retries included), only when the turn gave that position an
+# edit instruction (an ``update``'s own, or the deck-level re-review's on an edit
+# turn) and its stored row is a real slide, not a placeholder or missing.
 OPTIONAL_MODEL_KEYS = {
-    "builder": frozenset({"deck_style"}),
+    "architect": frozenset({"pointed_elements"}),
+    "builder": frozenset(
+        {"deck_style", "current_html", "current_scripts", "edit_instruction"}
+    ),
     "build_reviewer": frozenset({"deck_style"}),
     "fixer": frozenset({"deck_style"}),
     "fix_reviewer": frozenset({"deck_style"}),
