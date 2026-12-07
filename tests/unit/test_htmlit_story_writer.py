@@ -585,7 +585,7 @@ def test_write_saves_replies_and_reports_both_phases(writer_env):
     # The node's whole return: no deck_spec, no slide keys, nothing but the save flag.
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == POV
+    assert stored["version"] == 1 and stored["story"] == htmlit_deck.with_product_docs(POV)
     assert run.phases == [TurnPhase.WRITING_STORY, TurnPhase.BUILDING_DECK]
     [reply] = run.replies
     assert reply.text == _wrote(POV)  # POV has no gaps, so nothing is listed
@@ -614,7 +614,7 @@ def test_revise_says_revised(writer_env):
     [reply] = run.replies
     assert reply.text == _revised(revised)
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 2 and stored["story"] == revised
+    assert stored["version"] == 2 and stored["story"] == htmlit_deck.with_product_docs(revised)
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     assert run.session_slide_rows == 0
 
@@ -632,7 +632,7 @@ def test_a_schema_error_gets_one_retry_with_the_errors(writer_env):
     assert RETRY_LEAD in run.prompts[1]
     for err in htmlit_deck.check_story(broken).errors:
         assert err in run.prompts[1]
-    assert htmlit_deck.load(run.session_id)["story"] == POV
+    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(POV)
     assert run.replies[0].text == _wrote(POV)
 
 
@@ -643,7 +643,7 @@ def test_gaps_get_one_retry_then_save_and_list(writer_env):
     assert run.model_calls == 2
     for gap in gaps:
         assert gap in run.prompts[1]
-    assert htmlit_deck.load(run.session_id)["story"] == NO_WS
+    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(NO_WS)
     [reply] = run.replies
     assert reply.text.startswith(_wrote(NO_WS))
     assert "whole-slide" in reply.text
@@ -657,18 +657,18 @@ def test_a_stray_whole_say_key_gets_a_retry(writer_env):
     stray["deck"]["whole_say"]["ghost"] = "x"
     run = writer_env.run(answers=[{"story": stray}, {"story": POV}], intent="build")
     assert run.model_calls == 2 and "ghost" in run.prompts[1]
-    assert htmlit_deck.load(run.session_id)["story"] == POV
+    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(POV)
 
 
 def test_a_first_story_with_only_gaps_survives_a_broken_retry(writer_env):
     run = writer_env.run(answers=[{"story": NO_WS}, {"story": {"title": "x"}}], intent="build")
     assert run.model_calls == 2
-    assert htmlit_deck.load(run.session_id)["story"] == NO_WS
+    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(NO_WS)
     assert "whole-slide" in run.replies[0].text
 
 
 def _bad_docs(s):
-    s["products"][0]["docs"] = "javascript:alert(1)"
+    s["products"][0]["shows"] = "javascript:alert(1)"
 
 
 def _bad_plain_field(s):
@@ -736,14 +736,14 @@ def test_change_topic_three_end_to_end(writer_env):
     assert "CHANGES:" in flat and re.search(r'"target_positions":\s*\[\s*2\s*\]', run.prompts[0])
     assert "topics in deck order, counting from 0" in flat
     stored = htmlit_deck.load(run.session_id)["story"]
-    assert stored == changed
+    assert stored == htmlit_deck.with_product_docs(changed)
     after = htmlit_deck.topics(stored)
     assert [t.id for t in after] == [t.id for t in before]
     assert after[2].whole_say == "A new whole-slide script for the third topic."
     assert after[2] != before[2]
     assert [t for i, t in enumerate(after) if i != 2] == [t for i, t in enumerate(before) if i != 2]
     # Byte for byte in the built deck: the third topic's section differs, every other is identical.
-    old, new = _sections(POV), _sections(stored)
+    old, new = _sections(htmlit_deck.with_product_docs(POV)), _sections(stored)
     assert list(old) == list(new)
     assert [k for k in old if old[k] != new[k]] == [third_id]
 
@@ -909,7 +909,7 @@ def test_an_answer_without_a_story_object_gets_the_retry(writer_env, make):
     run = writer_env.run(answers=[make(), {"story": POV}], intent="build")
     assert run.model_calls == 2 and NOT_A_STORY in run.prompts[1]
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == POV
+    assert stored["version"] == 1 and stored["story"] == htmlit_deck.with_product_docs(POV)
     assert run.replies[0].text == _wrote(POV)
 
 
@@ -1010,7 +1010,7 @@ def test_a_contributor_turn_revises_the_owners_story_and_is_attributed_to_the_co
     owner_pk = _pk(factory, writer_env.session_id)
     rows = _story_rows(factory)
     assert [(r.session_id, r.version) for r in rows] == [(owner_pk, 2)]
-    assert htmlit_deck.load(writer_env.session_id)["story"] == theirs
+    assert htmlit_deck.load(writer_env.session_id)["story"] == htmlit_deck.with_product_docs(theirs)
     # Attributed to the contributor, on the owner's deck, with the contributor's pin.
     [event] = run.mutation_events
     assert (event.actor_session_id, event.root_session_id) == (
@@ -1096,7 +1096,7 @@ def test_an_edit_on_a_stored_story_the_kit_rejects_revises_it(
     assert run.payloads[0]["current_story"] == POV
     assert run.payloads[0]["changes"] == changes
     stored = htmlit_deck.load(run.session_id)
-    assert stored["story"] == DEMO and stored["version"] == 2
+    assert stored["story"] == htmlit_deck.with_product_docs(DEMO) and stored["version"] == 2
     # The architect's own say sits earlier on this session; this turn's reply is the writer's.
     [reply] = [r for r in run.replies if r.request_id == run.request_id]
     assert reply.text == _revised(DEMO)
@@ -1270,7 +1270,7 @@ def test_all_three_entry_points_reach_the_story_writer(entry_point_runner, entry
     assert result.model_calls == 1
     assert result.session_slide_rows == 0
     stored = htmlit_deck.load(result.session_id)
-    assert stored["version"] == 1 and stored["story"] == POV
+    assert stored["version"] == 1 and stored["story"] == htmlit_deck.with_product_docs(POV)
     said = [m for m in result.messages if m.role == "assistant"]
     assert [m.content for m in said] == [ARCH_MSG, _wrote(POV)]
     if result.request_id is not None:  # the polling transports: every row is tagged
