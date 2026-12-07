@@ -1064,9 +1064,44 @@ export const LAYOUT_BRIDGE_CHUNK = `
     return !!v && typeof v === 'object' && typeof v.style === 'string' && (v.hand === undefined || typeof v.hand === 'string');
   }
 
+  // A chart canvas outside every text unit keeps these from its live inline style through an
+  // edit-apply: Chart.js writes the canvas's display size there at runtime, and the stored text
+  // never has it, so the live chart would lose its size until the frame reloads.
+  var CANVAS_RUNTIME = ['display', 'box-sizing', 'width', 'height'];
+
+  // The CANVAS_RUNTIME declarations of el's live inline style, as declaration text with its
+  // priority, by name; none unless el is a canvas outside every text unit.
+  function runtimeSize(el) {
+    var out = [];
+    if (!(el instanceof HTMLCanvasElement) || el.closest(UNIT)) return out;
+    for (var i = 0; i < CANVAS_RUNTIME.length; i++) {
+      var name = CANVAS_RUNTIME[i];
+      var value = el.style.getPropertyValue(name);
+      if (value === '') continue;
+      var important = el.style.getPropertyPriority(name) === 'important';
+      out.push({ name: name, text: name + ': ' + value + (important ? ' !important' : '') });
+    }
+    return out;
+  }
+
+  // text, then the declarations in tail after it ('; ' between, no trailing ';' before them).
+  function withTail(text, tail) {
+    var t = text.trim();
+    while (t.charAt(t.length - 1) === ';') t = t.slice(0, -1).trim();
+    return t === '' ? tail : t + '; ' + tail;
+  }
+
+  // Sets el's style attribute to exactly v.style ('' removes it), and its hand marker when given.
+  // A chart canvas also keeps each runtime size declaration the new text does not make (above).
   function setStyleText(el, v) {
+    var carried = runtimeSize(el);
     if (v.style === '') removeStyle(el);
     else el.setAttribute('style', v.style);
+    var tail = [];
+    for (var i = 0; i < carried.length; i++) {
+      if (el.style.getPropertyValue(carried[i].name) === '') tail.push(carried[i].text);
+    }
+    if (tail.length > 0) el.setAttribute('style', withTail(v.style, tail.join('; ')));
     if (v.hand === undefined) return;
     if (v.hand === '') el.removeAttribute(HAND_ATTR);
     else el.setAttribute(HAND_ATTR, v.hand);

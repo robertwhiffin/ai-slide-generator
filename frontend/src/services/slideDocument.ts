@@ -110,7 +110,8 @@ export const KEY_BRIDGE_SCRIPT = `
  * through its inline translate and posts `tellr:edit-layout-change`, a drag on the background
  * posts `tellr:edit-marquee`, and a release without movement on text opens that unit. With one
  * element pointed and no unit open, eight handles on its outline resize it
- * (`tellr:edit-layout-change {kind: 'resize'}`) without moving anything else. Moves and resizes
+ * (`tellr:edit-layout-change {kind: 'resize'}`) without moving anything else, unless the last
+ * `tellr:edit-pointed` carried `handles: false` (then none show). Moves and resizes
  * snap to the slide and the other elements, with pink guides, unless Alt is held. Inside the open
  * unit a press is the browser's own; a grab band around it moves it. With no unit open, Delete,
  * Backspace and Mod+D are also default-prevented. `tellr:edit-measure`, `-apply` and `-open` are

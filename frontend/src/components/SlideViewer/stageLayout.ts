@@ -4,10 +4,8 @@
  * among the text units of the frame copy. DOMParser only, no React.
  */
 import type { SelectionRect } from '../../services/editBridgeProtocol';
+import { TRANSLATE_LIMIT } from '../../services/handLayout';
 import { EDIT_ID_ATTR, POINT_ID_ATTR } from '../../services/inlineEdit';
-
-/** validateHandStyles' range for each axis of a hand translate (handLayout.ts). */
-const TRANSLATE_LIMIT = { x: 1280, y: 720 };
 
 const TRANSLATE_RE = /^(-?\d+)px\s+(-?\d+)px$/;
 

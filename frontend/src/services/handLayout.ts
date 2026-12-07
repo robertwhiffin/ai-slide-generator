@@ -101,6 +101,8 @@ const INTEGER_RE = /^-?\d+$/;
 /** HTML's ASCII whitespace, which separates the names in a marker. */
 const MARKER_SEPARATOR_RE = /[\t\n\f\r ]+/;
 
+/** validateHandStyles' range for each axis of a hand translate: [-x, x] and [-y, y] px. */
+export const TRANSLATE_LIMIT = { x: 1280, y: 720 } as const;
 const Z_INDEX_MIN = -1000;
 const Z_INDEX_MAX = 1000;
 
@@ -131,8 +133,8 @@ function color(value: string): string | null {
 function translate(value: string): string | null {
   const parts = value.split(/\s+/);
   if (parts.length !== 2) return null;
-  const x = px(parts[0], -1280, 1280);
-  const y = px(parts[1], -720, 720);
+  const x = px(parts[0], -TRANSLATE_LIMIT.x, TRANSLATE_LIMIT.x);
+  const y = px(parts[1], -TRANSLATE_LIMIT.y, TRANSLATE_LIMIT.y);
   return x !== null && y !== null ? `${x} ${y}` : null;
 }
 

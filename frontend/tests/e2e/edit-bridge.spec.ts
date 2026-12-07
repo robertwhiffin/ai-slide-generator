@@ -5559,3 +5559,161 @@ test.describe('edit bridge: Task 7 round 2 (movable boxes, G19, G20)', () => {
     expect(await outlined(frame)).toEqual([cardId]);
   });
 });
+
+// ── movable boxes, Task 7 fix round 1: ruling G21 (task-7-context.md, review I1) ─────────────
+//
+// Chart.js writes a chart canvas's display size into the canvas's own inline style at runtime
+// (display, box-sizing, width, height). A stage-made edit-apply sets the whole style attribute to
+// the stored text, which has none of that, so the live chart lost its size until the frame
+// reloaded. G21: on a canvas that is not inside a text unit, each of display, box-sizing, width and
+// height that the live inline style declares and the new text does not is kept, with its value and
+// priority. Everything else, on that canvas and on every other element, is exactly the new text.
+//
+// Translates here have a non-zero y: Chrome's CSSOM reads `translate: 1px 0px` back as `1px`.
+//
+// The fixture's slide script stands in for Chart.js. Canvas #c1 gets the four declarations; #c2 gets
+// them with height !important; #c3 gets them plus an opacity, which is not carried. The .tile div
+// gets a script-written opacity, the scope control.
+
+const CHART_SCRIPT =
+  '<script>(function () {' +
+  'function sized(id) { var c = document.getElementById(id); c.style.display = "block";' +
+  ' c.style.boxSizing = "border-box"; c.style.width = "300px"; c.style.height = "150px"; return c; }' +
+  'sized("c1");' +
+  'sized("c2").style.setProperty("height", "150px", "important");' +
+  'sized("c3").style.opacity = "0.5";' +
+  'document.querySelector(".tile").style.opacity = "0.5";' +
+  '})();</script>';
+
+const CHART_SLIDE: Slide = {
+  html:
+    '<div class="slide">' +
+    '<div class="chart-box"><canvas id="c1" width="600" height="300"></canvas></div>' +
+    '<div class="chart-box"><canvas id="c2" width="600" height="300"></canvas></div>' +
+    '<div class="chart-box"><canvas id="c3" width="600" height="300"></canvas></div>' +
+    '<div class="tile"><h3>Tile</h3><p>Tile body</p></div>' +
+    CHART_SCRIPT +
+    '</div>',
+  css: '.slide{padding:40px}.chart-box{width:400px;margin-bottom:10px}.tile{padding:20px}',
+};
+
+/** Every declaration of the element's live inline style: property → [value, priority]. */
+async function inlineDecls(frame: FrameLocator, selector: string): Promise<Record<string, [string, string]>> {
+  return frame
+    .locator(selector)
+    .first()
+    .evaluate((el) => {
+      const style = (el as HTMLElement).style;
+      const out: Record<string, [string, string]> = {};
+      for (let i = 0; i < style.length; i++) {
+        const p = style.item(i);
+        out[p] = [style.getPropertyValue(p), style.getPropertyPriority(p)];
+      }
+      return out;
+    });
+}
+
+async function sizeOf(frame: FrameLocator, selector: string): Promise<{ width: number; height: number }> {
+  const r = await rectOf(frame, selector);
+  return { width: r.width, height: r.height };
+}
+
+const CHART_SIZE: Record<string, [string, string]> = {
+  display: ['block', ''],
+  'box-sizing': ['border-box', ''],
+  width: ['300px', ''],
+  height: ['150px', ''],
+};
+
+/** Mounts CHART_SLIDE in layout mode and checks the stand-in script ran (a harness check). */
+async function mountCharts(page: Page): Promise<FrameLocator> {
+  const frame = await mountLayout(page, CHART_SLIDE);
+  expect(await inlineDecls(frame, '#c1'), 'harness: the script sized #c1').toEqual(CHART_SIZE);
+  expect(await sizeOf(frame, '#c1'), 'harness: #c1 renders at its inline size').toEqual({ width: 300, height: 150 });
+  for (const sel of ['#c1', '#c2', '#c3']) {
+    const inUnit = await frame
+      .locator(sel)
+      .evaluate((el) => el.closest('[data-tellr-edit]') !== null || el.parentElement!.closest('[data-tellr-edit]') !== null);
+    expect(inUnit, `harness: ${sel} is not inside a text unit`).toBe(false);
+  }
+  return frame;
+}
+
+async function applyText(page: Page, frame: FrameLocator, selector: string, style: string, hand?: string): Promise<void> {
+  const pointId = await pointIdOf(frame, selector);
+  const item = hand === undefined ? { pointId, style } : { pointId, style, hand };
+  await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-apply', items: [item] }]);
+}
+
+test.describe('edit bridge: edit-apply keeps a chart canvas’s runtime size (movable boxes, Task 7, G21)', () => {
+  test('G21: an edit-apply on a chart canvas sets the new text and keeps its runtime display, box-sizing, width and height; its size does not change', async ({ page }) => {
+    const frame = await mountCharts(page);
+    const before = await sizeOf(frame, '#c1');
+    await applyText(page, frame, '#c1', 'translate: 1px 2px', 'translate');
+    expect(await inlineDecls(frame, '#c1')).toEqual({ translate: ['1px 2px', ''], ...CHART_SIZE });
+    expect(await slideAttr(frame, '#c1', 'data-tellr-hand')).toBe('translate');
+    expect(await sizeOf(frame, '#c1')).toEqual(before);
+  });
+
+  test('G21: only those four are carried: another script-written declaration on the canvas is replaced like any other', async ({ page }) => {
+    const frame = await mountCharts(page);
+    expect(await inlineDecls(frame, '#c3'), 'harness: #c3 also has an opacity').toEqual({
+      ...CHART_SIZE,
+      opacity: ['0.5', ''],
+    });
+    await applyText(page, frame, '#c3', 'translate: 1px 2px', 'translate');
+    expect(await inlineDecls(frame, '#c3')).toEqual({ translate: ['1px 2px', ''], ...CHART_SIZE });
+  });
+
+  test('G21: a declaration the new text makes wins over the live one: a hand width of 200px, the other three carried', async ({ page }) => {
+    const frame = await mountCharts(page);
+    await applyText(page, frame, '#c1', 'translate: 1px 2px; width: 200px', 'translate width');
+    expect(await inlineDecls(frame, '#c1')).toEqual({
+      translate: ['1px 2px', ''],
+      width: ['200px', ''],
+      display: ['block', ''],
+      'box-sizing': ['border-box', ''],
+      height: ['150px', ''],
+    });
+    expect(await slideAttr(frame, '#c1', 'data-tellr-hand')).toBe('translate width');
+    expect(await sizeOf(frame, '#c1')).toEqual({ width: 200, height: 150 });
+  });
+
+  test('G21: a carried !important keeps its priority', async ({ page }) => {
+    const frame = await mountCharts(page);
+    expect((await inlineDecls(frame, '#c2')).height, 'harness: the script set height !important').toEqual([
+      '150px',
+      'important',
+    ]);
+    await applyText(page, frame, '#c2', 'translate: 2px 3px', 'translate');
+    expect(await inlineDecls(frame, '#c2')).toEqual({
+      translate: ['2px 3px', ''],
+      display: ['block', ''],
+      'box-sizing': ['border-box', ''],
+      width: ['300px', ''],
+      height: ['150px', 'important'],
+    });
+    expect(await sizeOf(frame, '#c2')).toEqual({ width: 300, height: 150 });
+  });
+
+  test("G21: style '' on the canvas leaves only the carried declarations, and the marker goes", async ({ page }) => {
+    const frame = await mountCharts(page);
+    await applyText(page, frame, '#c1', 'translate: 3px 4px', 'translate');
+    await applyText(page, frame, '#c1', '', '');
+    expect(await inlineDecls(frame, '#c1')).toEqual(CHART_SIZE);
+    expect(await slideAttr(frame, '#c1', 'data-tellr-hand')).toBeNull();
+    expect(await sizeOf(frame, '#c1')).toEqual({ width: 300, height: 150 });
+  });
+
+  test('G21 scope (a pin): any other element gets exactly the new text, a script-written declaration included', async ({ page }) => {
+    const frame = await mountCharts(page);
+    expect(await inlineDecls(frame, '.tile'), 'harness: the script set the tile’s opacity').toEqual({
+      opacity: ['0.5', ''],
+    });
+    await applyText(page, frame, '.tile', 'translate: 1px 2px', 'translate');
+    expect(await slideAttr(frame, '.tile', 'style')).toBe('translate: 1px 2px');
+    expect(await slideAttr(frame, '.tile', 'data-tellr-hand')).toBe('translate');
+    await applyText(page, frame, '.tile', '', '');
+    expect(await slideAttr(frame, '.tile', 'style')).toBeNull();
+  });
+});
