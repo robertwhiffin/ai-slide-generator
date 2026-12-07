@@ -12,7 +12,9 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
   on the session's pin), with the prompt :func:`htmlit_deck.build_prompt` makes
   from :func:`story_payload`. An answer that is not one JSON story object, or a
   story with any check problem (gaps and stray whole-slide keys included), gets
-  ONE retry with the problems fed back.
+  ONE retry with the problems fed back. Each answer first goes through
+  :func:`htmlit_deck.with_product_docs`, so every product carries a listed docs
+  page whatever the model wrote.
 * **After the retry** whole-slide gaps do not block the save: the reply lists
   them. Schema, URL or build errors raise ``HtmlitStoryNotBuiltError``, and
   ``chat_service`` fails the turn with html-it's message.
@@ -104,7 +106,9 @@ def _call(state: dict, prompt: str) -> Optional[dict]:
             logger.info("The story writer's answer did not parse; it counts as a failed check")
             return None
         raise
-    return result.output.story
+    # Every product gets a listed docs page in code, before the checks, so the
+    # links never depend on the model.
+    return htmlit_deck.with_product_docs(result.output.story)
 
 
 def _check(story: Optional[dict]) -> htmlit_deck.StoryCheck:
