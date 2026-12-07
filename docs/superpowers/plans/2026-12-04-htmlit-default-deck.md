@@ -24,8 +24,8 @@ error. Only `GET /api/sessions/{id}/slides` (and through it the dropdown) uses t
 the `POST /versions/create` route, `duplicate_session`, and the MCP reply) lets the error propagate, and the
 app answers 503 with `Tellr couldn't check this deck right now. Try again in a minute.` A chat or MCP turn
 fails as any failed turn does. The save-point minting and `deck_changed` read the turn's own state, so they
-do no lookup. `SessionManager.create_version` does no kind lookup either: it reads the owner's story row for
-every caller, so a failed lookup never costs a turn its save point.
+do no lookup. `SessionManager.create_version` does no kind lookup either: it takes the story only from the
+`deck_dict` it is given, so a failed lookup never costs a turn its save point.
 
 **Goal:** New Tellr decks become html-it decks (one whole HTML deck with builds, html-it 0.5.3's
 presenter, and a talk-track runbook, built by html-it's own builder from one JSON story), while
@@ -2702,8 +2702,8 @@ duplicate route's current-user lookup patched to the session's owner. Its helper
   and `seal_generation` patched to `True`, as `tests/unit/test_job_queue_rollback.py` drives a completed turn;
   returns the `COMPLETE` event's metadata;
 - `save_points()`: the owner's `slide_deck_versions` rows, oldest first;
-- `mint_raw_version(deck_json)`: `SessionManager().create_version(sid, "raw", deck_json)` with `htmlit_deck.load`
-  patched to `None` for that one call, so the row has no `htmlit_story`;
+- `mint_raw_version(deck_json)`: `SessionManager().create_version(sid, "raw", deck_json)` with a `deck_json` that
+  has no `htmlit_story`, so the row has none (no patch needed: `create_version` reads no story row);
 - `duplicate(version_number=None)`: `POST /api/sessions/{sid}/duplicate`, returning the new session id;
 - `deck_row(sid)`: the deck row as a dict.
 
@@ -2746,12 +2746,12 @@ Expected: FAIL.
 - The `COMPLETE` metadata (`:2246`-`:2251`): add
   `"htmlit_deck": bool(scoped_vals(final, "htmlit_deck"))` and `"htmlit_saved": bool(scoped_vals(final, "htmlit_saved"))`.
 - `create_version`: after `deck_dict` is final and before the row is written, take
-  `story = deck_dict.get(htmlit_deck.STORY_KEY)`; when it is absent and `htmlit_deck.load(session_id)` returns a
-  story, use that one. When there is a story, set
-  `deck_dict = {**deck_dict, htmlit_deck.STORY_KEY: story, "slide_count": htmlit_deck.topic_count(story)}`.
-  Both html-it callers already pass the story through `save_point_snapshot`, so the load fills it only for other
-  callers. The returned `slide_count` (`:3647`) then reads it. It calls no `session_kind`, so the post-seal save point
-  never loses its version to a failed kind lookup.
+  `story = deck_dict.get(htmlit_deck.STORY_KEY)`. When there is one, set
+  `deck_dict = {**deck_dict, "slide_count": htmlit_deck.topic_count(story)}`. It reads no story row and calls no
+  `session_kind`: both html-it callers pass the story through `save_point_snapshot`, and its only other caller,
+  `create_save_point`, runs on slide decks, which have no story. So the post-seal save point never loses its
+  version to a failed kind lookup, and a slide save point runs the same queries as today. The returned
+  `slide_count` (`:3647`) then reads it.
 - `slides.py`, the `POST /versions/create` handler (`:742`-`:783`): after the permission check and BEFORE its
   `try` (whose `except Exception` would turn the error into a 500), call
   `kind = htmlit_deck.session_kind(request.session_id)`, so a failed lookup raises `HtmlitKindUnavailableError`

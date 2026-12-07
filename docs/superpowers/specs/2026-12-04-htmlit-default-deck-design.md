@@ -179,7 +179,7 @@ A deck's kind is fixed once its first deck is built. Because html-it turns never
 - **Two readers fall back quietly,** logging the error: `GET /slides` (it answers "no html-it deck") and,
   through it, the dropdown.
 - **Three readers need no lookup.** The save point after a turn and MCP's `deck_changed` read the turn's
-  own state. `SessionManager.create_version` reads only the owner's story row, for every caller, so a
+  own state. `SessionManager.create_version` takes the story only from the `deck_dict` it is given, so a
   failed kind lookup never costs a turn its save point.
 
 ### Legacy decks never keep the html-it design system
@@ -578,10 +578,10 @@ deploy. Making the story writer a tunable Graph Release role is a follow-up if R
     an empty verification map, and `request_id=request_id`. The seal already refuses a stopped turn.
     The request id keeps the turn fence, so a turn that a timeout ended gets no save point;
     `TurnFencedError` is caught as today.
-  - **The story goes in.** Both html-it callers pass the story in their `deck_dict`.
-    `SessionManager.create_version` (`src/api/services/session_manager.py:3529`) adds `htmlit_story`
-    only when the `deck_dict` has none and the owner has a story row. It does no kind lookup: it reads
-    the owner's story row for every caller.
+  - **The story goes in.** Both html-it callers pass the story in their `deck_dict`, and
+    `SessionManager.create_version` (`src/api/services/session_manager.py:3529`) stores it as given. It
+    does no kind lookup and no story read. Its only other caller, `create_save_point`, runs on slide decks,
+    which have no story, so a slide save point costs no extra query.
   - **The manual save point.** `POST /versions/create` (`src/api/routes/slides.py:742`) checks the kind
     after its `CAN_EDIT` check and before its `try`, whose `except Exception` would turn a 503 into a 500.
     A failed lookup answers 503. On an html-it deck it then saves the same way as the turn's save point,
