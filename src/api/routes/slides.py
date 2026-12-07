@@ -59,6 +59,7 @@ from src.core.database import get_db
 from src.core.permission_context import get_permission_context  # noqa: F401 — patched by integration-test fixtures
 from src.core.user_context import get_current_user  # noqa: F401 — patched by integration-test fixtures
 from src.database.models.profile_contributor import PermissionLevel
+from src.services import htmlit_deck
 from src.services.spec_sync import mark_dirty
 
 logger = logging.getLogger(__name__)
@@ -758,13 +759,29 @@ async def create_version(request: CreateVersionRequest):
     # SDR-4437 HIGH-1: version/verification writes require CAN_EDIT.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_EDIT)
 
+    # Outside the try: a failed lookup raises HtmlitKindUnavailableError, which
+    # the app's handler answers with 503 (the except below would make it a 500).
+    kind = htmlit_deck.session_kind(request.session_id)
+
     try:
-        chat_service = get_chat_service()
-        version_info = await asyncio.to_thread(
-            chat_service.create_save_point,
-            request.session_id,
-            request.description,
-        )
+        if kind == "htmlit":
+            loaded = htmlit_deck.load(request.session_id)
+            if loaded is None:
+                raise ValueError("No html-it story available to save")
+            version_info = await asyncio.to_thread(
+                get_session_manager().create_version,
+                session_id=request.session_id,
+                description=request.description,
+                deck_dict=htmlit_deck.save_point_snapshot(loaded["story"]),
+                verification_map={},
+            )
+        else:
+            chat_service = get_chat_service()
+            version_info = await asyncio.to_thread(
+                chat_service.create_save_point,
+                request.session_id,
+                request.description,
+            )
 
         logger.info(
             "Created save point via API",
