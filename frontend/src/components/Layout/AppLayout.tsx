@@ -995,13 +995,19 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
         showToast('The deck is not loaded yet.', 'error');
         return;
       }
-      openHtmlitPresenter(frame).catch((err: unknown) => {
-        showToast(err instanceof Error ? err.message : 'Could not open the presenter.', 'error');
-      });
+      // The presenter's "deck: linked" comes back to this tab, and opens this session again if the tab has moved on.
+      const homePath = sessionId
+        ? `/sessions/${encodeURIComponent(sessionId)}/${viewOnly ? 'view' : 'edit'}`
+        : undefined;
+      openHtmlitPresenter(frame, homePath ? { homePath, onBack: (path) => navigate(path) } : undefined).catch(
+        (err: unknown) => {
+          showToast(err instanceof Error ? err.message : 'Could not open the presenter.', 'error');
+        },
+      );
       return;
     }
     slideViewerRef.current?.openPresentationMode();
-  }, [htmlit, showToast]);
+  }, [htmlit, showToast, sessionId, viewOnly, navigate]);
 
   const handleViewChange = useCallback(
     (view: ViewMode) => {

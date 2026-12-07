@@ -55,8 +55,86 @@ export function requestPresenterUrl(frame: HTMLIFrameElement, timeoutMs = 3000):
   });
 }
 
-export async function openHtmlitPresenter(frame: HTMLIFrameElement): Promise<Window | null> {
-  const url = await requestPresenterUrl(frame);
+/**
+ * "deck: linked" in the presenter (Tellr's presenter_link.py kit patch) posts this to the window that opened it, then
+ * opens '' in the window named `htmlit-deck-<token>`, which brings that window forward.
+ */
+export const HTMLIT_BACK_TYPE = 'htmlit:host-back';
+const DECK_WINDOW_PREFIX = 'htmlit-deck-';
+
+/** The deck's link token in a presenter URL (`htmlit=`), if it is a plain word, else null. */
+export function presenterToken(url: string): string | null {
+  try {
+    const token = new URL(url).searchParams.get('htmlit');
+    return token && /^[\w-]{1,128}$/.test(token) ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The presenter URL with `home=` (URL-encoded) before any hash: the page "deck: linked" opens when Tellr is gone. */
+export function withHome(url: string, home: string): string {
+  const hashAt = url.indexOf('#');
+  const head = hashAt >= 0 ? url.slice(0, hashAt) : url;
+  const hash = hashAt >= 0 ? url.slice(hashAt) : '';
+  return `${head}${head.includes('?') ? '&' : '?'}home=${encodeURIComponent(home)}${hash}`;
+}
+
+/** The presenter Tellr opened last, and where its "deck: linked" goes. One at a time: a new Present replaces it. */
+let watched: { presenter: Window; homePath: string; onBack: (homePath: string) => void } | null = null;
+let listening = false;
+
+function onBackMessage(event: MessageEvent) {
+  if (!watched || event.source !== watched.presenter) return;
+  const data = event.data as { type?: unknown } | null;
+  if (!data || typeof data !== 'object' || data.type !== HTMLIT_BACK_TYPE) return;
+  if (window.location.pathname === watched.homePath) return;
+  watched.onBack(watched.homePath);
+}
+
+export function stopWatchingPresenterBack(): void {
+  watched = null;
+  if (listening) {
+    window.removeEventListener('message', onBackMessage);
+    listening = false;
+  }
+}
+
+function watchPresenterBack(presenter: Window, homePath: string, onBack: (homePath: string) => void) {
+  watched = { presenter, homePath, onBack };
+  if (!listening) {
+    window.addEventListener('message', onBackMessage);
+    listening = true;
+  }
+}
+
+export interface PresentOptions {
+  /** Tellr's page for the presented deck, such as `/sessions/<id>/edit`. */
+  homePath: string;
+  /** Opens `homePath` in Tellr; called when the presenter's "deck: linked" is clicked while Tellr shows another page. */
+  onBack: (homePath: string) => void;
+}
+
+export async function openHtmlitPresenter(
+  frame: HTMLIFrameElement,
+  options?: PresentOptions,
+): Promise<Window | null> {
+  let url = await requestPresenterUrl(frame);
+  if (options) {
+    // "deck: linked" raises the window named htmlit-deck-<token>, so Tellr takes that name before it opens the
+    // presenter. The presenter accepts home= only on its own web origin.
+    const token = presenterToken(url);
+    if (token) {
+      try {
+        window.name = DECK_WINDOW_PREFIX + token;
+      } catch {
+        // a window that cannot be named is only not raised
+      }
+    }
+    url = withHome(url, new URL(options.homePath, window.location.href).toString());
+  }
   // No noopener: html-it's presenter finds the deck through window.opener and the frame named htmlit-deck.
-  return window.open(url, 'htmlit-presenter');
+  const presenter = window.open(url, 'htmlit-presenter');
+  if (presenter && options) watchPresenterBack(presenter, options.homePath, options.onBack);
+  return presenter;
 }
