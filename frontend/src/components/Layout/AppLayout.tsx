@@ -32,7 +32,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useGoogleOAuthPopup } from '../../hooks/useGoogleOAuthPopup';
 import { api, type HtmlitDeckInfo } from '../../services/api';
 import { HtmlitDeckFrame } from '../HtmlitDeck/HtmlitDeckFrame';
-import { HTMLIT_EXPORT_LINES, openHtmlitPresenter } from '../HtmlitDeck/presentBridge';
+import { openHtmlitPresenter } from '../HtmlitDeck/presentBridge';
 import { configApi } from '../../api/config';
 import { applyFindingRequest, discussFindingRequest } from '../../utils/findingText';
 import { Button } from '@/ui/button';
@@ -922,14 +922,26 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     isGenerating,
   );
 
-  const { handleExportPDF, handleExportPPTX, handleSaveAsHTML: handleExportHTML } = useDeckExport({
+  const {
+    handleExportPDF,
+    handleExportPPTX,
+    handleExportHtmlitPPTX,
+    handleSaveAsHTML: handleExportHTML,
+  } = useDeckExport({
     slideDeck: displayDeck,
     sessionId,
     onExportStatusChange: setExportStatus,
   });
 
-  const handleExportGoogleSlides = useCallback(async () => {
-    if (!sessionId || !slideDeck) return;
+  // The html-it deck's PowerPoint: one slide per topic, named for the deck.
+  const handleExportHtmlitPptx = useCallback(
+    () => handleExportHtmlitPPTX(htmlit?.title || 'slides'),
+    [handleExportHtmlitPPTX, htmlit?.title],
+  );
+
+  // One Google Slides export for both deck kinds: a Tellr slides deck from its records, an html-it deck from its topics.
+  const runGoogleSlidesExport = useCallback(async (kind: 'slides' | 'htmlit') => {
+    if (!sessionId || (kind === 'slides' && !slideDeck)) return;
     try {
       const { authorized } = await api.checkGoogleSlidesAuth();
       if (!authorized) {
@@ -943,11 +955,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       }
 
       setExportStatus('Exporting to Google Slides…');
-      const { presentation_url, totalSlides, succeeded, failures } = await api.exportToGoogleSlides(
-        sessionId,
-        slideDeck,
-        (_progress, _total, status) => setExportStatus(status || 'Exporting…')
-      );
+      const { presentation_url, totalSlides, succeeded, failures } = kind === 'htmlit'
+        ? await api.exportHtmlitToGoogleSlides(sessionId)
+        : await api.exportToGoogleSlides(
+            sessionId,
+            slideDeck ?? undefined,
+            (_progress, _total, status) => setExportStatus(status || 'Exporting…')
+          );
       setExportStatus(null);
 
       // Partial export must be loud: the uploaded deck is missing slides,
@@ -995,6 +1009,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       showToast(msg, 'error');
     }
   }, [sessionId, slideDeck, showToast, openOAuthPopup]);
+  const handleExportGoogleSlides = useCallback(() => runGoogleSlidesExport('slides'), [runGoogleSlidesExport]);
+  const handleExportHtmlitGoogleSlides = useCallback(() => runGoogleSlidesExport('htmlit'), [runGoogleSlidesExport]);
 
   // A line saved from the drawer or the presenter made a new story version: keep it, so the next save is not stale.
   const handleHtmlitLineVersion = useCallback((version: number) => {
@@ -1245,11 +1261,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                 isDuplicating={isDuplicating}
                 duplicateTitle={duplicateTitle}
                 duplicateHint={duplicateHint}
-                onExportPPTX={slideDeck && !htmlit ? handleExportPPTX : undefined}
+                onExportPPTX={htmlit ? handleExportHtmlitPptx : slideDeck ? handleExportPPTX : undefined}
                 onExportPDF={slideDeck && !htmlit ? handleExportPDF : undefined}
                 onExportHTML={slideDeck && !htmlit ? handleExportHTML : undefined}
-                onExportGoogleSlides={slideDeck && !htmlit ? handleExportGoogleSlides : undefined}
-                exportNote={htmlit ? HTMLIT_EXPORT_LINES : undefined}
+                onExportGoogleSlides={htmlit ? handleExportHtmlitGoogleSlides : slideDeck ? handleExportGoogleSlides : undefined}
                 onPresent={slideDeck || htmlit ? handlePresent : undefined}
                 isGenerating={isGenerating}
                 viewOnly={viewOnly}
