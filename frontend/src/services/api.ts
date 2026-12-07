@@ -935,10 +935,10 @@ export const api = {
     text: string,
     expectedVersion?: number
   ): Promise<{ id: string; text: string; version: number }> {
-    const response = await fetch(`${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/lines`, {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/lines`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, text, expected_version: expectedVersion }),
+      body: JSON.stringify({ session_id: sessionId, id, text, expected_version: expectedVersion }),
     });
 
     if (!response.ok) {
