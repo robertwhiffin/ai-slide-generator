@@ -2491,7 +2491,9 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(d.cmd === 'state'){ asked = true; tellHost(); }
       else if(d.cmd === 'builds' && ev.origin === location.origin && typeof d.value === 'boolean' && btnBuilds) setBuilds(d.value);
       else if(d.cmd === 'toolbar' && ev.origin === location.origin && d.value === false) hideToolbar();
+      else if(d.cmd === 'line' && ev.origin === location.origin && typeof d.id === 'string' && typeof d.text === 'string') hostLine(d.id, d.text);
       else if(ev.origin === location.origin && typeof d.cmd === 'string' && Object.prototype.hasOwnProperty.call(HOST_PRESS, d.cmd)) hostPress(d.cmd);
+      if(d.cmd === 'state') tellWhere();
     });
     /* tellr:host_toolbar */
     // The host's bar runs the rest of the toolbar: each command presses the deck's own button or Print menu item,
@@ -2502,6 +2504,79 @@ That next step is a one-day AI transformation workshop to map your highest-value
     // A host whose own bar runs the toolbar sends {cmd:'toolbar', value:false}, so the page shows one bar. Only the bar
     // hides: the host still presses its buttons, and the deck's keys still work.
     function hideToolbar(){ var t = document.querySelector('.toolbar'); if(t) t.style.setProperty('display', 'none', 'important'); }
+    // The host's line editor: {cmd:'line', id, text} sets one Read aloud line or a topic's notes in
+    // place, so an open presenter shows it at once. htmlit:host-where tells the host which line is on screen, after
+    // the host has asked, on each move, to this deck's own origin.
+    function hostLine(id, text){ if(applyLine(id, text)){ postToPresenter(); tellWhere(); } }
+    function tellWhere(){
+      if(!asked || exporting) return;
+      var i = state.topic, b = state.builds[i], sl = slides[i], aside = sl.querySelector('.notes');
+      try{ window.parent.postMessage({type:'htmlit:host-where', version:1, slideId:sl.dataset.slideId,
+        title:sl.getAttribute('aria-label') || sl.dataset.slideId, build:b > maxBuild[i] ? 'settled' : b,
+        sayId:sayIdFor(i, b), say:sayFor(i, b), notesId:sl.dataset.slideId + '/notes',
+        notes:aside ? notesText(aside) : ''}, HOST_TARGET); }catch(e){}
+    }
+    document.addEventListener('htmlit:statechange', tellWhere);
+    // A person's own Read aloud lines and notes, saved by Tellr in the story's deck.lines. Ids are
+    // <slide id>/<build>, /settled, /whole or /notes. Every line is plain text; an empty one puts back html-it's own.
+    var LINE_ID = /^([A-Za-z0-9][A-Za-z0-9_-]{0,79})\/(\d{1,3}|settled|whole|notes)$/, LINE_MAX = 20000, lineDefaults = {};
+    function lineTarget(id){
+      var m = typeof id === 'string' ? LINE_ID.exec(id) : null;
+      if(!m) return null;
+      var index = -1;
+      for(var i = 0; i < slides.length; i++){ if(slides[i].dataset.slideId === m[1]){ index = i; break; } }
+      if(index < 0) return null;
+      var sl = slides[index], part = m[2];
+      if(part === 'notes'){ var aside = sl.querySelector('.notes'); return aside ? {notes:true, el:aside} : null; }
+      if(part === 'settled') return {el:sl, name:'data-settled-say'};
+      if(part === 'whole') return {el:sl, name:'data-whole-say'};
+      var b = Number(part);
+      if(b > maxBuild[index]) return null;
+      var step = sl.querySelector('.step[data-b="'+b+'"][data-say]') || sl.querySelector('.step[data-b="'+b+'"]');
+      return step ? {el:step, name:'data-say'} : null;
+    }
+    function notesText(aside){
+      return Array.prototype.map.call(aside.querySelectorAll('p'), function(p){ return p.textContent.trim(); })
+        .filter(Boolean).join('\n\n');
+    }
+    function applyLine(id, text){
+      var t = lineTarget(id);
+      if(!t || typeof text !== 'string' || text.length > LINE_MAX) return false;
+      if(!Object.prototype.hasOwnProperty.call(lineDefaults, id)) lineDefaults[id] = t.notes ? t.el.innerHTML : t.el.getAttribute(t.name);
+      var own = !text.trim();
+      if(t.notes){
+        if(own){ t.el.innerHTML = lineDefaults[id]; return true; }   // html-it's own built notes, as served
+        Array.prototype.forEach.call(t.el.querySelectorAll('p'), function(p){ p.parentNode.removeChild(p); });
+        text.split(/\n\s*\n/).forEach(function(part){
+          part = part.trim();
+          if(!part) return;
+          var p = document.createElement('p'); p.textContent = part; t.el.appendChild(p);
+        });
+        return true;
+      }
+      if(own){ if(lineDefaults[id] === null) t.el.removeAttribute(t.name); else t.el.setAttribute(t.name, lineDefaults[id]); }
+      else t.el.setAttribute(t.name, text);
+      return true;
+    }
+    function sayIdFor(index, build){
+      var sid = slides[index].dataset.slideId;
+      if(build > maxBuild[index]) return sid + (BUILDS_OFF ? '/whole' : '/settled');
+      return sid + '/' + build;
+    }
+    (function(){
+      var el = document.getElementById('tellr-lines'), lines = null;
+      try{ lines = el ? JSON.parse(el.textContent) : null; }catch(e){ lines = null; }
+      if(!lines || typeof lines !== 'object' || Array.isArray(lines)) return;
+      Object.keys(lines).forEach(function(id){ applyLine(id, lines[id]); });
+    })();
+    var htmlitPresenterPayload = presenterPayload;
+    presenterPayload = function(){
+      var p = htmlitPresenterPayload(), sl = activeSlide(), aside = sl.querySelector('.notes');
+      p.sayId = sayIdFor(state.topic, state.builds[state.topic]);
+      p.notesId = sl.dataset.slideId + '/notes';
+      p.notesText = aside ? notesText(aside) : '';
+      return p;
+    };
     /* tellr:present_via_host */
     // Once the host has asked, a real click on the deck's own Present asks the host to open the presenter,
     // so the presenter's opener is the host's window. Capture on window runs before the button's listener.
