@@ -214,14 +214,15 @@ class MemoryStorage implements Storage {
 
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
 
-async function mountOn(sessionId = 'sess-a') {
+async function mountOn(sessionId = 'sess-a', { viewOnly = false }: { viewOnly?: boolean } = {}) {
   render(
-    <MemoryRouter initialEntries={[`/sessions/${sessionId}/edit`]}>
+    <MemoryRouter initialEntries={[`/sessions/${sessionId}/${viewOnly ? 'view' : 'edit'}`]}>
       <ToastProvider>
         <SessionProvider>
           <GenerationProvider>
             <Routes>
               <Route path="/sessions/:sessionId/edit" element={<AppLayout key="app-layout" initialView="main" />} />
+              <Route path="/sessions/:sessionId/view" element={<AppLayout key="app-layout" initialView="main" viewOnly />} />
             </Routes>
           </GenerationProvider>
         </SessionProvider>
@@ -298,5 +299,29 @@ describe('the Export menu on an html-it deck', () => {
     await act(async () => { await (lastHeader().onExportGoogleSlides as () => Promise<void>)(); });
     expect(api.exportHtmlitToGoogleSlides).toHaveBeenCalledWith('sess-a');
     expect(api.exportToGoogleSlides).not.toHaveBeenCalled();
+  });
+});
+
+// One Present on screen: Tellr's header carries it for an editor, so the deck's toolbar drops its own copy. A viewer's
+// header hides Present (PageHeader shows it only when not viewOnly), so there the deck's toolbar keeps it.
+describe('Present appears once', () => {
+  beforeEach(() => {
+    h.slides['sess-a'] = { deck: null, htmlit: block(1) };
+  });
+
+  const deckToolbarPresent = () =>
+    within(screen.getByRole('toolbar', { name: 'Deck toolbar' })).queryByRole('button', { name: 'Present' });
+
+  it('an editor gets Present in the page header and not in the deck toolbar', async () => {
+    await mountOn();
+    expect(typeof lastHeader().onPresent).toBe('function');
+    expect(lastHeader().viewOnly).toBeFalsy();
+    expect(deckToolbarPresent()).toBeNull();
+  });
+
+  it('a viewer, whose page header hides Present, keeps the deck toolbar Present', async () => {
+    await mountOn('sess-a', { viewOnly: true });
+    expect(lastHeader().viewOnly).toBe(true);
+    expect(deckToolbarPresent()).not.toBeNull();
   });
 });

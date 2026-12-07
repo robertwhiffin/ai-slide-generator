@@ -29,6 +29,9 @@ interface HtmlitDeckFrameProps {
   info: HtmlitDeckInfo;
   /** Tellr's Present for this deck. Without it, the bar has no Present button. */
   onPresent?: () => void;
+  /** Show Present in the deck's bar (default). Off where Tellr's page header already shows Present, so it appears
+   *  once; the deck's own Present (its P key) still calls onPresent. */
+  presentButton?: boolean;
   /** A viewer, a save-point preview, or someone else holds the deck: the drawer shows lines but cannot edit them. */
   readOnly?: boolean;
   /** A line save made the story's version `version`; the caller updates `info.version`. */
@@ -131,7 +134,7 @@ function PrintMenu({ onPick }: { onPick: (cmd: 'pdf') => void }) {
 }
 
 export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFrameProps>(
-  ({ sessionId, info, onPresent, readOnly = false, onVersion }, ref) => {
+  ({ sessionId, info, onPresent, presentButton = true, readOnly = false, onVersion }, ref) => {
     const frameRef = useRef<HTMLIFrameElement | null>(null);
     const setFrame = useCallback(
       (el: HTMLIFrameElement | null) => {
@@ -248,7 +251,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
               title="Switch the deck between light and dark" onClick={() => cmd('theme')} />
             <BarButton label="Notes" icon={<StickyNote {...ICON} />} pressed={deck.notes}
               title="Show the speaker notes under each slide" onClick={() => cmd('notes')} />
-            {onPresent && (
+            {onPresent && presentButton && (
               <BarButton label="Present" icon={<MonitorPlay {...ICON} />} pressed={deck.present}
                 title="Open the presenter view: the script, this slide, and the next one" onClick={onPresent} />
             )}
