@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Layers, Maximize2, MonitorPlay, Printer, StickyNote, SunMoon } from 'lucide-react';
-import { htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
-import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX } from './presentBridge';
+import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
+import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
+import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDrawer';
 
 /**
  * An html-it deck, shown whole in one frame, under a header bar that runs the deck's toolbar.
@@ -17,12 +18,21 @@ import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX } from './presentBridge';
  * edit requests. Present is Tellr's own Present (`onPresent`), the one the page header runs, and the deck's own Present
  * asks for it with `htmlit:present` (present_via_host.py), so every presenter has Tellr's window as its opener. Fit
  * puts the frame full screen from Tellr, because a click in Tellr does not let the frame go full screen itself.
+ *
+ * Under the frame, the Read aloud and Notes drawer shows the line the deck has on screen (`htmlit:host-where`) and lets
+ * an editor save it straight into the story, with no model call (`api.saveHtmlitLine`). The deck then sets the line in
+ * place (`{cmd: 'line'}`), so the frame is not reloaded for a version this frame's own save made, and an open
+ * presenter stays linked. The same save serves the presenter's own editor, through the bridge's line saver.
  */
 interface HtmlitDeckFrameProps {
   sessionId: string;
   info: HtmlitDeckInfo;
   /** Tellr's Present for this deck. Without it, the bar has no Present button. */
   onPresent?: () => void;
+  /** A viewer, a save-point preview, or someone else holds the deck: the drawer shows lines but cannot edit them. */
+  readOnly?: boolean;
+  /** A line save made the story's version `version`; the caller updates `info.version`. */
+  onVersion?: (version: number) => void;
 }
 
 type HostCmd = 'theme' | 'notes' | 'pdf' | 'slides';
@@ -124,7 +134,7 @@ function PrintMenu({ onPick }: { onPick: (cmd: 'pdf' | 'slides') => void }) {
 }
 
 export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFrameProps>(
-  ({ sessionId, info, onPresent }, ref) => {
+  ({ sessionId, info, onPresent, readOnly = false, onVersion }, ref) => {
     const frameRef = useRef<HTMLIFrameElement | null>(null);
     const setFrame = useCallback(
       (el: HTMLIFrameElement | null) => {
@@ -136,15 +146,29 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     );
     const [deck, setDeck] = useState<DeckState>(START);
     const [full, setFull] = useState(false);
+    const [where, setWhere] = useState<HtmlitWhere | null>(null);
     const onPresentRef = useRef(onPresent);
     onPresentRef.current = onPresent;
+    const onVersionRef = useRef(onVersion);
+    onVersionRef.current = onVersion;
 
-    // A new version is a new frame: its deck starts over, and its own toolbar is hidden again.
+    // The version the frame shows. A version this frame's own line save made is already in the deck, so the frame
+    // keeps its page; any other new version (a chat turn, a collaborator, a restore) reloads it.
+    const ownVersions = useRef(new Set<number>());
+    const [frameVersion, setFrameVersion] = useState(info.version);
+    const latestVersion = useRef(info.version);
+    useEffect(() => {
+      latestVersion.current = info.version;
+      if (!ownVersions.current.has(info.version)) setFrameVersion(info.version);
+    }, [info.version]);
+
+    // A new frame: its deck starts over, its own toolbar is hidden again, and where it is comes in again.
     const toolbarHidden = useRef(false);
     useEffect(() => {
       setDeck(START);
+      setWhere(null);
       toolbarHidden.current = false;
-    }, [info.version]);
+    }, [frameVersion]);
 
     useEffect(() => {
       function onMessage(event: MessageEvent) {
@@ -161,6 +185,10 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           }
         }
         else if (data.type === 'htmlit:present') onPresentRef.current?.();
+        else if (data.type === 'htmlit:host-where') {
+          const next = readWhere(data);
+          if (next) setWhere(next);
+        }
       }
       window.addEventListener('message', onMessage);
       return () => window.removeEventListener('message', onMessage);
@@ -177,6 +205,33 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       frameRef.current?.contentWindow?.postMessage({ type: 'htmlit:host-cmd', ...message }, '*');
     }, []);
     const cmd = (name: HostCmd) => send({ cmd: name });
+
+    // One line into the story, then into the deck in place. Rejects with a short message for the drawer or presenter.
+    const saveLine = useCallback(
+      async (id: string, text: string) => {
+        let saved: { id: string; text: string; version: number };
+        try {
+          saved = await api.saveHtmlitLine(sessionId, id, text, latestVersion.current);
+        } catch (err) {
+          throw new Error(err instanceof Error && err.message ? err.message : 'Could not save the line.');
+        }
+        ownVersions.current.add(saved.version);
+        latestVersion.current = saved.version;
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'htmlit:host-cmd', cmd: 'line', id: saved.id, text: saved.text },
+          '*',
+        );
+        onVersionRef.current?.(saved.version);
+      },
+      [sessionId],
+    );
+
+    // The presenter's own editor saves through this frame, while it is on screen and the person can edit.
+    useEffect(() => {
+      if (readOnly) return;
+      setHtmlitLineSaver(saveLine);
+      return () => setHtmlitLineSaver(null);
+    }, [readOnly, saveLine]);
 
     const fit = () => {
       const frame = frameRef.current;
@@ -223,19 +278,21 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           </a>
         </div>
         <iframe
-          // A new version reloads the frame; the server sends Cache-Control: no-store.
-          key={info.version}
+          // A new version reloads the frame, except one this frame's own line save made; the server sends
+          // Cache-Control: no-store.
+          key={frameVersion}
           ref={setFrame}
           name={HTMLIT_FRAME_NAME}
           data-testid="htmlit-deck-frame"
           title={info.title || 'html-it deck'}
-          src={`${htmlitFileUrl(sessionId, 'deck.html')}?v=${info.version}`}
+          src={`${htmlitFileUrl(sessionId, 'deck.html')}?v=${frameVersion}`}
           sandbox={HTMLIT_FRAME_SANDBOX}
           allow="fullscreen; clipboard-write"
           // The deck reports its toolbar's state only once Tellr asks.
           onLoad={() => send({ cmd: 'state' })}
           className="min-h-0 w-full flex-1 border-0 bg-white"
         />
+        <HtmlitLinesDrawer where={where} readOnly={readOnly} onSave={saveLine} />
       </div>
     );
   },

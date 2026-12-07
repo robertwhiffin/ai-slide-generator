@@ -80,14 +80,73 @@ export function withHome(url: string, home: string): string {
   return `${head}${head.includes('?') ? '&' : '?'}home=${encodeURIComponent(home)}${hash}`;
 }
 
+/**
+ * The presenter's Read aloud and notes editor (Tellr's presenter_line_edit.py kit patch) posts this to the window that
+ * opened it, and waits for HTMLIT_LINE_SAVED_TYPE.
+ */
+export const HTMLIT_LINE_EDIT_TYPE = 'htmlit:line-edit';
+export const HTMLIT_LINE_SAVED_TYPE = 'htmlit:line-saved';
+/** The presenter asks whether it may show its editor; Tellr answers HTMLIT_LINE_EDIT_OK_TYPE only for an editor. */
+export const HTMLIT_LINE_EDIT_ASK_TYPE = 'htmlit:line-edit-ask';
+export const HTMLIT_LINE_EDIT_OK_TYPE = 'htmlit:line-edit-ok';
+
+/** Saves one of a person's lines; rejects with a short, user-facing message. The deck frame registers it. */
+export type HtmlitLineSaver = (id: string, text: string) => Promise<void>;
+let lineSaver: HtmlitLineSaver | null = null;
+
+/** The deck frame on screen registers how a line is saved, and clears it (null) when it goes. */
+export function setHtmlitLineSaver(saver: HtmlitLineSaver | null): void {
+  lineSaver = saver;
+}
+
 /** The presenter Tellr opened last, and where its "deck: linked" goes. One at a time: a new Present replaces it. */
-let watched: { presenter: Window; homePath: string; onBack: (homePath: string) => void } | null = null;
+let watched: { presenter: Window; homePath: string; onBack: (homePath: string) => void; canEdit: boolean } | null =
+  null;
 let listening = false;
+
+function answerLineEdit(presenter: Window, id: string, text: string) {
+  const reply = (ok: boolean, error?: string) => {
+    // The presenter's origin is opaque, so only '*' reaches it; the answer carries no deck content.
+    try {
+      presenter.postMessage(
+        ok ? { type: HTMLIT_LINE_SAVED_TYPE, id, ok } : { type: HTMLIT_LINE_SAVED_TYPE, id, ok, error },
+        '*',
+      );
+    } catch {
+      // a closed presenter needs no answer
+    }
+  };
+  if (!lineSaver) {
+    reply(false, 'Open the deck in Tellr to edit it.');
+    return;
+  }
+  lineSaver(id, text).then(
+    () => reply(true),
+    (err: unknown) => reply(false, (err instanceof Error && err.message ? err.message : 'Could not save.').slice(0, 200)),
+  );
+}
 
 function onBackMessage(event: MessageEvent) {
   if (!watched || event.source !== watched.presenter) return;
-  const data = event.data as { type?: unknown } | null;
-  if (!data || typeof data !== 'object' || data.type !== HTMLIT_BACK_TYPE) return;
+  const data = event.data as { type?: unknown; id?: unknown; text?: unknown } | null;
+  if (!data || typeof data !== 'object') return;
+  if (data.type === HTMLIT_LINE_EDIT_ASK_TYPE) {
+    if (watched.canEdit) {
+      try {
+        watched.presenter.postMessage({ type: HTMLIT_LINE_EDIT_OK_TYPE, version: 1 }, '*');
+      } catch {
+        // a closed presenter needs no answer
+      }
+    }
+    return;
+  }
+  if (data.type === HTMLIT_LINE_EDIT_TYPE) {
+    if (watched.canEdit && typeof data.id === 'string' && typeof data.text === 'string') {
+      answerLineEdit(watched.presenter, data.id, data.text);
+    }
+    return;
+  }
+  if (data.type !== HTMLIT_BACK_TYPE) return;
   if (window.location.pathname === watched.homePath) return;
   watched.onBack(watched.homePath);
 }
@@ -100,8 +159,13 @@ export function stopWatchingPresenterBack(): void {
   }
 }
 
-function watchPresenterBack(presenter: Window, homePath: string, onBack: (homePath: string) => void) {
-  watched = { presenter, homePath, onBack };
+function watchPresenterBack(
+  presenter: Window,
+  homePath: string,
+  onBack: (homePath: string) => void,
+  canEdit: boolean,
+) {
+  watched = { presenter, homePath, onBack, canEdit };
   if (!listening) {
     window.addEventListener('message', onBackMessage);
     listening = true;
@@ -113,6 +177,11 @@ export interface PresentOptions {
   homePath: string;
   /** Opens `homePath` in Tellr; called when the presenter's "deck: linked" is clicked while Tellr shows another page. */
   onBack: (homePath: string) => void;
+  /**
+   * The person can edit this deck: Tellr answers the presenter's `htmlit:line-edit-ask`, so it shows its Read aloud
+   * and notes editor, and takes its `htmlit:line-edit` saves. The presenter's address does not change.
+   */
+  canEdit?: boolean;
 }
 
 export async function openHtmlitPresenter(
@@ -135,6 +204,6 @@ export async function openHtmlitPresenter(
   }
   // No noopener: html-it's presenter finds the deck through window.opener and the frame named htmlit-deck.
   const presenter = window.open(url, 'htmlit-presenter');
-  if (presenter && options) watchPresenterBack(presenter, options.homePath, options.onBack);
+  if (presenter && options) watchPresenterBack(presenter, options.homePath, options.onBack, !!options.canEdit);
   return presenter;
 }
