@@ -379,3 +379,67 @@ def test_the_definition_is_validated_and_fails_exactly_as_run_fails(make_loader,
     assert from_code_owned.value.code == from_run.value.code == expected_code
     assert adapter.calls == []
     assert sink.calls == []
+
+
+# --- final review M1: prompt_owner reaches the production log record --------
+
+
+def _logging_runtime(adapter, logger):
+    from src.services.agent_runtime_identity import LoggingAgentInvocationIdentitySink
+
+    content = _builder_content()
+    sink = LoggingAgentInvocationIdentitySink(logger=logger)
+    return AgentRuntime(
+        persisted_release_loader=_loader_for(content), model_adapter=adapter, identity_sink=sink
+    )
+
+
+def _emitted(record) -> set:
+    from tests.fixtures.log_records import STANDARD_LOG_RECORD_ATTRS
+
+    return {name for name in vars(record) if name not in STANDARD_LOG_RECORD_ATTRS}
+
+
+#: The success and error records of every other call (``test_persisted_agent_runtime.py``
+#: pins these exactly); a code-owned call adds ``prompt_owner`` and nothing else.
+_IDENTITY_AND_ERROR = {
+    "graph_version", "graph_release_id", "agent_key", "agent_definition_revision_id",
+    "content_hash", "outcome", "error_class",
+}
+
+
+def test_a_code_owned_call_logs_its_prompt_owner_on_success_and_error(caplog):
+    import logging
+
+    logger = logging.getLogger("test.htmlit.runtime.prompt_owner")
+    rt = _logging_runtime(FakeAdapter(answer=StoryAnswer(story={"title": "x"})), logger)
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        rt.run_code_owned_prompt("builder", 11, "PROMPT", StoryAnswer, CTX)
+    record = caplog.records[-1]
+    assert record.outcome == "success"
+    assert record.prompt_owner == "htmlit"
+    assert _emitted(record) == _IDENTITY_AND_ERROR | {"additional_field_names", "prompt_owner"}
+    assert not hasattr(record, "root_session_id") and not hasattr(record, "actor_session_id")
+
+    rt = _logging_runtime(FakeAdapter(unavailable=True), logger)
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        with pytest.raises(PinnedInvocationEndpointError):
+            rt.run_code_owned_prompt("builder", 11, "PROMPT", StoryAnswer, CTX)
+    record = caplog.records[-1]
+    assert record.outcome == "error"
+    assert record.prompt_owner == "htmlit"
+    assert _emitted(record) == _IDENTITY_AND_ERROR | {"prompt_owner"}
+
+
+def test_every_other_call_logs_no_prompt_owner(caplog):
+    import logging
+
+    from tests.fixtures.deterministic_model_adapter import DeterministicFakeModelAdapter
+
+    logger = logging.getLogger("test.htmlit.runtime.no_prompt_owner")
+    rt = _logging_runtime(DeterministicFakeModelAdapter(), logger)
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        rt.run("builder", 11, {"message": "m"}, AgentAssemblyContext(False))
+    record = caplog.records[-1]
+    assert not hasattr(record, "prompt_owner")
+    assert _emitted(record) == _IDENTITY_AND_ERROR | {"additional_field_names"}
