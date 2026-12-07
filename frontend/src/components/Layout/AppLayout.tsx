@@ -831,6 +831,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       setRevertTargetVersion(null);
       setLastSavedTime(new Date());
       setSessionsRefreshKey((k) => k + 1);
+      // A restore can put back an html-it deck's story (a new story version), and the frame is
+      // keyed on that version, so re-read the html-it block. The restore itself already
+      // succeeded: a failed re-read keeps the current frame rather than reporting a failed revert.
+      try {
+        const slides = await api.getSlides(sessionId);
+        setHtmlit(slides?.htmlit ?? null);
+      } catch (readErr) {
+        console.error('Failed to re-read the html-it deck after a revert:', readErr);
+      }
       await loadVersions();
     } catch (err) {
       console.error('Failed to revert:', err);
