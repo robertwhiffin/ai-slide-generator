@@ -806,7 +806,9 @@ def export_google_slides_from_htmlit(
             detail="Not authorized with Google. Complete the OAuth flow first.",
         )
 
-    story = htmlit_deck.load(request.session_id)
+    loaded = htmlit_deck.load(request.session_id)
+    # load() answers the stored row: the story sits under "story", beside its version.
+    story = loaded.get("story") if loaded else None
     if not story:
         raise HTTPException(status_code=404, detail="No html-it deck available")
     try:
