@@ -132,8 +132,11 @@ def _is_violation(text: str) -> bool:
 
 
 @pytest.fixture(scope="module")
-def server():
-    """Tellr's html-it route and security headers on a local port, plus the host page."""
+def server(browser):
+    """Tellr's html-it route and security headers on a local port, plus the host page.
+
+    It takes ``browser`` first, so where the browser checks skip (CI's unit job) no server
+    starts and no patch is held."""
     app = FastAPI()
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_api_route(
@@ -240,6 +243,17 @@ def _wait_linked(presenter) -> None:
     )
 
 
+def _click_in_toolbar(deck, selector: str) -> None:
+    """Click a deck toolbar button as a user does: point at the toolbar, then click.
+
+    html-it idles its toolbar 4 s after load, and an idle toolbar's buttons ignore the pointer
+    until the toolbar is hovered or holds focus (DEMO_DECK.html's ``.toolbar.idle`` rule and its
+    4000 ms timer). Playwright checks the hit target before it moves the mouse, so a bare click
+    on an idle button would wait out its timeout."""
+    deck.hover(".toolbar")
+    deck.click(selector)
+
+
 def _open_presenter_from_the_deck(server, browsing):
     """Open the presenter the way a user does in the deck: its own Present button, inside
     Tellr's frame."""
@@ -247,7 +261,7 @@ def _open_presenter_from_the_deck(server, browsing):
     page.goto(server + "/host")
     deck = _deck_frame(page)
     with browsing.context.expect_page() as popup:
-        deck.click("#btnPresent")
+        _click_in_toolbar(deck, "#btnPresent")
     presenter = popup.value
     presenter.wait_for_load_state("load")
     return page, deck, presenter
@@ -339,7 +353,7 @@ def test_builds_off_reads_each_topic_s_whole_slide_script(server, browsing):
     )
 
     assert deck.get_attribute("#btnBuilds", "aria-pressed") == "true"
-    deck.click("#btnBuilds")                       # Builds off
+    _click_in_toolbar(deck, "#btnBuilds")          # Builds off
     assert deck.get_attribute("#btnBuilds", "aria-pressed") == "false"
     for _ in range(index):
         # with Builds off, Down moves one whole topic (focus is on the deck's button)
