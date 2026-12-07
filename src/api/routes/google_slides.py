@@ -7,6 +7,7 @@ Credentials come from the global ``GoogleGlobalCredentials`` table;
 user tokens are stored per-user in the ``google_oauth_tokens`` table.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -19,6 +20,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from src.api.routes._htmlit_guard import refuse_if_htmlit
 from src.api.routes._authz import (
     _check_deck_permission_for_session,
     _require_export_job_access,
@@ -375,6 +377,7 @@ async def start_google_slides_export(
     """
     # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
     _check_deck_permission_for_session(request_body.session_id, PermissionLevel.CAN_VIEW)
+    await asyncio.to_thread(refuse_if_htmlit, request_body.session_id, export=True)
 
     from src.api.services.export_job_queue import (
         enqueue_export_job,
@@ -559,6 +562,7 @@ def export_google_slides_from_records(
     """
     # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    refuse_if_htmlit(request.session_id, export=True)
 
     try:
         auth = _get_auth(db)
@@ -640,6 +644,7 @@ def export_google_slides_from_huashu(
     """
     # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    refuse_if_htmlit(request.session_id, export=True)
 
     from src.services.pptx_from_html_huashu import (
         HuashuBusyError,
