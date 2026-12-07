@@ -87,6 +87,18 @@ def _drop_knitted_html(deck_dict: dict) -> None:
     deck_dict.pop("html_content", None)
 
 
+def _ensure_slides_key(deck_dict: dict) -> None:
+    """Give a deck dict bound for the browser a ``slides`` list.
+
+    ``SessionManager.get_slide_deck`` answers a deck row with no stored slides
+    (an html-it deck, or a slides deck between its architecture turn and its
+    first slide) without a ``slides`` key, and tests pin that key set. The
+    browser's ``SlideDeck`` type makes ``slides`` non-optional, so the slides
+    read adds the empty list here.
+    """
+    deck_dict.setdefault("slides", [])
+
+
 def _substitute_deck_images(deck_dict: dict, session_id: str) -> None:
     """Substitute {{image:ID}} + {{ds-asset:ID}} placeholders in a deck dict with
     base64 data URIs.
@@ -1097,6 +1109,7 @@ async def get_session_slides(session_id: str):
 
         if deck:
             _drop_knitted_html(deck)
+            _ensure_slides_key(deck)
             await asyncio.to_thread(_substitute_deck_images, deck, session_id)
 
         htmlit = await asyncio.to_thread(_htmlit_block, session_id)
