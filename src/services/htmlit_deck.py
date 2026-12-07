@@ -268,8 +268,11 @@ def _attr_of(tag: str, name: str) -> Optional[str]:
 
 
 def _topic_says(body: str, tid: str, attrs: str, saved: Dict[str, str]) -> str:
-    """The script the kit's own export puts in a topic's notes: the whole-slide script when the deck has one,
-    else each build's line in order and then the settled recap. A line the person saved wins over the deck's."""
+    """What the presenter reads for a topic on the settled view, which is the view exported: the settled script.
+    A topic with none reads its whole-slide script, else each build's line in order. A line the person saved wins."""
+    settled = saved.get(f"{tid}/settled") or _attr_of(attrs, "data-settled-say") or _attr_of(attrs, "data-settled-caption")
+    if settled:
+        return settled
     whole = saved.get(f"{tid}/whole") or _attr_of(attrs, "data-whole-say")
     if whole:
         return whole
@@ -287,9 +290,6 @@ def _topic_says(body: str, tid: str, attrs: str, saved: Dict[str, str]) -> str:
         text = saved.get(f"{tid}/{b}") or steps[b]
         if text and text not in parts:
             parts.append(text)
-    settled = saved.get(f"{tid}/settled") or _attr_of(attrs, "data-settled-say") or _attr_of(attrs, "data-settled-caption")
-    if settled and settled not in parts:
-        parts.append(settled)
     return "\n\n".join(parts)
 
 
