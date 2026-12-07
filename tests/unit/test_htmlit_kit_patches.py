@@ -18,7 +18,7 @@ import subprocess
 
 import pytest
 
-from scripts.html_it_kit_patches import host_toolbar, present_via_host, presenter_link
+from scripts.html_it_kit_patches import host_toolbar, present_via_host, presenter_line_edit, presenter_link
 from src.services import htmlit_deck
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -30,9 +30,10 @@ PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
     pytest.param(present_via_host, DECK, id="present_via_host"),
     pytest.param(presenter_link, PRESENTER, id="presenter_link"),
+    pytest.param(presenter_line_edit, PRESENTER, id="presenter_line_edit"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
-ORDER = (host_toolbar, present_via_host, presenter_link)
+ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit)
 
 
 def _upstream(rel: str) -> str:
