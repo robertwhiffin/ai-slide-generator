@@ -1776,6 +1776,9 @@ class SessionManager:
 
             if htmlit_story is not None:
                 slide_count = htmlit_deck.topic_count(htmlit_story)
+                # The copy's story lives in htmlit_decks; its deck row carries no
+                # story-bearing blob (see restore_version).
+                deck_json = None
 
             base_title = deck_owner.title or "Untitled"
             if title and title.strip():
@@ -3955,7 +3958,14 @@ class SessionManager:
                 deck = deck_owner.slide_deck
 
                 # --- deck-level columns ---
-                deck.deck_json = version.deck_json
+                # An html-it deck row never carries the story-bearing blob: its
+                # story lives in htmlit_decks, and save_story updates only the
+                # title and slide_count columns, so a blob here would go stale
+                # and the slides read (which prefers it) would serve it.
+                if htmlit_deck.STORY_KEY in deck_dict:
+                    deck.deck_json = None
+                else:
+                    deck.deck_json = version.deck_json
                 deck.verification_map = version.verification_map_json
                 deck.title = deck_dict.get("title")
                 deck.slide_count = deck_dict.get(

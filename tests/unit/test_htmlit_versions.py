@@ -413,3 +413,53 @@ def test_a_live_duplicate_counts_the_story_topics_not_the_source_deck_row(turn_e
     live = turn_env.duplicate()
 
     assert turn_env.deck_row(live)["slide_count"] == htmlit_deck.topic_count(POV)
+
+
+# ---------------------------------------------------------------------------
+# Final review I1: an html-it deck row never carries the story-bearing blob
+# ---------------------------------------------------------------------------
+def _slides_read(turn_env, sid: Optional[str] = None) -> Dict[str, Any]:
+    r = turn_env.client.get(f"/api/sessions/{sid or turn_env.sid}/slides")
+    assert r.status_code == 200, (r.status_code, r.text)
+    return r.json()
+
+
+def test_the_slides_read_after_restore_then_edit_reports_the_live_story(turn_env):
+    """Restore, then a later story write: the slides read's count and title are the
+    live story's, not the restored save point's (the restore left no blob behind)."""
+    assert htmlit_deck.topic_count(POV) != htmlit_deck.topic_count(DEMO)
+    assert POV["title"] != DEMO["title"]
+    turn_env.store(POV)
+    r = turn_env.create_version("pov")
+    assert r.status_code == 200, r.text
+    n = r.json()["version_number"]
+    turn_env.store(DEMO)
+
+    assert turn_env.restore(n).status_code == 200
+    assert turn_env.deck_row()["deck_json"] is None
+    turn_env.store(DEMO)
+
+    body = _slides_read(turn_env)
+    deck = body["slide_deck"]
+    assert turn_env.deck_row()["slide_count"] == htmlit_deck.topic_count(DEMO)
+    assert deck["slide_count"] == htmlit_deck.topic_count(DEMO)
+    assert deck["title"] == DEMO["title"]
+    assert htmlit_deck.STORY_KEY not in deck
+    assert body["htmlit"]["title"] == DEMO["title"]
+
+
+def test_a_duplicate_from_a_version_then_edit_reports_the_live_story(turn_env):
+    """The same for a copy made from a save point: its deck row has no blob, so a
+    later story write on the copy shows in its slides read."""
+    turn_env.store(POV)
+    r = turn_env.create_version("pov")
+    assert r.status_code == 200, r.text
+    copy = turn_env.duplicate(version_number=r.json()["version_number"])
+    assert turn_env.deck_row(copy)["deck_json"] is None
+
+    turn_env.store(DEMO, sid=copy)
+
+    deck = _slides_read(turn_env, copy)["slide_deck"]
+    assert deck["slide_count"] == htmlit_deck.topic_count(DEMO)
+    assert deck["title"] == DEMO["title"]
+    assert htmlit_deck.STORY_KEY not in deck
