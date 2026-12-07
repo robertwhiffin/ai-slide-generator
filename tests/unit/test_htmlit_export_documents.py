@@ -50,10 +50,18 @@ def test_each_document_carries_the_kit_capture_class_in_its_head() -> None:
 
 
 def test_the_chrome_the_kit_export_hides_is_hidden() -> None:
-    head = _head(htmlit_deck.export_documents(DEMO)[0]["html"])
+    doc = htmlit_deck.export_documents(DEMO)[0]["html"]
+    # Read only the block the export injects at the top of <head>: the kit's own print styles also hide these
+    # selectors with display:none!important, so a search of the whole head would pass with the export's rule gone.
+    start = doc.index("<head>") + len("<head>")
+    injected = doc[start : doc.index("</style>", start)]
+    hidden = {
+        sel.strip()
+        for rule in re.findall(r"([^{}<>]+)\{display:none!important\}", injected)
+        for sel in rule.split(",")
+    }
     for selector in (".toolbar", ".rail", ".dots", ".hint", ".notes", ".captionbar", ".edit-panel"):
-        assert selector in head
-    assert "display:none!important" in head
+        assert selector in hidden, selector
 
 
 def test_the_canvas_is_zoomed_to_the_sidecar_slide_size() -> None:
