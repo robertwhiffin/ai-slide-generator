@@ -3447,6 +3447,40 @@ class ChatService:
 
         return version_info
 
+    def fold_into_latest_save_point(
+        self,
+        session_id: str,
+        deck: SlideDeck,
+        *,
+        slide_number: int,
+    ) -> Dict[str, Any]:
+        """Fold a hand edit into the session's latest save point, in place.
+
+        Overwrites the latest save point's deck and verification map. When the
+        session has no save point yet, creates one described
+        ``Hand edits on slide {slide_number}`` (1-based). Never raises.
+
+        Returns:
+            Version info dictionary (empty if the fold failed).
+        """
+        try:
+            session_manager = get_session_manager()
+            version_number = session_manager.update_latest_version(
+                session_id=session_id,
+                deck_dict=deck.to_dict(),
+                verification_map=session_manager.get_verification_map(session_id),
+            )
+            if version_number is None:
+                return self.create_save_point(
+                    session_id=session_id,
+                    description=f"Hand edits on slide {slide_number}",
+                    deck=deck,
+                )
+            return {"version_number": version_number}
+        except Exception as e:
+            logger.warning(f"Failed to fold hand edit into save point: {e}")
+            return {}
+
     def _apply_slide_replacements(
         self,
         replacement_info: Dict[str, Any],
@@ -4021,15 +4055,13 @@ class ChatService:
             raise
         self._record_deck_version(session_id, save_result)
 
-        # Create save point immediately after persisting
+        # Fold the hand edit into the latest save point (creates the first one if none)
         try:
-            self.create_save_point(
-                session_id=session_id,
-                description=f"Edited text on slide {index + 1}",
-                deck=current_deck,
+            self.fold_into_latest_save_point(
+                session_id, current_deck, slide_number=index + 1
             )
         except Exception as e:
-            logger.warning(f"Failed to create save point (update_slide): {e}")
+            logger.warning(f"Failed to fold hand edit into save point (update_slide): {e}")
 
         logger.info(
             "Updated slide",

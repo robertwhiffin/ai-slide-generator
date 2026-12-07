@@ -110,7 +110,7 @@ GET /api/slides/versions?session_id=abc123
 Response:
 {
   "versions": [
-    {"version_number": 5, "description": "Edited text on slide 2", "created_at": "...", "slide_count": 4},
+    {"version_number": 5, "description": "Deleted slide 2", "created_at": "...", "slide_count": 4},
     {"version_number": 4, "description": "Generated 4 slide(s)", "created_at": "...", "slide_count": 4}
   ],
   "current_version": 5
@@ -135,7 +135,7 @@ Response:
 **Create save point:**
 ```json
 POST /api/slides/versions/create
-{ "session_id": "abc123", "description": "Edited text on slide 1" }
+{ "session_id": "abc123", "description": "Before restyling" }
 
 Response:
 { "version_number": 6, "description": "...", "created_at": "...", "slide_count": 4 }
@@ -230,7 +230,7 @@ Save points are created **on the backend** immediately after the deck is persist
 
 **Backend triggers** (in `ChatService`):
 - `send_message` / `send_message_streaming` -- after slide generation or chat-driven edits
-- `update_slide` -- after HTML panel edits
+- `update_slide` -- after hand edits on the stage. A hand edit does **not** create a save point: `fold_into_latest_save_point` overwrites the deck and verification map of the latest save point in place (`SessionManager.update_latest_version`; description, `created_at`, chat history and spec snapshot are unchanged). Only when the session has no save point does it create the first one, described "Hand edits on slide N". Rolling back to an earlier save point therefore keeps the hand edits made on top of it. The four slide-level hand operations (insert, delete, reorder, duplicate) still create their own save points.
 
 **Verification backfill:** Save points initially capture the deck without verification scores. After auto-verification completes, the frontend calls `POST /api/slides/versions/sync-verification` to retroactively update the latest save point's `verification_map_json` with current results. This two-phase approach ensures deck content is never lost due to timing issues while still preserving verification data.
 

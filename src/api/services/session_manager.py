@@ -3651,6 +3651,50 @@ class SessionManager:
                 "message_count": len(chat_history) if chat_history else 0,
             }
 
+    def update_latest_version(
+        self,
+        session_id: str,
+        deck_dict: Dict[str, Any],
+        verification_map: Optional[Dict[str, Any]] = None,
+    ) -> Optional[int]:
+        """Overwrite the deck and verification map of the session's latest save point in place.
+
+        Resolves the deck owner as ``create_version`` does, so a contributor's hand
+        save folds into the owner's save point. Only ``deck_json`` and
+        ``verification_map_json`` change; description, created_at, chat history and
+        the spec snapshot stay as they were.
+
+        Returns:
+            The version_number written, or None when the session has no versions.
+        """
+        with get_db_session() as db:
+            session = self._get_session_or_raise(db, session_id)
+            deck_owner = self._get_deck_owner_session(db, session)
+
+            version = (
+                db.query(SlideDeckVersion)
+                .filter(SlideDeckVersion.session_id == deck_owner.id)
+                .order_by(SlideDeckVersion.version_number.desc())
+                .first()
+            )
+            if not version:
+                return None
+
+            version.deck_json = json.dumps(deck_dict)
+            version.verification_map_json = (
+                json.dumps(verification_map) if verification_map else None
+            )
+            db.flush()
+
+            logger.info(
+                "Updated latest save point in place",
+                extra={
+                    "session_id": session_id,
+                    "version_number": version.version_number,
+                },
+            )
+            return version.version_number
+
     def update_version_verification(
         self,
         session_id: str,

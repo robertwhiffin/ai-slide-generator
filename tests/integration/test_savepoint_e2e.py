@@ -11,6 +11,13 @@ Key scenario:
     4. Panel-edit slide 3 (content change)   -> save point V3
     5. Assert V3 contains ALL three edits, V2 contains edits 1+2, etc.
 
+A hand edit (``PATCH /api/slides/{i}``) adds no save point of its own: it folds
+into the latest save point in place, and creates the first one only when the
+session has none (hand layout spec §6.10). So a save point also carries the hand
+edits made after it, until the next save point is taken; an earlier save point is
+never touched once a later one exists. Slide-level operations (reorder, delete,
+duplicate, insert) and ``POST /api/slides/versions/create`` still add one each.
+
 The LLM agent is mocked (we don't need real generation), but everything
 else runs through real services and a real (in-memory) database.
 
@@ -320,6 +327,9 @@ class TestSequentialEditsE2E:
 
         This is the exact bug scenario: in no-Genie mode, V3 would lose
         the edit from V1 (slide 2 color change).
+
+        Each hand edit also folds into the save point before it (spec §6.10):
+        V1 picks up the slide 1 edit and V2 the slide 3 edit.
         """
         session_id = _create_session(client)
         deck = _seed_deck(session_id)
@@ -351,16 +361,16 @@ class TestSequentialEditsE2E:
         v1_data = _preview_version(client, session_id, v1["version_number"])
         v1_slides = _get_version_slides(v1_data)
         assert len(v1_slides) == 3
-        assert v1_slides[0]["html"] == originals[0], "V1: slide 1 should be original"
+        assert v1_slides[0]["html"] == html_edit_2, "V1: the slide 1 hand edit folded into V1"
         assert v1_slides[1]["html"] == html_edit_1, "V1: slide 2 should have red-background"
-        assert v1_slides[2]["html"] == originals[2], "V1: slide 3 should be original"
+        assert v1_slides[2]["html"] == originals[2], "V1: slide 3 should be original (edited after V2)"
 
         v2_data = _preview_version(client, session_id, v2["version_number"])
         v2_slides = _get_version_slides(v2_data)
         assert len(v2_slides) == 3
         assert v2_slides[0]["html"] == html_edit_2, "V2: slide 1 should have bold-title"
         assert v2_slides[1]["html"] == html_edit_1, "V2: slide 2 MUST still have red-background (BUG if lost)"
-        assert v2_slides[2]["html"] == originals[2], "V2: slide 3 should be original"
+        assert v2_slides[2]["html"] == html_edit_3, "V2: the slide 3 hand edit folded into V2"
 
         v3_data = _preview_version(client, session_id, v3["version_number"])
         v3_slides = _get_version_slides(v3_data)
@@ -480,7 +490,11 @@ class TestVersionPreviewAndRestore:
     """Verify that previewing and restoring versions returns correct state."""
 
     def test_preview_earlier_version_shows_original(self, client, mock_user):
-        """Previewing V1 after additional edits should show V1's state."""
+        """Previewing V1 after additional edits should show V1's state.
+
+        V1's state is V1 plus the hand edits folded into it before V2 was taken
+        (spec §6.10); an edit made after V2 folds into V2 and never reaches V1.
+        """
         session_id = _create_session(client)
         deck = _seed_deck(session_id)
         originals = [s.html for s in deck.slides]
@@ -490,21 +504,28 @@ class TestVersionPreviewAndRestore:
         _edit_slide(client, session_id, 0, _marker("edit-1"))
         _edit_slide(client, session_id, 1, _marker("edit-2"))
         v2 = _create_savepoint(client, session_id, "Edited slides 1 and 2")
+        _edit_slide(client, session_id, 2, _marker("edit-3"))
 
-        # Preview V1 -- should show original state
+        # Preview V1 -- the hand edits made on top of it, nothing after V2
         v1_data = _preview_version(client, session_id, v1["version_number"])
         v1_slides = _get_version_slides(v1_data)
-        assert v1_slides[0]["html"] == originals[0], "V1 preview should show original slide 1"
-        assert v1_slides[1]["html"] == originals[1], "V1 preview should show original slide 2"
+        assert "edit-1" in v1_slides[0]["html"], "V1 preview should show edit-1 (folded into V1)"
+        assert "edit-2" in v1_slides[1]["html"], "V1 preview should show edit-2 (folded into V1)"
+        assert v1_slides[2]["html"] == originals[2], "V1 preview must not show an edit made after V2"
 
-        # Preview V2 -- should show both edits
+        # Preview V2 -- should show both edits, and the one folded in after it
         v2_data = _preview_version(client, session_id, v2["version_number"])
         v2_slides = _get_version_slides(v2_data)
         assert "edit-1" in v2_slides[0]["html"], "V2 should have edit-1"
         assert "edit-2" in v2_slides[1]["html"], "V2 should have edit-2"
+        assert "edit-3" in v2_slides[2]["html"], "V2 should have edit-3 (folded into V2)"
 
     def test_restore_then_edit_creates_correct_savepoint(self, client, mock_user):
-        """Restore to V1, then edit -> new V2 should have V1 state + edit."""
+        """Restore to V1, then edit -> new V2 should have V1 state + edit.
+
+        The edit made before V2 was taken folded into V1 (spec §6.10), so the
+        restore keeps it; the edit made after V2 folded into V2 and is discarded.
+        """
         session_id = _create_session(client)
         deck = _seed_deck(session_id)
         originals = [s.html for s in deck.slides]
@@ -513,6 +534,7 @@ class TestVersionPreviewAndRestore:
 
         _edit_slide(client, session_id, 0, _marker("v2-edit"))
         _create_savepoint(client, session_id, "V2 with edit")
+        _edit_slide(client, session_id, 2, _marker("after-v2"))
 
         # Restore to V1
         resp = client.post(
@@ -528,8 +550,9 @@ class TestVersionPreviewAndRestore:
 
         v_data = _preview_version(client, session_id, v_new["version_number"])
         v_slides = _get_version_slides(v_data)
-        assert v_slides[0]["html"] == originals[0], "Slide 1 should be V1 original (not V2 edit)"
+        assert v_slides[0]["html"] == _marker("v2-edit"), "Slide 1 should keep the edit folded into V1"
         assert v_slides[1]["html"] == post_restore_html, "Slide 2 should have post-restore edit"
+        assert v_slides[2]["html"] == originals[2], "Slide 3 should be V1 original (the edit after V2 is gone)"
 
 
 class TestLargerDeck:
@@ -725,7 +748,9 @@ class TestDeleteSlideRegressions:
 
     def test_save_point_version_numbers_after_delete_chain(self, client, mock_user):
         """Verify version numbers increment correctly through a delete+edit chain.
-        Backend auto-creates save points for each operation.
+        Backend auto-creates a save point for each slide-level operation; a hand
+        edit folds into the latest one, creating the first only when there is
+        none (spec §6.10).
         """
         session_id = _create_session(client)
         _seed_deck(session_id)
@@ -739,8 +764,16 @@ class TestDeleteSlideRegressions:
         versions = _list_versions(client, session_id)
         v_numbers = [v["version_number"] for v in versions["versions"]]
 
-        # Should have at least 4 auto-created save points (one per operation)
-        assert len(v_numbers) >= 4, f"Expected >=4 versions, got {len(v_numbers)}: {v_numbers}"
+        # Two auto-created save points: the first hand edit's and the delete's
+        descriptions = [v["description"] for v in versions["versions"]]
+        assert descriptions == ["Deleted slide 3", "Hand edits on slide 1"], (
+            f"Expected the delete and the first hand edit only, got {descriptions}"
+        )
+        latest_slides = _get_version_slides(
+            _preview_version(client, session_id, v_numbers[0])
+        )
+        assert "v-check-3" in latest_slides[0]["html"], "the last hand edit folded into the latest"
+        assert "v-check-2" in latest_slides[1]["html"], "earlier hand edits are kept"
         # Version numbers should be strictly increasing (newest first in list)
         assert v_numbers == sorted(v_numbers, reverse=True), (
             f"Version numbers should be strictly decreasing in newest-first list: {v_numbers}"

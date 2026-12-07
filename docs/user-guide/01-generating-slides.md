@@ -164,7 +164,7 @@ You can change text on a slide directly, without asking the assistant. Click the
 - **Text colour:** click the **A** in the bar to open the colour picker. Pick a colour on the square, set the hue and opacity with the sliders, type a hex value and press Enter, or click one of the deck's own colours under the picker. **Default** removes a colour you set.
 - **Lists:** press Enter in a bulleted list to start a new bullet. To remove an empty bullet, press Backspace.
 - **Cancelling:** press Escape to undo the changes in the box you are editing. A change you have already clicked away from is saved and stays.
-- **Undoing a saved change:** every saved edit creates a save point, listed as "Edited text on slide N". To go back, open the **Save Point** menu, pick the version you want, and choose **Revert to This Version**.
+- **Undoing a saved change:** a saved edit is folded into your latest save point rather than creating a new one, so going back to that save point keeps your edits. Inserting, deleting, reordering or duplicating a slide still creates its own save point. To go back, open the **Save Point** menu, pick the version you want, and choose **Revert to This Version**.
 - **When you cannot edit:** text cannot be edited while the assistant is working on the deck, or if you can only view the deck.
 - **Not editable:** charts, images and icons.
 
