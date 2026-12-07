@@ -29,7 +29,12 @@
  *     annotatePointables over the annotated slide (supervisor ruling X15), so pointables carry
  *     data-tellr-point. Every test written before Task 6 mounts without it, unchanged. The
  *     pointing tests are at the end of the file; their header lists their sources.
+ *   - Movable boxes (Task 5, ruling L17): `mountBridge` also takes `css` (the deck CSS, passed to
+ *     buildSlideDocument) and `layout` (after edit-ready, the page posts tellr:edit-layout
+ *     {enabled: true, scale: 1} and settles). Every earlier call mounts without them, unchanged.
+ *     The layout-mode tests are in the last describe block; its header lists their sources.
  */
+import { readFileSync } from 'node:fs';
 import { test, expect, type FrameLocator, type Page } from '@playwright/test';
 import { setupMocks } from '../helpers/setup-mocks';
 
@@ -83,7 +88,8 @@ type Msg = {
 
 /**
  * Builds a slide document and mounts it in a frame over the app page. With `points`, the
- * annotated slide also goes through pointing.ts's annotatePointables (X15).
+ * annotated slide also goes through pointing.ts's annotatePointables (X15). `css`, when given,
+ * is the deck CSS (buildSlideDocument's `css`, L17); without it the document is as before.
  */
 async function mountFrame(
   page: Page,
@@ -92,9 +98,10 @@ async function mountFrame(
   withBridge: boolean,
   left: number,
   points = false,
+  css?: string,
 ): Promise<void> {
   await page.evaluate(
-    async ({ frameId, slideHtml, withBridge, left, points }) => {
+    async ({ frameId, slideHtml, withBridge, left, points, css }) => {
       const sd = await import('/src/services/slideDocument.ts');
       const ie = await import('/src/services/inlineEdit.ts');
       let annotated = ie.annotateEditableUnits(slideHtml).html;
@@ -104,6 +111,7 @@ async function mountFrame(
       }
       const srcdoc = sd.buildSlideDocument(annotated, {
         ...(withBridge ? { includeEditBridge: true } : {}),
+        ...(css !== undefined ? { css } : {}),
         extraHeadStyle: sd.SLIDE_PREVIEW_RESET_STYLE,
       });
       const w = window as unknown as { __msgs?: unknown[] };
@@ -135,28 +143,34 @@ async function mountFrame(
         document.body.appendChild(after);
       }
     },
-    { frameId, slideHtml, withBridge, left, points },
+    { frameId, slideHtml, withBridge, left, points, css },
   );
 }
 
+/** Layout mode on and off, as the stage posts them (Task 5, L2). */
+const LAYOUT_ON = { type: 'tellr:edit-layout', enabled: true, scale: 1 };
+const LAYOUT_OFF = { type: 'tellr:edit-layout', enabled: false, scale: 1 };
+
 /**
  * Mounts the bridge frame and waits for the bridge to report ready. `points: true` annotates
- * pointables too (Task 6); without it the mount is exactly as before.
+ * pointables too (Task 6); without it the mount is exactly as before. `css` is the deck CSS and
+ * `layout: true` switches layout mode on from the page once the bridge is ready (Task 5, L17).
  */
 async function mountBridge(
   page: Page,
   slideHtml: string = FIXTURE,
-  opts: { points?: boolean } = {},
+  opts: { points?: boolean; css?: string; layout?: boolean } = {},
 ): Promise<FrameLocator> {
   await setupMocks(page);
   await page.goto('/');
-  await mountFrame(page, FRAME_ID, slideHtml, true, 0, opts.points ?? false);
+  await mountFrame(page, FRAME_ID, slideHtml, true, 0, opts.points ?? false, opts.css);
   const frame = page.frameLocator(`#${FRAME_ID}`);
   // Harness check first: the frame rendered the annotated slide. A failure after this line is
   // about the bridge, not the harness.
   await expect(frame.locator('[data-tellr-edit]').first()).toBeAttached();
   if (opts.points) await expect(frame.locator('[data-tellr-point]').first()).toBeAttached();
   await waitForMsg(page, 'tellr:edit-ready', isType('ready'));
+  if (opts.layout) await postFromParentAndSettle(page, frame, [LAYOUT_ON]);
   return frame;
 }
 
@@ -2183,5 +2197,1651 @@ test.describe('edit bridge: a bullet added in a pointed list carries no copied p
     await page.keyboard.type('New');
     await expect(frame.locator('li')).toHaveText(['One', 'New', 'Two']);
     expect(await sharedPointIds(frame)).toEqual([]);
+  });
+});
+
+// ── layout mode (movable boxes, Task 5) ───────────────────────────────────────
+//
+// With tellr:edit-layout {enabled: true} from the page, a press on a box selects it and a drag
+// moves it (live, through its `translate`); a click without a drag opens a text box after the
+// release; a drag on the background draws a rectangle; edit-measure, edit-apply and edit-open
+// serve the stage. Sources, in order of authority: the spec (§6.1–6.3, §6.6, §8), then
+// PLAN-CORRECTIONS C5, C12, C13, C15–C18, C32, the Addendum (Task 3) frame-sync item and the
+// Addendum (Task 4) "Owed by Task 5 (measurement)" item, then the task-5 brief (Step 1), then the
+// Task 5 supervisor rulings L1–L17. Each test name ends with its sources.
+//
+// Harness notes:
+//   - The frame sits at the page origin at scale 1, so a page coordinate is a slide px and a
+//     screen px (L3). Presses are on whole px.
+//   - Expected geometry is known from the fixture CSS or read from the frame's own boxes
+//     (getBoundingClientRect is the ground truth). Harness checks on it come first, so a failure
+//     after them is about the bridge.
+//   - flush() moves the pointer, which would drag while a button is held. flushFromFrame() posts
+//     a sentinel from inside the frame instead: everything the bridge posted before it has arrived
+//     once it has (one window, in order). It also works with a box open, where the bridge does not
+//     forward the wheel flush() relies on.
+
+type Point = { x: number; y: number };
+type Slide = { html: string; css: string };
+type Edges = { left: number; top: number; right: number; bottom: number };
+type MeasuredMsg = {
+  pointId: string;
+  rect: Rect;
+  offset: { left: number; top: number };
+  size: { width: number; height: number };
+  margin: { top: number; right: number; bottom: number; left: number };
+  border: { width: number; style: string };
+  position: string;
+  inFlow: boolean;
+  translate: number[];
+};
+
+/** A tests/fixtures/hand_layout file (L17). */
+function handFixture(name: string): string {
+  return readFileSync(new URL(`../../../tests/fixtures/hand_layout/${name}`, import.meta.url), 'utf8');
+}
+
+const FLOW_ROW: Slide = { html: handFixture('flow_row.html'), css: handFixture('flow_row.css') };
+const GANTT: Slide = { html: handFixture('gantt.html'), css: handFixture('gantt.css') };
+const POSITIONED_SECTION: Slide = {
+  html: handFixture('positioned_section.html'),
+  css: handFixture('positioned_section.css'),
+};
+
+// flow_row's row holds, in order: card, chev, card, chev, card, darrow, card. The second card
+// carries the deck's own inline `padding:12px`; the third holds img.ad-icon. The first card's
+// left edge is the slide's 88 px padding, and the row's right edge 1280 - 88.
+const CARD_1 = '.ad-row > .ad-card:nth-child(1)';
+const CHEV_1 = '.ad-row > .ad-chev:nth-child(2)';
+const CARD_2 = '.ad-row > .ad-card:nth-child(3)';
+const CHEV_2 = '.ad-row > .ad-chev:nth-child(4)';
+const CARD_3 = '.ad-row > .ad-card:nth-child(5)';
+const CARD_4 = '.ad-row > .ad-card:nth-child(7)';
+const CARD_2_STYLE = 'padding:12px';
+const BODY_TEXT = 'Every step keeps its lineage, so a bad prediction traces back to the rows that caused it.';
+const NOTE_TEXT = 'Timings are medians over the last 30 days.';
+
+// gantt: the first bar, in `.gantt-track{position:relative}` under `.gantt-bar{position:absolute;
+// top:50%;transform:translateY(-50%);height:22px}`, with the deck's inline left:0%.
+const GANTT_BAR = '.gantt > .gantt-row:nth-child(2) .gantt-bar';
+const GANTT_TRACK = '.gantt > .gantt-row:nth-child(2) > .gantt-track';
+
+/**
+ * Inline fixture for what the files lack (L17): a root with a border (C13), known margins, a
+ * hand translate on an element, an inline <svg> with a translate (C12), a % translate (L10).
+ * The root is 1280x720 at the origin (the frame contract), so its padding box is
+ * {10, 10, 1260, 700} and its content starts at (50, 40).
+ */
+const MEASURE: Slide = {
+  html:
+    '<div class="slide"><div class="m-margins">Margins</div>' +
+    '<div class="m-moved" style="translate: 13px -3px" data-tellr-hand="translate">Moved</div>' +
+    '<div class="m-wrap"><svg class="m-icon" width="40" height="30" style="translate: 7px 5px">' +
+    '<rect width="40" height="30" fill="#2563eb"></rect></svg></div>' +
+    '<div class="m-pct">Percent</div></div>',
+  css:
+    '.slide{display:block;border:10px solid #333333;padding:30px 40px}' +
+    '.m-margins{margin:7px 11px 13px 17px;height:20px}' +
+    '.m-moved{width:120px;height:30px}' +
+    '.m-wrap{position:relative;width:200px;height:60px;padding:5px;border:2px solid #999999}' +
+    '.m-icon{display:block}' +
+    '.m-pct{width:200px;height:40px;translate:10% 25%}',
+};
+
+/**
+ * Inline fixture for the Addendum (Task 4) owed cases: a cell under a static table (its
+ * offsetParent is the td, which does not contain an absolute copy) and a child of a transformed
+ * box (the box is the containing block). The root has no border or padding, at the origin.
+ */
+const OWED: Slide = {
+  html:
+    '<div class="slide"><div class="o-tf"><div class="o-in">Inside</div></div>' +
+    '<table class="o-table"><tbody><tr><td><div class="o-cell" style="translate: 4px 2px">Cell</div>' +
+    '</td></tr></tbody></table></div>',
+  css:
+    '.slide{display:block}' +
+    '.o-tf{transform:translateX(20px);padding:9px;margin-top:20px}' +
+    '.o-in{height:20px}' +
+    '.o-table{border-collapse:collapse;margin:30px 0 0 30px}' +
+    '.o-table td{padding:6px}' +
+    '.o-cell{width:100px;height:20px}',
+};
+
+/** A slide with no .slide: the root is <body> (L11). Its child is stretched by the frame contract. */
+const BODY_ROOT: Slide = {
+  html: '<div class="b-wrap"><div class="b-box">Box</div></div>',
+  css: '.b-box{margin:12px;width:100px;height:40px}',
+};
+
+const ZERO_MARGIN = { top: 0, right: 0, bottom: 0, left: 0 };
+const NO_BORDER = { width: 0, style: 'none' };
+const FRAME_ROOT = { rect: { x: 0, y: 0, width: 1280, height: 720 }, positioned: true };
+
+async function mountLayout(page: Page, slide: Slide): Promise<FrameLocator> {
+  return mountBridge(page, slide.html, { points: true, css: slide.css, layout: true });
+}
+
+/** The same slide with layout mode left off. */
+async function mountPlain(page: Page, slide: Slide): Promise<FrameLocator> {
+  return mountBridge(page, slide.html, { points: true, css: slide.css });
+}
+
+function at(x: number, y: number): Point {
+  return { x: Math.round(x), y: Math.round(y) };
+}
+
+function near(actual: number, expected: number, tolerance: number, what: string): void {
+  expect(Math.abs(actual - expected), `${what}: got ${actual}, expected ${expected} (±${tolerance})`).toBeLessThanOrEqual(
+    tolerance,
+  );
+}
+
+/** A point in the element's own top-left padding, so a press there is on the element itself. */
+async function paddingPoint(frame: FrameLocator, selector: string, inset = 8): Promise<Point> {
+  const r = await rectOf(frame, selector);
+  return at(r.x + inset, r.y + inset);
+}
+
+/** A point on `word` in the element's text: just inside its first letter, or at its middle. */
+async function pointOnText(
+  frame: FrameLocator,
+  selector: string,
+  word: string,
+  where: 'start' | 'middle' = 'start',
+): Promise<Point> {
+  const p = await frame
+    .locator(selector)
+    .first()
+    .evaluate(
+      (el, { word, where }) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const index = node.nodeValue!.indexOf(word);
+          if (index < 0) continue;
+          const range = document.createRange();
+          range.setStart(node, index);
+          range.setEnd(node, index + (where === 'start' ? 1 : word.length));
+          const r = range.getBoundingClientRect();
+          return { x: where === 'start' ? r.left + 1 : r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+        return null;
+      },
+      { word, where },
+    );
+  expect(p, `"${word}" is in the text of ${selector}`).not.toBeNull();
+  return at(p!.x, p!.y);
+}
+
+/**
+ * Harness check: a press at p lands on `selector`, that is the element under p, or the nearest
+ * pointable around it, is that element (L4f's P). With null, on the slide background.
+ */
+async function expectPressOn(frame: FrameLocator, p: Point, selector: string | null): Promise<void> {
+  const ok = await frame.locator('body').evaluate(
+    (_body, { p, selector }) => {
+      const hit = document.elementFromPoint(p.x, p.y);
+      const pointable = hit?.closest('[data-tellr-point]') ?? null;
+      return selector === null ? hit !== null && pointable === null : pointable === document.querySelector(selector);
+    },
+    { p, selector },
+  );
+  expect(ok, `a press at (${p.x}, ${p.y}) lands on ${selector ?? 'the slide background'}`).toBe(true);
+}
+
+/** Presses at `from`, moves to `to` in `steps`, and releases there unless `release` is false. */
+async function drag(
+  page: Page,
+  from: Point,
+  to: Point,
+  opts: { steps?: number; release?: boolean } = {},
+): Promise<void> {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: opts.steps ?? 10 });
+  if (opts.release !== false) await page.mouse.up();
+}
+
+/** Holds the keys (e.g. 'Shift', 'ControlOrMeta') for the mouse events in `body`. */
+async function withKeys(page: Page, keys: string[], body: () => Promise<void>): Promise<void> {
+  for (const key of keys) await page.keyboard.down(key);
+  try {
+    await body();
+  } finally {
+    for (const key of [...keys].reverse()) await page.keyboard.up(key);
+  }
+}
+
+/** flush() that never moves the pointer and works with a box open (see the block header). */
+async function flushFromFrame(page: Page, frame: FrameLocator): Promise<number> {
+  const token = `frame-flush-${Math.random().toString(36).slice(2)}`;
+  const from = (await msgs(page)).length;
+  await frame
+    .locator('body')
+    .evaluate((_body, t) => window.parent.postMessage({ type: 'test:frame-flush', token: t }, '*'), token);
+  return (
+    await waitForMsg(page, 'the frame flush sentinel', (m) => m.type === 'test:frame-flush' && m.token === token, from)
+  ).index;
+}
+
+async function computedOf(frame: FrameLocator, selector: string, property: string): Promise<string> {
+  return frame
+    .locator(selector)
+    .first()
+    .evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), property);
+}
+
+async function selectedText(frame: FrameLocator): Promise<string> {
+  return frame.locator('body').evaluate(() => getSelection()?.toString() ?? '');
+}
+
+function layoutChanges(all: Msg[]): Msg[] {
+  return all.filter(isType('layout-change'));
+}
+
+async function editIdOf(frame: FrameLocator, selector: string): Promise<string> {
+  const id = await frame.locator(selector).first().getAttribute('data-tellr-edit');
+  expect(id, `${selector} should be an edit unit`).not.toBeNull();
+  return id!;
+}
+
+/**
+ * An edit-layout-change {kind: 'move'} holding exactly these items, in this order: each with its
+ * element's point id, its box now (after the release) and exactly `{translate}` as its styles.
+ */
+async function expectMove(
+  frame: FrameLocator,
+  change: Msg,
+  expected: Array<{ selector: string; translate: string }>,
+): Promise<void> {
+  expect(Object.keys(change).sort(), 'edit-layout-change keys').toEqual(['items', 'kind', 'type']);
+  expect(change.kind, 'edit-layout-change kind').toBe('move');
+  const items = change.items as Array<Record<string, unknown>>;
+  const ids: string[] = [];
+  for (const e of expected) ids.push(await pointIdOf(frame, e.selector));
+  expect(items.map((item) => item.pointId), 'the moved elements, in order').toEqual(ids);
+  for (const [i, e] of expected.entries()) {
+    expect(Object.keys(items[i]).sort(), `${e.selector}: item keys`).toEqual(['pointId', 'rect', 'styles']);
+    expect(items[i].styles, `${e.selector}: styles`).toEqual({ translate: e.translate });
+    expectRect(items[i].rect, await rectOf(frame, e.selector), `${e.selector} after the release`);
+  }
+}
+
+/** Posts edit-measure from the page and returns the frame's edit-measured with that seq. */
+async function measure(page: Page, seq: number, ids: string[]): Promise<Msg> {
+  const from = (await msgs(page)).length;
+  await postFromParent(page, { type: 'tellr:edit-measure', seq, ids });
+  return (await waitForMsg(page, `edit-measured with seq ${seq}`, (m) => isType('measured')(m) && m.seq === seq, from))
+    .msg;
+}
+
+/** One Measured, field by field. Offsets and sizes allow the integer rounding of offset*. */
+function expectMeasured(actual: unknown, expected: MeasuredMsg, what: string): void {
+  const m = actual as MeasuredMsg;
+  expect(Object.keys(m).sort(), `${what}: keys`).toEqual(
+    ['border', 'inFlow', 'margin', 'offset', 'pointId', 'position', 'rect', 'size', 'translate'],
+  );
+  expect(m.pointId, `${what}: pointId`).toBe(expected.pointId);
+  expectRect(m.rect, expected.rect, what);
+  expect(Object.keys(m.offset).sort(), `${what}: offset keys`).toEqual(['left', 'top']);
+  near(m.offset.left, expected.offset.left, 0.75, `${what}: offset.left`);
+  near(m.offset.top, expected.offset.top, 0.75, `${what}: offset.top`);
+  expect(Object.keys(m.size).sort(), `${what}: size keys`).toEqual(['height', 'width']);
+  near(m.size.width, expected.size.width, 0.75, `${what}: size.width`);
+  near(m.size.height, expected.size.height, 0.75, `${what}: size.height`);
+  expect(m.margin, `${what}: margin`).toEqual(expected.margin);
+  expect(Object.keys(m.border).sort(), `${what}: border keys`).toEqual(['style', 'width']);
+  near(m.border.width, expected.border.width, 0.01, `${what}: border.width`);
+  expect(m.border.style, `${what}: border.style`).toBe(expected.border.style);
+  expect(m.position, `${what}: position`).toBe(expected.position);
+  expect(m.inFlow, `${what}: inFlow`).toBe(expected.inFlow);
+  expect(m.translate, `${what}: translate`).toHaveLength(2);
+  near(m.translate[0], expected.translate[0], 0.01, `${what}: translate[0]`);
+  near(m.translate[1], expected.translate[1], 0.01, `${what}: translate[1]`);
+}
+
+/**
+ * L7's containment rule applied to the frame's own boxes: the point ids of the pointables wholly
+ * inside `r` (edges inclusive) with no pointable ancestor also wholly inside, in document order.
+ * The tests also pin what this gives by hand, so it is a check on the fixture geometry.
+ */
+async function outermostInside(frame: FrameLocator, r: Edges): Promise<string[]> {
+  return frame.locator('body').evaluate((_body, r) => {
+    const inside = (el: Element) => {
+      if (el.getClientRects().length === 0) return false;
+      const b = el.getBoundingClientRect();
+      return b.left >= r.left && b.top >= r.top && b.right <= r.right && b.bottom <= r.bottom;
+    };
+    const all = Array.from(document.querySelectorAll('[data-tellr-point]'));
+    return all
+      .filter((el) => inside(el) && !all.some((a) => a !== el && a.contains(el) && inside(a)))
+      .map((el) => el.getAttribute('data-tellr-point')!);
+  }, r);
+}
+
+async function slideAttr(frame: FrameLocator, selector: string, name: string): Promise<string | null> {
+  return frame.locator(selector).first().evaluate((el, n) => el.getAttribute(n), name);
+}
+
+test.describe('edit bridge: layout mode (movable boxes, Task 5)', () => {
+  // ── moving ──
+
+  test('drags a box by 100 px (brief Step 1, L4f, L6, C5)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_1);
+    const before = await rectOf(frame, CARD_1);
+    const press = await paddingPoint(frame, CARD_1);
+    await expectPressOn(frame, press, CARD_1);
+    expect(await slideAttr(frame, CARD_1, 'style')).toBeNull();
+    const from = (await msgs(page)).length;
+
+    await drag(page, press, at(press.x + 100, press.y));
+    const { msg: change } = await waitForMsg(page, 'edit-layout-change for the card', isType('layout-change'), from);
+    // C5: the posted value is the canonical string the bridge computed.
+    await expectMove(frame, change, [{ selector: CARD_1, translate: '100px 0px' }]);
+    // L6: the card keeps its live position, moved by exactly 100 through `translate`.
+    const after = await rectOf(frame, CARD_1);
+    near(after.x, before.x + 100, 0.01, 'the card x after the drag');
+    near(after.y, before.y, 0.01, 'the card y after the drag');
+    expect(await computedOf(frame, CARD_1, 'translate')).toMatch(/^100px( 0px)?$/);
+    expect(await computedOf(frame, CARD_1, 'transform')).toBe('none');
+
+    await flush(page);
+    const posted = (await msgs(page)).slice(from);
+    expect(layoutChanges(posted)).toHaveLength(1);
+    // The press posted its plain edit-point (L4); nothing opened, committed or ended.
+    expect(withPoints(posted)).toEqual([`point:${cardId}`]);
+    const point = posted.find(isType('point'))!;
+    expect(point).toMatchObject({ pointId: cardId, additive: false });
+    expectRect(point.rect, before, 'the pressed card');
+    expect(await editables(frame)).toEqual([]);
+  });
+
+  test('a drag past the frame edge stops at the edge (L6)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const first = await rectOf(frame, CARD_1);
+    const last = await rectOf(frame, CARD_4);
+    const footer = await rectOf(frame, '.footer');
+    // Harness: flow_row.css puts these edges 88 px from the left and right and 28 px from the
+    // bottom of the 1280x720 frame.
+    near(first.x, 88, 0.01, 'the first card left edge');
+    near(last.x + last.width, 1192, 0.05, 'the last card right edge');
+    near(footer.y + footer.height, 692, 0.01, 'the footer bottom edge');
+
+    // 150 px left from the first card's right padding: it stops at the left edge.
+    let from = (await msgs(page)).length;
+    const leftPress = at(first.x + first.width - 10, first.y + 8);
+    await expectPressOn(frame, leftPress, CARD_1);
+    await drag(page, leftPress, at(leftPress.x - 150, leftPress.y));
+    let { msg } = await waitForMsg(page, 'edit-layout-change for the first card', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: CARD_1, translate: '-88px 0px' }]);
+    near((await rectOf(frame, CARD_1)).x, 0, 0.01, 'the first card at the left edge');
+
+    // 150 px right from the last card: it stops at the right edge.
+    from = (await msgs(page)).length;
+    const rightPress = at(last.x + 10, last.y + 8);
+    await expectPressOn(frame, rightPress, CARD_4);
+    await drag(page, rightPress, at(rightPress.x + 150, rightPress.y));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the last card', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: CARD_4, translate: '88px 0px' }]);
+    const lastAfter = await rectOf(frame, CARD_4);
+    near(lastAfter.x + lastAfter.width, 1280, 0.5, 'the last card at the right edge');
+
+    // 30 px down from the footer's text (a text box): it stops at the bottom edge, and opens no box.
+    from = (await msgs(page)).length;
+    const downPress = await pointOnText(frame, '.footer', 'Meridian');
+    await expectPressOn(frame, downPress, '.footer');
+    await drag(page, downPress, at(downPress.x, downPress.y + 30));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the footer', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: '.footer', translate: '0px 28px' }]);
+    const footerAfter = await rectOf(frame, '.footer');
+    near(footerAfter.y + footerAfter.height, 720, 0.01, 'the footer at the bottom edge');
+    await flush(page);
+    expect(lifecycle(await msgs(page))).toEqual([]);
+  });
+
+  test('moves the pointed set together (brief Step 1, L5)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const firstId = await pointIdOf(frame, CARD_1);
+    const thirdId = await pointIdOf(frame, CARD_3);
+    const firstBefore = await rectOf(frame, CARD_1);
+    const thirdBefore = await rectOf(frame, CARD_3);
+
+    // ⌘/Ctrl-click both: additive points, no box and no move (L4d).
+    let from = (await msgs(page)).length;
+    for (const selector of [CARD_1, CARD_3]) {
+      const p = await paddingPoint(frame, selector);
+      await expectPressOn(frame, p, selector);
+      await withKeys(page, ['ControlOrMeta'], () => page.mouse.click(p.x, p.y));
+    }
+    await flush(page);
+    const clicks = (await msgs(page)).slice(from);
+    expect(clicks.filter(isType('point')).map((m) => [m.pointId, m.additive])).toEqual([
+      [firstId, true],
+      [thirdId, true],
+    ]);
+    expect(layoutChanges(clicks)).toEqual([]);
+    expect(lifecycle(clicks)).toEqual([]);
+    // The stage answers with the pointed set (listed last first, as a stage may keep it).
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [thirdId, firstId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([firstId, thirdId]));
+
+    // One drag of the third card moves both by the same amount, in document order.
+    from = (await msgs(page)).length;
+    const press = await paddingPoint(frame, CARD_3);
+    await drag(page, press, at(press.x + 100, press.y), { release: false });
+    // L5: the stage's answer to the press, arriving mid-gesture, changes the outlines, never the
+    // targets.
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-pointed', ids: [thirdId] }]);
+    await page.mouse.up();
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the pointed set', isType('layout-change'), from);
+    await expectMove(frame, msg, [
+      { selector: CARD_1, translate: '100px 0px' },
+      { selector: CARD_3, translate: '100px 0px' },
+    ]);
+    near((await rectOf(frame, CARD_1)).x, firstBefore.x + 100, 0.01, 'the first card moved with the third');
+    near((await rectOf(frame, CARD_3)).x, thirdBefore.x + 100, 0.01, 'the third card');
+    expect(await pointedOn(frame)).toEqual(asPointed([thirdId]));
+  });
+
+  test('a drag outside the pointed set moves that element alone; a press inside a pointed element moves the set; nested targets keep only the outermost (brief, L5, L6)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const firstId = await pointIdOf(frame, CARD_1);
+    const thirdId = await pointIdOf(frame, CARD_3);
+    const titleId = await pointIdOf(frame, `${CARD_1} > .ad-card-title`);
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [firstId, thirdId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([firstId, thirdId]));
+
+    // The second card is not pointed: it moves alone.
+    let from = (await msgs(page)).length;
+    const second = await paddingPoint(frame, CARD_2);
+    await drag(page, second, at(second.x + 40, second.y));
+    let { msg } = await waitForMsg(page, 'edit-layout-change for the second card', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: CARD_2, translate: '40px 0px' }]);
+
+    // A press on the first card's title text: the card around it is pointed, so the set moves,
+    // and the title is not a target of its own. No box opens.
+    from = (await msgs(page)).length;
+    const onTitle = await pointOnText(frame, `${CARD_1} > .ad-card-title`, 'Ingest');
+    await expectPressOn(frame, onTitle, `${CARD_1} > .ad-card-title`);
+    await drag(page, onTitle, at(onTitle.x + 20, onTitle.y));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the set', isType('layout-change'), from));
+    await expectMove(frame, msg, [
+      { selector: CARD_1, translate: '20px 0px' },
+      { selector: CARD_3, translate: '20px 0px' },
+    ]);
+
+    // Pointed: the first card and its own title. Only the card moves, and from where it is (t0).
+    await postFromParent(page, { type: 'tellr:edit-pointed', ids: [titleId, firstId] });
+    await expect.poll(() => pointedOn(frame)).toEqual(asPointed([firstId, titleId]));
+    from = (await msgs(page)).length;
+    const first = await paddingPoint(frame, CARD_1);
+    await drag(page, first, at(first.x + 30, first.y));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for the first card', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: CARD_1, translate: '50px 0px' }]);
+    await flush(page);
+    expect(lifecycle(await msgs(page))).toEqual([]);
+  });
+
+  test('a drag adds to the translate the element already has, in px or in % (L6, L10)', async ({ page }) => {
+    const frame = await mountLayout(page, MEASURE);
+    // Harness: .m-moved carries the hand translate 13px -3px; .m-pct the deck's 10% 25% of
+    // its 200x40 box, which is 20px 10px.
+    expect(await computedOf(frame, '.m-moved', 'translate')).toBe('13px -3px');
+    expect(await computedOf(frame, '.m-pct', 'translate')).toBe('10% 25%');
+
+    let from = (await msgs(page)).length;
+    const moved = await pointOnText(frame, '.m-moved', 'Moved');
+    await drag(page, moved, at(moved.x + 30, moved.y + 5));
+    let { msg } = await waitForMsg(page, 'edit-layout-change for .m-moved', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: '.m-moved', translate: '43px 2px' }]);
+
+    from = (await msgs(page)).length;
+    const pct = await pointOnText(frame, '.m-pct', 'Percent');
+    await drag(page, pct, at(pct.x + 30, pct.y + 5));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change for .m-pct', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: '.m-pct', translate: '50px 15px' }]);
+  });
+
+  test("keeps the deck's own transform when moved (brief Step 1, Review Focus 1, L6)", async ({ page }) => {
+    const frame = await mountLayout(page, GANTT);
+    const before = await rectOf(frame, GANTT_BAR);
+    // Harness: the deck's translateY(-50%) of the 22 px bar, and no translate yet.
+    expect(await computedOf(frame, GANTT_BAR, 'transform')).toBe('matrix(1, 0, 0, 1, 0, -11)');
+    expect(await computedOf(frame, GANTT_BAR, 'translate')).toBe('none');
+    const press = await pointOnText(frame, GANTT_BAR, 'Migration', 'middle');
+    await expectPressOn(frame, press, GANTT_BAR);
+    const from = (await msgs(page)).length;
+
+    await drag(page, press, at(press.x + 100, press.y + 20));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the bar', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: GANTT_BAR, translate: '100px 20px' }]);
+    expect(await computedOf(frame, GANTT_BAR, 'transform')).toBe('matrix(1, 0, 0, 1, 0, -11)');
+    expect(await computedOf(frame, GANTT_BAR, 'translate')).toBe('100px 20px');
+    const after = await rectOf(frame, GANTT_BAR);
+    near(after.x, before.x + 100, 0.01, 'the bar x');
+    near(after.y, before.y + 20, 0.01, 'the bar y');
+    await flush(page);
+    expect(lifecycle(await msgs(page))).toEqual([]); // the bar is a text box; a drag opens none
+  });
+
+  test('a drag on text does not open a box (brief Step 1, L4f)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const press = await pointOnText(frame, '.ad-note', 'medians');
+    await expectPressOn(frame, press, '.ad-note');
+    const from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 40, press.y + 20));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the note', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: '.ad-note', translate: '40px 20px' }]);
+    await flush(page);
+    expect(lifecycle((await msgs(page)).slice(from))).toEqual([]);
+    expect(await editables(frame)).toEqual([]);
+    expect(await selectedText(frame)).toBe(''); // the press selected no text either
+  });
+
+  test('dragging an image moves it, and never starts a native image drag (L4)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const img = await rectOf(frame, '.ad-icon');
+    const press = at(img.x + img.width / 2, img.y + img.height / 2);
+    await expectPressOn(frame, press, '.ad-icon');
+    // L4: in layout mode a dragstart outside the open box is default-prevented.
+    const notPrevented = await frame
+      .locator('.ad-icon')
+      .evaluate((el) => el.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true })));
+    expect(notPrevented, 'dispatchEvent returns false once a dragstart is default-prevented').toBe(false);
+
+    await recordDefaultPrevented(frame, ['dragstart']);
+    const from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 60, press.y));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the image', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: '.ad-icon', translate: '60px 0px' }]);
+    expect((await prevented(frame)).filter(([, , wasPrevented]) => !wasPrevented)).toEqual([]);
+  });
+
+  test("a slide script never sees a drag as a click (L4)", async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    // The slide's own script listens for clicks on a card and on the slide.
+    await frame.locator('body').evaluate((_body, selector) => {
+      const w = window as unknown as { __clicks: string[] };
+      w.__clicks = [];
+      document.querySelector(selector)!.addEventListener('click', () => w.__clicks.push('card'));
+      document.querySelector('.slide')!.addEventListener('click', () => w.__clicks.push('slide'));
+    }, CARD_1);
+    const clicks = () =>
+      frame.locator('body').evaluate(() => (window as unknown as { __clicks: string[] }).__clicks.slice());
+
+    let from = (await msgs(page)).length;
+    const press = await paddingPoint(frame, CARD_1);
+    await drag(page, press, at(press.x + 50, press.y));
+    await waitForMsg(page, 'edit-layout-change for the card', isType('layout-change'), from);
+    from = (await msgs(page)).length;
+    const row = await rectOf(frame, '.ad-row');
+    await drag(page, at(60, row.y - 10), at(1212, row.y + row.height + 10));
+    await waitForMsg(page, 'edit-marquee', isType('marquee'), from);
+    await flush(page);
+    expect(await clicks()).toEqual([]);
+
+    // Control: a click with no drag still reaches the slide's script.
+    const card = await paddingPoint(frame, CARD_1);
+    await page.mouse.click(card.x, card.y);
+    await expect.poll(clicks).toEqual(['card', 'slide']);
+  });
+
+  test('a drag starts after 4 screen px from the press, which is 8 slide px at scale 0.5 (L3, L2)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const before = await rectOf(frame, CARD_1);
+    const press = await paddingPoint(frame, CARD_1);
+
+    // 3 px: a click. Nothing moves and no move is posted.
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 3, press.y), { steps: 3 });
+    await flush(page);
+    expect(layoutChanges((await msgs(page)).slice(from))).toEqual([]);
+    expect(await slideAttr(frame, CARD_1, 'style')).toBeNull();
+    expectRect(await rectOf(frame, CARD_1), before, 'card 1 after a 3 px press');
+
+    // 3 px across and 3 px down is 4.24 px from the press (Euclidean): a move.
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 3, press.y + 3), { steps: 3 });
+    let { msg } = await waitForMsg(page, 'edit-layout-change after a 3+3 px drag', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: CARD_1, translate: '3px 3px' }]);
+
+    // Scale 0.5 (a repeat enabled: true updates it): 6 slide px is 3 screen px, a click.
+    await postFromParentAndSettle(page, frame, [{ ...LAYOUT_ON, scale: 0.5 }]);
+    const moved = await paddingPoint(frame, CARD_1);
+    from = (await msgs(page)).length;
+    await drag(page, moved, at(moved.x + 6, moved.y), { steps: 6 });
+    await flush(page);
+    expect(layoutChanges((await msgs(page)).slice(from))).toEqual([]);
+
+    // Back at scale 1, the same 6 px is a move.
+    await postFromParentAndSettle(page, frame, [LAYOUT_ON]);
+    from = (await msgs(page)).length;
+    await drag(page, moved, at(moved.x + 6, moved.y), { steps: 6 });
+    ({ msg } = await waitForMsg(page, 'edit-layout-change after a 6 px drag at scale 1', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: CARD_1, translate: '9px 3px' }]);
+  });
+
+  test('a drag brought back to where it started restores the element exactly and posts nothing (L6)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe(CARD_2_STYLE);
+    const before = await rectOf(frame, CARD_2);
+    const press = await paddingPoint(frame, CARD_2);
+    const from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 50, press.y + 10), { release: false });
+    near((await rectOf(frame, CARD_2)).x, before.x + 50, 0.01, 'the card follows the pointer');
+    await page.mouse.move(press.x, press.y, { steps: 5 });
+    await page.mouse.up();
+    await flush(page);
+    expect(layoutChanges((await msgs(page)).slice(from))).toEqual([]);
+    // The snapshot, byte for byte: not a CSSOM reserialisation such as "padding: 12px; translate: 0px;".
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe(CARD_2_STYLE);
+    expectRect(await rectOf(frame, CARD_2), before, 'card 2 after the round trip');
+  });
+
+  test('switching layout mode off mid-drag restores the element and posts nothing (brief Step 1, spec §6.1, L8)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    // One element with a style attribute of its own (the deck's padding:12px), one with none.
+    const cases = [
+      { selector: CARD_2, style: CARD_2_STYLE as string | null, press: await paddingPoint(frame, CARD_2) },
+      { selector: '.ad-note', style: null, press: await pointOnText(frame, '.ad-note', 'medians') },
+    ];
+    for (const c of cases) {
+      expect(await slideAttr(frame, c.selector, 'style'), `${c.selector}: style before`).toBe(c.style);
+      await expectPressOn(frame, c.press, c.selector);
+      const before = await rectOf(frame, c.selector);
+      const from = (await msgs(page)).length;
+      await drag(page, c.press, at(c.press.x + 60, c.press.y + 10), { release: false });
+      near((await rectOf(frame, c.selector)).x, before.x + 60, 0.01, `${c.selector} follows the pointer`);
+
+      await postFromParentAndSettle(page, frame, [LAYOUT_OFF]);
+      // Exactly as before: the attribute text (or no attribute at all), and the box.
+      expect(await slideAttr(frame, c.selector, 'style'), `${c.selector}: style after the cancel`).toBe(c.style);
+      expectRect(await rectOf(frame, c.selector), before, `${c.selector} after the cancel`);
+      await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+
+      await page.mouse.up(); // the coming release does nothing
+      await flush(page);
+      const posted = (await msgs(page)).slice(from);
+      expect(layoutChanges(posted), `${c.selector}: no edit-layout-change`).toEqual([]);
+      expect(lifecycle(posted), `${c.selector}: no box opened`).toEqual([]);
+      expect(await editables(frame)).toEqual([]);
+      expect(await slideAttr(frame, c.selector, 'style'), `${c.selector}: style after the release`).toBe(c.style);
+      await postFromParentAndSettle(page, frame, [LAYOUT_ON]);
+    }
+  });
+
+  // ── clicks, text and keys ──
+
+  test('click without drag opens the box after release, caret at the click (brief Step 1, L4f)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const unit = await editIdOf(frame, '.ad-body');
+    const bodyId = await pointIdOf(frame, '.ad-body');
+    const p = await pointOnText(frame, '.ad-body', 'prediction');
+    await expectPressOn(frame, p, '.ad-body');
+    await page.mouse.move(p.x, p.y);
+    const from = (await msgs(page)).length;
+
+    await page.mouse.down();
+    await flushFromFrame(page, frame);
+    const pressed = (await msgs(page)).slice(from);
+    expect(pressed.filter(isType('start')), 'no box opens on the press').toEqual([]);
+    expect(withPoints(pressed)).toEqual([`point:${bodyId}`]);
+    expect(await editables(frame)).toEqual([]);
+
+    await page.mouse.up();
+    await waitForMsg(page, 'edit-start for the p after the release', isType('start', unit), from);
+    await expect(frame.locator('.ad-body')).toBeFocused();
+    await page.keyboard.type('X');
+    await expect.poll(() => innerHtml(frame, '.ad-body')).toBe(BODY_TEXT.replace('prediction', 'Xprediction'));
+    await flushFromFrame(page, frame);
+    expect(layoutChanges(await msgs(page))).toEqual([]);
+  });
+
+  test('double-click selects a word (brief Step 1, C32)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const unit = await editIdOf(frame, '.ad-body');
+    const word = await pointOnText(frame, '.ad-body', 'lineage', 'middle');
+    await page.mouse.dblclick(word.x, word.y);
+    await waitForMsg(page, 'edit-start for the p', isType('start', unit));
+    await expect(frame.locator('.ad-body')).toHaveAttribute('contenteditable', 'true');
+    await expect.poll(() => selectedText(frame)).toBe('lineage');
+    await flushFromFrame(page, frame);
+    const all = await msgs(page);
+    expect(lifecycle(all)).toEqual([`start:${unit}`]); // one box, opened once
+    expect(layoutChanges(all)).toEqual([]);
+  });
+
+  test('shift-click is additive outside the open box and extends the text selection inside it (brief Step 1, C16, L4c, L4d)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const unit = await editIdOf(frame, '.ad-body');
+    const bodyId = await pointIdOf(frame, '.ad-body');
+    const cardId = await pointIdOf(frame, CARD_1);
+    const caret = await pointOnText(frame, '.ad-body', 'prediction');
+    await page.mouse.click(caret.x, caret.y);
+    await waitForMsg(page, 'edit-start for the p', isType('start', unit));
+    await expect(frame.locator('.ad-body')).toBeFocused();
+
+    // Inside the open box: a plain point, and the browser extends the selection to the click.
+    let from = (await msgs(page)).length;
+    const to = await pointOnText(frame, '.ad-body', 'traces');
+    await withKeys(page, ['Shift'], () => page.mouse.click(to.x, to.y));
+    await expect.poll(() => selectedText(frame)).toBe('prediction ');
+    const { msg: inside } = await waitForMsg(page, 'edit-point for the shift-click inside', isType('point'), from);
+    expect(inside).toMatchObject({ pointId: bodyId, additive: false });
+    expect(await editables(frame)).toEqual(['p=true']);
+
+    // Outside it: additive; the box closes (nothing typed, so no commit) and none opens.
+    from = (await msgs(page)).length;
+    const card = await paddingPoint(frame, CARD_1);
+    await withKeys(page, ['Shift'], () => page.mouse.click(card.x, card.y));
+    await waitForMsg(page, 'edit-end for the p', isType('end', unit), from);
+    await flush(page);
+    let after = (await msgs(page)).slice(from);
+    expect(withPoints(after)).toEqual([`point:${cardId}`, `end:${unit}`]);
+    expect(after.find(isType('point'))).toMatchObject({ pointId: cardId, additive: true });
+    expect(await editables(frame)).toEqual([]);
+
+    // A Shift press never starts a move (L4d).
+    const before = await rectOf(frame, CARD_1);
+    from = (await msgs(page)).length;
+    await withKeys(page, ['Shift'], () => drag(page, card, at(card.x + 80, card.y)));
+    await flush(page);
+    after = (await msgs(page)).slice(from);
+    expect(layoutChanges(after)).toEqual([]);
+    expect(after.filter(isType('point')).map((m) => m.additive)).toEqual([true]);
+    expectRect(await rectOf(frame, CARD_1), before, 'card 1 after a Shift drag');
+  });
+
+  test('ctrl-click prevents the context menu (brief Step 1, L14)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    await recordDefaultPrevented(frame, ['contextmenu']);
+    const card = await paddingPoint(frame, CARD_1);
+    // Ctrl-click opens the context menu on macOS (Chrome fires contextmenu for it there); Ctrl
+    // with the right button fires it on every platform.
+    await withKeys(page, ['Control'], async () => {
+      await page.mouse.click(card.x, card.y);
+      await page.mouse.click(card.x, card.y, { button: 'right' });
+    });
+    await expect.poll(async () => (await prevented(frame)).length).toBeGreaterThan(0);
+    expect((await prevented(frame)).every(([type, , wasPrevented]) => type === 'contextmenu' && wasPrevented)).toBe(
+      true,
+    );
+    const ctrlMenus = (await prevented(frame)).length;
+
+    // A plain right-click in an open box keeps the browser's menu (L14), and the box stays open.
+    const unit = await editIdOf(frame, '.ad-body');
+    const word = await pointOnText(frame, '.ad-body', 'lineage', 'middle');
+    await page.mouse.click(word.x, word.y);
+    await waitForMsg(page, 'edit-start for the p', isType('start', unit));
+    await page.mouse.click(word.x, word.y, { button: 'right' });
+    await expect.poll(async () => (await prevented(frame)).length).toBe(ctrlMenus + 1);
+    expect((await prevented(frame))[ctrlMenus]).toEqual(['contextmenu', '', false]);
+    expect(await editables(frame)).toEqual(['p=true']);
+  });
+
+  test('with no box open, layout mode also default-prevents Delete, Backspace and ⌘/Ctrl+D, and still forwards every key (L14)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    // The frame needs focus with no box open: open a box with a click, then Escape.
+    const unit = await editIdOf(frame, '.ad-note');
+    const p = await pointOnText(frame, '.ad-note', 'medians');
+    await page.mouse.click(p.x, p.y);
+    await waitForMsg(page, 'edit-start for the note', isType('start', unit));
+    await expect(frame.locator('.ad-note')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await waitForMsg(page, 'edit-end for the note', isType('end', unit));
+
+    await recordDefaultPrevented(frame, ['keydown']);
+    const pressKeys = async (keys: Array<{ press: string; key: string }>) => {
+      for (const { press, key } of keys) {
+        const from = (await msgs(page)).length;
+        await page.keyboard.press(press);
+        await waitForMsg(page, `edit-key for ${press}`, (m) => isType('key')(m) && m.key === key, from);
+      }
+    };
+    // A chord's own modifier keydowns ('Control', 'Shift', ...) are recorded too; leave them out.
+    const MODIFIERS = ['Control', 'Meta', 'Shift', 'Alt'];
+    const keydowns = async () =>
+      (await prevented(frame))
+        .filter(([, key]) => !MODIFIERS.includes(key))
+        .map(([, key, wasPrevented]) => [key, wasPrevented]);
+    const on = [
+      { press: 'Delete', key: 'Delete', prevented: true },
+      { press: 'Backspace', key: 'Backspace', prevented: true },
+      { press: 'Control+d', key: 'd', prevented: true },
+      { press: 'Meta+d', key: 'd', prevented: true },
+      { press: 'Control+Shift+D', key: 'D', prevented: true },
+      { press: 'ArrowLeft', key: 'ArrowLeft', prevented: true }, // NAV_KEYS, as today
+      { press: 'd', key: 'd', prevented: false },
+      { press: 'Shift+D', key: 'D', prevented: false },
+      { press: 'a', key: 'a', prevented: false },
+    ];
+    await pressKeys(on);
+    expect(await keydowns()).toEqual(on.map(({ key, prevented: p }) => [key, p]));
+
+    // Layout mode off: the keys behave as today (only NAV_KEYS are default-prevented).
+    await postFromParentAndSettle(page, frame, [LAYOUT_OFF]);
+    const seen = (await keydowns()).length;
+    const off = [
+      { press: 'Delete', key: 'Delete', prevented: false },
+      { press: 'Backspace', key: 'Backspace', prevented: false },
+      { press: 'Control+d', key: 'd', prevented: false },
+      { press: 'Meta+d', key: 'd', prevented: false },
+      { press: 'ArrowLeft', key: 'ArrowLeft', prevented: true },
+    ];
+    await pressKeys(off);
+    expect((await keydowns()).slice(seen)).toEqual(off.map(({ key, prevented: p }) => [key, p]));
+  });
+
+  test('the open box has a 6 px grab band that moves it, committing it first (brief, L4b, L9)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const unit = await editIdOf(frame, '.ad-body');
+    const bodyId = await pointIdOf(frame, '.ad-body');
+    const calloutId = await pointIdOf(frame, '.ad-callout');
+    const caret = await pointOnText(frame, '.ad-body', 'prediction');
+    await page.mouse.click(caret.x, caret.y);
+    await waitForMsg(page, 'edit-start for the p', isType('start', unit));
+    await expect(frame.locator('.ad-body')).toBeFocused();
+    await page.keyboard.type('Z');
+    await expect.poll(() => innerHtml(frame, '.ad-body')).toContain('Zprediction');
+
+    // L9: while the box is open, the overlay holds the band's four strips.
+    const overlay = frame.locator('body > [data-tellr-overlay]');
+    await expect(overlay).toHaveCount(1);
+    await expect(overlay.locator('[data-tellr-band]')).toHaveCount(4);
+    const box = await rectOf(frame, '.ad-body');
+    const onBand = at(box.x + box.width / 2, box.y - 3);
+    const hit = await frame.locator('body').evaluate((_body, p) => {
+      const top = document.elementFromPoint(p.x, p.y);
+      const below = document.elementsFromPoint(p.x, p.y).find((el) => el.hasAttribute('data-tellr-point'));
+      return { band: !!top && top.hasAttribute('data-tellr-band'), below: below?.getAttribute('data-tellr-point') ?? null };
+    }, onBand);
+    // Harness: under the band, a press there would be on the callout's padding.
+    expect(hit.below).toBe(calloutId);
+    expect(hit.band, 'the point 3 px above the open box is on the band').toBe(true);
+
+    let from = (await msgs(page)).length;
+    await drag(page, onBand, at(onBand.x, onBand.y + 40));
+    const { msg } = await waitForMsg(page, 'edit-layout-change for the open box', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: '.ad-body', translate: '0px 40px' }]);
+    let after = (await msgs(page)).slice(from);
+    // The press points at the open box (not the callout), then commits it, and opens none.
+    expect(withPoints(after)).toEqual([`point:${bodyId}`, `commit:${unit}`, `end:${unit}`]);
+    expect(after.find(isType('point'))).toMatchObject({ pointId: bodyId, additive: false });
+    expect(after.find(isType('commit', unit))!.html).toContain('Zprediction');
+    await expect(overlay.locator('[data-tellr-band]')).toHaveCount(0);
+    expect(await editables(frame)).toEqual([]);
+
+    // A press on the band released without moving: nothing more, and no box opens.
+    const again = await pointOnText(frame, '.ad-body', 'prediction');
+    from = (await msgs(page)).length;
+    await page.mouse.click(again.x, again.y);
+    await waitForMsg(page, 'edit-start for the p again', isType('start', unit), from);
+    const moved = await rectOf(frame, '.ad-body');
+    from = (await msgs(page)).length;
+    const band = at(moved.x + moved.width / 2, moved.y - 3);
+    await page.mouse.click(band.x, band.y);
+    await waitForMsg(page, 'edit-end for the p', isType('end', unit), from);
+    await flush(page);
+    after = (await msgs(page)).slice(from);
+    expect(withPoints(after)).toEqual([`point:${bodyId}`, `end:${unit}`]);
+    expect(layoutChanges(after)).toEqual([]);
+    expect(await editables(frame)).toEqual([]);
+  });
+
+  // ── the marquee ──
+
+  test("marquee around the flow row posts the row's outermost elements (brief Step 1, L7)", async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const rowId = await pointIdOf(frame, '.ad-row');
+    const row = await rectOf(frame, '.ad-row');
+    const title = await rectOf(frame, '.ad-title');
+    const callout = await rectOf(frame, '.ad-callout');
+    // Harness: the gap above the row (the title's 36 px margin) and below it (the callout's 32 px)
+    // is background, so a rectangle can start and end there around the row alone.
+    const start = at(60, row.y - 10);
+    const end = at(row.x + row.width + 20, row.y + row.height + 10);
+    expect(start.y).toBeGreaterThan(title.y + title.height);
+    expect(end.y).toBeLessThan(callout.y);
+    await expectPressOn(frame, start, null);
+    await expectPressOn(frame, end, null);
+    const whole = { left: start.x, top: start.y, right: end.x, bottom: end.y };
+    expect(await outermostInside(frame, whole)).toEqual([rowId]);
+
+    // Around the whole row, no modifier: the row alone (all else in it has the row around it).
+    let from = (await msgs(page)).length;
+    await drag(page, start, end, { release: false });
+    const drawn = frame.locator('body > [data-tellr-overlay] [data-tellr-marquee]');
+    await expect(drawn).toHaveCount(1);
+    const box = await drawn.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    });
+    for (const edge of ['left', 'top', 'right', 'bottom'] as const) {
+      near(box[edge], whole[edge], 2.5, `the drawn rectangle's ${edge}`);
+    }
+    await page.mouse.up();
+    let { msg } = await waitForMsg(page, 'edit-marquee around the row', isType('marquee'), from);
+    expect(msg).toEqual({ type: 'tellr:edit-marquee', ids: [rowId], additive: false });
+    await expect(frame.locator('[data-tellr-marquee]')).toHaveCount(0);
+
+    // Cutting the row through the third card's left edge, Shift held: the boxes wholly inside,
+    // in document order, and not the row or the third card.
+    const third = await rectOf(frame, CARD_3);
+    const cutEnd = at(third.x + 10, end.y);
+    const cutIds: string[] = [];
+    for (const s of [CARD_1, CHEV_1, CARD_2, CHEV_2]) cutIds.push(await pointIdOf(frame, s));
+    expect(await outermostInside(frame, { ...whole, right: cutEnd.x })).toEqual(cutIds);
+    from = (await msgs(page)).length;
+    await withKeys(page, ['Shift'], () => drag(page, start, cutEnd));
+    ({ msg } = await waitForMsg(page, 'edit-marquee cutting the row', isType('marquee'), from));
+    expect(msg).toEqual({ type: 'tellr:edit-marquee', ids: cutIds, additive: true });
+
+    // ⌘/Ctrl held, drawn from the bottom-right corner up: the rectangle is normalised.
+    from = (await msgs(page)).length;
+    await withKeys(page, ['ControlOrMeta'], () => drag(page, end, start));
+    ({ msg } = await waitForMsg(page, 'edit-marquee drawn backwards', isType('marquee'), from));
+    expect(msg).toEqual({ type: 'tellr:edit-marquee', ids: [rowId], additive: true });
+
+    // A background press that never passes the threshold posts nothing more (as today).
+    from = (await msgs(page)).length;
+    await page.mouse.click(start.x, start.y);
+    await flush(page);
+    const tail = (await msgs(page)).slice(from);
+    expect(tail.filter(isType('marquee'))).toEqual([]);
+    expect(withPoints(tail)).toEqual(['point:null']);
+    expect(layoutChanges(await msgs(page))).toEqual([]);
+  });
+
+  // ── measure ──
+
+  test('measure answers getBoundingClientRect, offsets, margins and root: flow_row under its absolute .slide (brief Step 1, L11)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const card1 = await rectOf(frame, CARD_1);
+    const card2 = await rectOf(frame, CARD_2);
+    const eyebrow = await rectOf(frame, '.ad-eyebrow');
+    const title = await rectOf(frame, '.ad-title');
+    const note = await rectOf(frame, '.ad-note');
+    // Harness: the slide sits at the frame origin with no border, so its padding edge is (0, 0)
+    // and an offset is the box's own position. Its cards start at its 88 px padding.
+    near(card1.x, 88, 0.01, 'the first card x');
+    near(eyebrow.y, 72, 0.01, 'the eyebrow y');
+    const cardBorder = await computedOf(frame, CARD_1, 'border-top-width');
+    expect(cardBorder).toMatch(/^1(\.5)?px$/); // the deck's 1.5px, as the browser snaps it
+    const ids = {
+      card1: await pointIdOf(frame, CARD_1),
+      card2: await pointIdOf(frame, CARD_2),
+      eyebrow: await pointIdOf(frame, '.ad-eyebrow'),
+      title: await pointIdOf(frame, '.ad-title'),
+      note: await pointIdOf(frame, '.ad-note'),
+    };
+
+    // Unknown ids (one not even a valid selector fragment) are skipped; the rest keep ids order.
+    const msg = await measure(page, 7, [ids.card2, '999', ids.card1, 'x"]', ids.eyebrow, ids.title, ids.note]);
+    expect(Object.keys(msg).sort()).toEqual(['items', 'root', 'seq', 'type']);
+    expect(msg.seq).toBe(7);
+    expect(msg.root).toEqual(FRAME_ROOT);
+    const items = msg.items as MeasuredMsg[];
+    expect(items.map((m) => m.pointId)).toEqual([ids.card2, ids.card1, ids.eyebrow, ids.title, ids.note]);
+    const card = { width: parseFloat(cardBorder), style: 'solid' };
+    const flow = { position: 'static', inFlow: true, translate: [0, 0] };
+    expectMeasured(items[0], {
+      pointId: ids.card2, rect: card2, offset: { left: card2.x, top: card2.y },
+      size: { width: card2.width, height: card2.height }, margin: ZERO_MARGIN, border: card, ...flow,
+    }, 'card 2');
+    expectMeasured(items[1], {
+      pointId: ids.card1, rect: card1, offset: { left: 88, top: card1.y },
+      size: { width: card1.width, height: card1.height }, margin: ZERO_MARGIN, border: card, ...flow,
+    }, 'card 1');
+    expectMeasured(items[2], {
+      pointId: ids.eyebrow, rect: eyebrow, offset: { left: 88, top: 72 },
+      size: { width: eyebrow.width, height: eyebrow.height }, margin: { top: 0, right: 0, bottom: 8, left: 0 },
+      border: NO_BORDER, ...flow,
+    }, 'the eyebrow');
+    expectMeasured(items[3], {
+      pointId: ids.title, rect: title, offset: { left: 88, top: title.y },
+      size: { width: title.width, height: title.height }, margin: { top: 0, right: 0, bottom: 36, left: 0 },
+      border: NO_BORDER, ...flow,
+    }, 'the title');
+    expectMeasured(items[4], {
+      pointId: ids.note, rect: note, offset: { left: 88, top: note.y },
+      size: { width: note.width, height: note.height }, margin: { top: 16, right: 0, bottom: 0, left: 0 },
+      border: NO_BORDER, ...flow,
+    }, 'the note');
+
+    // At most the first 20 present, in ids order.
+    const every = await frame.locator('[data-tellr-point]').evaluateAll((els) => els.map((el) => el.getAttribute('data-tellr-point')!));
+    expect(every).toHaveLength(24);
+    const reversed = [...every].reverse();
+    const capped = await measure(page, 8, reversed);
+    expect((capped.items as MeasuredMsg[]).map((m) => m.pointId)).toEqual(reversed.slice(0, 20));
+  });
+
+  test("measure answers getBoundingClientRect, offsets, margins and root: a gantt bar's offset is its layout top, before the deck's translateY(-50%) (brief Step 1, L11, Review Focus 1)", async ({ page }) => {
+    const frame = await mountLayout(page, GANTT);
+    const barId = await pointIdOf(frame, GANTT_BAR);
+    const bar = await rectOf(frame, GANTT_BAR);
+    const track = await frame.locator(GANTT_TRACK).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, clientLeft: el.clientLeft, clientTop: el.clientTop, clientHeight: el.clientHeight };
+    });
+    // Harness: top:50% of the track's 52 px puts the bar's layout top at 26 inside the track's
+    // padding box, and left:0% at 0. The deck's translateY(-50%) of the 22 px bar lifts its box
+    // 11 px, so a reading from the rect would give 15.
+    expect(track.clientHeight).toBe(52);
+    near(bar.height, 22, 0.01, 'the bar height');
+    near(bar.y - (track.top + track.clientTop), 15, 0.01, "the bar's box top inside the track");
+    near(bar.x - (track.left + track.clientLeft), 0, 0.01, "the bar's box left inside the track");
+
+    const msg = await measure(page, 3, [barId]);
+    expect(msg.root).toEqual(FRAME_ROOT);
+    // translate is [0, 0]: the deck's transform is not a translate.
+    expectMeasured((msg.items as MeasuredMsg[])[0], {
+      pointId: barId, rect: bar, offset: { left: 0, top: 26 }, size: { width: bar.width, height: 22 },
+      margin: ZERO_MARGIN, border: NO_BORDER, position: 'absolute', inFlow: false, translate: [0, 0],
+    }, 'the gantt bar');
+  });
+
+  test('measure answers getBoundingClientRect, offsets, margins and root: a bordered root, known margins, a hand translate, an inline svg and a % translate (brief Step 1, L10, L11, C12, C13)', async ({ page }) => {
+    const frame = await mountLayout(page, MEASURE);
+    // Harness: every box where MEASURE's CSS puts it (content from (50, 40), the root's padding
+    // edge at (10, 10)), and the svg has no offsetWidth (C12).
+    expectRect(await rectOf(frame, '.slide'), { x: 0, y: 0, width: 1280, height: 720 }, 'the root border box');
+    const boxes = {
+      margins: await rectOf(frame, '.m-margins'),
+      moved: await rectOf(frame, '.m-moved'),
+      icon: await rectOf(frame, '.m-icon'),
+      pct: await rectOf(frame, '.m-pct'),
+    };
+    expectRect(boxes.margins, { x: 67, y: 47, width: 1152, height: 20 }, '.m-margins');
+    expectRect(boxes.moved, { x: 63, y: 77, width: 120, height: 30 }, '.m-moved (translated 13, -3)');
+    expectRect(boxes.icon, { x: 64, y: 122, width: 40, height: 30 }, 'the svg (translated 7, 5)');
+    expectRect(boxes.pct, { x: 70, y: 194, width: 200, height: 40 }, '.m-pct (translated 20, 10)');
+    expect(await frame.locator('.m-icon').evaluate((el) => (el as unknown as { offsetWidth?: number }).offsetWidth)).toBeUndefined();
+    const ids = {
+      margins: await pointIdOf(frame, '.m-margins'),
+      moved: await pointIdOf(frame, '.m-moved'),
+      icon: await pointIdOf(frame, '.m-icon'),
+      pct: await pointIdOf(frame, '.m-pct'),
+    };
+
+    const msg = await measure(page, 11, [ids.margins, ids.moved, ids.icon, ids.pct]);
+    // C13: the root's padding box, not its border box.
+    expect(msg.root).toEqual({ rect: { x: 10, y: 10, width: 1260, height: 700 }, positioned: true });
+    const items = msg.items as MeasuredMsg[];
+    expect(items.map((m) => m.pointId)).toEqual([ids.margins, ids.moved, ids.icon, ids.pct]);
+    const flow = { border: NO_BORDER, position: 'static', inFlow: true };
+    expectMeasured(items[0], {
+      pointId: ids.margins, rect: boxes.margins, offset: { left: 57, top: 37 }, size: { width: 1152, height: 20 },
+      margin: { top: 7, right: 11, bottom: 13, left: 17 }, translate: [0, 0], ...flow,
+    }, '.m-margins');
+    // The offset is the layout box's, without the element's own translate.
+    expectMeasured(items[1], {
+      pointId: ids.moved, rect: boxes.moved, offset: { left: 40, top: 70 }, size: { width: 120, height: 30 },
+      margin: ZERO_MARGIN, translate: [13, -3], ...flow,
+    }, '.m-moved');
+    // C12: the svg's size from its box, its offset from .m-wrap's padding box (its containing
+    // block), without its translate.
+    expectMeasured(items[2], {
+      pointId: ids.icon, rect: boxes.icon, offset: { left: 5, top: 5 }, size: { width: 40, height: 30 },
+      margin: ZERO_MARGIN, translate: [7, 5], ...flow,
+    }, 'the svg');
+    // L10: 10% of 200 and 25% of 40.
+    expectMeasured(items[3], {
+      pointId: ids.pct, rect: boxes.pct, offset: { left: 40, top: 174 }, size: { width: 200, height: 40 },
+      margin: ZERO_MARGIN, translate: [20, 10], ...flow,
+    }, '.m-pct');
+  });
+
+  test('measure answers getBoundingClientRect, offsets, margins and root: a cell under a static table and a child of a transformed box (Addendum (Task 4), L11)', async ({ page }) => {
+    const frame = await mountLayout(page, OWED);
+    const cell = await rectOf(frame, '.o-cell');
+    const inner = await rectOf(frame, '.o-in');
+    // Harness: the table starts at (30, 88) and its td pads 6 px, so the cell's layout box is at
+    // (36, 94), shown at (40, 96) by its translate. The cell's offsetParent is the td, which is
+    // static: the containing block is the root, whose padding edge is (0, 0). The transformed box
+    // is shown 20 px right of its layout position; its child sits 9 px inside its padding edge.
+    expectRect(cell, { x: 40, y: 96, width: 100, height: 20 }, 'the cell');
+    expect(await frame.locator('.o-cell').evaluate((el) => (el as HTMLElement).offsetParent?.localName)).toBe('td');
+    expectRect(inner, { x: 29, y: 29, width: 1262, height: 20 }, 'the child of the transformed box');
+    const cellId = await pointIdOf(frame, '.o-cell');
+    const innerId = await pointIdOf(frame, '.o-in');
+
+    const msg = await measure(page, 12, [cellId, innerId]);
+    expect(msg.root).toEqual(FRAME_ROOT);
+    const items = msg.items as MeasuredMsg[];
+    const flow = { margin: ZERO_MARGIN, border: NO_BORDER, position: 'static', inFlow: true };
+    // Not offsetLeft/Top (6, 6 from the td).
+    expectMeasured(items[0], {
+      pointId: cellId, rect: cell, offset: { left: 36, top: 94 }, size: { width: 100, height: 20 },
+      translate: [4, 2], ...flow,
+    }, 'the cell under a static table');
+    // From the transformed box's padding edge, not from the root (29, 29).
+    expectMeasured(items[1], {
+      pointId: innerId, rect: inner, offset: { left: 9, top: 9 }, size: { width: 1262, height: 20 },
+      translate: [0, 0], ...flow,
+    }, 'the child of the transformed box');
+  });
+
+  test('measure answers getBoundingClientRect, offsets, margins and root: on a slide with no .slide the root is the frame, and edit-apply never touches <body> (L11, L12, Addendum (Task 4))', async ({ page }) => {
+    const frame = await mountLayout(page, BODY_ROOT);
+    const boxId = await pointIdOf(frame, '.b-box');
+    const box = await rectOf(frame, '.b-box');
+    expect(await slideAttr(frame, '.b-wrap', 'data-tellr-point')).toBeNull(); // a child of <body>
+    expectRect(box, { x: 12, y: 12, width: 100, height: 40 }, 'the box');
+
+    const msg = await measure(page, 0, [boxId]);
+    // The initial containing block, and never positioned, whatever <body>'s own style says.
+    expect(msg.root).toEqual({ rect: { x: 0, y: 0, width: 1280, height: 720 }, positioned: false });
+    expectMeasured((msg.items as MeasuredMsg[])[0], {
+      pointId: boxId, rect: box, offset: { left: 12, top: 12 }, size: { width: 100, height: 40 },
+      margin: { top: 12, right: 12, bottom: 12, left: 12 }, border: NO_BORDER, position: 'static', inFlow: true,
+      translate: [0, 0],
+    }, 'the box');
+
+    await postFromParentAndSettle(page, frame, [
+      {
+        type: 'tellr:edit-apply',
+        items: [{ pointId: boxId, style: 'translate: 5px 0px', hand: 'translate' }],
+        root: { style: 'isolation: isolate', hand: 'isolation' },
+      },
+    ]);
+    expect(await slideAttr(frame, '.b-box', 'style')).toBe('translate: 5px 0px');
+    expect(await slideAttr(frame, 'body', 'style')).toBeNull();
+    expect(await slideAttr(frame, 'body', 'data-tellr-hand')).toBeNull();
+    expect(await slideAttr(frame, '.b-wrap', 'style')).toBeNull();
+  });
+
+  test('edit-measure is answered only in layout mode, with a non-negative integer seq and an array of string ids (L11, L2)', async ({ page }) => {
+    const frame = await mountPlain(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_1);
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-measure', seq: 1, ids: [cardId] }]);
+    await flush(page);
+    expect((await msgs(page)).filter(isType('measured')), 'layout mode is off').toEqual([]);
+
+    await postFromParentAndSettle(page, frame, [
+      LAYOUT_ON,
+      { type: 'tellr:edit-measure', seq: -1, ids: [cardId] },
+      { type: 'tellr:edit-measure', seq: 1.5, ids: [cardId] },
+      { type: 'tellr:edit-measure', seq: '2', ids: [cardId] },
+      { type: 'tellr:edit-measure', ids: [cardId] },
+      { type: 'tellr:edit-measure', seq: 3 },
+      { type: 'tellr:edit-measure', seq: 4, ids: cardId },
+      { type: 'tellr:edit-measure', seq: 5, ids: [Number(cardId)] },
+      { type: 'tellr:edit-measure', seq: 6, ids: [cardId, null] },
+    ]);
+    await flush(page);
+    expect((await msgs(page)).filter(isType('measured')), 'every malformed edit-measure is ignored').toEqual([]);
+
+    // Control: a well-formed one is answered at once; no ids gives no items.
+    const msg = await measure(page, 9, []);
+    expect(msg).toEqual({ type: 'tellr:edit-measured', seq: 9, items: [], root: FRAME_ROOT });
+  });
+
+  // ── apply and open ──
+
+  test('edit-apply sets the style (brief Step 1, L12, Addendum (Task 3) frame sync)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const card1Id = await pointIdOf(frame, CARD_1);
+    const card2Id = await pointIdOf(frame, CARD_2);
+    const before1 = await rectOf(frame, CARD_1);
+    const before2 = await rectOf(frame, CARD_2);
+    expect(await slideAttr(frame, CARD_1, 'style')).toBeNull();
+    const from = (await msgs(page)).length;
+
+    await postFromParentAndSettle(page, frame, [
+      {
+        type: 'tellr:edit-apply',
+        items: [
+          { pointId: card2Id, style: 'padding:12px; translate: 40px 0px' },
+          { pointId: '999', style: 'translate: 500px 0px' },
+          { pointId: card1Id, style: 'translate: -8px 4px' },
+        ],
+      },
+    ]);
+    // Exactly the text given, as the stored slide holds it (never reserialised by the CSSOM).
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe('padding:12px; translate: 40px 0px');
+    expect(await slideAttr(frame, CARD_1, 'style')).toBe('translate: -8px 4px');
+    near((await rectOf(frame, CARD_2)).x, before2.x + 40, 0.01, 'card 2 x');
+    const after1 = await rectOf(frame, CARD_1);
+    near(after1.x, before1.x - 8, 0.01, 'card 1 x');
+    near(after1.y, before1.y + 4, 0.01, 'card 1 y');
+    // The unknown id was skipped: only the two cards carry a style in the slide.
+    const styled = await frame
+      .locator('.slide [style]')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('data-tellr-point')));
+    expect(styled).toEqual([card1Id, card2Id]);
+    // Nothing is posted in answer.
+    await flush(page);
+    expect((await msgs(page)).slice(from).map((m) => m.type)).toEqual(['tellr:edit-wheel']);
+  });
+
+  test("edit-apply: hand sets the marker and '' removes it, style '' removes the attribute, root lands on the slide root (L12)", async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const card1Id = await pointIdOf(frame, CARD_1);
+    const card2Id = await pointIdOf(frame, CARD_2);
+    await postFromParentAndSettle(page, frame, [
+      {
+        type: 'tellr:edit-apply',
+        items: [
+          { pointId: card2Id, style: 'padding:12px; translate: 5px 0px', hand: 'translate' },
+          { pointId: card1Id, style: 'translate: 10px 0px; position: relative; z-index: 3', hand: 'translate position z-index' },
+        ],
+        root: { style: 'isolation: isolate', hand: 'isolation' },
+      },
+    ]);
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe('padding:12px; translate: 5px 0px');
+    expect(await slideAttr(frame, CARD_2, 'data-tellr-hand')).toBe('translate');
+    expect(await slideAttr(frame, CARD_1, 'data-tellr-hand')).toBe('translate position z-index');
+    expect(await slideAttr(frame, '.slide', 'style')).toBe('isolation: isolate');
+    expect(await slideAttr(frame, '.slide', 'data-tellr-hand')).toBe('isolation');
+    expect(await slideAttr(frame, 'body', 'style')).toBeNull();
+    expect(await slideAttr(frame, 'body', 'data-tellr-hand')).toBeNull();
+
+    // An item without hand leaves the marker as it is.
+    await postFromParentAndSettle(page, frame, [
+      { type: 'tellr:edit-apply', items: [{ pointId: card1Id, style: 'translate: 12px 0px' }] },
+    ]);
+    expect(await slideAttr(frame, CARD_1, 'style')).toBe('translate: 12px 0px');
+    expect(await slideAttr(frame, CARD_1, 'data-tellr-hand')).toBe('translate position z-index');
+
+    // style '' removes the attribute; hand '' removes the marker; on the root too.
+    await postFromParentAndSettle(page, frame, [
+      { type: 'tellr:edit-apply', items: [{ pointId: card2Id, style: '', hand: '' }], root: { style: '', hand: '' } },
+    ]);
+    expect(await slideAttr(frame, CARD_2, 'style')).toBeNull();
+    expect(await slideAttr(frame, CARD_2, 'data-tellr-hand')).toBeNull();
+    expect(await slideAttr(frame, '.slide', 'style')).toBeNull();
+    expect(await slideAttr(frame, '.slide', 'data-tellr-hand')).toBeNull();
+
+    // No items, a root alone (Send to back's isolation).
+    await postFromParentAndSettle(page, frame, [
+      { type: 'tellr:edit-apply', items: [], root: { style: 'isolation: isolate' } },
+    ]);
+    expect(await slideAttr(frame, '.slide', 'style')).toBe('isolation: isolate');
+    expect(await slideAttr(frame, '.slide', 'data-tellr-hand')).toBeNull();
+  });
+
+  test('edit-apply is ignored while layout mode is off, and whenever any part of it is malformed (L12, L2)', async ({ page }) => {
+    const frame = await mountPlain(page, FLOW_ROW);
+    const card1Id = await pointIdOf(frame, CARD_1);
+    const card2Id = await pointIdOf(frame, CARD_2);
+    const good = { pointId: card1Id, style: 'translate: 30px 0px' };
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-apply', items: [good] }]);
+    expect(await slideAttr(frame, CARD_1, 'style'), 'layout mode is off').toBeNull();
+
+    await postFromParentAndSettle(page, frame, [
+      LAYOUT_ON,
+      { type: 'tellr:edit-apply', items: good },
+      { type: 'tellr:edit-apply', items: { 0: good, length: 1 } },
+      { type: 'tellr:edit-apply' },
+      { type: 'tellr:edit-apply', items: Array.from({ length: 201 }, () => good) },
+      // One bad item spoils the whole message, the good item before it included.
+      { type: 'tellr:edit-apply', items: [good, { pointId: card2Id, style: 5 }] },
+      { type: 'tellr:edit-apply', items: [good, { pointId: 7, style: 'translate: 1px 0px' }] },
+      { type: 'tellr:edit-apply', items: [good, { pointId: card2Id }] },
+      { type: 'tellr:edit-apply', items: [good, null] },
+      { type: 'tellr:edit-apply', items: [{ ...good, hand: 7 }] },
+      { type: 'tellr:edit-apply', items: [good], root: 'isolation: isolate' },
+      { type: 'tellr:edit-apply', items: [good], root: { style: 5 } },
+      { type: 'tellr:edit-apply', items: [good], root: { style: 'isolation: isolate', hand: false } },
+    ]);
+    expect(await slideAttr(frame, CARD_1, 'style')).toBeNull();
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe(CARD_2_STYLE);
+    expect(await slideAttr(frame, '.slide', 'style')).toBeNull();
+
+    // Control: 200 well-formed items are applied.
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-apply', items: Array.from({ length: 200 }, () => good) }]);
+    expect(await slideAttr(frame, CARD_1, 'style')).toBe('translate: 30px 0px');
+  });
+
+  test('edit-open opens the unit with its whole text selected, committing a different open box first (L13)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const titleUnit = await editIdOf(frame, '.ad-title');
+    const noteUnit = await editIdOf(frame, '.ad-note');
+    const bodyUnit = await editIdOf(frame, '.ad-body');
+    const noteId = await pointIdOf(frame, '.ad-note');
+    const bodyId = await pointIdOf(frame, '.ad-body');
+    // Give the frame focus first, as the user's own click on the stage does: open, then Escape.
+    const p = await pointOnText(frame, '.ad-title', 'served');
+    await page.mouse.click(p.x, p.y);
+    await waitForMsg(page, 'edit-start for the title', isType('start', titleUnit));
+    await page.keyboard.press('Escape');
+    await waitForMsg(page, 'edit-end for the title', isType('end', titleUnit));
+
+    let from = (await msgs(page)).length;
+    await postFromParent(page, { type: 'tellr:edit-open', pointId: noteId });
+    await waitForMsg(page, 'edit-start for the note', isType('start', noteUnit), from);
+    expect(await editables(frame)).toEqual(['p=true']);
+    await expect(frame.locator('.ad-note')).toBeFocused();
+    await expect.poll(() => selectedText(frame)).toBe(NOTE_TEXT);
+    // Typing replaces the whole text, because all of it was selected.
+    await page.keyboard.type('Q');
+    await expect.poll(() => innerHtml(frame, '.ad-note')).toBe('Q');
+
+    // Another unit: the open one is committed first.
+    from = (await msgs(page)).length;
+    await postFromParent(page, { type: 'tellr:edit-open', pointId: bodyId });
+    await waitForMsg(page, 'edit-start for the body', isType('start', bodyUnit), from);
+    const after = (await msgs(page)).slice(from);
+    expect(lifecycle(after)).toEqual([`commit:${noteUnit}`, `end:${noteUnit}`, `start:${bodyUnit}`]);
+    expect(after.find(isType('commit', noteUnit))!.html).toBe('Q');
+    await expect.poll(() => selectedText(frame)).toBe(BODY_TEXT);
+
+    // The open unit itself: kept open, its whole text selected again.
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => selectedText(frame)).toBe('');
+    from = (await msgs(page)).length;
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-open', pointId: bodyId }]);
+    await expect.poll(() => selectedText(frame)).toBe(BODY_TEXT);
+    await flushFromFrame(page, frame);
+    expect(lifecycle((await msgs(page)).slice(from))).toEqual([]);
+    expect(await editables(frame)).toEqual(['p=true']);
+  });
+
+  test('edit-open on a bullet opens its list; on an element in no unit, or with layout mode off, it does nothing (L13, L2)', async ({ page }) => {
+    const frame = await mountPlain(page, POSITIONED_SECTION);
+    const listUnit = await editIdOf(frame, '.ps-list');
+    const bulletId = await pointIdOf(frame, '.ps-list > li:nth-child(2)');
+    const sectionId = await pointIdOf(frame, 'section');
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-open', pointId: bulletId }]);
+    await flush(page);
+    expect(lifecycle(await msgs(page)), 'layout mode is off').toEqual([]);
+
+    await postFromParentAndSettle(page, frame, [
+      LAYOUT_ON,
+      { type: 'tellr:edit-open', pointId: sectionId }, // a box that is in no unit
+      { type: 'tellr:edit-open', pointId: '999' },
+      { type: 'tellr:edit-open', pointId: Number(bulletId) },
+      { type: 'tellr:edit-open' },
+    ]);
+    await flush(page);
+    expect(lifecycle(await msgs(page))).toEqual([]);
+    expect(await editables(frame)).toEqual([]);
+
+    await postFromParent(page, { type: 'tellr:edit-open', pointId: bulletId });
+    await waitForMsg(page, 'edit-start for the list', isType('start', listUnit));
+    expect(await editables(frame)).toEqual(['ul=true']);
+    const listText = await frame.locator('.ps-list').evaluate((el) => el.textContent!.replace(/\s+/g, ' ').trim());
+    await expect.poll(async () => (await selectedText(frame)).replace(/\s+/g, ' ').trim()).toBe(listText);
+  });
+
+  // ── untrusted messages ──
+
+  test("a forged edit-apply posted by the slide's own script is ignored (brief Step 1, Global Constraints, Review Focus 5)", async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_2);
+    const before = await rectOf(frame, CARD_2);
+    const apply = {
+      type: 'tellr:edit-apply',
+      items: [{ pointId: cardId, style: 'translate: 40px 0px', hand: 'translate' }],
+      root: { style: 'isolation: isolate', hand: 'isolation' },
+    };
+    await postFromFrame(frame, apply);
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe(CARD_2_STYLE);
+    expect(await slideAttr(frame, CARD_2, 'data-tellr-hand')).toBeNull();
+    expect(await slideAttr(frame, '.slide', 'style')).toBeNull();
+    expectRect(await rectOf(frame, CARD_2), before, 'card 2 after the forged edit-apply');
+
+    // Control: the same message from the page is obeyed.
+    await postFromParentAndSettle(page, frame, [apply]);
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe('translate: 40px 0px');
+    expect(await slideAttr(frame, CARD_2, 'data-tellr-hand')).toBe('translate');
+    expect(await slideAttr(frame, '.slide', 'style')).toBe('isolation: isolate');
+  });
+
+  test("a forged edit-layout posted by the slide's own script switches layout mode neither on nor off (Global Constraints, L2)", async ({ page }) => {
+    const frame = await mountPlain(page, FLOW_ROW);
+    await postFromFrame(frame, LAYOUT_ON);
+    await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+    const press = await paddingPoint(frame, CARD_1);
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 100, press.y));
+    await flush(page);
+    expect(layoutChanges((await msgs(page)).slice(from)), 'still off after the forged message').toEqual([]);
+    expect(await slideAttr(frame, CARD_1, 'style')).toBeNull();
+
+    // Control: the same message from the page switches it on.
+    await postFromParentAndSettle(page, frame, [LAYOUT_ON]);
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 100, press.y));
+    let { msg } = await waitForMsg(page, 'edit-layout-change once layout mode is on', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: CARD_1, translate: '100px 0px' }]);
+
+    // A forged "off" leaves it on.
+    await postFromFrame(frame, LAYOUT_OFF);
+    from = (await msgs(page)).length;
+    const moved = await paddingPoint(frame, CARD_1);
+    await drag(page, moved, at(moved.x + 100, moved.y));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change after a forged off', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: CARD_1, translate: '200px 0px' }]);
+  });
+
+  test("a forged edit-measure or edit-open posted by the slide's own script is ignored (Global Constraints)", async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_1);
+    const noteId = await pointIdOf(frame, '.ad-note');
+    const noteUnit = await editIdOf(frame, '.ad-note');
+    await postFromFrame(frame, { type: 'tellr:edit-measure', seq: 5, ids: [cardId] });
+    await postFromFrame(frame, { type: 'tellr:edit-open', pointId: noteId });
+    await flushFromFrame(page, frame);
+    const all = await msgs(page);
+    expect(all.filter(isType('measured'))).toEqual([]);
+    expect(lifecycle(all)).toEqual([]);
+    expect(await editables(frame)).toEqual([]);
+
+    // Control: from the page both are obeyed.
+    await measure(page, 5, [cardId]);
+    await postFromParent(page, { type: 'tellr:edit-open', pointId: noteId });
+    await waitForMsg(page, 'edit-start for the note', isType('start', noteUnit));
+  });
+
+  test('tellr:edit-layout is obeyed only with a boolean enabled and a finite scale above 0 (L2)', async ({ page }) => {
+    const frame = await mountPlain(page, FLOW_ROW);
+    await postFromParentAndSettle(page, frame, [
+      { type: 'tellr:edit-layout', enabled: 'true', scale: 1 },
+      { type: 'tellr:edit-layout', enabled: 1, scale: 1 },
+      { type: 'tellr:edit-layout', enabled: true },
+      { type: 'tellr:edit-layout', enabled: true, scale: 0 },
+      { type: 'tellr:edit-layout', enabled: true, scale: -1 },
+      { type: 'tellr:edit-layout', enabled: true, scale: '1' },
+      { type: 'tellr:edit-layout', enabled: true, scale: Infinity },
+      { type: 'tellr:edit-layout', enabled: true, scale: NaN },
+      { type: 'tellr:edit-layout', enabled: true, scale: null },
+    ]);
+    await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+    const press = await paddingPoint(frame, CARD_1);
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 100, press.y));
+    await flush(page);
+    expect(layoutChanges((await msgs(page)).slice(from)), 'every malformed edit-layout is ignored').toEqual([]);
+
+    await postFromParentAndSettle(page, frame, [LAYOUT_ON]);
+    await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(1);
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 100, press.y));
+    let { msg } = await waitForMsg(page, 'edit-layout-change once on', isType('layout-change'), from);
+    await expectMove(frame, msg, [{ selector: CARD_1, translate: '100px 0px' }]);
+
+    // A malformed "off" leaves it on.
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-layout', enabled: 'false', scale: 1 }]);
+    from = (await msgs(page)).length;
+    const moved = await paddingPoint(frame, CARD_1);
+    await drag(page, moved, at(moved.x + 100, moved.y));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change after a malformed off', isType('layout-change'), from));
+    await expectMove(frame, msg, [{ selector: CARD_1, translate: '200px 0px' }]);
+  });
+
+  // ── the overlay, the message set, and layout mode off ──
+
+  test('layout mode adds one inert overlay at the end of <body> that moves nothing, and switching it off removes the overlay but leaves an open box open (L9, L8, spec §8)', async ({ page }) => {
+    const frame = await mountPlain(page, FLOW_ROW);
+    await page.mouse.move(1500, 850); // off the frame: no hover outline
+    const reference = await slideBoxes(frame);
+    await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+
+    await postFromParentAndSettle(page, frame, [LAYOUT_ON, LAYOUT_ON]); // a repeat adds no second one
+    const overlay = frame.locator('[data-tellr-overlay]');
+    await expect(overlay).toHaveCount(1);
+    const facts = await overlay.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return {
+        lastChildOfBody: el.parentElement === document.body && document.body.lastElementChild === el,
+        tag: el.localName,
+        box: [r.x, r.y, r.width, r.height],
+        position: cs.position,
+        pointerEvents: cs.pointerEvents,
+        zIndex: cs.zIndex,
+        margin: cs.margin,
+        padding: cs.padding,
+        borderWidth: cs.borderTopWidth,
+        background: [cs.backgroundColor, cs.backgroundImage],
+        marked: [el, ...Array.from(el.querySelectorAll('*'))].some(
+          (n) => n.hasAttribute('data-tellr-point') || n.hasAttribute('data-tellr-edit') || n.classList.contains('slide'),
+        ),
+      };
+    });
+    expect(facts).toEqual({
+      lastChildOfBody: true,
+      tag: 'div',
+      box: [0, 0, 1280, 720],
+      position: 'fixed',
+      pointerEvents: 'none',
+      zIndex: '2147483647',
+      margin: '0px',
+      padding: '0px',
+      borderWidth: '0px',
+      background: ['rgba(0, 0, 0, 0)', 'none'],
+      marked: false,
+    });
+    expect(await slideBoxes(frame)).toEqual(reference);
+
+    // A box open in layout mode stays open when layout mode is switched off; the overlay goes.
+    const unit = await editIdOf(frame, '.ad-body');
+    const p = await pointOnText(frame, '.ad-body', 'prediction');
+    await page.mouse.click(p.x, p.y);
+    await waitForMsg(page, 'edit-start for the p', isType('start', unit));
+    await expect(overlay.locator('[data-tellr-band]')).toHaveCount(4);
+    const from = (await msgs(page)).length;
+    await postFromParentAndSettle(page, frame, [LAYOUT_OFF]);
+    await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+    expect(await editables(frame)).toEqual(['p=true']);
+    await flushFromFrame(page, frame);
+    expect(lifecycle((await msgs(page)).slice(from))).toEqual([]);
+    await page.mouse.move(1500, 850);
+    expect(await slideBoxes(frame)).toEqual(reference);
+  });
+
+  test('in layout mode every message the bridge posts is a tellr:edit-* message that parseBridgeMessage accepts (C17)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    const card = await paddingPoint(frame, CARD_1);
+    await drag(page, card, at(card.x + 50, card.y)); // a move
+    await waitForMsg(page, 'edit-layout-change', isType('layout-change'));
+    const row = await rectOf(frame, '.ad-row');
+    await drag(page, at(60, row.y - 10), at(1212, row.y + row.height + 10)); // a marquee
+    await waitForMsg(page, 'edit-marquee', isType('marquee'));
+    await measure(page, 1, [await pointIdOf(frame, CARD_1), await pointIdOf(frame, '.ad-body')]); // a measure
+    const unit = await editIdOf(frame, '.ad-body');
+    const p = await pointOnText(frame, '.ad-body', 'prediction');
+    await page.mouse.click(p.x, p.y); // a box, opened by a click
+    await waitForMsg(page, 'edit-start for the p', isType('start', unit));
+    await page.keyboard.press('Escape');
+    await waitForMsg(page, 'edit-end for the p', isType('end', unit));
+    await flush(page);
+
+    const all = await msgs(page);
+    expect([...new Set(all.map((m) => m.type))]).toEqual(
+      expect.arrayContaining([
+        'tellr:edit-layout-change',
+        'tellr:edit-marquee',
+        'tellr:edit-measured',
+        'tellr:edit-point',
+        'tellr:edit-start',
+        'tellr:edit-cancel',
+        'tellr:edit-end',
+      ]),
+    );
+    for (const m of all) expect(m.type.startsWith('tellr:edit-'), JSON.stringify(m)).toBe(true);
+    const parsed = await page.evaluate(async (messages) => {
+      const protocol = await import('/src/services/editBridgeProtocol.ts');
+      return messages.map((m) => protocol.parseBridgeMessage(m));
+    }, all);
+    parsed.forEach((result, i) => {
+      expect(result, JSON.stringify(all[i])).not.toBeNull();
+      expect(all[i]).toMatchObject(result as Record<string, unknown>);
+    });
+  });
+
+  test('with layout mode off, a press opens the box on mousedown as today (brief Step 1, Global Constraints)', async ({ page }) => {
+    const frame = await mountPlain(page, FLOW_ROW);
+    const unit = await editIdOf(frame, '.ad-body');
+    const p = await pointOnText(frame, '.ad-body', 'prediction');
+    await page.mouse.move(p.x, p.y);
+    const from = (await msgs(page)).length;
+    await page.mouse.down();
+    await waitForMsg(page, 'edit-start on the press, before the release', isType('start', unit), from);
+    expect(await editables(frame)).toEqual(['p=true']);
+    await page.mouse.up();
+    await page.keyboard.type('X');
+    await expect.poll(() => innerHtml(frame, '.ad-body')).toBe(BODY_TEXT.replace('prediction', 'Xprediction'));
+    await flushFromFrame(page, frame);
+    expect(layoutChanges(await msgs(page))).toEqual([]);
+  });
+
+  test('with layout mode off, Shift is not additive and a drag moves nothing (C16, Global Constraints)', async ({ page }) => {
+    const frame = await mountPlain(page, FLOW_ROW);
+    const cardId = await pointIdOf(frame, CARD_1);
+    const before = await rectOf(frame, CARD_1);
+    const press = await paddingPoint(frame, CARD_1);
+    const from = (await msgs(page)).length;
+    await withKeys(page, ['Shift'], () => page.mouse.click(press.x, press.y));
+    await drag(page, press, at(press.x + 100, press.y));
+    await flush(page);
+    const posted = (await msgs(page)).slice(from);
+    expect(posted.filter(isType('point')).map((m) => [m.pointId, m.additive])).toEqual([
+      [cardId, false],
+      [cardId, false],
+    ]);
+    expect(layoutChanges(posted)).toEqual([]);
+    expect(await slideAttr(frame, CARD_1, 'style')).toBeNull();
+    expectRect(await rectOf(frame, CARD_1), before, 'card 1');
+    await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+  });
+
+  test('edit-layout {enabled: false} switches layout mode off whatever its scale, even mid-drag; {enabled: true} still needs a finite scale above 0 (L2a, L8)', async ({ page }) => {
+    const frame = await mountLayout(page, FLOW_ROW);
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe(CARD_2_STYLE);
+    const before = await rectOf(frame, CARD_2);
+    const press = await paddingPoint(frame, CARD_2);
+    await expectPressOn(frame, press, CARD_2);
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 60, press.y + 10), { release: false });
+    near((await rectOf(frame, CARD_2)).x, before.x + 60, 0.01, 'the card follows the pointer');
+
+    // Off with no scale field at all: still obeyed (L2a), so the drag is cancelled (L8).
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-layout', enabled: false }]);
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe(CARD_2_STYLE);
+    expectRect(await rectOf(frame, CARD_2), before, 'card 2 after the cancel');
+    await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+    await page.mouse.up();
+    await flush(page);
+    let posted = (await msgs(page)).slice(from);
+    expect(layoutChanges(posted)).toEqual([]);
+    expect(lifecycle(posted)).toEqual([]);
+    expect(await slideAttr(frame, CARD_2, 'style')).toBe(CARD_2_STYLE);
+
+    // On with scale 0: ignored, so a press on text still opens its box on mousedown, as today.
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-layout', enabled: true, scale: 0 }]);
+    await expect(frame.locator('[data-tellr-overlay]')).toHaveCount(0);
+    const unit = await editIdOf(frame, '.ad-body');
+    const p = await pointOnText(frame, '.ad-body', 'prediction');
+    await page.mouse.move(p.x, p.y);
+    from = (await msgs(page)).length;
+    await page.mouse.down();
+    await waitForMsg(page, 'edit-start on the press, before the release', isType('start', unit), from);
+    await page.mouse.up();
+    await flushFromFrame(page, frame);
+    posted = (await msgs(page)).slice(from);
+    expect(layoutChanges(posted)).toEqual([]);
   });
 });

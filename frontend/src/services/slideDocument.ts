@@ -14,6 +14,7 @@
 // well-known hosts and are not an exfiltration channel (connect-src stays 'none').
 import type { SlideDeck } from '../types/slide';
 import { EDIT_ID_ATTR, EDIT_KIND_ATTR, STYLE_MARKER_ATTR } from './inlineEdit';
+import { LAYOUT_BRIDGE_CHUNK } from './layoutBridge';
 import { POINTED_ON_ATTR, POINT_ID_ATTR } from './pointing';
 
 export const SLIDE_CSP =
@@ -100,6 +101,17 @@ export const KEY_BRIDGE_SCRIPT = `
  * unit's HTML. A bullet that Enter or Add bullet makes copies its source's POINT_ID_ATTR; after
  * any input in the open unit, every element whose id an earlier element already carries loses
  * that id and its outline, so no two elements share one (it then points at its list).
+ *
+ * Layout mode (movable boxes, LAYOUT_BRIDGE_CHUNK from layoutBridge.ts, spliced into this IIFE):
+ * off until `tellr:edit-layout {enabled: true}` from window.parent, and while off nothing above
+ * changes. While on, the mousedown and keydown listeners hand over to it: a press outside the
+ * open unit posts edit-point (Shift is additive too), commits the open unit and is
+ * default-prevented; a drag of 4 screen px moves the pressed element (or the pointed set)
+ * through its inline translate and posts `tellr:edit-layout-change`, a drag on the background
+ * posts `tellr:edit-marquee`, and a release without movement on text opens that unit. Inside the
+ * open unit a press is the browser's own; a grab band around it moves it. With no unit open,
+ * Delete, Backspace and Mod+D are also default-prevented. `tellr:edit-measure`, `-apply` and
+ * `-open` are obeyed with or without an open unit. start and exit keep the grab band in step.
  */
 export const EDIT_BRIDGE_SCRIPT = `
 <script id="tellr-edit-bridge">
@@ -200,6 +212,7 @@ export const EDIT_BRIDGE_SCRIPT = `
     session = s;
     unit.setAttribute('contenteditable', 'true');
     post({ type: 'tellr:edit-start', id: s.id, kind: s.kind });
+    placeBand(); // layout mode's grab band around the open unit (layoutBridge.ts)
     // The browser's mousedown handling runs after this listener and places the caret at the
     // click point. If it did not land in the unit, put it there.
     setTimeout(function () {
@@ -236,6 +249,7 @@ export const EDIT_BRIDGE_SCRIPT = `
     if (selectionStartsIn(s.el)) getSelection().removeAllRanges();
     if (document.activeElement === s.el) s.el.blur();
     post({ type: 'tellr:edit-end', id: s.id });
+    placeBand(); // removes the grab band
   }
 
   // The open unit's selection, remembered while held so a command can restore it.
@@ -526,7 +540,12 @@ export const EDIT_BRIDGE_SCRIPT = `
     });
   }
 
+${LAYOUT_BRIDGE_CHUNK}
   document.addEventListener('mousedown', function (e) {
+    if (layout.enabled) {
+      layoutPress(e);
+      return;
+    }
     var additive = !!(e.metaKey || e.ctrlKey);
     postPoint(e, additive);
     if (additive) {
@@ -559,6 +578,7 @@ export const EDIT_BRIDGE_SCRIPT = `
         altKey: e.altKey
       });
       if (NAV_KEYS.indexOf(e.key) !== -1) e.preventDefault();
+      if (layout.enabled) layoutKey(e);
       return;
     }
     if (e.isComposing) return; // an input method owns Enter and Escape while it composes
@@ -667,6 +687,7 @@ export const EDIT_BRIDGE_SCRIPT = `
       applyPointed();
       return;
     }
+    if (layoutMessage(data)) return; // layout mode's messages, with or without an open unit
     if (!session) return;
     if (data.type === 'tellr:edit-format') {
       if (FORMAT_COMMANDS.indexOf(data.command) !== -1) format(data.command);
