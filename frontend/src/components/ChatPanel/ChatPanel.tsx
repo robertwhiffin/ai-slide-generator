@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, forwardRef, useImperativeHandle } from 're
 import { useNavigate } from 'react-router-dom';
 import { Bot, Eraser } from 'lucide-react';
 import type { Message } from '../../types/message';
-import type { ReplacementInfo, SlideDeck, StageSlideContext } from '../../types/slide';
+import type { ReplacementInfo, SlideDeck, StageElementRef, StageSlideContext } from '../../types/slide';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
 import { DeckModeSelect } from './DeckModeSelect';
@@ -74,7 +74,11 @@ interface SlideContext {
 }
 
 export interface ChatPanelHandle {
-  sendMessage: (content: string, slideContext?: SlideContext) => void;
+  sendMessage: (
+    content: string,
+    slideContext?: SlideContext,
+    options?: { stageElements?: StageElementRef[] },
+  ) => void;
 }
 
 interface ChatPanelProps {
@@ -111,6 +115,32 @@ const MESSAGE_ID_READ_LIMIT = 200;
 const readSignInUrl = (value: unknown): string | undefined =>
   typeof value === 'string' && value ? value : undefined;
 
+/** Ask Tellr's chip data (metadata.pointed): only a well-formed shape is shown, else nothing. */
+const readPointed = (value: unknown): Message['pointed'] => {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { slide_number: slideNumber, labels, names } = value as {
+    slide_number?: unknown;
+    labels?: unknown;
+    names?: unknown;
+  };
+  if (
+    typeof slideNumber !== 'number' ||
+    !Number.isInteger(slideNumber) ||
+    slideNumber < 1 ||
+    !Array.isArray(labels) ||
+    labels.length === 0 ||
+    !labels.every((l) => typeof l === 'string')
+  ) {
+    return undefined;
+  }
+  const pointed: NonNullable<Message['pointed']> = { slide_number: slideNumber, labels: [...(labels as string[])] };
+  // Names are kept only when there is one string per label; otherwise the labels still show.
+  if (Array.isArray(names) && names.length === labels.length && names.every((n) => typeof n === 'string')) {
+    pointed.names = [...(names as string[])];
+  }
+  return pointed;
+};
+
 /** A stored row as the chat shows it. */
 const toUiMessage = (msg: SessionMessage): Message => ({
   id: msg.id,
@@ -125,6 +155,7 @@ const toUiMessage = (msg: SessionMessage): Message => ({
   agent: typeof msg.metadata?.agent === 'string' ? msg.metadata.agent : undefined,
   sign_in_url: readSignInUrl(msg.metadata?.sign_in_url),
   generated_images: toGeneratedImages(msg.metadata?.generated_images),
+  pointed: readPointed(msg.metadata?.pointed),
 });
 
 /** The send a stop belongs to: where it went, which send it was, and whether it was typed in the chat
@@ -139,6 +170,8 @@ interface TurnRef {
 interface SendOptions {
   slideContext?: SlideContext;
   imageIds?: string[];
+  /** Ask Tellr: the elements pointed at on the stage slide; sent with Agent turns only. */
+  stageElements?: StageElementRef[];
   fromInput: boolean;
 }
 
@@ -559,7 +592,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
   // layout, the slide image dialog) and an image card's Use / Regenerate.
   const handleSendMessage = async (
     content: string,
-    { slideContext: explicitSlideContext, imageIds, fromInput }: SendOptions,
+    { slideContext: explicitSlideContext, imageIds, stageElements: pointedElements, fromInput }: SendOptions,
   ) => {
     const trimmedContent = content.trim();
     if (!trimmedContent) {
@@ -582,6 +615,8 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
     // or mutation while the root is persisted cannot retarget the send. Legacy turns send none.
     const staged = (storedDeckMode ?? selectedDeckMode) === 'agent' ? getStageSlide?.() : undefined;
     const stageSlide: StageSlideContext | undefined = staged ? { ...staged } : undefined;
+    // Copied now too, so the caller changing its list during the persistence await changes nothing.
+    const stageElements = pointedElements ? pointedElements.map((e) => ({ ...e })) : undefined;
 
     // A browser-local root must be made graph-capable before a graph turn.
     // Failed persistence deliberately sends no chat request.
@@ -620,6 +655,19 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
     setError(null);
     setLastReplacement(null);
 
+    // Ask Tellr's chip: the server's gate (C9) is a non-empty list and a stage slide with an id.
+    // The poll stream does not carry it, so the live row is built here.
+    const sentElements = deckMode === 'agent' ? stageElements : undefined;
+    const pointed =
+      sentElements && sentElements.length > 0 && stageSlide?.slide_id
+        ? {
+            slide_number: stageSlide.slide_number,
+            labels: sentElements.map((e) => e.label),
+            // As the server stores it: names only when at least one element has one.
+            ...(sentElements.some((e) => e.name) ? { names: sentElements.map((e) => e.name ?? '') } : {}),
+          }
+        : undefined;
+
     // Add user message immediately
     setMessages(prev => [
       ...prev,
@@ -627,6 +675,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
         role: 'user',
         content: trimmedContent,
         timestamp: new Date().toISOString(),
+        ...(pointed ? { pointed } : {}),
       },
     ]);
     const seq = ++sendSeqRef.current;
@@ -870,6 +919,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
       configIsForThisSession ? agentConfig : undefined,
       deckMode,
       deckMode === 'agent' ? stageSlide : undefined,
+      sentElements,
     );
   };
 
@@ -940,8 +990,12 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
 
   // Expose sendMessage method to parent components via ref
   useImperativeHandle(ref, () => ({
-    sendMessage: (content: string, slideContext?: SlideContext) => {
-      void handleSendMessage(content, { slideContext, fromInput: false });
+    sendMessage: (content, slideContext, options) => {
+      void handleSendMessage(content, {
+        slideContext,
+        stageElements: options?.stageElements,
+        fromInput: false,
+      });
     },
   }), [handleSendMessage]);
 

@@ -1,0 +1,31 @@
+kind: mutation
+fault: a request about every slide's title, sent with slide 7 (position 6) on stage,
+  is one instructed update per slide; narrowing it to the stage slide leaves every
+  other title as it was
+expect:
+  intent: edit
+  positions: &id001
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+  - 9
+  inserted: []
+  layout:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+  - 9
+  instructed: *id001
+design_system_active: true

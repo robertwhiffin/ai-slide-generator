@@ -1,0 +1,89 @@
+# AI Slide Edits
+
+How the assistant changes a slide that already exists, and how the user points it at the part to change. This page covers the server side of Ask Tellr. The browser side (the button, the outlines, the messages) is in [Slide Viewer](slide-viewer.md#pointing-and-ask-tellr).
+
+**Agent decks only.** Nothing here touches the Legacy engine. The browser sends no pointers for a Legacy deck, and the graph only runs for Agent decks.
+
+---
+
+## Two ways an `update` is built
+
+The architect turns a message into an ordered list of Operations (see `CONTEXT.md` and `src/domain/slide_operations.py`). An `update` Operation names a slide and carries its revised spec entry. Two things can follow:
+
+- **Rebuild from the plan.** The builder writes the slide again from its spec entry. This is what an `update` has always done, and what one still does when it carries no instruction.
+- **Edit mode.** When the `update` carries a non-blank `instruction` (at most 2000 characters; `slide_operations.py` strips it), the builder is handed the slide as it stands in the deck and the instruction, and edits that slide instead of writing a new one.
+
+An older release whose architect prompt predates `instruction` simply never sets it, so its updates rebuild from the plan. A missing instruction is never an error, and the turn neither fails nor retries because of one.
+
+Deck-level review edits (the instructions a re-review gives a slide it fails) also travel as edit instructions, so those builds are edit mode too.
+
+---
+
+## Edit mode
+
+In `src/services/graph/nodes.py`:
+
+1. `build_branch_payload` adds `edit_instruction` to the slide's branch payload when the plan has one for that position. The slide's HTML does not ride the payload or the checkpoint.
+2. `builder_node` reads the slide's row **when its build runs**, not when the architect planned. So a hand edit saved while the request waited in the queue is included. A hand save (`PATCH /api/slides`) is refused with 409 from the moment a turn is sent until it ends, queued time included, because the session lock is taken at send.
+3. It hands the builder three extra keys, all three or none: `current_html`, `current_scripts` and `edit_instruction`. `current_html` is the **stored** HTML, with its `{{image:ID}}`, `{{ds-asset:ID}}` and `{{slide:number}}` / `{{slide:count}}` handles intact, never the rendered form. It goes to the builder unframed, as the fixer's `original_html` does. The builder's answer still passes `gate_emitted_html` like any other.
+4. If the row is missing or is a placeholder there is no slide to edit, and the position builds from the plan as before. If reading the row fails, the position is placeholded: building from the plan instead could drop the user's hand edits.
+
+The architect never sees slide HTML. Its payload carries only the pointed elements' `label` and `text` (`pointed_elements`), and only when the turn pointed at something and the stage slide resolved.
+
+---
+
+## Pointers
+
+The browser names each pointed element by its **path** and **tag** (`StageElement` in `src/api/schemas/requests.py`: path, lowercase tag, one of eight labels, and text of at most 120 characters). A request carries at most 20, and only an Agent turn whose `stage_slide` has a `slide_id` uses them; otherwise they are dropped.
+
+A path is the dot-joined 0-based **element**-child indices from `<body>`, for example `"0.1.3"`. Text and comment nodes are not counted. Both sides parse the same string, `<!DOCTYPE html><body>` plus the slide's HTML, with a spec parser: `DOMParser` in the browser and `html5lib` on the server (declared in both `pyproject.toml` files). Other parsers build different trees: an implied `<tbody>`, a `<p>` closed by a `<div>` and a leading `<style>` all differ. `tests/fixtures/pointer_paths.json` pins the parity, and the Python resolver and the frontend's path code are both tested against it.
+
+`src/domain/stage_pointers.py` finds the elements again on the stored HTML:
+
+- `mark_pointed_elements` puts `data-tellr-pointed=""` on exactly the pointed elements and returns the body's HTML as html5lib serialises it. It does so only when the pointers are about the row being built (the stage slide's id equals the row's `slide_id`).
+- The builder sees the marks only inside `current_html`. After it answers, `strip_pointer_marks` removes every mark from the answer, the safety regenerate's included, so a mark is never stored.
+- Each path step is read with `int()`. The request schema admits non-ASCII digits and leading zeros, so path strings are never compared. A malformed or out-of-range path names nothing and never raises.
+
+---
+
+## The two notices
+
+Both are `info` rows in the chat, surfaced while the turn runs.
+
+- **A stale pointer.** If any pointer no longer matches the stored slide (its path is gone, or the element there has another tag), the whole slide is edited from the row's HTML, still told what to change, and the user is told once: *I couldn't find what you pointed at on slide N because the slide had changed, so I treated your request as being about the whole slide.* (`_STALE_POINTER_NOTICE` in `nodes.py`.) This is why a hand edit that moves things between the point and the build degrades to a whole-slide edit and does not fail.
+- **A checker fix.** After the builder, a slide still goes through the review and fix stages. When the fixer's change lands on a slide whose build had an edit instruction, and the fixer gave a non-blank `change_summary`, the user is told: *While making your change to slide N, I also fixed this: SUMMARY.* (`_CHECKER_FIX_NOTICE`, in `fix_reviewer_node`.) It is not shown for a slide rebuilt with no edit instruction, for a blank summary, or when delivering the fix failed. An instructed slide that had to build from the plan (its stored row was missing or a placeholder) still shows it.
+
+`N` is the slide's 1-based position.
+
+---
+
+## The chip
+
+The server stores `{"pointed": {"slide_number": n, "labels": [...], "names": [...]}}` in the user row's metadata, one label and one name per element, in request order; `names` is left out when no element has one (and older rows have none). An element's `name` is its first line of words (a card's heading, a list's first item), cut at 32 characters. It is for the chip alone: the route drops it before the elements seed the graph, so the architect still reads `label` and `text` only, and both are scanned for injection patterns. The chat shows the chip as `Slide n · “name”` (the label for a nameless chart, image or shape) or `Slide n · k items`, with every element by name in its hover text. `/chat/poll` events do not carry it, so the browser builds the live row itself and reads the stored metadata after a reload.
+
+---
+
+## How a prompt change ships
+
+The edit-mode instructions live in the architect's and builder's Agent Definitions, so changing what they say is a prompt change, not a code change alone. The path:
+
+1. **Measure it.** Change a candidate prompt and compare it with the eval harness, under the discipline in `.claude/skills/optimise-agent-prompt/SKILL.md` and `evals/README.md` (train and held-out splits, a spend cap, no edits to cases, judges or scorers).
+2. **Promote it.** `python -m evals.harness.promote --config ROLE=PATH` rewrites the v1 manifest (`src/services/agent_definition_manifest_v1.py`) and the content-hash pins in the tests. `promote` does not edit `src/core/skills/<role>.py`; keep its `INSTRUCTIONS` in step.
+3. **Release it.** The manifest ships in the packaged app. On startup `ship_packaged_graph_configuration` publishes it as the next Graph Version when nobody has hand-edited a role, and otherwise inserts it for an admin to adopt. See "Prompt shipping" in [Backend Overview](backend-overview.md).
+4. **Adopt it where a person owns the live graph.** A dev-loop app forks prod's releases, so after each redeploy the shipped revision has to be adopted on it before the new prompt is live there. The Adopt action is on the Agent Definitions page.
+
+Until a release carries the new prompt, an existing install keeps its persisted prompts: it gets the code path (pointers, edit mode, the notices) at once but its architect never sets `instruction`, so its updates rebuild from the plan.
+
+A new Graph Version does not move existing conversations. Each conversation keeps the Graph Version it was pinned to (`src/services/conversation_pins.py`); **Start latest** opens a new conversation on the active version and leaves the old one as it is. So every conversation that existed before the edit-mode prompts shipped still runs the older prompts.
+
+- **Ask Tellr is shown only on a conversation on the active Graph Version.** `AppLayout` passes the viewer no `onAskTellr` when SessionContext's `isGraphVersionOlder` is true, as it does for a read-only or Legacy deck. On an older conversation, pointing would send pointers to an architect that never sets `instruction`, and the pointed slide would be rebuilt from its plan. The Graph Version status above the chat already tells the user the conversation is on an older version.
+- **Known limit: deck-level review fixes on an older conversation.** The server does not check the pinned version. On an edit turn in an older conversation, a slide the deck-level re-review fails still gets a revise instruction, so its builder is handed the stored slide (`current_html`, `current_scripts`) and `edit_instruction` under that release's builder prompt, which predates edit mode. The builder's answer still goes through the per-slide review and fix like any other build.
+
+---
+
+## Cross-references
+
+- [Slide Viewer](slide-viewer.md) — pointing and Ask Tellr in the browser
+- [Architect stage context](architect-stage-context.md) — the Stage Slide the architect is told about
+- [Backend Overview](backend-overview.md) — prompt shipping and rollout
+- `evals/README.md` — the eval harness and promotion

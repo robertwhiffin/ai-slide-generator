@@ -807,14 +807,17 @@ jobs:
               - admin-page
               - agent-definition-workbench
               - design-system-brand-text-uncapped
+              - edit-bridge
               - graph-release-admin-journey
               - graph-release-review
+              - inline-text-edit
               - presenter-view
               - slide-style-preview
               - svg-raster-export
               - template-viewer
           - shard: 2
             specs:
+              - ask-tellr
               - chat-image-generation
               - conversation-graph-version
               - design-system-selector

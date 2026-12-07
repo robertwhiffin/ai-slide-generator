@@ -219,3 +219,76 @@ describe('Message links (Gateway MCP sign-in notice)', () => {
     expect(screen.queryByRole('link')).toBeNull();
   });
 });
+
+// Task 7 (Ask Tellr), ruling Y11: a user bubble whose message carries `pointed` shows a chip before
+// its content, `Slide ${n} · ${label}` for one label and `Slide ${n} · ${k} items` for more
+// (U+00B7 with single spaces, as pointing.ts chipLabel), only when `pointed.labels` is non-empty.
+describe('Message pointed chip (Ask Tellr)', () => {
+  const ASK = 'Make it punchier';
+  const user = (pointed: unknown) =>
+    message({ role: 'user', content: ASK, pointed } as Partial<MessageType>);
+
+  it.each<[string, { slide_number: number; labels: string[] }, string]>([
+    ['one label', { slide_number: 2, labels: ['Title'] }, 'Slide 2 · Title'],
+    ['k labels', { slide_number: 4, labels: ['Text', 'Title', 'List'] }, 'Slide 4 · 3 items'],
+    ['k labels, all the same', { slide_number: 1, labels: ['Text', 'Text'] }, 'Slide 1 · 2 items'],
+  ])('a user bubble shows the chip before its content (%s)', (_label, pointed, copy) => {
+    render(<Message message={user(pointed)} />);
+
+    const chips = screen.getAllByTestId('message-pointed-chip');
+    expect(chips).toHaveLength(1);
+    const chip = chips[0];
+    expect(chip.textContent).toBe(copy);
+
+    // In the same bubble as the content, and before it; the content itself is unchanged.
+    const content = screen.getByText(ASK);
+    expect(content.textContent).toBe(ASK);
+    expect(content.contains(chip)).toBe(false);
+    const bubble = content.closest('.bg-primary');
+    expect(bubble).not.toBeNull();
+    expect(bubble!.contains(chip)).toBe(true);
+    expect(chip.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each<[string, { slide_number: number; labels: string[]; names?: string[] }, string, string]>([
+    ['one name', { slide_number: 4, labels: ['Box'], names: ['Drukhari'] }, 'Slide 4 · “Drukhari”', '“Drukhari”'],
+    ['a nameless chart', { slide_number: 3, labels: ['Chart'], names: [''] }, 'Slide 3 · Chart', 'Chart'],
+    [
+      'several, a name or a label each',
+      { slide_number: 4, labels: ['Box', 'Chart', 'Box'], names: ['Drukhari', '', 'Necrons'] },
+      'Slide 4 · 3 items',
+      '“Drukhari”, Chart, “Necrons”',
+    ],
+    ['an older row with labels only', { slide_number: 2, labels: ['Title'] }, 'Slide 2 · Title', 'Title'],
+  ])('the chip names what was pointed at, with every element in its hover text (%s)', (_l, pointed, copy, title) => {
+    render(<Message message={user(pointed)} />);
+    const chip = screen.getByTestId('message-pointed-chip');
+    expect(chip.textContent).toBe(copy);
+    expect(chip.getAttribute('title')).toBe(title);
+  });
+
+  it('no chip for empty labels or no pointed; the user bubble is as before', () => {
+    const { unmount } = render(<Message message={user({ slide_number: 2, labels: [] })} />);
+    expect(screen.queryByTestId('message-pointed-chip')).toBeNull();
+    expect(screen.getByText(ASK)).toBeInTheDocument();
+    unmount();
+
+    render(<Message message={user(undefined)} />);
+    expect(screen.queryByTestId('message-pointed-chip')).toBeNull();
+    expect(screen.getByText(ASK)).toBeInTheDocument();
+  });
+
+  it('only a user bubble shows it: an assistant message with pointed shows none (beside a user one that does)', () => {
+    const pointed = { slide_number: 2, labels: ['Title'] };
+    render(
+      <>
+        <Message message={message({ content: 'Done.', pointed } as Partial<MessageType>)} />
+        <Message message={user(pointed)} />
+      </>,
+    );
+    const chips = screen.getAllByTestId('message-pointed-chip');
+    expect(chips).toHaveLength(1);
+    expect(screen.getByText(ASK).closest('.bg-primary')!.contains(chips[0])).toBe(true);
+    expect(screen.getByText('Done.').parentElement!.contains(chips[0])).toBe(false);
+  });
+});

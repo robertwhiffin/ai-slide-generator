@@ -139,9 +139,13 @@ def _assert_in_order(env, expected: List[str]) -> None:
     assert positions == sorted(positions), f"wrong order; calls were {names}"
 
 
-def _core_payload(*, engine_mode: str, stage_slide=None, slide_context=None,
-                  image_ids=None, is_first_message: bool = True) -> dict:
-    """Today's job payload core keys (chat.py ``submit_chat_async`` enqueue)."""
+def _core_payload(*, engine_mode: str, stage_slide=None, stage_elements=None,
+                  slide_context=None, image_ids=None, is_first_message: bool = True) -> dict:
+    """Today's job payload core keys (chat.py ``submit_chat_async`` enqueue).
+
+    ``stage_elements`` (Ask Tellr) is a core key like ``stage_slide``: always
+    present, ``None`` when nothing was pointed at.
+    """
     return {
         "session_id": SESSION_ID,
         "message": MESSAGE,
@@ -150,6 +154,7 @@ def _core_payload(*, engine_mode: str, stage_slide=None, slide_context=None,
         "image_ids": image_ids,
         "engine_mode": engine_mode,
         "stage_slide": stage_slide,
+        "stage_elements": stage_elements,
     }
 
 
@@ -209,6 +214,8 @@ async def test_agent_turn_snapshots_before_the_user_message_and_enqueues_graph(e
         message_type="user_query",
         request_id=REQUEST_ID,
         requested_deck_mode="agent",
+        # Ask Tellr: always passed; nothing was pointed at, so no chip.
+        metadata=None,
     )
     env.resolver.assert_called_once_with(SESSION_ID)
 
@@ -247,6 +254,9 @@ async def test_agent_turn_snapshots_before_the_user_message_and_enqueues_graph(e
                 "image_ids": ["injected"],
                 "engine_mode": "monolith",
                 "stage_slide": {"slide_number": 9},
+                "stage_elements": [
+                    {"path": "9", "tag": "p", "label": "Text", "text": "injected"}
+                ],
             },
             id="every-core-key",
         ),

@@ -155,6 +155,31 @@ To fill it, ask the assistant, for example "put our pricing on slide 4". The ass
 
 Slides that have just appeared, whether you added them or the assistant did, are marked **New** for a few seconds.
 
+## Editing text yourself
+
+You can change text on a slide directly, without asking the assistant. Click the text and type. Click anywhere outside it, or press Tab, and the change is saved. The top-right corner of the slide area shows **Saving…**, then **Saved**. If the save fails, it shows **Not saved** with a **Retry** button.
+
+- **Formatting:** select some text to see a small bar with **Bold**, **Italic** and **Underline** buttons. In a bulleted list it also has an **Add bullet** button. On a Mac press ⌘B, ⌘I or ⌘U; on Windows press Ctrl+B, Ctrl+I or Ctrl+U.
+- **Font size:** the number in the bar is the size of the selected text. Click it to pick a size, or type one and press Enter. **Default** removes a size you set.
+- **Text colour:** click the **A** in the bar to open the colour picker. Pick a colour on the square, set the hue and opacity with the sliders, type a hex value and press Enter, or click one of the deck's own colours under the picker. **Default** removes a colour you set.
+- **Lists:** press Enter in a bulleted list to start a new bullet. To remove an empty bullet, press Backspace.
+- **Cancelling:** press Escape to undo the changes in the box you are editing. A change you have already clicked away from is saved and stays.
+- **Undoing a saved change:** every saved edit creates a save point, listed as "Edited text on slide N". To go back, open the **Save Point** menu, pick the version you want, and choose **Revert to This Version**.
+- **When you cannot edit:** text cannot be edited while the assistant is working on the deck, or if you can only view the deck.
+- **Not editable:** charts, images and icons.
+
+## Asking Tellr about part of a slide
+
+To change one part of a slide, point at it and say what you want. Click the title, a bullet list, a chart or any other part of the slide. It gets an outline, and a **✦ Ask Tellr** button appears next to it. Press the button, type what you want (for example "Make this shorter") and press Enter or **Send**. Tellr changes the slide with those parts in mind.
+
+- **Several parts:** hold ⌘ (Mac) or Ctrl (Windows) while you click to add a part to your choice, or take it out again. You can point at up to 20 parts.
+- **Starting again:** click the slide's background, or press Escape, to clear what you pointed at.
+- **In the chat:** your message shows what you pointed at in its own words, such as **Slide 4 · “Drukhari”**, or **Slide 4 · 2 items** for several (hover over it to see each one).
+- **If the slide changed:** if the slide changed before Tellr got to your request, Tellr tells you it could not find what you pointed at and treats your request as being about the whole slide.
+- **Other changes:** if Tellr fixes something else on the slide while making your change, it tells you what.
+- **When you cannot ask:** the button is not shown while the assistant is working on the deck, if you can only view the deck, or in a deck started in Legacy mode.
+- **Older versions:** Ask Tellr appears only on decks that use the latest version.
+
 ## Review Feedback
 
 Each slide is checked as it lands. Anything the review finds appears in the feedback drawer under the slide, and the slide's thumbnail shows an amber dot until you have seen it.

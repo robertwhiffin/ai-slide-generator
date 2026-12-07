@@ -2113,7 +2113,7 @@ def _upgrade_schema(
 # produces SchemaContractMaterialChangedError before a single test runs).
 # Source of truth: src/services/agent_schema_registry._V2_DIGESTS.
 _V2_SCHEMA_DIGESTS: dict[str, str] = {
-    "architect": "0db6fdaf0cec0c6dd2d1b0442c76eb3e41ff54834dd9975e7553a33d37480725",
+    "architect": "2154fe15616ac5923b3e1f3b663f068f2bcdd1e6bdd7518382d135d1bd3fd3b4",
     "data_analyst": "0543006dd98d1d84dc72c1f9b918a97daa93a3020d31e3557b2af8a91715b6c5",
     "builder": "65f29cb9774f96f131dba7dfe48ff04b8775dc0960f95a3c6efc19f326ba6aad",
     "build_reviewer": "20f69d5e65e0b94d4401b0645d16f8b238acd8b4571f9ce184b9d7d9956fc6b1",

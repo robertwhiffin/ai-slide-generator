@@ -393,6 +393,8 @@ def invoke_graph(
             # earlier turn is overwritten, never inherited.  A caller-seeded
             # wrapper is data, wrapped like any other value.
             "stage_slide": scoped(turn_id, (initial or {}).get("stage_slide")),
+            # The pointed elements, re-stamped the same way (None when omitted).
+            "stage_elements": scoped(turn_id, (initial or {}).get("stage_elements")),
             # Epoch seconds, fresh every turn (a seeded value is overwritten):
             # the AI Gateway MCP tools' 700 s turn deadline counts from here.
             "turn_started_at": time.time(),

@@ -81,7 +81,7 @@ const TABLE: Array<[string, string, string, string]> = [
   ["[data-tour=\"chat-panel\"]", "Whole-Deck Review", "right", "When every slide is in, a deck reviewer reads the deck as a whole for gaps in the argument, repeated points and a missing conclusion. Its verdict appears in the chat."], // 26
   ["[data-testid=\"spec-view\"]", "The Deck Spec", "left", "The Spec shows the plan the agents work from: audience, purpose, argument, narrative arc and a brief for every slide. To change it, ask in the chat, for example \"make this for a board audience\". The agents then update the spec and the slides it affects."], // 27
   ["[data-tour=\"slide-viewer\"]", "Edit by Asking", "left", "To change a slide, just ask. We sent \"Make slide 2 more concise\". The architect works out which slide you mean, and only that slide is rebuilt and re-reviewed. The rest of the deck is untouched."], // 28
-  ["[data-tour=\"slide-viewer\"]", "Hands-On Changes", "left", "For direct changes, the toolbar above the slide lets you edit its HTML, delete it, or use Optimize layout to tidy spacing and text flow without changing the content."], // 29
+  ["[data-tour=\"slide-viewer\"]", "Hands-On Changes", "left", "For direct changes, click any text on the slide to retype it. The toolbar above the slide lets you delete the slide, or use Optimize layout to tidy spacing and text flow without changing the content."], // 29
   ["[data-testid=\"graph-version-status\"]", "Pinned Agent Version", "bottom", "Each deck stays on the version of the AI agents it started with, so updates an admin publishes never change a deck halfway through. This demo deck shows its version here. If a newer version exists, \"Start latest\" opens a new deck on it, and this deck is left as it is."], // 30
   ["[data-tour=\"header-title\"]", "Deck Title & Save Points", "bottom", "Click the title to rename your deck. The save point menu lets you browse earlier versions and revert to any of them."], // 31
   ["[data-tour=\"header-actions\"]", "Export & Share", "bottom", "When your deck is ready:\n• Export: PPTX, PDF, HTML or Google Slides\n• Copy Link: a read-only view link\n• Share: add viewers or editors\n• Present: full-screen in the browser"], // 32
@@ -154,6 +154,20 @@ describe('TOUR_STEPS', () => {
   it('no step makes a claim about retired behaviour', () => {
     expect(text).not.toMatch(/select multiple|selection ribbon|click (directly )?on any slide to edit|duplicate/i);
     expect(text).not.toMatch(/generates a full deck in response/i);
+  });
+
+  // Final review F4: the pop-up HTML editor is gone; slide text is edited in place.
+  it('no tour or welcome copy points at the removed HTML editor, and both teach clicking text', () => {
+    expect(text).not.toMatch(/edit (its )?html/i);
+    const handsOn = TOUR_STEPS.find(s => s.title === 'Hands-On Changes');
+    expect(String(handsOn?.content)).toMatch(/click any text on the slide to retype it/i);
+
+    const welcome = modules['/src/components/Tour/WelcomeModal.tsx'] ?? '';
+    expect(welcome).toContain("label: 'Direct editing'");
+    expect(welcome).not.toMatch(/edit html/i);
+    expect(welcome).toContain(
+      "desc: 'Click any text on a slide to edit it in place. Drag to reorder. Duplicate, delete, or refine with AI.'",
+    );
   });
 
   it('teaches editing by asking in chat', () => {

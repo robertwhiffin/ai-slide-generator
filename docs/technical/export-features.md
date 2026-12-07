@@ -314,11 +314,11 @@ Persisted slide JavaScript can paint the export document but cannot read the Tel
 
 ### Frontend Components
 
-**Export Button & Dropdown** (`frontend/src/components/SlidePanel/SlidePanel.tsx`):
-- Blue-themed export button with download icon
-- Dropdown menu with blue accents matching app theme
-- Loading states for both export types
-- Error handling with user-friendly messages
+**Export Button & Dropdown** (`frontend/src/components/Layout/page-header.tsx`, wired by `AppLayout.tsx` to `frontend/src/hooks/useDeckExport.ts`; the old `SlidePanel` that used to host it was removed):
+- "Export" button with a download icon, disabled while a turn runs
+- Dropdown: Download PPTX, Download PDF, Save as HTML, Export to Google Slides
+- Loading states for both export types (`isExportingPDF` / `isExportingPPTX`, and an export status line in the header)
+- Error handling with user-friendly messages (toasts, and an alert when a PDF export fails)
 
 **PDF Service** (`frontend/src/services/pdf_client.ts`):
 - Builds the slide document (CSP first, then the trusted export runtime)

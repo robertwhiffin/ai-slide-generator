@@ -20,8 +20,9 @@ Rules pinned here:
 * a monolith job (every MCP job included) gets the monolith limit;
 * the deadline is set inside the JOB's context, never the runner coroutine's, so one
   job's deadline does not leak into the next job run by the same runner;
-* ``turn_deadline`` is ``_run_streaming_generator``'s trailing parameter, passed
-  positionally (as every argument before it is);
+* ``turn_deadline`` is passed to ``_run_streaming_generator`` positionally (as every
+  argument before it is); it is the next-to-last parameter, ``stage_elements``
+  follows it (Ask Tellr, PLAN-CORRECTIONS C4);
 * it reaches the graph's own thread through the real ``ChatService`` graph limb.
 
 The REAL ``_run_streaming_generator`` runs (PLAN-CORRECTIONS C14).  The chat

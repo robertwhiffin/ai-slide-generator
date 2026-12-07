@@ -28,6 +28,13 @@ export interface Message {
   sign_in_url?: string;
   /** Images generated with this reply (shown as an options card under it). */
   generated_images?: GeneratedImageRef[];
+  /** Ask Tellr: what the user pointed at when sending this (user rows only). */
+  pointed?: {
+    slide_number: number;
+    labels: string[];
+    /** Each element's name ("" for one with none), in label order; absent on older rows. */
+    names?: string[];
+  };
 }
 
 export interface ChatMetadata {

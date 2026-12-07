@@ -147,7 +147,7 @@ def _payload(cid):
         stage_slide=sc.stage_snapshot("heldout", cid),
         slide_rows=[],
     )
-    return model_payload_for(AGENT, {
+    payload = {
         "conversation": conversation,
         "message": msg,
         "current_deck_spec": deck,
@@ -160,7 +160,13 @@ def _payload(cid):
         "design_system_library": m.LIBRARY,
         "deck_style_context": case.meridian_deck_style_context(),
         "data_sources": [GENIE_ONE_DATA_SOURCE],
-    })
+    }
+    # Ask Tellr: what the user pointed at on the stage slide, last (Task 2); only a pointed
+    # Stage Slide case has any.
+    pointed = sc.pointed_elements("heldout", cid)
+    if pointed is not None:
+        payload["pointed_elements"] = pointed
+    return model_payload_for(AGENT, payload)
 
 
 # Revised briefs for the #313 edit references (positions are 0-based; the messages speak 1-based).

@@ -222,7 +222,7 @@ def _payload(cid):
         stage_slide=sc.stage_snapshot("train", cid),
         slide_rows=[],
     )
-    return model_payload_for(AGENT, {
+    payload = {
         "conversation": conversation,
         "message": msg,
         "current_deck_spec": deck,
@@ -235,7 +235,13 @@ def _payload(cid):
         "design_system_library": LIBRARY,
         "deck_style_context": case.meridian_deck_style_context(),
         "data_sources": [GENIE_ONE_DATA_SOURCE],
-    })
+    }
+    # Ask Tellr: what the user pointed at on the stage slide, last, as architect_node adds it
+    # (Task 2); only a pointed Stage Slide case has any.
+    pointed = sc.pointed_elements("train", cid)
+    if pointed is not None:
+        payload["pointed_elements"] = pointed
+    return model_payload_for(AGENT, payload)
 
 
 def _out(intent, message, **kw):

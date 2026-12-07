@@ -421,60 +421,24 @@ test.describe('DeleteSlide', () => {
 // ============================================
 // Edit Slide Tests
 // ============================================
-// Retargeted: edit affordance moved from slide-tile-header to stage-edit-slide
-// in the flip-through viewer workstream.
+// Slide text is edited in place on the stage (the pop-up HTML editor is gone).
 
 test.describe('EditSlide', () => {
   test.beforeEach(async ({ page }) => {
     await setupWithSlides(page);
   });
 
-  test('edit button is visible in the stage toolbar', async ({ page }) => {
+  test('clicking slide text makes it editable', async ({ page }) => {
     await goToGenerator(page);
     await generateSlides(page);
 
-    await expect(page.getByTestId('stage-edit-slide')).toBeVisible();
-  });
+    // C26: the stage becomes editable once the turn ends, and the frame reloads with the
+    // annotated document. Click only after that.
+    const frame = page.frameLocator('[data-testid="slide-stage-frame"]');
+    await expect(frame.locator('h1[data-tellr-edit]')).toBeAttached();
+    await frame.locator('h1').click();
 
-  test('clicking edit opens HTML editor modal', async ({ page }) => {
-    await goToGenerator(page);
-    await generateSlides(page);
-
-    await page.getByTestId('stage-edit-slide').click();
-
-    await expect(page.getByRole('heading', { name: 'Edit Slide' })).toBeVisible();
-  });
-
-  test('editor modal has save and cancel buttons', async ({ page }) => {
-    await goToGenerator(page);
-    await generateSlides(page);
-
-    await page.getByTestId('stage-edit-slide').click();
-
-    await expect(page.getByRole('button', { name: 'Save Changes' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
-  });
-
-  test('cancel closes modal without saving', async ({ page }) => {
-    await goToGenerator(page);
-    await generateSlides(page);
-
-    await page.getByTestId('stage-edit-slide').click();
-
-    await expect(page.getByRole('heading', { name: 'Edit Slide' })).toBeVisible();
-    await page.getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.getByRole('heading', { name: 'Edit Slide' })).not.toBeVisible();
-  });
-
-  test('X button closes modal', async ({ page }) => {
-    await goToGenerator(page);
-    await generateSlides(page);
-
-    await page.getByTestId('stage-edit-slide').click();
-
-    await expect(page.getByRole('heading', { name: 'Edit Slide' })).toBeVisible();
-    await page.getByRole('button', { name: 'Close' }).click();
-    await expect(page.getByRole('heading', { name: 'Edit Slide' })).not.toBeVisible();
+    await expect(frame.locator('h1')).toHaveAttribute('contenteditable', 'true');
   });
 });
 

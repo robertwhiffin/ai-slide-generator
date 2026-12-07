@@ -50,7 +50,7 @@ The panel follows the presenter notes drawer in html-it 0.5.1 (`template-present
 - **Channel and opener:** `frontend/src/services/presenterChannel.ts`
 - **Presenter page:** `frontend/src/components/Presenter/PresenterPage.tsx`
 - **Route:** `/sessions/:sessionId/present` in `frontend/src/App.tsx`. It sits outside `AppLayout`, so the page has no editor chrome. The editor's tour, welcome and "What's new" overlays are not rendered on this route either (`EditorOverlays` in `App.tsx`). The backend's single-page-app fallback already serves `index.html` for it.
-- **Slides window:** `frontend/src/components/PresentationMode/PresentationMode.tsx`. Its callers, `SlidePanel.tsx` and `SlideViewer.tsx`, pass `sessionId`. Without a `sessionId` the toolbar button is hidden and P does nothing.
+- **Slides window:** `frontend/src/components/PresentationMode/PresentationMode.tsx`. Its caller, `SlideViewer.tsx`, passes `sessionId` (the old `SlidePanel.tsx` caller was removed). Without a `sessionId` the toolbar button is hidden and P does nothing.
 - **Data:** the presenter loads the deck with `api.getSlides(sessionId)`, the same call the viewer uses, so view access is enough.
 
 ---

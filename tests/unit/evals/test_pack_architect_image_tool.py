@@ -72,8 +72,8 @@ def test_the_set_lives_apart_from_train_and_held_out():
     assert ROOT not in (case.cases_dir(AGENT), case.cases_dir(AGENT, split="heldout"))
     for split in case.SPLITS:
         ids = {c.case_id for c in case.load_cases(AGENT, split=split)}
-        # 22 plus the six Stage Slide cases (plan Task 4).
-        assert len(ids) == 28 and not ids & CASE_IDS, split
+        # 22 plus the six Stage Slide cases (plan Task 4), plus Ask Tellr's four (Task 5, C22).
+        assert len(ids) == 32 and not ids & CASE_IDS, split
         assert not any(
             "image_tool" in (c.expect or {}) for c in case.load_cases(AGENT, split=split))
 
@@ -266,7 +266,11 @@ PAYLOAD_KEYS = [
 def test_payload_keys_are_every_production_key():
     from src.services.agent_model_payload import MODEL_PAYLOAD_KEYS
 
-    assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {"rejected_edit"}
+    # The retry's ``rejected_edit`` and Ask Tellr's ``pointed_elements`` (sent only
+    # when the user pointed at the stage slide) are the keys no case carries.
+    assert set(PAYLOAD_KEYS) == set(MODEL_PAYLOAD_KEYS[AGENT]) - {
+        "rejected_edit", "pointed_elements",
+    }
     assert len(PAYLOAD_KEYS) == len(set(PAYLOAD_KEYS)) == 14
 
 

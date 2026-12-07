@@ -44,6 +44,10 @@ IMAGE_TOOL_METRIC = "image_tool_pass_rate"
 #: The run metric that isolates the analyst's ``data_tool`` scorer's pass rate.
 DATA_TOOL_METRIC = "data_tool_pass_rate"
 
+#: The run metric that isolates the builder's ``edit_scope`` scorer's pass rate (Ask Tellr): the
+#: rows of the cases that edit an existing slide; every other row skips it.
+EDIT_SCOPE_METRIC = "edit_scope_pass_rate"
+
 
 class NoCasesError(ValueError):
     """The pack (or the --cases filter) yields no cases; nothing to evaluate."""
@@ -227,7 +231,8 @@ def _render_from(outputs: dict) -> RenderMeasures | None:
 def build_scorers(agent_key: str, *, judge_endpoint: str, image_tool: bool = False) -> list:
     """The row scorers for ``agent_key``. ``image_tool`` adds the architect's ``image_tool``
     scorer (``run_sweep`` asks for it when the config binds the tool or a swept case expects it);
-    every other list is unchanged."""
+    every other list is unchanged. The builder's list carries ``edit_scope``, which scores only
+    the rows of a case that edits a stored slide."""
     judge_obj = judge_mod.build_judge(agent_key, model=judge_endpoint)
 
     @scorer(name="contract")
@@ -279,6 +284,24 @@ def build_scorers(agent_key: str, *, judge_endpoint: str, image_tool: bool = Fal
             ok = ok and check_ok
         return _fb(ok, why)
 
+    @scorer(name="edit_scope")
+    def edit_scope(inputs, outputs, expectations):
+        # Builder edit mode (Ask Tellr): a case whose payload carries the stored slide
+        # (``current_html``) must keep everything outside the pointed elements. A plain build has
+        # no stored slide to stay inside, so its row skips (C24). The payload and its expect are
+        # the row's own case's (split included), as render_measures reads them.
+        if outputs.get("infra_error"):
+            return _skip("infra error")
+        case = _row_case(inputs)
+        payload = case.payload or {}
+        if not payload.get("current_html"):
+            return _skip("no current_html: the case builds a slide, it edits none")
+        structured = outputs.get("structured")
+        if not isinstance(structured, dict):
+            return _fb(False, "edit_scope: no candidate output")
+        scope_paths = (case.expect or {}).get("edit_scope_paths") or ()
+        return _fb(*det.edit_scope_score(payload, structured, scope_paths=scope_paths))
+
     @scorer(name="judge")
     def judge(inputs, outputs, expectations):
         if outputs.get("infra_error"):
@@ -320,6 +343,8 @@ def build_scorers(agent_key: str, *, judge_endpoint: str, image_tool: bool = Fal
         out.append(expected_category)
     if agent_key in HTML_ROLES:
         out.append(render_measures)
+    if agent_key == "builder":
+        out.append(edit_scope)
     if image_tool and agent_key in IMAGE_TOOL_ROLES:
         out.append(image_tool_scorer)
     if agent_key == "data_analyst":
@@ -354,6 +379,7 @@ def run_sweep(
     instead of the train cases; it has no held-out split. The ``image_tool`` scorer is added
     when the config binds the image tool or a swept case expects it; only then is
     ``IMAGE_TOOL_METRIC`` logged, and the ``image_tool`` / ``case_set`` tags only when set.
+    ``EDIT_SCOPE_METRIC`` is logged only when the builder's ``edit_scope`` scored a row.
     """
     if case_set is not None and split != "train":
         raise ValueError(f"case set {case_set!r} has no {split!r} split; sweep it as train")
@@ -407,6 +433,7 @@ def run_sweep(
         outcomes: list[str] = []
         image_tool_values: list[str] = []
         data_tool_values: list[str] = []
+        edit_scope_values: list[str] = []
         latencies, in_toks, out_toks = [], [], []
         infra = judge_err = non_infra = 0
         cost = 0.0
@@ -421,6 +448,8 @@ def run_sweep(
                 image_tool_values.append(vals["image_tool"])
             if "data_tool" in vals:
                 data_tool_values.append(vals["data_tool"])
+            if "edit_scope" in vals:
+                edit_scope_values.append(vals["edit_scope"])
             per_case[req["case_id"]].append(o)
             if resp.get("infra_error"):
                 infra += 1
@@ -446,6 +475,9 @@ def run_sweep(
         data_tool_rate = pass_rate(data_tool_values)
         if data_tool_rate is not None:
             mlflow.log_metric(DATA_TOOL_METRIC, data_tool_rate)
+        edit_scope_rate = pass_rate(edit_scope_values)
+        if edit_scope_rate is not None:
+            mlflow.log_metric(EDIT_SCOPE_METRIC, edit_scope_rate)
         stds = []
         for cid, outs in per_case.items():
             pr = pass_rate(outs)

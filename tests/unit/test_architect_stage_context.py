@@ -45,6 +45,13 @@ Sabotage map (each run against the implementation, one at a time):
 6. the node resolves by number when the id is missing/duplicated/foreign -> the
    identity tests.
 7. the retry payload rebuilt without the stage -> the retry test.
+
+Section 8 (Ask Tellr, plan Task 2; PLAN-CORRECTIONS C5, C6, C8) pins the pointed
+stage elements the same way: ``GraphState.stage_elements`` is turn-scoped (empty
+``None``) and re-stamped by ``invoke_graph`` every turn; the architect payload
+gains ``pointed_elements`` -- ``{label, text}`` items only, request order --
+ONLY when this turn's elements are non-empty AND the stage resolved.  Never a
+path or a tag.
 """
 
 from __future__ import annotations
@@ -65,7 +72,11 @@ from src.services.graph.builder import build_graph, invoke_graph
 from src.services.graph.event_emitter import set_chat_request_id, set_event_emitter
 from src.services.graph.nodes import architect_node
 from src.services.graph.state import _EMPTY_FOR, GraphState, scoped, scoped_vals
-from tests.fixtures.model_payload_keys import ARCHITECT_MODEL_KEYS, ARCHITECT_RETRY_MODEL_KEYS
+from tests.fixtures.model_payload_keys import (
+    ARCHITECT_MODEL_KEYS,
+    ARCHITECT_RETRY_MODEL_KEYS,
+    OPTIONAL_MODEL_KEYS,
+)
 from tests.unit.conftest_graph import (  # noqa: F401 — fixtures
     graph_env,
     graph_env_threadsafe,
@@ -774,3 +785,380 @@ def test_a_combined_request_carries_both_the_reference_and_the_stage(graph_env):
         {"text": "slide 3", "slide_numbers": [3], "positions": [15], "out_of_range": []}
     ]
     _assert_stage(payload, {"slide_number": 1, "position": 3})
+
+
+# ---------------------------------------------------------------------------
+# 8. Ask Tellr: the pointed stage elements (plan Task 2; PLAN-CORRECTIONS C5, C6, C8)
+#
+# ``invoke_graph(initial={"stage_elements": [...]})`` carries what the user
+# pointed at on the stage slide, each ``{path, tag, label, text}``.  The
+# architect is told only ``{label, text}`` per element, as ``pointed_elements``,
+# and only when this turn's elements are non-empty AND the stage resolved.
+# ---------------------------------------------------------------------------
+
+#: A path no deck spec, conversation or template in this file can contain, so
+#: its absence from the whole payload is meaningful (C8).
+TITLE_PATH = "0.17.3.9"
+TITLE_ELEMENT = {
+    "path": TITLE_PATH,
+    "tag": "h1",
+    "label": "Title",
+    "text": "One instance per piece of work",
+}
+BOX_ELEMENT = {"path": "0.17.4", "tag": "section", "label": "Box", "text": "Ship weekly"}
+CHART_ELEMENT = {"path": "0.17.6.0", "tag": "canvas", "label": "Chart", "text": ""}
+TITLE_SEEN = {"label": "Title", "text": "One instance per piece of work"}
+POINTED_ITEM_KEYS = {"label", "text"}
+STAGE_B = {"slide_number": 2, "slide_id": "sid-b"}
+
+
+def _pointed(raw: Any, turn_id: str = "turn-1") -> Dict[str, Any]:
+    """The ``stage_elements`` state value ``invoke_graph`` writes for this turn."""
+    return {"stage_elements": scoped(turn_id, raw)}
+
+
+def _pointed_of(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    assert "pointed_elements" in payload, (
+        "the architect's model payload has no pointed_elements key (it must be present "
+        "when this turn's elements are non-empty and the stage resolved)"
+    )
+    return payload["pointed_elements"]
+
+
+def _assert_label_and_text_only(payload: Dict[str, Any], *elements: Dict[str, Any]) -> None:
+    """C8: each item is exactly ``{label, text}``; no path or tag reaches the model."""
+    items = _pointed_of(payload)
+    for item in items:
+        assert type(item) is dict and set(item) == POINTED_ITEM_KEYS, (
+            f"a pointed element must be exactly {POINTED_ITEM_KEYS}: {item!r}"
+        )
+    dumped = json.dumps(items)
+    assert '"path"' not in dumped and '"tag"' not in dumped, dumped
+    for element in elements:
+        assert element["path"] not in dumped, f"{element['path']!r} reached pointed_elements"
+        assert element["tag"] not in dumped, f"{element['tag']!r} reached pointed_elements"
+        # Nowhere else in the payload either: the path is not context the model needs.
+        assert element["path"] not in json.dumps(payload, default=str), (
+            f"{element['path']!r} reached the architect's model payload"
+        )
+
+
+class TestElementsStateContract:
+    def test_graph_state_declares_stage_elements(self):
+        """The runtime silently drops undeclared keys, so the elements would vanish."""
+        assert "stage_elements" in get_type_hints(GraphState, include_extras=True)
+
+    def test_stage_elements_is_registered_turn_scoped_with_none_as_empty(self):
+        assert "stage_elements" in _EMPTY_FOR, "stage_elements is not registered in _EMPTY_FOR"
+        assert _EMPTY_FOR["stage_elements"] is None
+
+    def test_scoped_vals_reads_this_turns_elements_and_discards_an_earlier_one(self):
+        if "stage_elements" not in _EMPTY_FOR:
+            pytest.fail("stage_elements is not registered in _EMPTY_FOR")
+        raw = [dict(TITLE_ELEMENT)]
+        state = {"turn_id": "t2", "stage_elements": scoped("t2", raw)}
+        assert scoped_vals(state, "stage_elements") == raw
+        stale = {"turn_id": "t2", "stage_elements": scoped("t1", raw)}
+        assert scoped_vals(stale, "stage_elements") is None
+        assert scoped_vals({"turn_id": "t2", "stage_elements": raw}, "stage_elements") is None, (
+            "a raw (unwrapped) value must read as no elements"
+        )
+        assert scoped_vals({"turn_id": "t2"}, "stage_elements") is None
+
+
+class TestInvokeGraphWrapsTheElements:
+    def test_supplied_elements_are_wrapped_with_this_turns_id(self, fake_graph):
+        raw = [dict(TITLE_ELEMENT), dict(BOX_ELEMENT)]
+        invoke_graph(
+            "sess-42",
+            {"architect_message": "x", "stage_slide": dict(STAGE_B), "stage_elements": raw},
+        )
+        state = fake_graph.calls[0]["state"]
+        assert state.get("stage_elements") == {
+            "turn": state["turn_id"],
+            "vals": [TITLE_ELEMENT, BOX_ELEMENT],
+        }
+
+    @pytest.mark.parametrize(
+        "initial",
+        [
+            pytest.param({"architect_message": "x"}, id="omitted"),
+            pytest.param({"architect_message": "x", "stage_elements": None}, id="explicit-None"),
+            pytest.param(None, id="no-initial-at-all"),
+        ],
+    )
+    def test_no_elements_still_write_this_turns_empty_wrapper(self, fake_graph, initial):
+        invoke_graph("sess-42", initial)
+        state = fake_graph.calls[0]["state"]
+        assert "stage_elements" in state, (
+            "invoke_graph must write stage_elements on every invocation, omission included"
+        )
+        assert state["stage_elements"] == {"turn": state["turn_id"], "vals": None}
+
+    def test_the_next_turn_without_elements_overwrites_the_previous_one(self, fake_graph):
+        invoke_graph(
+            "sess-42", {"stage_slide": dict(STAGE_B), "stage_elements": [dict(TITLE_ELEMENT)]}
+        )
+        invoke_graph("sess-42", {"stage_slide": dict(STAGE_B)})
+        first, second = (call["state"] for call in fake_graph.calls)
+        assert first.get("stage_elements") == {"turn": first["turn_id"], "vals": [TITLE_ELEMENT]}
+        assert second.get("stage_elements") == {"turn": second["turn_id"], "vals": None}
+        assert first["turn_id"] != second["turn_id"]
+
+    def test_a_caller_seeded_wrapper_is_rewrapped_not_trusted(self, fake_graph):
+        """A pre-wrapped value from a caller is DATA, re-stamped with this turn."""
+        hostile = scoped("some-other-turn", [dict(TITLE_ELEMENT)])
+        invoke_graph("sess-42", {"stage_elements": hostile})
+        state = fake_graph.calls[0]["state"]
+        assert isinstance(state.get("stage_elements"), dict)
+        assert state["stage_elements"]["turn"] == state["turn_id"]
+
+    def test_the_wrapper_is_json_native(self, fake_graph):
+        invoke_graph("sess-42", {"stage_elements": [dict(TITLE_ELEMENT), dict(CHART_ELEMENT)]})
+        wrapper = fake_graph.calls[0]["state"].get("stage_elements")
+        assert wrapper == {
+            "turn": fake_graph.calls[0]["state"]["turn_id"],
+            "vals": [TITLE_ELEMENT, CHART_ELEMENT],
+        }
+        assert json.loads(json.dumps(wrapper)) == wrapper
+
+
+class TestArchitectPayloadPointedElements:
+    def test_a_resolved_stage_hands_the_model_label_and_text(self, graph_env):
+        _deck_abc(graph_env)
+        _, rec = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+        assert _pointed_of(rec.seen[0]) == [
+            {"label": "Title", "text": "One instance per piece of work"}
+        ]
+        _assert_stage(rec.seen[0], {"slide_number": 2, "position": 8})
+
+    def test_several_elements_keep_request_order(self, graph_env):
+        _deck_abc(graph_env)
+        elements = [dict(CHART_ELEMENT), dict(TITLE_ELEMENT), dict(BOX_ELEMENT)]
+        _, rec = _node(graph_env, **_staged(STAGE_B), **_pointed(elements))
+        assert _pointed_of(rec.seen[0]) == [
+            {"label": "Chart", "text": ""},
+            TITLE_SEEN,
+            {"label": "Box", "text": "Ship weekly"},
+        ]
+
+    def test_no_path_or_tag_reaches_the_model(self, graph_env):
+        """C8, without searching conversation text for the word "path"."""
+        _deck_abc(graph_env)
+        elements = [dict(TITLE_ELEMENT), dict(BOX_ELEMENT), dict(CHART_ELEMENT)]
+        _node(graph_env, **_staged(STAGE_B), **_pointed(elements))
+        payload = graph_env.skills.calls_for("architect")[0]["payload"]
+        _assert_label_and_text_only(payload, *elements)
+        assert "stage_elements" not in payload, "the raw elements reached the model"
+        _assert_no_identifiers(payload, "sid-b", graph_env.session_id, "turn-1")
+
+    def test_the_payload_keys_are_the_allowlist_plus_stage_and_pointed_elements(self, graph_env):
+        _deck_abc(graph_env)
+        _, rec = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+        assert set(rec.seen[0]) == set(ARCHITECT_MODEL_KEYS) | {"stage_slide", "pointed_elements"}
+
+    def test_pointed_elements_is_an_optional_architect_key(self):
+        """C6: optional on top of the no-elements truth, in the fixture AND production."""
+        assert "pointed_elements" not in ARCHITECT_MODEL_KEYS
+        assert "pointed_elements" in OPTIONAL_MODEL_KEYS.get("architect", frozenset())
+        assert "pointed_elements" in agent_model_payload.MODEL_PAYLOAD_KEYS["architect"]
+
+    def test_the_projection_keeps_pointed_elements(self):
+        items = [dict(TITLE_SEEN)]
+        projected = agent_model_payload.model_payload_for(
+            "architect", {"message": "m", "pointed_elements": items}
+        )
+        assert projected.get("pointed_elements") == items
+
+    @pytest.mark.parametrize(
+        "elements_state",
+        [
+            pytest.param({}, id="no-key"),
+            pytest.param(_pointed(None), id="scoped-None"),
+            pytest.param(_pointed([]), id="scoped-empty-list"),
+        ],
+    )
+    def test_no_elements_means_no_key(self, graph_env, elements_state):
+        _deck_abc(graph_env)
+        _, control = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+        assert _pointed_of(control.seen[0]) == [TITLE_SEEN], "control: elements do reach it"
+        _, rec = _node(graph_env, **_staged(STAGE_B), **elements_state)
+        assert "pointed_elements" not in rec.seen[0]
+        assert set(rec.seen[0]) == set(ARCHITECT_MODEL_KEYS)
+        _assert_stage(rec.seen[0], {"slide_number": 2, "position": 8})
+
+    @pytest.mark.parametrize(
+        "stage",
+        [
+            pytest.param({"slide_number": 2, "slide_id": "sid-gone"}, id="id-not-in-deck"),
+            pytest.param({"slide_number": 9, "slide_id": None}, id="number-out-of-range"),
+        ],
+    )
+    def test_an_unresolved_stage_has_no_pointed_elements(self, graph_env, stage):
+        """The paths point into one slide: if that slide is not found, they mean nothing."""
+        _deck_abc(graph_env)
+        _, control = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+        assert _pointed_of(control.seen[0]) == [TITLE_SEEN], "control: a resolved stage keeps them"
+        _, rec = _node(graph_env, **_staged(stage), **_pointed([dict(TITLE_ELEMENT)]))
+        _assert_stage(rec.seen[0], None)
+        assert "pointed_elements" not in rec.seen[0]
+        _assert_no_identifiers(rec.seen[0], "One instance per piece of work", TITLE_PATH)
+
+    def test_no_stage_at_all_has_no_pointed_elements(self, graph_env):
+        _deck_abc(graph_env)
+        _, control = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+        assert _pointed_of(control.seen[0]) == [TITLE_SEEN], "control"
+        _, rec = _node(graph_env, **_pointed([dict(TITLE_ELEMENT)]))
+        assert "pointed_elements" not in rec.seen[0]
+
+    def test_an_earlier_turns_elements_are_ignored(self, graph_env):
+        _deck_abc(graph_env)
+        _, control = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+        assert _pointed_of(control.seen[0]) == [TITLE_SEEN], "control"
+        _, rec = _node(
+            graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)], turn_id="turn-0")
+        )
+        assert "pointed_elements" not in rec.seen[0]
+        _assert_stage(rec.seen[0], {"slide_number": 2, "position": 8})
+
+    def test_raw_unscoped_elements_are_ignored(self, graph_env):
+        """Production nodes accept only scoped state; no raw fallback."""
+        _deck_abc(graph_env)
+        _, control = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+        assert _pointed_of(control.seen[0]) == [TITLE_SEEN], "control"
+        _, rec = _node(graph_env, **_staged(STAGE_B), stage_elements=[dict(TITLE_ELEMENT)])
+        assert "pointed_elements" not in rec.seen[0]
+
+    def test_a_describe_only_turn_has_no_pointed_elements(self, graph_env):
+        _deck_abc(graph_env)
+        _, control = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+        assert _pointed_of(control.seen[0]) == [TITLE_SEEN], "control"
+        _, rec = _node(
+            graph_env,
+            describe_only=scoped("turn-1", True),
+            **_staged(STAGE_B),
+            **_pointed([dict(TITLE_ELEMENT)]),
+        )
+        assert "pointed_elements" not in rec.seen[0]
+
+    def test_pointed_elements_never_force_edit_targets(self, graph_env):
+        """A question about what was pointed at stays a question: no targets, no rows touched."""
+        _deck_abc(graph_env)
+        before = [(r.position, r.slide_id, r.html) for r in graph_env.rows()]
+        updates, rec = _node(
+            graph_env,
+            architect_message="What does this say?",
+            **_staged(STAGE_B),
+            **_pointed([dict(TITLE_ELEMENT)]),
+        )
+        assert _pointed_of(rec.seen[0]) == [TITLE_SEEN]
+        assert updates["architect_intent"] == "discuss"
+        assert updates["target_positions"] is None
+        assert rec.seen[0]["slide_references"] == []
+        assert [(r.position, r.slide_id, r.html) for r in graph_env.rows()] == before
+
+
+def test_the_retry_payload_carries_the_same_pointed_elements(graph_env):
+    """A refused first answer is retried with the same payload plus ``rejected_edit``."""
+    _deck_abc(graph_env)
+    first = _ops_out([_replace(29, _content("X"))], message="FIRST")
+    second = ArchitectOutput(intent="discuss", message=DISCUSS_MSG)
+    recorder = _Recorder(first, second)
+    _node(graph_env, recorder, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+    assert len(recorder.seen) == 2, f"expected exactly one retry, got {len(recorder.seen)} calls"
+    original, retry = recorder.seen
+    assert _pointed_of(original) == [TITLE_SEEN]
+    assert _pointed_of(retry) == [TITLE_SEEN]
+    assert set(retry) == set(ARCHITECT_RETRY_MODEL_KEYS) | {"stage_slide", "pointed_elements"}
+    _assert_label_and_text_only(retry, TITLE_ELEMENT)
+
+
+def _checkpointed_elements(env) -> Any:
+    snapshot = env.compiled.get_state({"configurable": {"thread_id": env.session_id}})
+    return snapshot.values.get("stage_elements")
+
+
+class TestCheckpointedPointedElements:
+    def test_a_later_turn_without_elements_never_inherits_them(self, checkpointed):
+        env = checkpointed
+        _deck_abc(env)
+        recorder = _Recorder()
+        env.skills.set("architect", recorder)
+
+        _turn(
+            env,
+            {
+                "architect_message": USER_MESSAGE,
+                "stage_slide": dict(STAGE_B),
+                "stage_elements": [dict(TITLE_ELEMENT)],
+            },
+        )
+        assert len(recorder.seen) == 1
+        assert _pointed_of(recorder.seen[0]) == [TITLE_SEEN]
+        turn_1 = _checkpointed_elements(env)
+        assert isinstance(turn_1, dict) and turn_1.get("vals") == [TITLE_ELEMENT], (
+            f"control: the checkpoint must carry turn 1's elements, got {turn_1!r}"
+        )
+
+        # The same slide on stage, nothing pointed at this time.
+        _turn(env, {"architect_message": "And now?", "stage_slide": dict(STAGE_B)})
+        assert len(recorder.seen) == 2
+        assert "pointed_elements" not in recorder.seen[1]
+        _assert_stage(recorder.seen[1], {"slide_number": 2, "position": 8})
+        turn_2 = _checkpointed_elements(env)
+        assert turn_2.get("vals") is None and turn_2.get("turn") != turn_1.get("turn"), (
+            f"turn 2 did not overwrite the checkpointed elements: {turn_2!r}"
+        )
+
+    def test_the_analyst_loop_keeps_them_and_the_analyst_never_sees_them(self, checkpointed):
+        env = checkpointed
+        _deck_abc(env)
+        recorder = _Recorder(
+            ArchitectOutput(
+                intent="ask_data",
+                message="Fetching the numbers.",
+                data_request={"metric": "weekly active users"},
+            ),
+            ArchitectOutput(intent="discuss", message=DISCUSS_MSG),
+        )
+        env.skills.set("architect", recorder)
+        env.skills.set(
+            "data_analyst",
+            AnalystOutput(outcome="success", synthesis="WAU is 1.2m.", sources=["genie:wau"]),
+        )
+
+        _turn(
+            env,
+            {
+                "architect_message": USER_MESSAGE,
+                "stage_slide": dict(STAGE_B),
+                "stage_elements": [dict(TITLE_ELEMENT)],
+            },
+        )
+
+        assert len(recorder.seen) == 2, f"expected two architect passes, got {len(recorder.seen)}"
+        for payload in recorder.seen:
+            assert _pointed_of(payload) == [TITLE_SEEN]
+        analyst_payload = env.skills.calls_for("data_analyst")[0]["payload"]
+        assert "pointed_elements" not in analyst_payload
+        assert "stage_elements" not in analyst_payload
+        _assert_no_identifiers(analyst_payload, "One instance per piece of work", TITLE_PATH)
+
+
+def test_the_assembled_prompt_carries_the_pointed_elements_without_paths(graph_env):
+    """The prompt the runtime would send for a REAL captured payload."""
+    from src.services.agent_runtime import AgentAssemblyContext
+    from src.services.graph_definition_manifest import load_graph_v1_manifest
+    from src.services.prompt_assembler import PromptAssembler
+
+    _deck_abc(graph_env)
+    _, rec = _node(graph_env, **_staged(STAGE_B), **_pointed([dict(TITLE_ELEMENT)]))
+    payload = rec.seen[0]
+    definition = next(d for d in load_graph_v1_manifest().definitions if d.agent_key == "architect")
+    assembled = PromptAssembler().assemble(
+        definition=definition, payload=payload, context=AgentAssemblyContext(False)
+    )
+    runtime = [s for s in assembled.stages if s.stage_id == "runtime_payload"]
+    assert len(runtime) == 1
+    assert json.loads(runtime[0].rendered_text).get("pointed_elements") == [TITLE_SEEN]
+    assert TITLE_PATH not in assembled.prompt

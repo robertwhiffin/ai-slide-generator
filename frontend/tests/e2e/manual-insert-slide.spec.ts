@@ -372,7 +372,13 @@ async function rootProbe(frame: FrameLocator): Promise<RootProbe> {
       background: getComputedStyle(root).backgroundColor,
       width: rect.width,
       height: rect.height,
-      text: (body.textContent ?? '').trim(),
+      // The slide's text, not script source: the editable stage's body also holds the edit
+      // bridge <script> (and a slide may carry its own chart scripts).
+      text: (() => {
+        const copy = body.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('script').forEach((s) => s.remove());
+        return (copy.textContent ?? '').trim();
+      })(),
     };
   });
 }

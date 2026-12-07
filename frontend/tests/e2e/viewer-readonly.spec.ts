@@ -54,8 +54,18 @@ test.describe('Read-only Viewer', () => {
     await expect(page.getByTestId('stage-toolbar')).toBeVisible();
     await expect(page.getByTestId('stage-verification-badge')).toBeVisible();
 
-    // ...but nothing that mutates the deck may be reachable.
-    await expect(page.getByTestId('stage-edit-slide')).toHaveCount(0);
+    // ...but nothing that mutates the deck may be reachable. Slide text is not editable in
+    // place: clicking the slide's first heading opens no text box. The read-only frame has
+    // pointer-events: none, so the click goes to the heading's on-page centre (C25); a locator
+    // click would fail Playwright's hit-target check.
+    const frame = page.frameLocator('[data-testid="slide-stage-frame"]');
+    const heading = frame.locator('h1, h2, h3').first();
+    await expect(heading).toBeVisible();
+    const box = (await heading.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(frame.locator('[contenteditable="true"]')).toHaveCount(0);
+    await expect(frame.locator('[data-tellr-edit]')).toHaveCount(0);
+
     await expect(page.getByTestId('stage-delete-slide')).toHaveCount(0);
     await expect(page.getByTestId('stage-optimize-layout')).toHaveCount(0);
   });

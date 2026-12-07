@@ -52,7 +52,9 @@ from evals.harness.runner import Runner
 from src.services.graph_definition_manifest import definition_content_hash
 from tests.fixtures.deterministic_model_adapter import FAKE_OUTPUTS
 
-SCORER_NAMES = {"contract", "expected_category", "render_measures", "judge"}
+# Ask Tellr (Task 5): the builder also carries ``edit_scope`` (it skips a row with no
+# ``current_html``; tests/unit/evals/test_edit_scope_scorer.py).
+SCORER_NAMES = {"contract", "expected_category", "render_measures", "edit_scope", "judge"}
 OUTPUT_KEYS = {
     "structured", "raw", "render", "latency_ms",
     "input_tokens", "output_tokens", "status", "infra_error",

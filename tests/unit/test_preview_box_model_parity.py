@@ -93,7 +93,7 @@ def slide_document() -> str:
 
 
 def _preview_reset_block(slide_document: str) -> str:
-    """The SLIDE_PREVIEW_RESET_STYLE literal (SlideTile + VisualEditorPanel)."""
+    """The SLIDE_PREVIEW_RESET_STYLE literal (SlideStage, SlideStylePreviewFrame)."""
     start = slide_document.index("export const SLIDE_PREVIEW_RESET_STYLE")
     return slide_document[start : slide_document.index("`;", start)]
 
@@ -130,7 +130,7 @@ def _inline_reset_literal(path: Path, declaration: str) -> str:
 def _four_preview_resets(slide_document: str) -> dict[str, str]:
     """The surviving preview surfaces' resets, by surface name (three since ws6)."""
     return {
-        "SlideTile+VisualEditorPanel": _preview_reset_block(slide_document),
+        "SlideStage": _preview_reset_block(slide_document),
         "template pop-out": _popout_reset_block(),
         "PresentationMode": _inline_reset_literal(_PRESENTATION, "extraHeadStyle"),
         "ThumbnailRibbon": _inline_reset_literal(_RIBBON, "resetStyle"),
@@ -153,7 +153,7 @@ def test_all_four_preview_surfaces_agree(slide_document):
 
 @pytest.mark.parametrize(
     "surface",
-    ["SlideTile+VisualEditorPanel", "template pop-out", "PresentationMode", "ThumbnailRibbon"],
+    ["SlideStage", "template pop-out", "PresentationMode", "ThumbnailRibbon"],
 )
 def test_and_they_agree_on_the_ground_truth_box_model(slide_document, surface):
     """THE PART THAT ACTUALLY MATTERS. Ground truth — not inter-surface
@@ -200,24 +200,23 @@ def test_every_preview_surface_routes_its_frame_through_the_shared_contract(slid
     assert "${slideHostFrameStyle('body')}" in _inline_reset_literal(_RIBBON, "resetStyle")
 
 
-def test_the_preview_reset_has_exactly_four_consumers(slide_document):
-    """All four are preview surfaces, none an export path, so the preview reset
-    and the export resets stay separately attributable.
+def test_the_preview_reset_has_exactly_its_consumers(slide_document):
+    """Both consumers are preview surfaces, none an export path, so the preview
+    reset and the export resets stay separately attributable.
 
-    SlideStylePreviewFrame.tsx (slide-style visual preview) is one: like
-    SlideTile and VisualEditorPanel it renders a framed single slide in-app, not
-    a scrolling export document, so it correctly shares the preview reset."""
+    SlideStage.tsx (the viewer's main stage) and SlideStylePreviewFrame.tsx
+    (slide-style visual preview) each render a framed single slide in-app, not a
+    scrolling export document, so they correctly share the preview reset."""
     consumers = [
         p
         for p in (_FRONTEND).rglob("*.tsx")
         if "SLIDE_PREVIEW_RESET_STYLE" in p.read_text(encoding="utf-8")
         and "extraHeadStyle: SLIDE_PREVIEW_RESET_STYLE" in p.read_text(encoding="utf-8")
     ]
-    # SlideStage is the viewer's main 1280x720 clipping surface (it replaced the
-    # SlideTile list), so it takes the same reset.
+    # SlideStage is the viewer's main 1280x720 clipping surface (the old SlideTile
+    # list and pop-up editor are gone), so it takes the reset, as does the
+    # slide-style preview frame.
     assert {p.name for p in consumers} == {
-        "SlideTile.tsx",
-        "VisualEditorPanel.tsx",
         "SlideStage.tsx",
         "SlideStylePreviewFrame.tsx",
     }

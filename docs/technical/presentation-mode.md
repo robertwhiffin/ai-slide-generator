@@ -10,20 +10,19 @@ Presentation mode displays slides in a keyboard-navigable viewer that shows one 
 
 | Capability | Entry Point | Output |
 | --- | --- | --- |
-| Present (full-window) | "Present" button in SlidePanel header | Fixed-position overlay with single-slide iframe; browser chrome still visible |
+| Present (full-window) | "Present" button in the page header | Fixed-position overlay with single-slide iframe; browser chrome still visible |
 | Present (fullscreen) | F key or toolbar button inside the overlay | Browser fullscreen (`document.documentElement.requestFullscreen()`) |
-| Start at current slide | "Present" button | Opens at whichever slide is most visible in the scroll viewport (or the selected one) |
-| Download HTML | "Export" → "Save as HTML" in SlidePanel header | Standalone `.html` file with all slides |
+| Start at current slide | "Present" button | Opens at the slide on the viewer's stage |
+| Download HTML | "Export" → "Save as HTML" in the page header | Standalone `.html` file with all slides |
 | Presenter view | P key or "Presenter view" toolbar button inside the overlay | A second window with the talk track, previews of this slide and the next, and a Notes panel, driven by this overlay (see `presenter-view.md`) |
-| Debug mode | `?debug=true` or `localStorage.debug='true'` | Shows Raw HTML tabs |
 
 ---
 
 ## Stack & Entry Points
 
-- **Components:** `frontend/src/components/PresentationMode/PresentationMode.tsx`, `frontend/src/components/SlidePanel/SlidePanel.tsx`
+- **Components:** `frontend/src/components/PresentationMode/PresentationMode.tsx`, `frontend/src/components/SlideViewer/SlideViewer.tsx` (renders it), `frontend/src/components/Layout/AppLayout.tsx` and `page-header.tsx` (the Present and Export buttons), `frontend/src/hooks/useDeckExport.ts` (Save as HTML)
 - **Dependencies:** Chart.js (from `SlideDeck.external_scripts`), React portals for fullscreen overlay
-- **Trigger:** State toggle `isPresentationMode` in `SlidePanel`
+- **Trigger:** State toggle `isPresentationMode` in `SlideViewer`, set through its `openPresentationMode()` handle
 
 ---
 
@@ -31,13 +30,14 @@ Presentation mode displays slides in a keyboard-navigable viewer that shows one 
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ SlidePanel                                                   │
+│ PageHeader (AppLayout)                                       │
 │ ┌──────────────┐ ┌──────────────┐                           │
-│ │ Export btn   │ │ Present btn  │ ← triggers isPresentationMode │
+│ │ Export btn   │ │ Present btn  │ ← handlePresent()          │
 │ └──────────────┘ └──────────────┘                           │
 │         │                │                                   │
 │         ▼                ▼                                   │
-│   handleSaveAsHTML()  setIsPresentationMode(true)          │
+│   useDeckExport       SlideViewer.openPresentationMode()     │
+│   .handleSaveAsHTML() → setIsPresentationMode(true)          │
 │         │                │                                   │
 │         │                ▼                                   │
 │         │        ┌─────────────────────┐                    │
@@ -271,45 +271,26 @@ const deckSnapshotRef = useRef(slideDeck);
 const deck = deckSnapshotRef.current;
 ```
 
-This is **not just an optimization** — it's a correctness fix. `ChatPanel` polls `/api/sessions/<id>/mentions` every 3 seconds, which re-renders `SlidePanel` and passes a new `slideDeck` reference to `<PresentationMode>` on every poll. Before snapshotting, the component's `useMemo([currentSlideIndex, slideDeck])` recomputed the iframe `srcdoc` every 3s, causing the iframe to reload mid-keypress and stalling navigation. Symptom: the presentation "froze" after a few seconds of inactivity.
+This is **not just an optimization** — it's a correctness fix. `ChatPanel` polls `/api/sessions/<id>/mentions` every 3 seconds, which re-renders the viewer (then `SlidePanel`, now `SlideViewer`) and passes a new `slideDeck` reference to `<PresentationMode>` on every poll. Before snapshotting, the component's `useMemo([currentSlideIndex, slideDeck])` recomputed the iframe `srcdoc` every 3s, causing the iframe to reload mid-keypress and stalling navigation. Symptom: the presentation "froze" after a few seconds of inactivity.
 
 Snapshotting also matches the user expectation set by Google Slides — edits made in the chat panel while presenting **do not** retroactively update the open presentation. To see edits, the user re-opens Present.
 
 ### 7. Start at Current Slide
 
-`SlidePanel` resolves a "current slide" index at the moment the Present button is clicked, and passes it to `<PresentationMode>` as `startIndex`:
+The viewer shows one slide at a time, so the current slide is the one on its stage. `SlideViewer` passes its `currentIndex` (from `ViewerContext`) to `<PresentationMode>` as `startIndex`:
 
 ```tsx
-const openPresentationFromActive = useCallback(() => {
-  const total = slideDeck?.slides.length ?? 0;
-  let idx = 0;
-
-  if (selectedIndices.length > 0) {
-    // Explicit selection wins
-    idx = selectedIndices[0];
-  } else {
-    // Pick the slide spanning a virtual trigger line ~25% from the top
-    const triggerY = window.innerHeight * 0.25;
-    for (const [tileIndex, el] of slideRefs.current) {
-      const r = el.getBoundingClientRect();
-      if (r.top <= triggerY && r.bottom > triggerY) {
-        idx = tileIndex;
-        break;
-      }
-    }
-  }
-
-  setPresentationStartIndex(Math.max(0, Math.min(idx, Math.max(0, total - 1))));
-  setIsPresentationMode(true);
-}, [selectedIndices, slideDeck]);
+{isPresentationMode && (
+  <PresentationMode
+    slideDeck={slideDeck}
+    onExit={() => setIsPresentationMode(false)}
+    startIndex={currentIndex}
+    sessionId={sessionId ?? undefined}
+  />
+)}
 ```
 
-Two rules:
-
-- **Explicit selection wins.** If the user has clicked/selected a slide, present from there.
-- **Otherwise, trigger line at 25% from top.** The slide whose bounding box covers the line is "current". This pattern matches docs-site TOC highlighting and is stable as you scroll — the trigger only advances when one tile's bottom edge crosses above the line, so adjacent tiles don't oscillate when they're equally visible.
-
-Computed on click (not via a live observer) — cheaper, deterministic, and avoids stale state during fast scrolling.
+(The removed `SlidePanel` showed a scrolling list of slides and picked the selected slide, or the one under a line 25% from the top.)
 
 ---
 
@@ -319,7 +300,9 @@ Computed on click (not via a live observer) — cheaper, deterministic, and avoi
 | --- | --- |
 | `frontend/src/components/PresentationMode/PresentationMode.tsx` | Renders the full-window portal with single-slide iframe; snapshots the deck to immunize against parent re-renders; manages opt-in browser fullscreen; handles keyboard navigation across parent + iframe documents; auto-hides chrome in fullscreen |
 | `frontend/src/components/PresentationMode/index.ts` | Barrel export |
-| `frontend/src/components/SlidePanel/SlidePanel.tsx` | Hosts Present/Export buttons, resolves "current slide" on Present click (selection wins → else trigger-line at 25% from top), generates download HTML (all slides), toggles presentation state |
+| `frontend/src/components/SlideViewer/SlideViewer.tsx` | Toggles presentation state (`openPresentationMode()` handle) and opens it at the slide on the stage |
+| `frontend/src/components/Layout/page-header.tsx`, `frontend/src/components/Layout/AppLayout.tsx` | Host the Present and Export buttons; `handlePresent` calls the viewer's handle |
+| `frontend/src/hooks/useDeckExport.ts` | `handleSaveAsHTML`: generates the download HTML (all slides) |
 
 ---
 
@@ -327,8 +310,8 @@ Computed on click (not via a live observer) — cheaper, deterministic, and avoi
 
 ### Present Flow
 
-1. User clicks "Present" button in `SlidePanel`
-2. `openPresentationFromActive` resolves `startIndex` (selected slide, else slide at the 25%-from-top trigger line)
+1. User clicks the "Present" button in the page header
+2. AppLayout's `handlePresent` calls `SlideViewer`'s `openPresentationMode()`, and the viewer passes the slide on its stage as `startIndex`
 3. `setIsPresentationMode(true)` renders `<PresentationMode>` via React portal to `document.body`
 4. Component snapshots the deck into `deckSnapshotRef` so the iframe is immune to upstream re-renders (e.g. ChatPanel's 3s polling)
 5. Component calculates initial scale factor based on viewport dimensions
@@ -388,11 +371,7 @@ A navigation hint (`← → Navigate · N Notes · P Presenter view · F Fullscr
 
 ## Debug Mode
 
-Raw HTML tabs are hidden by default to simplify the UI. Enable with:
-- URL parameter: `?debug=true`
-- LocalStorage: `localStorage.setItem('debug', 'true')`
-
-When enabled, "Raw HTML (Rendered)" and "Raw HTML (Text)" tabs appear in `SlidePanel` for comparing agent output with parsed slides.
+There is none in the current viewer. The "Raw HTML (Rendered)" and "Raw HTML (Text)" tabs that `?debug=true` used to show were part of the old `SlidePanel`, which has been removed, and nothing in the frontend reads the flag now.
 
 ---
 
@@ -519,7 +498,7 @@ Because the parent cannot read the iframe's document, keyboard events cross the 
 | --- | --- |
 | Presentation component | `frontend/src/components/PresentationMode/PresentationMode.tsx` |
 | Presentation export | `frontend/src/components/PresentationMode/index.ts` |
-| SlidePanel integration | `frontend/src/components/SlidePanel/SlidePanel.tsx` |
+| Viewer integration | `frontend/src/components/SlideViewer/SlideViewer.tsx` |
 | SlideDeck type | `frontend/src/types/slide.ts` |
 | Backend slide model | `src/domain/slide_deck.py` |
 

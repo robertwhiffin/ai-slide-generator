@@ -110,7 +110,7 @@ GET /api/slides/versions?session_id=abc123
 Response:
 {
   "versions": [
-    {"version_number": 5, "description": "Edited slide 2 (HTML)", "created_at": "...", "slide_count": 4},
+    {"version_number": 5, "description": "Edited text on slide 2", "created_at": "...", "slide_count": 4},
     {"version_number": 4, "description": "Generated 4 slide(s)", "created_at": "...", "slide_count": 4}
   ],
   "current_version": 5
@@ -135,7 +135,7 @@ Response:
 **Create save point:**
 ```json
 POST /api/slides/versions/create
-{ "session_id": "abc123", "description": "Edited slide 1 (HTML)" }
+{ "session_id": "abc123", "description": "Edited text on slide 1" }
 
 Response:
 { "version_number": 6, "description": "...", "created_at": "...", "slide_count": 4 }

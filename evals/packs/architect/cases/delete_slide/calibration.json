@@ -11,7 +11,8 @@
         "op": "delete",
         "position": 6,
         "after_position": null,
-        "slides": null
+        "slides": null,
+        "instruction": null
       }
     ],
     "deck_changes": null

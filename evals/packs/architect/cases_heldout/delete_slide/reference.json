@@ -10,7 +10,8 @@
       "op": "delete",
       "position": 3,
       "after_position": null,
-      "slides": null
+      "slides": null,
+      "instruction": null
     }
   ],
   "deck_changes": null

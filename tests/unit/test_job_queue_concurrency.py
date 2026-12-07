@@ -55,6 +55,7 @@ class _BlockingGenerator:
         engine_mode="monolith",
         stage_slide=None,
         turn_deadline=None,
+        stage_elements=None,
     ):
         with self.lock:
             self.started.append(request_id)

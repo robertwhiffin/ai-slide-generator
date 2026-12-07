@@ -36,7 +36,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal, Mapping, Optional, Sequence
 
-from pydantic import BaseModel, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.domain.deck_spec import (
     DeckSpec,
@@ -141,6 +141,8 @@ class SlideOperation(BaseModel):
     position: Optional[int] = None
     after_position: Optional[int] = None
     slides: Optional[list[SlideContent]] = None
+    # What to change on an ``update``; ignored on every other op.
+    instruction: Optional[str] = Field(default=None, max_length=2000)
 
 
 class DeckChanges(BaseModel):
@@ -176,6 +178,7 @@ class OperationsResult:
     rebuild: tuple[int, ...]  # ascending new indices: inserted, updated, replaced
     deleted: tuple[int, ...]  # ascending persisted positions
     moved: tuple[int, ...]  # ascending persisted positions
+    edits: tuple[tuple[int, str], ...] = ()  # (new index, stripped instruction); ⊆ rebuild
 
 
 def _problem(code: str, positions: tuple[int, ...], detail: str) -> OperationProblem:
@@ -193,6 +196,7 @@ def apply_operations(
     subjects: set[int] = set()
     deleted: set[int] = set()
     updated: dict[int, SlideContent] = {}
+    instructions: dict[int, str] = {}  # updated position -> stripped, non-blank instruction
     replaced: dict[int, list[SlideContent]] = {}
     moves: dict[int, int] = {}  # moved position -> anchor
     # anchor (_START or a position) -> items placed after it, in operation order:
@@ -338,6 +342,8 @@ def apply_operations(
         elif op.op == "update":
             assert op.slides is not None
             updated[position] = op.slides[0]
+            if op.instruction and op.instruction.strip():
+                instructions[position] = op.instruction.strip()
         elif op.op == "replace":
             assert op.slides is not None
             replaced[position] = list(op.slides)
@@ -364,6 +370,7 @@ def apply_operations(
     slides: list[SlideContent | SlideSpec] = []
     layout: list[Optional[int]] = []
     rebuild_flags: list[bool] = []
+    edits: list[tuple[int, str]] = []
 
     def emit_new(content: SlideContent, owner: Optional[int]) -> None:
         slides.append(content)
@@ -381,6 +388,8 @@ def apply_operations(
         if position in deleted:
             pass
         elif position in updated:
+            if position in instructions:
+                edits.append((len(slides), instructions[position]))
             emit_new(updated[position], position)
         elif position in replaced:
             first, *rest = replaced[position]
@@ -421,6 +430,7 @@ def apply_operations(
         rebuild=tuple(i for i, flag in enumerate(rebuild_flags) if flag),
         deleted=tuple(sorted(deleted)),
         moved=tuple(sorted(moves)),
+        edits=tuple(edits),
     )
 
 

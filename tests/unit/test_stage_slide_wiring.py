@@ -23,7 +23,10 @@ Rules pinned here:
 * Both the identity (``slide_id``) and the number survive every hop unchanged.
 * ``invoke_graph`` always receives the ``stage_slide`` key -- ``None`` included
   -- because turn state accumulates across a checkpointed thread: omitting the
-  key would let a later, stage-less turn inherit an earlier turn's stage.
+  key would let a later, stage-less turn inherit an earlier turn's stage.  Ask
+  Tellr seeds ``stage_elements`` beside it the same way, so the exact initial
+  states below carry ``"stage_elements": None`` (``test_stage_elements_wiring.py``
+  pins the elements themselves).
 * Legacy is frozen: the monolith path never enters the graph because of a
   stage, and the retired sync route ``POST /chat`` (#382) stays gone.
 
@@ -673,13 +676,18 @@ class TestTheServiceSeedsTheGraph:
 
     def test_number_and_identity_reach_the_initial_state_unchanged(self):
         initial = self._graph_turn(stage_slide=dict(_STAGE_WITH_ID))
-        assert initial == {"architect_message": _MESSAGE, "stage_slide": _STAGE_WITH_ID}
+        assert initial == {
+            "architect_message": _MESSAGE,
+            "stage_slide": _STAGE_WITH_ID,
+            "stage_elements": None,
+        }
 
     def test_a_number_only_snapshot_reaches_the_initial_state(self):
         initial = self._graph_turn(stage_slide=dict(_STAGE_NUMBER_ONLY_DUMPED))
         assert initial == {
             "architect_message": _MESSAGE,
             "stage_slide": _STAGE_NUMBER_ONLY_DUMPED,
+            "stage_elements": None,
         }
 
     def test_no_stage_seeds_an_explicit_none(self):
@@ -689,11 +697,19 @@ class TestTheServiceSeedsTheGraph:
             "invoke_graph must receive stage_slide=None on a stage-less turn, "
             "or a checkpointed thread keeps the previous turn's stage"
         )
-        assert initial == {"architect_message": _MESSAGE, "stage_slide": None}
+        assert initial == {
+            "architect_message": _MESSAGE,
+            "stage_slide": None,
+            "stage_elements": None,
+        }
 
     def test_an_explicit_none_seeds_none(self):
         initial = self._graph_turn(stage_slide=None)
-        assert initial == {"architect_message": _MESSAGE, "stage_slide": None}
+        assert initial == {
+            "architect_message": _MESSAGE,
+            "stage_slide": None,
+            "stage_elements": None,
+        }
 
     def test_the_graph_limb_takes_the_stage_as_a_keyword(self):
         service = _service_double()
@@ -705,14 +721,22 @@ class TestTheServiceSeedsTheGraph:
                     request_id="req-1", stage_slide=dict(_STAGE_WITH_ID),
                 )
             )
-        assert graph.initial == {"architect_message": _MESSAGE, "stage_slide": _STAGE_WITH_ID}
+        assert graph.initial == {
+            "architect_message": _MESSAGE,
+            "stage_slide": _STAGE_WITH_ID,
+            "stage_elements": None,
+        }
         assert graph.calls[0]["kwargs"]["request_id"] == "req-1"
 
     def test_the_graph_limb_defaults_to_seeding_none(self):
         service = _service_double()
         with _service_env() as graph:
             list(service._send_message_streaming_graph("s-1", _MESSAGE))
-        assert graph.initial == {"architect_message": _MESSAGE, "stage_slide": None}
+        assert graph.initial == {
+            "architect_message": _MESSAGE,
+            "stage_slide": None,
+            "stage_elements": None,
+        }
 
 
 class TestLegacyHasNoStageBehaviour:
@@ -772,7 +796,8 @@ class TestSignatures:
         params = list(inspect.signature(ChatService.send_message_streaming).parameters)
         assert "stage_slide" in params, "send_message_streaming has no stage_slide"
         assert params.index("stage_slide") == params.index("user_message_persisted") + 1
-        assert params[-1] == "stage_slide"
+        # Ask Tellr appends ``stage_elements`` after it (test_stage_elements_wiring.py).
+        assert params[-2:] == ["stage_slide", "stage_elements"]
         default = inspect.signature(ChatService.send_message_streaming).parameters[
             "stage_slide"
         ].default

@@ -188,3 +188,39 @@ def test_the_manifests_declare_openai_within_the_transitive_bounds(
     assert Requirement(app_deps["openai"]).specifier == Requirement("openai==3.19.2").specifier
     assert Requirement(root_deps["openai"]).specifier == Requirement("openai>=1.99.9").specifier
     assert Requirement(req_deps["openai"]).specifier == Requirement("openai==3.19.2").specifier
+
+
+def test_the_manifests_declare_html5lib_for_the_pointer_resolver(
+    app_deps, root_deps, req_deps
+):
+    """Ask Tellr (plan Task 4, ruling U5): pointer paths are resolved with
+    ``BeautifulSoup(..., "html5lib")``, the parser whose tree matches the browser's
+    (an implied ``tbody``, a ``<p>`` closed by a ``<div>``).  bs4 loads html5lib by
+    BUILDER NAME, so no import of it appears anywhere in ``src/``: neither an import
+    scan nor ``test_no_root_runtime_dependency_is_silently_absent_from_the_app_wheel``
+    (root ⊆ wheel) can see it missing, and without it every pointed edit fails on the
+    deployed app with ``FeatureNotFound``.  So the three declarations are pinned
+    here, statically.
+
+    The app wheel and requirements.txt pin exactly, like their ``beautifulsoup4`` and
+    ``lxml`` pins (C16); the root manifest keeps a floor, like its own."""
+    for manifest, deps in (
+        ("packages/databricks-tellr-app/pyproject.toml", app_deps),
+        ("requirements.txt", req_deps),
+        ("pyproject.toml", root_deps),
+    ):
+        assert "html5lib" in deps, f"{manifest} does not declare html5lib"
+    assert Requirement(app_deps["html5lib"]).specifier == Requirement("html5lib==1.1").specifier
+    assert Requirement(req_deps["html5lib"]).specifier == Requirement("html5lib==1.1").specifier
+    assert Requirement(root_deps["html5lib"]).specifier == Requirement("html5lib>=1.1").specifier
+
+
+def test_the_pointer_resolver_still_parses_with_html5lib():
+    """Non-vacuity for the test above, as for svgpathtools: the declaration protects
+    something only while the pointer resolver names the html5lib builder."""
+    resolver = _REPO / "src" / "domain" / "stage_pointers.py"
+    assert resolver.is_file(), f"{resolver} does not exist"
+    source = resolver.read_text(encoding="utf-8")
+    assert '"html5lib"' in source or "'html5lib'" in source, (
+        "the resolver names no html5lib builder"
+    )

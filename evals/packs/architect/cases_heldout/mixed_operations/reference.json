@@ -10,7 +10,8 @@
       "op": "delete",
       "position": 0,
       "after_position": null,
-      "slides": null
+      "slides": null,
+      "instruction": null
     },
     {
       "op": "update",
@@ -27,7 +28,8 @@
           "template_section_index": null,
           "look": null
         }
-      ]
+      ],
+      "instruction": null
     },
     {
       "op": "replace",
@@ -64,7 +66,8 @@
           "template_section_index": null,
           "look": null
         }
-      ]
+      ],
+      "instruction": null
     }
   ],
   "deck_changes": null

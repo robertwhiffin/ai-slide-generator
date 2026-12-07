@@ -65,10 +65,12 @@ REDESCRIBE_CASE_IDS = ("redescribe_deck",)
 # (deck_changes alone) and whose scoring tests/unit/evals/test_eval_architect_deck_style.py checks.
 DECK_STYLE_EDIT_CASE_IDS = ("restyle_deck",)
 # The Stage Slide cases (plan Task 4): their references are already operations answers, scored
-# and checked by tests/unit/evals/test_pack_architect_stage_cases.py.
+# and checked by tests/unit/evals/test_pack_architect_stage_cases.py. Ask Tellr (Task 5, C22)
+# adds four, three of them pointed, with the same home.
 STAGE_CASE_IDS = (
     "stage_restyle_deck", "stage_explicit_other", "stage_deictic_title",
     "stage_unqualified_title", "stage_question", "stage_move",
+    "stage_point_shorter", "stage_point_redo", "stage_titles_shorter", "stage_point_columns",
 )
 FILES =("case.yaml", "payload.json", "reference.json", "calibration.json")
 FIVE_DECK_LEVEL_FIELDS = ("audience", "purpose", "argument", "call_to_action", "narrative_arc")
@@ -771,3 +773,135 @@ def test_new_case_references_pass_and_calibrations_fail(split, cid):
         assert len(replace["slides"]) == 3
         assert len(expect["inserted"]) == 2 and len(expect["positions"]) == 4
         assert len(expect["layout"]) == n - 1 + 2
+
+
+# --------------------------------------------------------------------------- 6. expect.instructed
+#
+# Ask Tellr (Task 5, C23 / W8): an ``update`` carries ``instruction``, what to change on that
+# slide. A case whose ``expect`` gives ``instructed: [positions]`` (edited-deck indices, like
+# ``positions``) passes only when exactly those updates carry a non-blank instruction: every
+# listed position is an update in ``rebuild`` with one, and no other update has one. The check
+# reads production's ``OperationsResult.edits`` (Task 1), so a replace (whose instruction
+# production ignores) never counts, and the indices are the edited deck's. A case without
+# ``instructed`` scores exactly as before. The failing rationale says "instructed".
+
+INSTRUCTED_LAYOUT = list(range(10))
+
+
+def _gold_deck() -> dict:
+    deck = _deck(_case("edit_request"))
+    assert deck == case.gold_deck_spec() and len(deck["slides"]) == 10
+    return deck
+
+
+def _shorter(deck: dict, position: int) -> dict:
+    slide = _slides(deck)[position]
+    return {**slide, "content_brief": slide["content_brief"] + " Keep the subtitle to one line."}
+
+
+def _iupd(position: int, slide: dict, instruction) -> dict:
+    op = _upd(position, slide)
+    if instruction is not None:
+        op["instruction"] = instruction
+    return op
+
+
+def _instructed_expect(positions, instructed, *, layout=None) -> dict:
+    expect = {"intent": "edit", "positions": list(positions), "inserted": [],
+              "layout": list(layout if layout is not None else INSTRUCTED_LAYOUT)}
+    if instructed is not None:
+        expect["instructed"] = list(instructed)
+    return expect
+
+
+def _all_pass(answer, expect, deck):
+    for via, (ok, why) in _both(answer, expect, deck, answer):
+        assert ok, f"via {via}: {why}"
+
+
+def _all_fail_on_instructed(answer, expect, deck):
+    for via, (ok, why) in _both(answer, expect, deck, answer):
+        assert not ok, f"via {via}: passed: {why}"
+        assert "instructed" in why.lower(), f"via {via}: {why}"
+
+
+def test_an_instructed_update_at_a_listed_position_passes():
+    deck = _gold_deck()
+    answer = _answer([_iupd(3, _shorter(deck, 3), "Shorten the subtitle to one short line.")])
+    _all_pass(answer, _instructed_expect([3], [3]), deck)
+
+
+@pytest.mark.parametrize("instruction", [None, "", "   \n"], ids=["absent", "empty", "blank"])
+def test_a_listed_update_without_a_non_blank_instruction_fails(instruction):
+    deck = _gold_deck()
+    answer = _answer([_iupd(3, _shorter(deck, 3), instruction)])
+    _all_fail_on_instructed(answer, _instructed_expect([3], [3]), deck)
+
+
+def test_an_unlisted_update_with_an_instruction_fails():
+    deck = _gold_deck()
+    answer = _answer([
+        _iupd(3, _shorter(deck, 3), "Shorten the subtitle to one short line."),
+        _iupd(5, _shorter(deck, 5), "Shorten the subtitle too."),
+    ])
+    _all_fail_on_instructed(answer, _instructed_expect([3, 5], [3]), deck)
+    # Control: listing both passes.
+    _all_pass(answer, _instructed_expect([3, 5], [3, 5]), deck)
+
+
+def test_an_empty_instructed_list_fails_any_instruction():
+    """"Redo this slide completely": an update with no instruction rebuilds from the plan."""
+    deck = _gold_deck()
+    told = _answer([_iupd(4, _shorter(deck, 4), "Rewrite the title.")])
+    _all_fail_on_instructed(told, _instructed_expect([4], []), deck)
+    # Control: the same update without an instruction passes.
+    _all_pass(_answer([_iupd(4, _shorter(deck, 4), None)]), _instructed_expect([4], []), deck)
+
+
+def test_a_one_for_one_replace_is_not_an_instructed_update():
+    """A layout change is an instructed update, not a replace: production ignores a replace's
+    instruction, so a replace never counts as instructed, even when it carries one."""
+    deck = _gold_deck()
+    replace = {"op": "replace", "position": 3, "slides": [_content(_shorter(deck, 3))],
+               "instruction": "Split the bullets into two columns."}
+    answer = _answer([replace])
+    _all_fail_on_instructed(answer, _instructed_expect([3], [3]), deck)
+    # Control: without ``instructed`` the same replace scores exactly as before (it passes).
+    _all_pass(answer, _instructed_expect([3], None), deck)
+
+
+def test_instructed_positions_are_the_edited_deck_s_indices():
+    """Slide 8 moves up after slide 3, so the updated slide at persisted 5 lands at index 6."""
+    deck = _gold_deck()
+    layout = [0, 1, 2, 7, 3, 4, 5, 6, 8, 9]
+    answer = _answer([_mov(7, 2), _iupd(5, _shorter(deck, 5), "Shorten the subtitle.")])
+    _all_pass(answer, _instructed_expect([6], [6], layout=layout), deck)
+    _all_fail_on_instructed(answer, _instructed_expect([6], [5], layout=layout), deck)
+
+
+def test_the_check_reads_production_s_edits(monkeypatch):
+    """W8: composed with production's ``apply_operations``: the scorer reads
+    ``OperationsResult.edits``, never re-parsing the operations itself."""
+    deck = _gold_deck()
+    answer = _answer([_iupd(3, _shorter(deck, 3), "Shorten the subtitle to one short line.")])
+    _all_pass(answer, _instructed_expect([3], [3]), deck)
+    real = slide_operations.apply_operations
+
+    def without_edits(current, operations):
+        result = real(current, operations)
+        if isinstance(result, OperationsResult):
+            return dataclasses.replace(result, edits=())
+        return result
+
+    _patch_everywhere(monkeypatch, real, without_edits)
+    _all_fail_on_instructed(answer, _instructed_expect([3], [3]), deck)
+
+
+@pytest.mark.parametrize("instruction", [None, "", "Shorten the subtitle."],
+                         ids=["absent", "empty", "given"])
+def test_a_case_without_instructed_is_unaffected(instruction):
+    """C23: every existing update case has no ``instructed``, so its verdict is unchanged
+    whatever instruction an update carries."""
+    deck = _gold_deck()
+    answer = _answer([_iupd(3, _shorter(deck, 3), instruction)])
+    _all_pass(answer, _instructed_expect([3], None), deck)

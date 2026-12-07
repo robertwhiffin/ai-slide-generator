@@ -5070,6 +5070,8 @@ _EXPECTED_NODE_WRITES = {
         "generated_images", "image_tool_usage",
         # html-it decks: an edit's changes, for the story writer.
         "htmlit_changes",
+        # Ask Tellr: the slides the builder edits from their stored HTML.
+        "edit_instructions",
     },
     # Genie One in agent mode: code-built figures and the per-turn round marker;
     # AI Gateway MCP connections: the run's Gateway usage and saved images.
