@@ -79,7 +79,8 @@ export type BridgeToParent =
   /**
    * Ask Tellr: posted on every mousedown, before any edit-start. pointId is the nearest pointable
    * element's data-tellr-point (null for the slide background), rect its box (null with a null
-   * pointId), and additive whether Cmd/Ctrl was held (that mousedown opens no box).
+   * pointId), and additive whether Cmd/Ctrl was held (that mousedown opens no box). In layout
+   * mode Shift is additive too, but only outside the open box (C16).
    */
   | { type: 'tellr:edit-point'; pointId: string | null; rect: SelectionRect | null; additive: boolean }
   /**
