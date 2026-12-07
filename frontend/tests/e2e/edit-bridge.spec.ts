@@ -5375,4 +5375,33 @@ test.describe('edit bridge: resize handles and snapping (movable boxes, Task 6)'
     expect(await slideAttr(frame, '.ad-note', 'style'), 'no style attribute at all').toBeNull();
     expectRect(await rectOf(frame, '.ad-note'), before, '.ad-note after the round trip');
   });
+
+  test("edit-apply's empty style after a posted move or resize of an element with no style attribute leaves none, not an empty one (L12, H13)", async ({ page }) => {
+    // The stage refuses a change by answering with the pre-gesture style text, '' for an element
+    // that had none (Addendum (Task 5) frame sync). Nothing in the frame reads the attribute
+    // between the gesture's CSSOM writes and the edit-apply, as in the app.
+    const frame = await mountLayout(page, FLOW_ROW);
+    const noteId = await pointIdOf(frame, '.ad-note');
+    expect(await slideAttr(frame, '.ad-note', 'style'), 'harness: the note has no style attribute').toBeNull();
+    const before = await rectOf(frame, '.ad-note');
+    const press = await pointOnText(frame, '.ad-note', 'medians');
+    await expectPressOn(frame, press, '.ad-note');
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 50, press.y + 10));
+    await waitForMsg(page, 'edit-layout-change for the move', isType('layout-change'), from);
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-apply', items: [{ pointId: noteId, style: '' }] }]);
+    expect(await slideAttr(frame, '.ad-note', 'style'), 'after a refused move: no style attribute at all').toBeNull();
+    expectRect(await rectOf(frame, '.ad-note'), before, '.ad-note after the refused move');
+
+    // The same for a resize from its e handle.
+    await setPointed(page, frame, [noteId]);
+    await expectHandles(frame, '.ad-note');
+    const handle = await handlePress(frame, '.ad-note', 'e');
+    from = (await msgs(page)).length;
+    await drag(page, handle, at(handle.x - 300, handle.y));
+    await waitForMsg(page, 'edit-layout-change for the resize', isType('layout-change'), from);
+    await postFromParentAndSettle(page, frame, [{ type: 'tellr:edit-apply', items: [{ pointId: noteId, style: '' }] }]);
+    expect(await slideAttr(frame, '.ad-note', 'style'), 'after a refused resize: no style attribute at all').toBeNull();
+    expectRect(await rectOf(frame, '.ad-note'), before, '.ad-note after the refused resize');
+  });
 });
