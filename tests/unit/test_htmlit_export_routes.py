@@ -46,7 +46,13 @@ def htmlit_session(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(export_routes, "_check_deck_permission_for_session", lambda *_: None)
     monkeypatch.setattr(gs_routes, "_check_deck_permission_for_session", lambda *_: None)
     monkeypatch.setattr(htmlit_deck, "session_kind", lambda *_a, **_k: "htmlit")
-    monkeypatch.setattr(htmlit_deck, "load", lambda *_: copy.deepcopy(DEMO))
+    # load()'s real shape: the story sits under "story", beside its version. A bare story here once hid a route
+    # that rendered the wrapper and answered 422 on every real deck.
+    monkeypatch.setattr(
+        htmlit_deck,
+        "load",
+        lambda *_: {"story": copy.deepcopy(DEMO), "version": 3, "updated_at": "2026-12-07T00:00:00"},
+    )
     monkeypatch.setattr(pptx_from_html_huashu, "is_available", lambda: True)
 
 
