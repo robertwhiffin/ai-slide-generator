@@ -5256,6 +5256,40 @@ test.describe('edit bridge: resize handles and snapping (movable boxes, Task 6)'
     await expectResize(page, frame, msg, '.q-icon', resizeStyles(start, { width: 197, height: Math.round((40 * 197) / 60) }));
   });
 
+  test('a ratio corner stops at the slide edge and at the minimum size with its ratio kept (H5 aspect ratio, clamps)', async ({ page }) => {
+    // H5: the scale is clamped so both axes satisfy every clamp; clamping each axis on its own
+    // would stretch the image at the slide edge or the minimum.
+    const frame = await mountLayout(page, RATIO_SNAP);
+    const iconId = await pointIdOf(frame, '.q-icon');
+    await setPointed(page, frame, [iconId]);
+    await expectHandles(frame, '.q-icon');
+    let start = await resizeStart(frame, '.q-icon');
+    expectRect(start.rect, { x: 400, y: 200, width: 60, height: 40 }, 'harness: the svg');
+    // se 1000 px right and 60 down, past the frame: x's 1060/60 drives, but the bottom may grow only
+    // 480 px (to 720), so the scale stops at 520/40 = 13 for both: 780×520. Its right edge, 1180,
+    // is inside the slide.
+    let press = await handlePress(frame, '.q-icon', 'se');
+    let from = (await msgs(page)).length;
+    await drag(page, press, at(press.x + 1000, press.y + 60));
+    let { msg } = await waitForMsg(page, 'edit-layout-change at the slide edge', isType('layout-change'), from);
+    await expectResize(page, frame, msg, '.q-icon', resizeStyles(start, { width: 780, height: 520 }));
+    expectRect(await rectOf(frame, '.q-icon'), { x: 400, y: 200, width: 780, height: 520 }, 'the svg at the bottom edge');
+
+    // MEASURE's 40×30 svg, se far up and left: the 24 px minimum width stops the scale at 0.6, so
+    // it is 24×18, above the 16 px minimum height.
+    const measure = await mountLayout(page, MEASURE);
+    await setPointed(page, measure, [await pointIdOf(measure, '.m-icon')]);
+    await expectHandles(measure, '.m-icon');
+    start = await resizeStart(measure, '.m-icon');
+    expectRect(start.rect, { x: 64, y: 122, width: 40, height: 30 }, 'harness: the MEASURE svg');
+    press = await handlePress(measure, '.m-icon', 'se');
+    from = (await msgs(page)).length;
+    await drag(page, press, at(press.x - 84, press.y - 92));
+    ({ msg } = await waitForMsg(page, 'edit-layout-change at the minimum', isType('layout-change'), from));
+    await expectResize(page, measure, msg, '.m-icon', resizeStyles(start, { width: 24, height: 18, translate: [7, 5] }));
+    expectRect(await rectOf(measure, '.m-icon'), { x: 64, y: 122, width: 24, height: 18 }, 'the svg at the minimum');
+  });
+
   test("a moving element never snaps to its own ancestor's or descendant's edges (spec §6.5, H6)", async ({ page }) => {
     const frame = await mountLayout(page, SNAP);
     // Harness: .s-c is centred in .s-p, so their centres (450, 560) coincide; after a 5 px move
