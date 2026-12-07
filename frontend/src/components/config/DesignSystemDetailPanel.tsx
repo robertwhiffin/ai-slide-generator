@@ -161,12 +161,15 @@ export const DesignSystemDetailPanel: React.FC<DesignSystemDetailPanelProps> = (
   // The template currently expanded in the read-only viewer popup (null = closed).
   const [viewerTemplate, setViewerTemplate] = useState<DesignSystemTemplate | null>(null);
   const detailId = detail?.id ?? null;
+  // The built-in html-it system has no tokens, fonts or templates of its own to show.
+  const builtIn = detail?.deck_kind === 'htmlit';
 
   useEffect(() => {
     // Switching design systems closes a viewer left open on the old one.
     setViewerTemplate(null);
-    if (detailId == null) {
+    if (detailId == null || builtIn) {
       setEntityTemplates([]);
+      setTemplatesLoading(false);
       return;
     }
     let cancelled = false;
@@ -180,7 +183,7 @@ export const DesignSystemDetailPanel: React.FC<DesignSystemDetailPanelProps> = (
       .finally(() => { if (!cancelled) setTemplatesLoading(false); });
 
     return () => { cancelled = true; };
-  }, [detailId]);
+  }, [detailId, builtIn]);
 
   // Rename (in-place) — PUT /design-systems/{id} with the new name.
   const [renaming, setRenaming] = useState(false);
@@ -337,6 +340,12 @@ export const DesignSystemDetailPanel: React.FC<DesignSystemDetailPanelProps> = (
         </p>
       </div>
 
+      {builtIn ? (
+        <p className="text-sm text-muted-foreground" data-testid="ds-builtin-line">
+          Built in. html-it builds these decks with its own Databricks look.
+        </p>
+      ) : (
+        <>
       {/* Templates */}
       <section>
         <div className="mb-2 flex items-center gap-1.5">
@@ -486,6 +495,9 @@ export const DesignSystemDetailPanel: React.FC<DesignSystemDetailPanelProps> = (
             ))}
           </div>
         </CollapsibleSection>
+      )}
+
+        </>
       )}
 
       {/* Brand assets, grouped by kind */}

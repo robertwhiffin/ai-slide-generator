@@ -1266,7 +1266,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     className={collapsed.chat ? 'hidden' : 'flex flex-col flex-1 min-h-0'}
                   >
                     <div className="shrink-0 relative z-10 overflow-visible" data-tour="agent-config">
-                      <AgentConfigBar />
+                      <AgentConfigBar
+                        htmlitDeck={htmlit != null}
+                        deckHasSlides={(slideDeck?.slides.length ?? 0) > 0}
+                      />
                     </div>
                     {!isLegacyDeck && (
                       <GraphVersionStatus
