@@ -160,7 +160,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     if (serverVersion != null) {
       deckVersionRef.current = serverVersion;
     }
-    setSlideDeck(newDeck);
+    // A deck always carries a slides list, so no reader can crash on a partial response.
+    setSlideDeck(Array.isArray(newDeck.slides) ? newDeck : { ...newDeck, slides: [] });
     // Refresh version list whenever deck version bumps (covers reorder, delete, duplicate)
     if (versionBumped || force) {
       loadVersionsRef.current?.();
@@ -511,7 +512,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     const sessionInfo = await api.getSession(id);
     if (isCancelled()) return;
 
-    const { slideDeck: restoredDeck, rawHtml: restoredRawHtml } = await switchSession(
+    const { slideDeck: restoredDeck, rawHtml: restoredRawHtml, htmlit: restoredHtmlit } = await switchSession(
       id,
       {
         title: sessionInfo.title,
@@ -530,6 +531,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       } else {
         setSlideDeck(null);
       }
+      setHtmlit(restoredHtmlit);
       setRawHtml(restoredRawHtml);
       setLastSavedTime(new Date());
       setViewMode('main');
@@ -700,6 +702,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       const latest = await api.createSession({ graphCapable: true });
       const restored = await switchSession(latest.session_id, latest);
       setSlideDeck(restored.slideDeck);
+      setHtmlit(restored.htmlit);
       setRawHtml(restored.rawHtml);
       setLastSavedTime(new Date());
       setSessionsRefreshKey(prev => prev + 1);
