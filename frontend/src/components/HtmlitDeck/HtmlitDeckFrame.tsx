@@ -139,8 +139,12 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     const onPresentRef = useRef(onPresent);
     onPresentRef.current = onPresent;
 
-    // A new version is a new frame: its deck starts over.
-    useEffect(() => setDeck(START), [info.version]);
+    // A new version is a new frame: its deck starts over, and its own toolbar is hidden again.
+    const toolbarHidden = useRef(false);
+    useEffect(() => {
+      setDeck(START);
+      toolbarHidden.current = false;
+    }, [info.version]);
 
     useEffect(() => {
       function onMessage(event: MessageEvent) {
@@ -148,7 +152,14 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
         if (!target || event.source !== target) return;
         const data = event.data as Record<string, unknown> | null;
         if (!data || typeof data !== 'object') return;
-        if (data.type === 'htmlit:host-state') setDeck((prev) => readState(prev, data));
+        if (data.type === 'htmlit:host-state') {
+          setDeck((prev) => readState(prev, data));
+          // The deck's first report proves its host listener runs. This header bar replaces its own toolbar.
+          if (!toolbarHidden.current) {
+            toolbarHidden.current = true;
+            target.postMessage({ type: 'htmlit:host-cmd', cmd: 'toolbar', value: false }, '*');
+          }
+        }
         else if (data.type === 'htmlit:present') onPresentRef.current?.();
       }
       window.addEventListener('message', onMessage);
