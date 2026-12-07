@@ -541,6 +541,25 @@ def test_the_htmlit_block_has_exactly_its_five_fields_from_the_stored_story(app_
     assert block["kit_version"] == htmlit_deck.kit_version()
 
 
+def test_the_htmlit_block_reads_the_kit_version_and_the_stored_mode_live(app_client, monkeypatch):
+    """Review: a hard-coded kit version or mode passed the five-field test above."""
+    app_client.store(dict(POV, mode="demo"))
+    monkeypatch.setattr(htmlit_deck, "kit_version", lambda: "9.9.9-review")
+    block = app_client.slides().json()["htmlit"]
+    assert block["kit_version"] == "9.9.9-review"
+    assert block["mode"] == "demo"
+
+
+def test_the_slides_read_survives_a_kit_version_error(app_client, monkeypatch):
+    """The slides read falls back quietly on any html-it error, not only a failed load."""
+    app_client.store(POV)
+    monkeypatch.setattr(htmlit_deck, "kit_version", _raise(FileNotFoundError("PROVENANCE.md")))
+    r = app_client.slides()
+    assert r.status_code == 200, r.text
+    assert r.json()["htmlit"] is None
+    _assert_todays_headers(r, TODAY_API_CSP)
+
+
 def test_the_htmlit_block_is_null_on_a_session_with_no_story(app_client):
     r = app_client.slides()
     assert r.status_code == 200

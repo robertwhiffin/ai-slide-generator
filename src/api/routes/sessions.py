@@ -1124,14 +1124,22 @@ def _htmlit_block(session_id: str) -> Optional[dict]:
     loaded = htmlit_deck.load_quietly(session_id)
     if not loaded:
         return None
-    story = loaded["story"]
-    return {
-        "version": loaded["version"],
-        "title": story.get("title"),
-        "mode": story.get("mode") or "demo",
-        "updated_at": loaded["updated_at"],
-        "kit_version": htmlit_deck.kit_version(),
-    }
+    try:
+        story = loaded["story"]
+        return {
+            "version": loaded["version"],
+            "title": story.get("title"),
+            "mode": story.get("mode") or "demo",
+            "updated_at": loaded["updated_at"],
+            "kit_version": htmlit_deck.kit_version(),
+        }
+    except Exception:  # the kit version or a misshapen stored story
+        logger.warning(
+            "html-it deck block failed; showing the Tellr deck",
+            exc_info=True,
+            extra={"session_id": session_id},
+        )
+        return None
 
 
 #: Served in place of a file when html-it's builder rejects a stored story (a
