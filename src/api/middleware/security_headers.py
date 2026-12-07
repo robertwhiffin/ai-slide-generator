@@ -63,10 +63,29 @@ Content-Security-Policy differentiated by response type:
 - Everything else (JSON APIs, assets, SSE) gets the deny-all
   ``API_CSP`` — nothing executes in a JSON response.
 
-``frame-ancestors 'none'`` / ``X-Frame-Options: DENY`` is safe: all
-in-app slide iframes use ``srcdoc`` (never a backend-served ``src``), and
-the only other HTML endpoint, the Google OAuth callback, opens as a
-popup, not an iframe.
+``frame-ancestors 'none'`` / ``X-Frame-Options: DENY`` is safe for every
+unmarked response: all in-app slide iframes use ``srcdoc``, and the Google
+OAuth callback opens as a popup, not an iframe.
+
+- The one exception is the three html-it files served by
+  ``GET /api/sessions/{id}/htmlit/{file}`` (``deck.html``,
+  ``deck_presenter.html``, ``runbook.html``). Tellr frames them with a
+  backend-served ``src``. The route marks each response with
+  ``HTMLIT_DECK_MARKER``; this middleware drops the marker and swaps the
+  policy. Both html-it policies open with a CSP ``sandbox`` that has no
+  ``allow-same-origin`` and no ``allow-forms``. The page gets an opaque
+  origin: its own script runs, but it cannot read Tellr's cookies or
+  storage, or call Tellr's API as the user. ``Referrer-Policy`` becomes
+  ``no-referrer``; ``nosniff`` and HSTS stay.
+
+  * ``"deck"`` (``deck.html``) gets ``HTMLIT_DECK_CSP`` and no
+    ``X-Frame-Options``. html-it's presenter frames the deck in its
+    previews, and the presenter is sandboxed too, so its opaque origin
+    never matches ``'self'``; a frame-ancestors rule would block it. The
+    framed deck has no access to Tellr and no action that changes anything.
+  * ``"page"`` (the presenter and the runbook) gets ``HTMLIT_PAGE_CSP``,
+    which adds ``frame-ancestors 'self'``, and ``X-Frame-Options:
+    SAMEORIGIN``.
 
 ``frame-src 'self'`` does not affect the srcdoc slide iframes: a srcdoc
 document loads no URL (its address is the local scheme ``about:srcdoc``,
@@ -103,6 +122,24 @@ DOCUMENT_CSP = (
 # CSP for everything else.
 API_CSP = "default-src 'none'; frame-ancestors 'none'"
 
+# The three html-it files (see the module docstring). The route sets the
+# marker header to "deck" or "page"; the middleware removes it.
+HTMLIT_DECK_MARKER = "x-tellr-htmlit"
+HTMLIT_DECK_CSP = (
+    "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads; "
+    "default-src 'none'; "
+    "script-src 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "style-src 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src data: https://fonts.gstatic.com; "
+    "img-src data: blob:; "
+    "connect-src https://cdn.jsdelivr.net https://fonts.googleapis.com https://fonts.gstatic.com; "
+    "frame-src 'self'; "
+    "form-action 'none'; "
+    "base-uri 'none'; "
+    "object-src 'none'"
+)
+HTMLIT_PAGE_CSP = HTMLIT_DECK_CSP + "; frame-ancestors 'self'"
+
 _STATIC_HEADERS = {
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
@@ -118,6 +155,17 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         for name, value in _STATIC_HEADERS.items():
             response.headers[name] = value
+        kind = response.headers.get(HTMLIT_DECK_MARKER)
+        if kind is not None:
+            del response.headers[HTMLIT_DECK_MARKER]
+            response.headers["Referrer-Policy"] = "no-referrer"
+            if kind == "deck":
+                response.headers["Content-Security-Policy"] = HTMLIT_DECK_CSP
+                del response.headers["X-Frame-Options"]
+            else:
+                response.headers["Content-Security-Policy"] = HTMLIT_PAGE_CSP
+                response.headers["X-Frame-Options"] = "SAMEORIGIN"
+            return response
         content_type = response.headers.get("content-type", "")
         if content_type.startswith("text/html"):
             response.headers["Content-Security-Policy"] = DOCUMENT_CSP
