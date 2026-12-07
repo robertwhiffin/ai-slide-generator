@@ -12,7 +12,7 @@ What is pinned here:
   ``&`` escaped, so no line can close the script or open markup. A story with no lines builds exactly as before.
 * ``keep_lines``: a story the model writes keeps every stored line the new deck still has, and never keeps a line
   the model wrote itself; a pasted story keeps its own lines under the stored ones; no lines, no change.
-* ``PATCH /api/sessions/{id}/htmlit/lines``: CAN_EDIT, a stale ``expected_version`` is a 409, an unknown id or an
+* ``PATCH /api/slides/htmlit/lines`` (with ``session_id`` in the body, beside the notes route): CAN_EDIT, a stale ``expected_version`` is a 409, an unknown id or an
   over-long text a 400 or 422, a refused editing lock a 423; a save bumps the story version, records one
   ``update_slide`` mutation event, and makes no save point; a slides deck is refused.
 """
@@ -166,11 +166,18 @@ def test_revise_rules_name_deck_lines_as_the_person_s_own_text():
 
 @pytest.fixture
 def app_client(env, monkeypatch):  # noqa: F811
-    yield _AppClient(env, monkeypatch)
+    app = _AppClient(env, monkeypatch)
+    # The lines route lives in slides.py, beside the notes route, so its permission check is slides.py's own name.
+    import src.api.routes.sessions as sessions_routes
+
+    monkeypatch.setattr(
+        "src.api.routes.slides._check_deck_permission_for_session", sessions_routes._check_deck_permission_for_session
+    )
+    yield app
 
 
 def _patch(app, body, sid=None):
-    return app.client.patch(f"/api/sessions/{sid or app.sid}/htmlit/lines", json=body)
+    return app.client.patch("/api/slides/htmlit/lines", json={"session_id": sid or app.sid, **body})
 
 
 def _events(app):
@@ -268,7 +275,7 @@ def test_a_refused_editor_never_reaches_the_story(app_client, monkeypatch):
     def _refuse(*args, **kwargs):
         raise HTTPException(status_code=403, detail="no")
 
-    monkeypatch.setattr("src.api.routes.sessions._check_deck_permission_for_session", _refuse)
+    monkeypatch.setattr("src.api.routes.slides._check_deck_permission_for_session", _refuse)
     r = _patch(app, {"id": "title/settled", "text": "Hi."})
     assert r.status_code == 403
     assert "lines" not in htmlit_deck.load(app.sid)["story"]["deck"]
