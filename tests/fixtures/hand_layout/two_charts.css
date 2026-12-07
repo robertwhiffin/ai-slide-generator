@@ -1,0 +1,8 @@
+.slide{position:absolute;inset:0;padding:72px 88px;display:flex;flex-direction:column;background:#ffffff;color:#1b3139;font-family:Inter,"Helvetica Neue",Arial,sans-serif}
+.tc-eyebrow{font-size:14px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#15846e;margin:0 0 8px}
+.tc-title{font-size:40px;font-weight:700;line-height:1.1;color:#0b2026;margin:0 0 28px}
+.tc-grid{display:grid;grid-template-columns:1fr 1fr;gap:32px;flex:1;min-height:0}
+.tc-panel{display:flex;flex-direction:column;gap:10px;min-height:0}
+.tc-label{font-size:16px;font-weight:600;color:#5a6f77}
+.tc-chart{position:relative;height:340px}
+.footer{position:absolute;left:88px;right:88px;bottom:28px;display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#5a6f77}

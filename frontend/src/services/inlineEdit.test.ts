@@ -1245,3 +1245,168 @@ describe('point annotations are never saved (Task 6 brief, X2, X9)', () => {
     );
   });
 });
+
+// ── Hand layout (movable boxes, Task 3): the hand markers ─────────────────────
+//
+// The stage marks each inline property the user set with data-tellr-hand="<names>" and each
+// element the user made with data-tellr-hand-made="text|box|copy|spacer". Both are saved:
+// stripEditAnnotations keeps them. Sources: Global Constraints (Markers), spec §7 and §10,
+// supervisor ruling R11 (revised: it supersedes the plan's isForbiddenAttr line and C7's red
+// test). Task 3 changes nothing in inlineEdit.ts, so every test here is a pin.
+//
+// Hand edits are untouchable (spec §7), so the marker must survive the sanitiser (§10). An
+// element the sanitiser keeps because its signature matches an element already in the unit
+// (every attribute equal, markers included) keeps its markers: a moved bullet or a duplicated
+// one keeps them through a text edit of its list. A text edit still never introduces a marker:
+// an element that matches no original keeps no attribute (only a validated span style and the
+// empty data-tellr-style survive), so a pasted marker, or a marker added to an element that had
+// none, is dropped. mergeUnitEdit never changes the unit element's own attributes, so a
+// hand-made text box keeps its markers. The attribute names are literals, so this file does not
+// load handLayout.ts.
+
+/** Elements under the unit at `selector` that carry either hand marker. */
+function handMarkerCount(html: string, selector: string): number {
+  return parse(html).querySelector(selector)!.querySelectorAll('[data-tellr-hand],[data-tellr-hand-made]').length;
+}
+
+describe('hand markers through a text edit (Task 3: R11 revised)', () => {
+  it('a moved li whose words are edited keeps its exact style and its data-tellr-hand, from the point-annotated frame (pin, R11)', () => {
+    expect(POINTING, 'pointing.ts exists and exports annotatePointables').toBeDefined();
+    const moved = '<li class="hi" data-tellr-hand="translate" style="translate: 0px 12px">One</li>';
+    const slide = `<div class="slide"><ul class="dk-list">${moved}<li class="hi">Two</li></ul></div>`;
+    // The frame shows the stage's annotated copy, so the edit it sends carries the point ids too.
+    const annotated = POINTING!.annotatePointables(annotateEditableUnits(slide).html).html;
+    const list = parse(annotated).querySelector('ul')!;
+    expect(list.getAttribute('data-tellr-edit-kind')).toBe('list');
+    const edited = list.innerHTML.replace('>One<', '>One more<');
+    expect(edited).toContain('data-tellr-hand="translate"');
+    expect(edited).toContain('data-tellr-point');
+
+    const result = mustMerge(annotated, list.getAttribute('data-tellr-edit')!, edited);
+    expect(result.changed).toBe(true);
+    expect(stripEditAnnotations(result.html)).toBe(
+      canon(
+        '<div class="slide"><ul class="dk-list">' +
+          '<li class="hi" data-tellr-hand="translate" style="translate: 0px 12px">One more</li>' +
+          '<li class="hi">Two</li></ul></div>',
+      ),
+    );
+  });
+
+  it('a duplicated li with data-tellr-hand-made="copy" keeps that marker, its data-tellr-hand and its style through a text edit (pin, R11)', () => {
+    const copy =
+      '<li class="hi" data-tellr-hand-made="copy" data-tellr-hand="position left top" ' +
+      'style="position: absolute; left: 40px; top: 8px">';
+    const slide = `<div class="slide"><ul class="dk-list"><li class="hi">One</li>${copy}One</li></ul></div>`;
+    const annotated = annotateEditableUnits(slide).html;
+    const list = parse(annotated).querySelector('ul')!;
+    const edited = list.innerHTML.replace(/>One<\/li>$/, '>One, again</li>');
+    expect(edited).toContain('data-tellr-hand-made="copy"');
+
+    const result = mustMerge(annotated, list.getAttribute('data-tellr-edit')!, edited);
+    expect(result.changed).toBe(true);
+    expect(stripEditAnnotations(result.html)).toBe(
+      canon(`<div class="slide"><ul class="dk-list"><li class="hi">One</li>${copy}One, again</li></ul></div>`),
+    );
+    expect(handMarkerCount(result.html, 'ul')).toBe(1);
+  });
+
+  it('a span kept by signature in a text unit keeps both markers (pin, R11)', () => {
+    const span = '<span class="accent" data-tellr-hand="z-index" data-tellr-hand-made="copy" style="z-index: 2">';
+    const slide = `<div class="slide"><p>Card ${span}note</span></p></div>`;
+    const annotated = annotateEditableUnits(slide).html;
+    const p = parse(annotated).querySelector('p')!;
+    expect(p.getAttribute('data-tellr-edit-kind')).toBe('text');
+    const edited = p.innerHTML.replace('Card ', 'Card, ');
+    expect(edited).toContain('data-tellr-hand="z-index"');
+
+    const saved = stripEditAnnotations(mustMerge(annotated, p.getAttribute('data-tellr-edit')!, edited).html);
+    expect(saved).toBe(canon(`<div class="slide"><p>Card, ${span}note</span></p></div>`));
+  });
+
+  it('never introduces a marker: a pasted element carrying either marker that matches no original keeps none (pin, R11)', () => {
+    const listSlide = '<div class="slide"><ul class="dk-list"><li class="hi">One</li></ul></div>';
+    const listAnnotated = annotateEditableUnits(listSlide).html;
+    const listResult = mustMerge(
+      listAnnotated,
+      '0',
+      '<li class="hi">One</li>' +
+        '<li class="hi" data-tellr-hand="translate" style="translate: 0px 4px">Two</li>' +
+        '<li data-tellr-hand-made="copy">Three</li>',
+    );
+    expect(stripEditAnnotations(listResult.html)).toBe(
+      canon('<div class="slide"><ul class="dk-list"><li class="hi">One</li><li>Two</li><li>Three</li></ul></div>'),
+    );
+    expect(handMarkerCount(listResult.html, 'ul')).toBe(0);
+
+    const textSlide = '<div class="slide"><h1>Title <span class="accent">x</span></h1></div>';
+    const textAnnotated = annotateEditableUnits(textSlide).html;
+    const textResult = mustMerge(
+      textAnnotated,
+      '0',
+      'Title <span class="accent">x</span> <span class="accent" data-tellr-hand-made="text">y</span> ' +
+        '<b data-tellr-hand="translate">z</b> <span data-tellr-hand="z-index" style="color: #ff0000">w</span>',
+    );
+    expect(stripEditAnnotations(textResult.html)).toBe(
+      canon('<div class="slide"><h1>Title <span class="accent">x</span> y <b>z</b> w</h1></div>'),
+    );
+    expect(handMarkerCount(textResult.html, 'h1')).toBe(0);
+  });
+
+  it('never introduces a marker: an existing element returned with a marker added, or with its marker changed, keeps none (pin, R11)', () => {
+    const slide =
+      '<div class="slide"><ul class="dk-list"><li class="hi">One</li>' +
+      '<li class="hi" data-tellr-hand="translate" style="translate: 0px 12px">Two</li></ul>' +
+      '<p>Card <span class="accent">note</span></p></div>';
+    const annotated = annotateEditableUnits(slide).html;
+    expect(handMarkerCount(annotated, 'ul')).toBe(1);
+    expect(handMarkerCount(annotated, 'p')).toBe(0);
+
+    // The unmarked li gains a marker; the marked li's marker is widened to claim a property.
+    const list = mustMerge(
+      annotated,
+      '0',
+      '<li class="hi" data-tellr-hand="translate">One</li>' +
+        '<li class="hi" data-tellr-hand="translate width" style="translate: 0px 12px">Two</li>',
+    );
+    expect(handMarkerCount(list.html, 'ul')).toBe(0);
+    expect(parse(list.html).querySelector('ul')!.innerHTML).toBe('<li>One</li><li>Two</li>');
+
+    const text = mustMerge(annotated, '1', 'Card <span class="accent" data-tellr-hand-made="box">note</span>');
+    expect(handMarkerCount(text.html, 'p')).toBe(0);
+    expect(parse(text.html).querySelector('p')!.innerHTML).toBe('Card note');
+  });
+
+  it('stripEditAnnotations keeps both hand markers, and still removes the edit and point annotations (pin, R11)', () => {
+    const annotated =
+      '<div class="slide" data-tellr-hand="isolation" style="isolation: isolate">' +
+      '<h1 data-tellr-edit="0" data-tellr-edit-kind="text" data-tellr-point="0" data-tellr-hand="translate" style="translate: 0px 20px">T</h1>' +
+      '<div class="card" data-tellr-point="1" data-tellr-hand-made="box" data-tellr-hand="position left top width height" ' +
+      'style="position: absolute; left: 10px; top: 20px; width: 100px; height: 50px; box-sizing: border-box"></div>' +
+      '<li class="x" data-tellr-hand-made="spacer" aria-hidden="true" style="visibility:hidden"></li></div>';
+    expect(stripEditAnnotations(annotated)).toBe(
+      canon(
+        '<div class="slide" data-tellr-hand="isolation" style="isolation: isolate">' +
+          '<h1 data-tellr-hand="translate" style="translate: 0px 20px">T</h1>' +
+          '<div class="card" data-tellr-hand-made="box" data-tellr-hand="position left top width height" ' +
+          'style="position: absolute; left: 10px; top: 20px; width: 100px; height: 50px; box-sizing: border-box"></div>' +
+          '<li class="x" data-tellr-hand-made="spacer" aria-hidden="true" style="visibility:hidden"></li></div>',
+      ),
+    );
+  });
+
+  it('a hand-made text box is a text unit and keeps its own markers and style through mergeUnitEdit (pin, R11)', () => {
+    const box =
+      '<div data-tellr-hand-made="text" data-tellr-hand="position left top width height" ' +
+      'style="position: absolute; left: 490px; top: 330px; width: 300px; height: 60px; box-sizing: border-box">';
+    const slide = `<div class="slide"><h1>Title</h1>${box}New text</div></div>`;
+    const annotated = annotateEditableUnits(slide);
+    expect(unitSummary(annotated.html)).toEqual([
+      ['h1', 'text', 'Title'],
+      ['div', 'text', 'New text'],
+    ]);
+    const result = mustMerge(annotated.html, '1', 'Hello <b>world</b>');
+    expect(result.changed).toBe(true);
+    expect(stripEditAnnotations(result.html)).toBe(canon(`<div class="slide"><h1>Title</h1>${box}Hello <b>world</b></div></div>`));
+  });
+});
