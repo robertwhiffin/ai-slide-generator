@@ -1112,15 +1112,26 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
   const getStageSlide = (): StageSlideContext | undefined =>
     showSpec || previewVersion != null ? undefined : slideViewerRef.current?.getStageSlide();
 
-  // App tour bridge: switch the main panel between Slides and Spec.
+  // An html-it deck has no Spec view: it never saves the architect's plan
+  // (`deck_spec_json`) by design, so Spec could only say "No deck spec yet".
+  // The toggle is not rendered for it, and a deck that becomes html-it while
+  // Spec is open goes back to the slides.
+  const isHtmlitDeck = htmlit != null;
+  useEffect(() => {
+    if (isHtmlitDeck) setShowSpec(false);
+  }, [isHtmlitDeck]);
+
+  // App tour bridge: switch the main panel between Slides and Spec. On an
+  // html-it deck the switch to 'spec' does nothing.
   useEffect(() => {
     const handler = (e: Event) => {
       const { view } = (e as CustomEvent<{ view?: 'slides' | 'spec' }>).detail ?? {};
+      if (view === 'spec' && isHtmlitDeck) return;
       if (view === 'spec' || view === 'slides') setShowSpec(view === 'spec');
     };
     window.addEventListener('tour:show-view', handler);
     return () => window.removeEventListener('tour:show-view', handler);
-  }, []);
+  }, [isHtmlitDeck]);
 
   // The spec is read-only; every edit to it is conversational, so Discuss hands
   // the user to the conversation rather than opening an editor.  It expands the
@@ -1389,15 +1400,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     >
                       Slides
                     </Button>
-                    <Button
-                      data-testid="view-toggle-spec"
-                      size="sm"
-                      variant={showSpec ? 'secondary' : 'ghost'}
-                      aria-pressed={showSpec}
-                      onClick={() => setShowSpec(true)}
-                    >
-                      Spec
-                    </Button>
+                    {/* No Spec on an html-it deck: it has no deck spec to show. */}
+                    {!isHtmlitDeck && (
+                      <Button
+                        data-testid="view-toggle-spec"
+                        size="sm"
+                        variant={showSpec ? 'secondary' : 'ghost'}
+                        aria-pressed={showSpec}
+                        onClick={() => setShowSpec(true)}
+                      >
+                        Spec
+                      </Button>
+                    )}
                   </div>
 
                   {/* HIDDEN, NEVER UNMOUNTED — the same rule as the chat panel,
