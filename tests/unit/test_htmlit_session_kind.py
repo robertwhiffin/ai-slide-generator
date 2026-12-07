@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -296,7 +295,7 @@ def test_contributor_reads_the_owner_legacy_mode(env):
 
 
 # ---------------------------------------------------------------------------
-# Fail closed, and quietly only where allowed
+# Fail closed
 # ---------------------------------------------------------------------------
 def test_the_unavailable_error_and_its_text():
     assert issubclass(htmlit_deck.HtmlitKindUnavailableError, RuntimeError)
@@ -304,17 +303,13 @@ def test_the_unavailable_error_and_its_text():
         "Tellr couldn't check this deck right now. Try again in a minute.")
 
 
-def test_lookup_errors_fail_closed_and_quietly_only_where_allowed(env, monkeypatch, caplog):
+def test_lookup_errors_fail_closed(env, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("database unavailable")
 
     monkeypatch.setattr(htmlit_deck, "_owner", boom)
     with pytest.raises(htmlit_deck.HtmlitKindUnavailableError):
         htmlit_deck.session_kind("s1")
-    with caplog.at_level(logging.WARNING, logger=htmlit_deck.__name__):
-        assert htmlit_deck.session_kind_quietly("s1") == "slides"
-    warned = [r for r in caplog.records if r.levelno >= logging.WARNING and "html-it" in r.getMessage()]
-    assert warned, caplog.text
 
 
 def test_a_failing_query_fails_closed(env, monkeypatch):
@@ -350,20 +345,6 @@ def test_opening_the_session_fails_closed(env, monkeypatch):
     monkeypatch.setattr("src.core.database.get_db_session", _down)
     with pytest.raises(htmlit_deck.HtmlitKindUnavailableError):
         htmlit_deck.session_kind("s1")
-
-
-def test_quietly_answers_the_real_kind_when_the_lookup_works(env):
-    _, factory, ds_id = env
-    sid, _ = _session(factory, config={"design_system_id": ds_id}, deck_mode="agent")
-    assert htmlit_deck.session_kind_quietly(sid) == "htmlit"
-
-
-def test_quietly_with_no_session_makes_no_lookup(monkeypatch):
-    calls = []
-    monkeypatch.setattr(htmlit_deck, "session_kind",
-                        lambda *a, **k: calls.append(a) or "htmlit")
-    assert htmlit_deck.session_kind_quietly(None) == "slides"
-    assert calls == []
 
 
 # ---------------------------------------------------------------------------
