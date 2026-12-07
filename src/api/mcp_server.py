@@ -620,6 +620,9 @@ _LONGEST_PREVIEW_NOTE = (
 )
 # When building the preview fails, the reply still carries the links and this note.
 _PREVIEW_UNAVAILABLE_NOTE = "A preview is not available for this deck. Open the full deck in tellr."
+# An html-it preview that does not fit beside the JSON part (``build_deck_preview``'s own
+# too-large note, so the reply reads the same whichever kind of deck it is).
+_PREVIEW_TOO_LARGE_NOTE = "This deck is too large to preview here. Open the full deck in tellr."
 
 
 def _build_deck_reply(
@@ -698,6 +701,19 @@ def _build_deck_reply(
             preview = build_htmlit_preview(
                 htmlit_html, title=title, deck_url=head["deck_url"]
             )
+            if len(preview.html.encode("utf-8")) > max_html_bytes:
+                # A long ``reply`` or title leaves no room: the whole result stays in budget.
+                return McpToolReply(
+                    payload_with(
+                        {
+                            "included": False,
+                            "slides_shown": 0,
+                            "slides_total": slide_count,
+                            "images_hidden": 0,
+                            "note": _PREVIEW_TOO_LARGE_NOTE,
+                        }
+                    )
+                )
         except Exception:
             logger.exception(
                 "MCP html-it deck preview failed; replying without it (session_id=%s)",
