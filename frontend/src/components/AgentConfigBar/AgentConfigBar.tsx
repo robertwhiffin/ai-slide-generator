@@ -828,7 +828,7 @@ export const AgentConfigBar: React.FC<AgentConfigBarProps> = ({
                 data-testid="design-system-selector"
               >
                 <option value="" disabled={htmlitDeck} title={tellrLockTitle}>
-                  {designSystemsLoading ? 'Loading design systems…' : 'None'}
+                  {designSystemsLoading ? 'Loading design systems…' : 'Tellr slides'}
                 </option>
                 {orderedDesignSystems.map(d => {
                   const isHtmlit = d.deck_kind === 'htmlit';
