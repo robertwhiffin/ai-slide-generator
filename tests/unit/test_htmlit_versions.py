@@ -397,3 +397,19 @@ def test_create_version_and_duplicate_answer_503_when_the_kind_cannot_be_read(tu
     # Neither wrote anything.
     assert turn_env.save_points() == points
     assert turn_env.session_ids() == sessions
+
+
+def test_a_live_duplicate_counts_the_story_topics_not_the_source_deck_row(turn_env):
+    """Task 10 review pin: the copy's ``slide_count`` is the story's topic count even
+    when the source deck row's count is stale (it is not simply copied)."""
+    from src.database.models import SessionSlideDeck
+
+    turn_env.store(POV)
+    pk = turn_env.env.pk(turn_env.sid)
+    with get_db_session() as db:
+        db.query(SessionSlideDeck).filter(SessionSlideDeck.session_id == pk).one().slide_count = 0
+    assert turn_env.deck_row()["slide_count"] == 0
+
+    live = turn_env.duplicate()
+
+    assert turn_env.deck_row(live)["slide_count"] == htmlit_deck.topic_count(POV)
