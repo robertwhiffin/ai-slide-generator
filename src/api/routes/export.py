@@ -1508,3 +1508,85 @@ def export_pptx_huashu_from_html(request: ExportPPTXEditableRequest):
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         headers=headers,
     )
+
+
+HTMLIT_EXPORT_SLIDES_DETAIL = "This is a slides deck. Its export is in the Export menu."
+
+
+# A plain def, as the route above: the sidecar and its wait hold no event loop.
+@router.post("/pptx/editable/huashu/htmlit")
+def export_pptx_huashu_htmlit(request: ExportPPTXEditableRequest):
+    """Export an html-it deck to an editable .pptx, one slide per topic.
+
+    Each topic is the deck opened on that topic settled, with the deck's chrome hidden, and the huashu sidecar
+    writes it (``htmlit_deck.export_documents``). Answers 409 on a Tellr slides deck, 503 where the pipeline
+    cannot run, 504 past its timeout, 500 on another failure and 429 when busy, as the route above does.
+    """
+    from src.services import htmlit_deck
+    from src.services.pptx_from_html_huashu import (
+        HuashuBusyError,
+        HuashuExportError,
+        HuashuTimeoutError,
+        HuashuUnavailableError,
+        build_pptx_huashu,
+        is_available,
+    )
+
+    # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
+    _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    if htmlit_deck.session_kind(request.session_id) != "htmlit":
+        raise HTTPException(status_code=409, detail=HTMLIT_EXPORT_SLIDES_DETAIL)
+    if not is_available():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "huashu pipeline not available. It runs on Databricks Apps "
+                "with HUASHU_PIPELINE_ENABLED=1 once the boot's setup.sh has "
+                "installed the sidecar, or locally with ENVIRONMENT=development."
+            ),
+        )
+    story = htmlit_deck.load(request.session_id)
+    if not story:
+        raise HTTPException(status_code=404, detail="No html-it deck available")
+    try:
+        documents = htmlit_deck.export_documents(story)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+    title = story.get("title") or "slides"
+    try:
+        # bypass_validation=True, as the route above: a topic that breaks huashu's design rules still ships.
+        pptx_bytes, failures = build_pptx_huashu(title, documents, bypass_validation=True)
+    except HuashuBusyError as e:
+        raise exports_busy(e, route="PPTX") from e
+    except HuashuUnavailableError as e:
+        logger.error("Huashu pipeline unavailable for html-it export: %s", e)
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    except HuashuTimeoutError as e:
+        logger.error("Huashu sidecar timed out for html-it export: %s", e)
+        raise HTTPException(status_code=504, detail=str(e)) from e
+    except HuashuExportError as e:
+        logger.exception("Huashu sidecar hard-failed for html-it export")
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+    if not pptx_bytes:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "All slides failed huashu validation", "failures": failures},
+        )
+
+    safe_title = "".join(c if c.isalnum() or c in "-_" else "_" for c in title).strip("_") or "slides"
+    headers = {
+        "Content-Disposition": attachment_disposition(f"{safe_title}_htmlit.pptx"),
+        "X-Huashu-Total-Slides": str(len(documents)),
+        "X-Huashu-Succeeded": str(len(documents) - len(failures)),
+    }
+    if failures:
+        headers["X-Huashu-Failures"] = huashu_failures_header(failures)
+
+    from fastapi.responses import Response
+    return Response(
+        content=pptx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers=headers,
+    )

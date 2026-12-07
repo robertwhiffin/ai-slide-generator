@@ -761,3 +761,102 @@ def export_google_slides_from_huashu(
         succeeded=len(slides_html) - len(failures),
         failures=failures,
     )
+
+
+# -------------------------------------------------------------------------
+# html-it decks: one topic per Google Slides slide
+# -------------------------------------------------------------------------
+
+
+class GoogleSlidesFromHtmlitRequest(BaseModel):
+    """An html-it deck's Google Slides export: the session only, the deck is read server-side."""
+
+    session_id: str
+
+
+# A plain def, as the routes above: the sidecar, the database and the Drive upload hold no event loop.
+@router.post("/from-htmlit", response_model=GoogleSlidesExportResponse)
+def export_google_slides_from_htmlit(
+    request: GoogleSlidesFromHtmlitRequest,
+    db: Session = Depends(get_db),
+):
+    """Export an html-it deck to Google Slides: the same topic documents as the PowerPoint route
+    (``htmlit_deck.export_documents``), written for Google Slides (``target="gslides"``) and converted by Drive."""
+    from src.services import htmlit_deck
+    from src.services.pptx_from_html_huashu import (
+        HuashuBusyError,
+        HuashuExportError,
+        HuashuTimeoutError,
+        HuashuUnavailableError,
+        build_pptx_huashu,
+    )
+
+    # SDR-4437 HIGH-1: caller must hold CAN_VIEW on the deck being exported.
+    _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_VIEW)
+    if htmlit_deck.session_kind(request.session_id) != "htmlit":
+        raise HTTPException(status_code=409, detail="This is a slides deck. Use its Google Slides export.")
+
+    try:
+        auth = _get_auth(db)
+    except GoogleSlidesAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not auth.is_authorized():
+        raise HTTPException(
+            status_code=401,
+            detail="Not authorized with Google. Complete the OAuth flow first.",
+        )
+
+    story = htmlit_deck.load(request.session_id)
+    if not story:
+        raise HTTPException(status_code=404, detail="No html-it deck available")
+    try:
+        documents = htmlit_deck.export_documents(story)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    title = story.get("title") or "Presentation"
+    try:
+        pptx_bytes, failures = build_pptx_huashu(
+            title=title,
+            slides_html=documents,
+            bypass_validation=True,
+            target="gslides",
+        )
+    except HuashuBusyError as exc:
+        raise exports_busy(exc, route="Google Slides") from exc
+    except HuashuUnavailableError as exc:
+        logger.error("Huashu pipeline unavailable for html-it Google Slides export: %s", exc)
+        raise HTTPException(status_code=503, detail=f"Huashu pipeline unavailable: {exc}") from exc
+    except HuashuTimeoutError as exc:
+        logger.error("Huashu pipeline timed out for html-it Google Slides export: %s", exc)
+        raise HTTPException(
+            status_code=504,
+            detail=f"The Google Slides export took too long and was stopped: {exc}",
+        ) from exc
+    except HuashuExportError as exc:
+        logger.error("Huashu pipeline error for html-it Google Slides export", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"The Google Slides export failed: {exc}") from exc
+
+    if not pptx_bytes:
+        logger.error("Huashu produced no output for html-it Google Slides: %d topic failure(s)", len(failures))
+        raise HTTPException(status_code=500, detail=f"Huashu produced no output. failures={failures}")
+
+    presentation_id, url, replaced = _upload_session_deck(
+        auth, request.session_id, pptx_bytes, title, route="html-it path"
+    )
+    logger.info(
+        "Google Slides html-it export complete",
+        extra={
+            "session_id": request.session_id,
+            "presentation_id": presentation_id,
+            "replaced": replaced,
+            "huashu_failures": len(failures),
+        },
+    )
+    return GoogleSlidesExportResponse(
+        presentation_id=presentation_id,
+        presentation_url=url,
+        total_slides=len(documents),
+        succeeded=len(documents) - len(failures),
+        failures=failures,
+    )
