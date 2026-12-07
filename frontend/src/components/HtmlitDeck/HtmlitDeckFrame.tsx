@@ -84,7 +84,7 @@ function BarButton({ label, icon, pressed, title, onClick }: BarButtonProps) {
 
 const ICON = { className: 'h-3.5 w-3.5', 'aria-hidden': true } as const;
 
-function PrintMenu({ onPick }: { onPick: (cmd: 'pdf' | 'slides') => void }) {
+function PrintMenu({ onPick }: { onPick: (cmd: 'pdf') => void }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -95,7 +95,7 @@ function PrintMenu({ onPick }: { onPick: (cmd: 'pdf' | 'slides') => void }) {
     document.addEventListener('mousedown', away);
     return () => document.removeEventListener('mousedown', away);
   }, [open]);
-  const pick = (cmd: 'pdf' | 'slides') => {
+  const pick = (cmd: 'pdf') => {
     setOpen(false);
     onPick(cmd);
   };
@@ -106,7 +106,7 @@ function PrintMenu({ onPick }: { onPick: (cmd: 'pdf' | 'slides') => void }) {
         className={BAR_BUTTON}
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Save the deck as a PDF, or as a PowerPoint file, which Google Slides also opens"
+        title="Save the deck as a PDF"
         onClick={() => setOpen((v) => !v)}
       >
         <Printer {...ICON} />
@@ -123,9 +123,6 @@ function PrintMenu({ onPick }: { onPick: (cmd: 'pdf' | 'slides') => void }) {
         >
           <button type="button" role="menuitem" className="rounded px-2 py-1 text-left hover:bg-muted" onClick={() => pick('pdf')}>
             PDF
-          </button>
-          <button type="button" role="menuitem" className="rounded px-2 py-1 text-left hover:bg-muted" onClick={() => pick('slides')}>
-            PowerPoint (.pptx)
           </button>
         </div>
       )}
