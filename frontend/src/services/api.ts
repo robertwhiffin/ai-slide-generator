@@ -32,6 +32,23 @@ export class ApiError extends Error {
   }
 }
 
+/** The built html-it deck behind a session, from the slides read; null for a slides deck. */
+export interface HtmlitDeckInfo {
+  version: number;
+  title?: string | null;
+  mode?: string;
+  updated_at?: string | null;
+  kit_version?: string;
+}
+
+/** A file of a session's html-it deck, served sandboxed by the backend. */
+export function htmlitFileUrl(
+  sessionId: string,
+  file: 'deck.html' | 'deck_presenter.html' | 'runbook.html',
+): string {
+  return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/${file}`;
+}
+
 export type RollbackOutcome = 'rolled_back' | 'kept_foreign_change' | 'restore_failed';
 
 /** A failed chat turn; `rollback` says what happened to the deck (null: nothing to report, e.g. Legacy). */
@@ -796,7 +813,9 @@ export const api = {
   /**
    * Get slide deck for a session
    */
-  async getSlides(sessionId: string): Promise<{ session_id: string; slide_deck: SlideDeck | null }> {
+  async getSlides(
+    sessionId: string,
+  ): Promise<{ session_id: string; slide_deck: SlideDeck | null; htmlit?: HtmlitDeckInfo | null }> {
     const response = await fetch(`${API_BASE_URL}/api/sessions/${sessionId}/slides`);
 
     if (!response.ok) {

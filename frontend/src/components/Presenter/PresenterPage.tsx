@@ -10,7 +10,7 @@
  * See docs/technical/presenter-view.md.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import type { Slide, SlideDeck } from '../../types/slide';
 import { api } from '../../services/api';
 import {
@@ -170,6 +170,7 @@ export function PresenterPage() {
   const { sessionId = '' } = useParams<{ sessionId: string }>();
 
   const [deck, setDeck] = useState<SlideDeck | null>(null);
+  const [isHtmlit, setIsHtmlit] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -194,6 +195,7 @@ export function PresenterPage() {
     try {
       const result = await api.getSlides(sessionId);
       fetchedVersionRef.current = result.slide_deck?.version ?? null;
+      setIsHtmlit(!!result.htmlit);
       setDeck(result.slide_deck);
       setLoadError(false);
     } catch {
@@ -300,6 +302,17 @@ export function PresenterPage() {
   const notes = beats(current?.speaker_notes);
   const deckMismatch =
     deck !== null && reported !== null && (deck.version ?? null) !== reported.deckVersion;
+
+  if (isHtmlit) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-4 bg-slate-900 text-slate-100">
+        <p className="text-lg">This deck presents from its own Present button.</p>
+        <Link to={`/sessions/${encodeURIComponent(sessionId)}/edit`} className="underline">
+          Back to the deck
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-900 text-slate-100">
