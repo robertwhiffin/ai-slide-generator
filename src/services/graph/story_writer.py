@@ -15,6 +15,9 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
   ONE retry with the problems fed back. Each answer first goes through
   :func:`htmlit_deck.with_product_docs`, so every product carries a listed docs
   page whatever the model wrote.
+* **A person's own lines** (``deck.lines``, saved from Tellr's drawer or the presenter) are put back over the
+  final story with :func:`htmlit_deck.keep_lines`: the model never replaces, adds or drops one, and a pasted story
+  keeps its own under the stored ones.
 * **After the retry** whole-slide gaps do not block the save: the reply lists
   them. Schema, URL or build errors raise ``HtmlitStoryNotBuiltError``, and
   ``chat_service`` fails the turn with html-it's message.
@@ -152,6 +155,8 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
 
     if check.errors:
         raise htmlit_deck.HtmlitStoryNotBuiltError(check.errors)
+    # A person's own lines (deck.lines) survive every turn, in code: the model never replaces, adds or drops one.
+    story = htmlit_deck.keep_lines(story, current, pasted=pasted is not None)
 
     report_phase(TurnPhase.BUILDING_DECK)
     htmlit_deck.save_story(session_id, story, graph_release_id=state["graph_release_id"])

@@ -1204,6 +1204,52 @@ async def get_htmlit_file(session_id: str, file_name: str):
     return HTMLResponse(body, headers={HTMLIT_DECK_MARKER: marker, "Cache-Control": "no-store"})
 
 
+class HtmlitLineRequest(BaseModel):
+    """One of a person's own lines on an html-it deck: a Read aloud line or a topic's notes, as plain text.
+
+    ``id`` is ``<slide id>/<n>``, ``/settled``, ``/whole`` or ``/notes``; ``""`` deletes the line, so the deck
+    reads the model's again."""
+
+    id: str = Field(max_length=100)
+    text: str = Field(max_length=htmlit_deck.LINE_MAX)
+    expected_version: Optional[int] = None
+
+
+@router.patch("/{session_id}/htmlit/lines")
+async def save_htmlit_line(session_id: str, request: HtmlitLineRequest):
+    """Save one line of an html-it deck's presenter script or notes, with no model call (Option B).
+
+    Mirrors PR #395's notes save: CAN_EDIT, the editing lock (423), the session lock (409 while busy), a stale
+    ``expected_version`` (409), and no save point. A slides deck, or a deck with no story, is a 409. Answers
+    ``{id, text, version}``; ``version`` is the story's new version.
+    """
+    from src.api.services.session_manager import VersionConflictError
+    from src.core.context_utils import run_in_thread_with_context
+
+    await asyncio.to_thread(_check_deck_permission_for_session, session_id, PermissionLevel.CAN_EDIT)
+    if await asyncio.to_thread(htmlit_deck.session_kind, session_id) != htmlit_deck.DECK_KIND:
+        raise HTTPException(status_code=409, detail="This is not an html-it deck.")
+    session_manager = get_session_manager()
+    try:
+        await run_in_thread_with_context(session_manager.require_editing_lock, session_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=423, detail=str(e))
+    if not await asyncio.to_thread(session_manager.acquire_session_lock, session_id):
+        raise HTTPException(status_code=409, detail="Session is currently processing another request. Please wait.")
+    try:
+        return await run_in_thread_with_context(
+            htmlit_deck.save_line, session_id, request.id, request.text, expected_version=request.expected_version
+        )
+    except VersionConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except htmlit_deck.HtmlitStoryNotBuiltError as e:
+        raise HTTPException(status_code=409, detail="; ".join(e.errors))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        await asyncio.to_thread(session_manager.release_session_lock, session_id)
+
+
 # F-CR-16 (SDR-4437): the POST /cleanup endpoint was removed — it had no
 # authorization check and allowed any authenticated CAN_USE user to delete all
 # sessions older than 24h (cascading to decks, chat history, etc.). The endpoint

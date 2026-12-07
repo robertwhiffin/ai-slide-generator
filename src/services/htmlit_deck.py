@@ -174,7 +174,7 @@ def _key(story: dict) -> str:
 def _build_all(story: dict) -> dict:
     k = kit()
     try:
-        return {"deck.html": k["deck"].build(story, PRESENTER_NAME),
+        return {"deck.html": _with_lines_block(k["deck"].build(story, PRESENTER_NAME), lines(story)),
                 "runbook.html": k["runbook"].render(story, "deck.html")}
     except SystemExit as exc:  # the builders report a bad story this way
         raise ValueError(str(exc)) from None
@@ -574,6 +574,143 @@ def save_point_snapshot(story: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# A person's own Read aloud lines and notes (deck.lines)
+# ---------------------------------------------------------------------------
+#: The longest line a person may save, as PR #395's notes route allows.
+LINE_MAX = 20000
+LINES_BLOCK_ID = "tellr-lines"
+_LINE_ID = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,79})/(\d{1,3}|settled|whole|notes)$")
+_STEP_TAG = re.compile(r"<[a-zA-Z][^>]*\bdata-b=\"(\d+)\"[^>]*>")
+_STEP_CLASS = re.compile(r'\sclass="(?:[^"]*\s)?step(?:\s[^"]*)?"')
+
+
+def lines(story: Any) -> Dict[str, str]:
+    """The story's ``deck.lines``: a person's own lines, by id. ``{}`` when there are none."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    found = deck.get("lines") if isinstance(deck, dict) else None
+    if not isinstance(found, dict):
+        return {}
+    return {k: v for k, v in found.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def _with_lines_block(deck_html: str, found: Dict[str, str]) -> str:
+    """The built deck with its lines as a JSON block in ``<head>``, which host_toolbar.py's patch reads when the
+    deck starts. ``<``, ``>`` and ``&`` are escaped, so a line can never close the block or start markup."""
+    if not found:
+        return deck_html
+    body = (json.dumps(found, ensure_ascii=False, sort_keys=True)
+            .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
+    block = f'<script type="application/json" id="{LINES_BLOCK_ID}">{body}</script>'
+    at = deck_html.find("</head>")
+    if at < 0:
+        raise ValueError("the built deck has no </head>")
+    return deck_html[:at] + block + deck_html[at:]
+
+
+def line_ids(deck_html: str) -> set:
+    """Every line id a built deck has: each topic's ``settled``, ``whole`` and ``notes``, and ``<n>`` for each of
+    its builds (the ``data-b`` of its steps, as html-it's ``sayFor`` counts them)."""
+    out = set()
+    for m in _SECTION.finditer(deck_html):
+        sid = _ATTR("data-slide-id").search(m.group(1))
+        if not sid or not _LINE_ID.match(f"{sid.group(1)}/settled"):
+            continue
+        sid = sid.group(1)
+        out.update({f"{sid}/settled", f"{sid}/whole", f"{sid}/notes"})
+        for tag in _STEP_TAG.finditer(m.group(2)):
+            if _STEP_CLASS.search(tag.group(0)):
+                out.add(f"{sid}/{int(tag.group(1))}")
+    return out
+
+
+def with_line(story: dict, line_id: Any, text: Any) -> dict:
+    """A copy of *story* with one line set in ``deck.lines``, as plain text. An empty (or blank) text deletes the
+    key, and the last one deletes the map, so the line falls back to the model's. Raises ValueError for an id the
+    built deck does not have, a text that is not a string, or one over ``LINE_MAX`` characters."""
+    if not isinstance(line_id, str) or not _LINE_ID.match(line_id):
+        raise ValueError("That is not a line of this deck.")
+    if not isinstance(text, str):
+        raise ValueError("A line is plain text.")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if len(text) > LINE_MAX:
+        raise ValueError(f"A line is at most {LINE_MAX} characters.")
+    if line_id not in line_ids(render(story, "deck.html")):
+        raise ValueError("That is not a line of this deck.")
+    out = copy.deepcopy(story)
+    deck = out.setdefault("deck", {})
+    found = dict(lines(out))
+    if text.strip():
+        found[line_id] = text
+    else:
+        found.pop(line_id, None)
+    if found:
+        deck["lines"] = found
+    else:
+        deck.pop("lines", None)
+    return out
+
+
+def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
+    """*story* with the stored story's lines put back: a model never replaces, adds or drops a person's line.
+
+    A written or revised story keeps only the stored lines; any ``deck.lines`` the model wrote goes. A pasted story
+    keeps its own lines under the stored ones. A stored line whose id the new deck no longer has is dropped."""
+    stored = lines(current)
+    own = lines(story) if pasted else {}
+    merged = {**own, **stored}
+    out = copy.deepcopy(story)
+    deck = out.get("deck")
+    if not isinstance(deck, dict):
+        return out
+    deck.pop("lines", None)
+    if merged:
+        valid = line_ids(render(out, "deck.html"))
+        merged = {k: v for k, v in merged.items() if k in valid}
+    if merged:
+        deck["lines"] = merged
+    return out
+
+
+def save_line(session_id: str, line_id: str, text: str, *, expected_version: Optional[int]) -> dict:
+    """Save one of a person's lines on the deck owner's story, outside any turn, with no model call.
+
+    Mirrors PR #395's notes save: a stale ``expected_version`` is ``VersionConflictError``, the story version goes
+    up, one ``update_slide`` mutation event is recorded against the topic, and no save point is made (the next
+    turn's save point, or a manual one, carries the line). Raises ``HtmlitStoryNotBuiltError`` when the session has
+    no html-it story, and ValueError for a line ``with_line`` refuses or a story that no longer passes its checks."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        story = with_line(json.loads(row.story_json), line_id, text)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError("The deck could not be built with that line.")
+        version = _write(db, owner.id, story)
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=owner.slide_deck,
+            actor=MutationActor(session.session_id, session.graph_release_id),
+            operation="update_slide",
+            object_type="deck",
+            object_id=line_id.split("/", 1)[0],
+        )
+        return {"id": line_id, "text": lines(story).get(line_id, ""), "version": version}
+
+
+# ---------------------------------------------------------------------------
 # The story from a chat turn
 # ---------------------------------------------------------------------------
 _FENCE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S)
@@ -778,6 +915,8 @@ Revise the html-it story below to do what the REQUEST asks. Keep everything
 the request does not touch exactly as it is, and keep every rule above.
 When CHANGES names target positions, they are topics in deck order, counting
 from 0. Change those topics and keep every other topic exactly as it is.
+deck.lines holds lines a person wrote for the presenter. Keep it exactly as it
+is; it overrides the line it names, so write the rest around it.
 Return ONLY the full revised JSON object, in the same shape. No prose, no code
 fences.
 """
