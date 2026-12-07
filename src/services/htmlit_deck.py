@@ -4,13 +4,21 @@ A design system whose manifest sets ``"x-tellr-deck-kind": "htmlit"`` turns a
 session into an html-it deck. Tellr's slide agent does not run for it, and
 Tellr writes no slide HTML. Instead:
 
-1. **The story.** A chat turn yields ONE html-it ``demo_story.json``
-   (``demo_story.schema.json``). A message that already is a story (a tool such
-   as Solution Builder hands one over) is used as is, with no model call.
-   Otherwise one model call writes the story from the message, or revises the
-   current story, following html-it's own story guide (``DEMO_PACKAGE.md``),
-   its schema and its worked example. A story that fails the schema or the
-   builder gets one retry with the errors fed back.
+1. **The story.** A build or edit turn on an html-it deck routes from the
+   architect to the story writer node (``src/services/graph/story_writer.py``),
+   which yields ONE html-it ``demo_story.json`` (``demo_story.schema.json``). A
+   message that already is a story (a tool such as Solution Builder hands one
+   over) is checked and saved as is, with no model call. Otherwise the node
+   builds a payload from the turn's state (the request, the architect's outline
+   or the edit's changes, the analyst's data, and the current story) and makes
+   one code-owned model call through ``AgentRuntime.run_code_owned_prompt``
+   with :func:`build_prompt`: html-it's own story guide (``DEMO_PACKAGE.md``),
+   its schema and its two worked examples, plus Tellr's short rules. The
+   answer is a :class:`StoryAnswer`. :func:`check_story` runs the schema, URL,
+   build and whole-slide checks; any problem gets one retry with the problems
+   fed back. Whole-slide gaps are listed in the reply; any other error after
+   the retry fails the turn with :class:`HtmlitStoryNotBuiltError`. A story that
+   passes is saved with :func:`save_story`.
 2. **The build.** html-it's ``build_demo_deck.py`` builds the whole deck from
    the story, and ``build_demo_runbook.py`` its talk-track runbook. The
    presenter view is html-it's ``template-present-notes.html``. All three are
@@ -40,6 +48,8 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +111,12 @@ class StoryCheck:
     @property
     def ok(self) -> bool:
         return not self.errors
+
+
+class StoryAnswer(BaseModel):
+    """The story writer's structured answer: one html-it story object."""
+
+    story: dict[str, Any]
 
 # ---------------------------------------------------------------------------
 # The vendored kit
@@ -613,11 +629,12 @@ html-it's own builder turns it into the whole deck, its presenter view and a
 talk-track runbook. You write only the story: never HTML, never styles.
 
 Follow html-it's story guide, its JSON Schema, and its worked example below.
-- Choose "mode": "demo" only when the source describes a live demo with acts
+- Choose "mode": "demo" only when the REQUEST describes a live demo with acts
   (what is clicked and shown). Otherwise choose "mode": "pov", a point of view
   with no live demo, and leave out "acts".
-- Use only names, figures and dates that are in the SOURCE. Mark synthetic or
-  example figures "illustrative": true. Never invent a customer figure.
+- Use only names, figures and dates that are in the REQUEST and DATA. Mark
+  synthetic or example figures "illustrative": true. Never invent a customer
+  figure.
 - "vertical" is exactly one of the VERTICALS below, or left out in POV mode
   when none fits. Each product's "layer" is one of the LAYERS below, and its
   "c" one of the C's that layer answers.
@@ -625,6 +642,10 @@ Follow html-it's story guide, its JSON Schema, and its worked example below.
   topic, as a conclusion about this story, short spoken lines, and a
   "glossary" for every domain acronym the story uses.
 - Short plain sentences, no dashes, no hype words. Never name a person's pay.
+- Write "deck.whole_say" for every topic that has builds: two to four short
+  spoken beats for the slide shown whole, ending on the topic's settled
+  question. Key each entry by the topic's id.
+- Use only names and figures from DATA and REQUEST. Never invent one.
 
 Return ONLY the JSON object. No prose, no code fences.
 """
@@ -632,12 +653,21 @@ Return ONLY the JSON object. No prose, no code fences.
 REVISE_RULES = """\
 Revise the html-it story below to do what the REQUEST asks. Keep everything
 the request does not touch exactly as it is, and keep every rule above.
+When CHANGES names target positions, they are topics in deck order, counting
+from 0. Change those topics and keep every other topic exactly as it is.
 Return ONLY the full revised JSON object, in the same shape. No prose, no code
 fences.
 """
 
 
-def build_prompt(message: str, current: Optional[dict] = None, errors: Optional[List[str]] = None) -> str:
+def build_prompt(payload: dict, errors: Optional[List[str]] = None) -> str:
+    """The story writer's whole prompt, from the payload ``story_writer.story_payload`` builds.
+
+    The payload's keys are ``request``, ``outline``, ``changes``, ``data``,
+    ``architect_message`` and ``current_story``. With a current story the prompt
+    asks for a revision (and carries ``changes`` when the architect named any);
+    without one it carries the architect's outline. *errors* is the retry's
+    feedback: every check problem from the last answer."""
     verticals, layers = _positioning_names()
     parts = [
         WRITE_RULES,
@@ -652,10 +682,19 @@ def build_prompt(message: str, current: Optional[dict] = None, errors: Optional[
         " a live demo with acts. Copy its shape, never its facts:\n"
         + (KIT / "examples" / "demo-package" / "demo_story.json").read_text(encoding="utf-8"),
     ]
+    current = payload.get("current_story")
     if current is not None:
-        parts += [REVISE_RULES, "CURRENT STORY:\n" + json.dumps(current, indent=1), "REQUEST:\n" + message]
-    else:
-        parts += ["SOURCE:\n" + message]
+        parts += [REVISE_RULES, "CURRENT STORY:\n" + json.dumps(current, indent=1)]
+        if payload.get("changes"):
+            parts.append("CHANGES:\n" + json.dumps(payload["changes"], indent=1))
+    elif payload.get("outline"):
+        parts.append("OUTLINE (the architect's plan; follow its order and points):\n"
+                     + json.dumps(payload["outline"], indent=1))
+    parts += [
+        "REQUEST:\n" + (payload.get("request") or ""),
+        "WHAT THE ARCHITECT TOLD THE USER:\n" + (payload.get("architect_message") or ""),
+        "DATA:\n" + json.dumps(payload.get("data") or {}, indent=1),
+    ]
     if errors:
         parts.append("Your last answer did not build. Fix every one of these and return the whole story again:\n"
                      + "\n".join(f"- {e}" for e in errors))

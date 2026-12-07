@@ -234,6 +234,8 @@ def test_the_snapshot_shape_is_the_wire_contract(emitter):
         "checking_slides",
         "building",
         "reviewing_deck",
+        "writing_story",
+        "building_deck",
     }
 
     with turn_progress_scope() as progress:

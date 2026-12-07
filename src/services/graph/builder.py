@@ -8,14 +8,19 @@ The topology, which IS the product
     architect       --conditional-> {discuss: END, ask_data: data_analyst,
                                      build: foreman, edit: foreman,
                                      confirm_design_contract: END}
+                                    (build and edit on an html-it deck:
+                                     story_writer)
     data_analyst    --static------> architect
     foreman         --conditional-> [slide_pipeline(Send), placeholder,
                                      deck_reviewer, END]
     slide_pipeline  --static------> foreman
     placeholder     --static------> foreman
     deck_reviewer   --static------> END
+    story_writer    --static------> END
 
-Six nodes.  ``START``/``END`` are the imported sentinels, never the strings.
+Seven nodes.  ``START``/``END`` are the imported sentinels, never the strings.
+``story_writer`` writes or revises an html-it deck's story in place of the
+slide nodes (``story_writer.py``).
 
 Why one ``slide_pipeline`` per slide, not four fanned nodes — measured
 ----------------------------------------------------------------------
@@ -112,6 +117,7 @@ from src.services.graph.routers import (
     foreman_router,
 )
 from src.services.graph.state import GraphState, scoped
+from src.services.graph.story_writer import story_writer_node
 from src.services.htmlit_deck import load_deck_kind
 
 logger = logging.getLogger(__name__)
@@ -141,6 +147,7 @@ def build_graph(checkpointer: Any = None):
     graph.add_node("slide_pipeline", slide_pipeline_node)
     graph.add_node("placeholder", placeholder_node)
     graph.add_node("deck_reviewer", deck_reviewer_node)
+    graph.add_node("story_writer", story_writer_node)
 
     graph.add_edge(START, "architect")
 
@@ -150,7 +157,12 @@ def build_graph(checkpointer: Any = None):
     graph.add_conditional_edges(
         "architect",
         architect_router,
-        {"data_analyst": "data_analyst", "foreman": "foreman", END: END},
+        {
+            "data_analyst": "data_analyst",
+            "foreman": "foreman",
+            "story_writer": "story_writer",
+            END: END,
+        },
     )
     graph.add_conditional_edges(
         "foreman",
@@ -169,6 +181,7 @@ def build_graph(checkpointer: Any = None):
     graph.add_edge("slide_pipeline", "foreman")
     graph.add_edge("placeholder", "foreman")
     graph.add_edge("deck_reviewer", END)
+    graph.add_edge("story_writer", END)
 
     return graph.compile(
         checkpointer=checkpointer if checkpointer is not None else get_checkpointer()
