@@ -334,10 +334,14 @@ body.stale-deck .now-pv .pvbox iframe{pointer-events:none}
   document.getElementById('link').addEventListener('click', function(e){
     if(opener && !opener.closed){
       e.preventDefault();
-      if(opener === host){   // the deck's own window; a framed deck is raised through its host page below
+      /* tellr:presenter_link */
+      // A framed deck (?deck=) is raised through its host page: tell the host first, so it can show the presented deck
+      // again, then open '' in the window the host named htmlit-deck-<token>.
+      if(DECK_FRAME && host && !host.closed){ try{ host.postMessage({type:'htmlit:host-back', version:1}, TARGET); }catch(err){} }
+      if(opener === host || DECK_FRAME){   // the deck's own window, or the host page that frames it
         try{
           var back = window.open('', BACK_NAME);
-          if(back && back !== opener){ var blank = false; try{ blank = back.location.href === 'about:blank'; }catch(x){} if(blank) back.close(); }
+          if(back && back !== opener && back !== host){ var blank = false; try{ blank = back.location.href === 'about:blank'; }catch(x){} if(blank) back.close(); }
         }catch(err){}
       }
       try{ host.focus(); }catch(err){}

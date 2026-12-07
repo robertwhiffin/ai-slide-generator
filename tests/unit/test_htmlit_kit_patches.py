@@ -1,0 +1,251 @@
+"""Tellr's local patches to the vendored html-it 0.5.3 kit (scripts/html_it_kit_patches/).
+
+Each patch swaps one exact html-it passage for a marked Tellr version. These tests check, for each:
+
+* it applies to html-it's own 0.5.3 text (recovered from the vendored file by swapping back), and the
+  result is byte-for-byte the vendored file, so PROVENANCE's checksum is the patch's own output;
+* it is idempotent: a second run reports "already" and changes nothing;
+* a missing or doubled anchor fails loudly and leaves the file untouched;
+* the patched kit still builds a deck and a presenter that carry the patch.
+
+The browser behaviour is in test_htmlit_host_toolbar_browser.py.
+"""
+from __future__ import annotations
+
+import pathlib
+import shutil
+import subprocess
+
+import pytest
+
+from scripts.html_it_kit_patches import host_toolbar, present_via_host, presenter_link
+from src.services import htmlit_deck
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+KIT = htmlit_deck.KIT
+DECK = "examples/demo-package/DEMO_DECK.html"
+PRESENTER = "template-present-notes.html"
+
+PATCHES = [
+    pytest.param(host_toolbar, DECK, id="host_toolbar"),
+    pytest.param(present_via_host, DECK, id="present_via_host"),
+    pytest.param(presenter_link, PRESENTER, id="presenter_link"),
+]
+# The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
+ORDER = (host_toolbar, present_via_host, presenter_link)
+
+
+def _upstream(rel: str) -> str:
+    """html-it 0.5.3's own text for a vendored file: every patch on it swapped back, last first."""
+    text = (KIT / rel).read_text(encoding="utf-8")
+    for mod in reversed(ORDER):
+        if mod.TARGET == rel:
+            assert text.count(mod.NEW) == 1, f"{mod.__name__} is not applied to the vendored {rel}"
+            text = text.replace(mod.NEW, mod.OLD)
+    return text
+
+
+@pytest.fixture
+def kit_copy(tmp_path):
+    """A kit folder holding html-it 0.5.3's own deck and presenter."""
+    for rel in (DECK, PRESENTER):
+        dest = tmp_path / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(_upstream(rel), encoding="utf-8")
+    return tmp_path
+
+
+def test_upstream_text_differs_from_the_vendored_text_only_by_the_patches():
+    for rel in (DECK, PRESENTER):
+        upstream = _upstream(rel)
+        vendored = (KIT / rel).read_text(encoding="utf-8")
+        assert upstream != vendored
+        for mod in ORDER:
+            if mod.TARGET == rel:
+                assert mod.MARKER in vendored and mod.MARKER not in upstream
+
+
+def test_applying_every_patch_in_order_rebuilds_the_vendored_files(kit_copy):
+    for mod in ORDER:
+        assert all(status == "patched" for _, status in mod.patch(kit_copy))
+    for rel in (DECK, PRESENTER):
+        assert (kit_copy / rel).read_bytes() == (KIT / rel).read_bytes()
+
+
+@pytest.mark.parametrize("mod, rel", PATCHES)
+def test_each_patch_is_idempotent(mod, rel, kit_copy):
+    for earlier in ORDER[: ORDER.index(mod)]:
+        earlier.patch(kit_copy)
+    assert mod.patch(kit_copy) == [(str(kit_copy / rel), "patched")]
+    once = (kit_copy / rel).read_bytes()
+    assert mod.patch(kit_copy) == [(str(kit_copy / rel), "already")]
+    assert (kit_copy / rel).read_bytes() == once
+
+
+@pytest.mark.parametrize("mod, rel", PATCHES)
+def test_a_missing_anchor_fails_and_changes_nothing(mod, rel, kit_copy):
+    for earlier in ORDER[: ORDER.index(mod)]:
+        earlier.patch(kit_copy)
+    path = kit_copy / rel
+    broken = path.read_text(encoding="utf-8").replace(mod.OLD, mod.OLD.replace("(", "( ", 1))
+    path.write_text(broken, encoding="utf-8")
+    with pytest.raises(ValueError, match=mod.__name__.rsplit(".", 1)[-1]):
+        mod.patch(kit_copy)
+    assert path.read_text(encoding="utf-8") == broken
+
+
+@pytest.mark.parametrize("mod, rel", PATCHES)
+def test_a_doubled_anchor_fails_and_changes_nothing(mod, rel, kit_copy):
+    for earlier in ORDER[: ORDER.index(mod)]:
+        earlier.patch(kit_copy)
+    path = kit_copy / rel
+    doubled = path.read_text(encoding="utf-8") + mod.OLD
+    path.write_text(doubled, encoding="utf-8")
+    with pytest.raises(ValueError):
+        mod.patch(kit_copy)
+    assert path.read_text(encoding="utf-8") == doubled
+
+
+def test_the_two_deck_patches_touch_separate_passages(kit_copy):
+    """Both anchor inside html-it's host block, on different lines, so either order gives the same file."""
+    assert present_via_host.patch(kit_copy) == [(str(kit_copy / DECK), "patched")]
+    assert host_toolbar.patch(kit_copy) == [(str(kit_copy / DECK), "patched")]
+    assert (kit_copy / DECK).read_bytes() == (KIT / DECK).read_bytes()
+
+
+def test_the_scripts_run_from_the_command_line_and_report(kit_copy):
+    for mod in ORDER:
+        script = REPO / "scripts" / "html_it_kit_patches" / (mod.__name__.rsplit(".", 1)[-1] + ".py")
+        out = subprocess.run(["python3", "-I", str(script), str(kit_copy)], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert "1 patched" in out.stdout
+        again = subprocess.run(["python3", "-I", str(script), str(kit_copy)], capture_output=True, text=True)
+        assert again.returncode == 0 and "0 patched, 1 already" in again.stdout
+
+
+def test_a_script_exits_non_zero_on_a_missing_anchor(tmp_path):
+    (tmp_path / DECK).parent.mkdir(parents=True)
+    (tmp_path / DECK).write_text("<html><body>not html-it</body></html>", encoding="utf-8")
+    script = REPO / "scripts" / "html_it_kit_patches" / "host_toolbar.py"
+    out = subprocess.run(["python3", "-I", str(script), str(tmp_path)], capture_output=True, text=True)
+    assert out.returncode == 1 and "host_toolbar" in out.stderr
+
+
+# --- what each patch says ------------------------------------------------------------
+
+
+def test_host_toolbar_acts_only_on_the_parent_on_its_own_origin_and_known_commands():
+    new = host_toolbar.NEW
+    deck = (KIT / DECK).read_text(encoding="utf-8")
+    # html-it's own parent check is the line right before the patched passage, in the same listener
+    guard = "      if(ev.source !== window.parent || !d || d.type !== 'htmlit:host-cmd') return;\n"
+    assert guard + new in deck
+    assert "ev.origin === location.origin" in new
+    assert "typeof d.cmd === 'string'" in new
+    assert "Object.prototype.hasOwnProperty.call(HOST_PRESS, d.cmd)" in new
+    for cmd in ("theme", "notes", "present", "fit", "pdf", "slides"):
+        assert f"{cmd}:" in new
+    assert "edit:" not in new, "Tellr handles no htmlit:edit-request, so the host cannot press Edit"
+    # html-it's state and builds lines are kept as they are
+    assert "if(d.cmd === 'state'){ asked = true; tellHost(); }" in new
+    assert "typeof d.value === 'boolean' && btnBuilds) setBuilds(d.value);" in new
+
+
+def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
+    new = present_via_host.NEW
+    assert "!asked || !ev.isTrusted" in new
+    assert "type:'htmlit:present'" in new
+    assert "HOST_TARGET" in new                                      # the deck's own origin, as host-state
+    assert "stopImmediatePropagation" in new
+
+
+def test_presenter_link_tells_the_host_and_raises_the_named_window_for_a_framed_deck():
+    new = presenter_link.NEW
+    assert "type:'htmlit:host-back'" in new
+    assert "if(DECK_FRAME && host && !host.closed)" in new
+    assert "window.open('', BACK_NAME)" in new
+    assert "back !== host" in new                                    # never close the host page
+    assert new.index("htmlit:host-back") < new.index("window.open('', BACK_NAME)")
+
+
+# --- the patched kit still builds ------------------------------------------------------
+
+
+@pytest.fixture
+def example_story():
+    import json
+
+    return json.loads((KIT / "examples/demo-package/demo_story.json").read_text(encoding="utf-8"))
+
+
+def test_the_patched_kit_builds_a_deck_and_presenter_carrying_the_patches(example_story):
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(example_story, "deck.html")
+        presenter = htmlit_deck.render(example_story, htmlit_deck.PRESENTER_NAME)
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert host_toolbar.MARKER in deck and present_via_host.MARKER in deck
+    assert presenter_link.MARKER in presenter
+    assert deck.count(host_toolbar.MARKER) == 1 and deck.count(present_via_host.MARKER) == 1
+
+
+def _inline_scripts(page: str) -> list[str]:
+    import re
+
+    return [m.group(1) for m in re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", page, re.S)]
+
+
+@pytest.mark.parametrize("which", ["deck.html", htmlit_deck.PRESENTER_NAME])
+def test_every_inline_script_of_the_patched_build_parses(which, example_story, tmp_path):
+    """A patch that breaks the JavaScript would silently kill the deck's engine: node parses each script."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed here")
+    htmlit_deck.clear_build_cache()
+    try:
+        page = htmlit_deck.render(example_story, which)
+    finally:
+        htmlit_deck.clear_build_cache()
+    scripts = [s for s in _inline_scripts(page) if s.strip()]
+    assert scripts
+    for i, body in enumerate(scripts):
+        f = tmp_path / f"script{i}.js"
+        f.write_text(body, encoding="utf-8")
+        out = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+        assert out.returncode == 0, f"{which} script {i}: {out.stderr}"
+
+
+def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
+    sync = (REPO / "scripts/sync_html_it_kit.sh").read_text(encoding="utf-8")
+    copy_at = sync.index('cp "$RES/$f" "$DEST/$f"')
+    provenance_at = sync.index('> "$DEST/PROVENANCE.md"')
+    for mod in ORDER:
+        name = mod.__name__.rsplit(".", 1)[-1] + ".py"
+        assert copy_at < sync.index(name) < provenance_at, name
+    assert sync.index("host_toolbar.py") < sync.index("present_via_host.py")
+
+
+def test_provenance_names_the_patches():
+    text = (KIT / "PROVENANCE.md").read_text(encoding="utf-8")
+    assert "scripts/html_it_kit_patches/" in text
+    for mod in ORDER:
+        assert mod.__name__.rsplit(".", 1)[-1] + ".py" in text
+
+
+def test_the_sync_reproduces_the_vendored_kit_from_html_it_053(tmp_path):
+    """Where html-it 0.5.3 is on this machine, a full sync into a scratch copy of the repo's scripts gives
+    the vendored files byte for byte. Elsewhere (CI) this skips."""
+    src = pathlib.Path.home() / ".claude/plugins/marketplaces/html-it"
+    res = src / "skills/html-it/resources"
+    if not (res / "build_demo_deck.py").is_file():
+        pytest.skip("html-it's source is not on this machine")
+    head = subprocess.run(["git", "-C", str(src), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    if not head.startswith("32c31cf"):
+        pytest.skip("the html-it checkout here is not 0.5.3 (32c31cf)")
+    root = tmp_path / "repo"
+    shutil.copytree(REPO / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    out = subprocess.run(["bash", str(root / "scripts/sync_html_it_kit.sh"), str(src)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    for rel in (DECK, PRESENTER):
+        assert (root / "src/vendor/html_it" / rel).read_bytes() == (KIT / rel).read_bytes(), rel
