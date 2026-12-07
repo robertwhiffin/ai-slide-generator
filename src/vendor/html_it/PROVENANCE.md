@@ -25,7 +25,7 @@ taken after the patches. Do not edit these files here: change html-it or a patch
 | `positioning_data.json` | `ced616696d8d592620f02e2f83a6a61d99547a4a723eafad7259804c10c538a7` |
 | `demo_story.schema.json` | `47ed30284575c2901182047ee193705bf0bef6b06a7ca2291626cc609d24e569` |
 | `DEMO_PACKAGE.md` | `18b11199a05e451ea2e9d4e67e4d7f34e47199c902b7216ea036e06974371861` |
-| `template-present-notes.html` | `aa646b3468bf4cb52ce2375076b0d17d08c3b9397e18030193dc9e54aa6c903b` |
+| `template-present-notes.html` | `3ff7c65f25d4b889bb680cc714424846a5c018049856df067f0f2265e319d597` |
 | `template-reading-doc.html` | `5641fafab774eb3e7c9619d5b8ac0f29ded78abfdb32ac690927420eab7fb389` |
 | `examples/demo-package/DEMO_DECK.html` | `7e173823af84eaf7045270b9f80eaaf4e2b7e98f922ea89f81f24521414e3df8` |
 | `examples/demo-package/demo_story.json` | `236f248460cddc06d70b236f1b97feb5853ef849eb96256ffc90baf41227fdba` |

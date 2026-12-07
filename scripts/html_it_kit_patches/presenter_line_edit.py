@@ -1,15 +1,17 @@
 """Tellr's local patch to the vendored html-it 0.5.3 presenter: Read aloud and the notes are editable from it.
 
-Why: Morgan asked for the presenter's Read aloud box to be directly editable (2026-12-07). When Tellr opens the
-presenter with ``home=`` (its own page for the deck, which presenter_link.py already reads) and ``edit=1`` (only for
-a person who can edit the deck), Read aloud and the background notes drawer each show an Edit control. Edit opens
-the line as plain text. Save posts ``{type:'htmlit:line-edit', version:1, id, text}`` to the window that opened the
+Why: Morgan asked for the presenter's Read aloud box to be directly editable (2026-12-07). A presenter Tellr opened
+with ``home=`` (its own page for the deck, which presenter_link.py already reads, http(s) on this page's origin) asks
+the window that opened it, on that origin, ``{type:'htmlit:line-edit-ask'}``. Tellr answers
+``{type:'htmlit:line-edit-ok'}`` only to the presenter it opened, and only for a person who can edit the deck. Then
+Read aloud and the background notes drawer each show an Edit control, and Edit opens the line as plain text. Save posts ``{type:'htmlit:line-edit', version:1, id, text}`` to the window that opened the
 presenter, on the ``home=`` page's own origin only. Tellr saves the line in the story's ``deck.lines`` and answers
 ``{type:'htmlit:line-saved', id, ok, error}``, which the presenter takes only from that window and that origin. Tellr
 then sets the line in the deck in place (host_toolbar.py's ``line`` command), so the next sync shows it. The ids are
 spoken_lines.py's, which the deck sends as ``sayId`` and ``notesId``.
 
-Without ``home=`` on an http(s) page, or without ``edit=1``, nothing changes: the presenter stays read-only.
+Without ``home=``, or without Tellr's yes, nothing changes: the presenter stays read-only. The presenter's address
+is unchanged.
 
 Delete this patch, and its call in scripts/sync_html_it_kit.sh, once a synced html-it release lets a host edit
 spoken lines from the presenter.
@@ -25,10 +27,10 @@ MARKER = "/* tellr:presenter_line_edit */"
 OLD = """  function handleKey(k){
 """
 NEW = """  """ + MARKER + """
-  // Tellr's line editor: opened with home= and edit=1, Read aloud and the notes drawer each get an Edit control. Save
-  // posts the plain text to the window that opened this one, on the home page's origin, and waits for its answer.
+  // Tellr's line editor. A presenter Tellr opened with home= asks Tellr, on the home page's origin, whether this person
+  // may edit; only on Tellr's yes do Read aloud and the notes drawer get an Edit control. Save posts the plain text to
+  // the window that opened this one, on that origin, and waits for its answer.
   var EDIT_ORIGIN = (function(){
-    if(!/[?&]edit=1(?:[&#]|$)/.test(location.search + location.hash)) return null;
     var home = hostHome();
     try{ return home ? new URL(home).origin : null; }catch(e){ return null; }
   })();
@@ -78,16 +80,26 @@ NEW = """  """ + MARKER + """
     ed.close = close;
     lineEditors[key] = ed;
   }
-  if(EDIT_ORIGIN){
+  function startEditing(){
+    if(lineEditors.say || lineEditors.notes) return;
     var sayBox = document.getElementById('say'), sayLabel = document.querySelector('.script .lbl');
     var notesBox = document.getElementById('notes'), notesLabel = document.querySelector('#drawer .dl');
     if(sayBox && sayLabel) lineEditor('say', 'Read aloud', sayLabel, sayBox,
       function(){ return lastData ? {id:lastData.sayId, text:lastData.say || ''} : null; });
     if(notesBox && notesLabel) lineEditor('notes', 'Background notes', notesLabel, notesBox,
       function(){ return lastData ? {id:lastData.notesId, text:lastData.notesText || ''} : null; });
+  }
+  if(EDIT_ORIGIN && host){
+    var editAsks = 0, editTimer = null;
+    var askEdit = function(){
+      if(lineEditors.say || lineEditors.notes || editAsks++ >= 10 || host.closed){ clearInterval(editTimer); return; }
+      try{ host.postMessage({type:'htmlit:line-edit-ask', version:1}, EDIT_ORIGIN); }catch(e){}
+    };
     window.addEventListener('message', function(ev){
       var d = ev.data;
-      if(ev.source !== host || ev.origin !== EDIT_ORIGIN || !d || d.type !== 'htmlit:line-saved') return;
+      if(ev.source !== host || ev.origin !== EDIT_ORIGIN || !d) return;
+      if(d.type === 'htmlit:line-edit-ok'){ clearInterval(editTimer); startEditing(); return; }
+      if(d.type !== 'htmlit:line-saved') return;
       Object.keys(lineEditors).forEach(function(k){
         var ed = lineEditors[k];
         if(!ed.id || ed.id !== d.id) return;
@@ -95,6 +107,8 @@ NEW = """  """ + MARKER + """
         else ed.status.textContent = typeof d.error === 'string' && d.error ? d.error.slice(0, 200) : 'Could not save.';
       });
     });
+    askEdit();
+    editTimer = setInterval(askEdit, 1000);
   }
 """ + OLD
 

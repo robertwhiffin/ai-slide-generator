@@ -353,10 +353,10 @@ body.stale-deck .now-pv .pvbox iframe{pointer-events:none}
     this.target = '_blank'; this.rel = 'noopener';
   });
   /* tellr:presenter_line_edit */
-  // Tellr's line editor: opened with home= and edit=1, Read aloud and the notes drawer each get an Edit control. Save
-  // posts the plain text to the window that opened this one, on the home page's origin, and waits for its answer.
+  // Tellr's line editor. A presenter Tellr opened with home= asks Tellr, on the home page's origin, whether this person
+  // may edit; only on Tellr's yes do Read aloud and the notes drawer get an Edit control. Save posts the plain text to
+  // the window that opened this one, on that origin, and waits for its answer.
   var EDIT_ORIGIN = (function(){
-    if(!/[?&]edit=1(?:[&#]|$)/.test(location.search + location.hash)) return null;
     var home = hostHome();
     try{ return home ? new URL(home).origin : null; }catch(e){ return null; }
   })();
@@ -406,16 +406,26 @@ body.stale-deck .now-pv .pvbox iframe{pointer-events:none}
     ed.close = close;
     lineEditors[key] = ed;
   }
-  if(EDIT_ORIGIN){
+  function startEditing(){
+    if(lineEditors.say || lineEditors.notes) return;
     var sayBox = document.getElementById('say'), sayLabel = document.querySelector('.script .lbl');
     var notesBox = document.getElementById('notes'), notesLabel = document.querySelector('#drawer .dl');
     if(sayBox && sayLabel) lineEditor('say', 'Read aloud', sayLabel, sayBox,
       function(){ return lastData ? {id:lastData.sayId, text:lastData.say || ''} : null; });
     if(notesBox && notesLabel) lineEditor('notes', 'Background notes', notesLabel, notesBox,
       function(){ return lastData ? {id:lastData.notesId, text:lastData.notesText || ''} : null; });
+  }
+  if(EDIT_ORIGIN && host){
+    var editAsks = 0, editTimer = null;
+    var askEdit = function(){
+      if(lineEditors.say || lineEditors.notes || editAsks++ >= 10 || host.closed){ clearInterval(editTimer); return; }
+      try{ host.postMessage({type:'htmlit:line-edit-ask', version:1}, EDIT_ORIGIN); }catch(e){}
+    };
     window.addEventListener('message', function(ev){
       var d = ev.data;
-      if(ev.source !== host || ev.origin !== EDIT_ORIGIN || !d || d.type !== 'htmlit:line-saved') return;
+      if(ev.source !== host || ev.origin !== EDIT_ORIGIN || !d) return;
+      if(d.type === 'htmlit:line-edit-ok'){ clearInterval(editTimer); startEditing(); return; }
+      if(d.type !== 'htmlit:line-saved') return;
       Object.keys(lineEditors).forEach(function(k){
         var ed = lineEditors[k];
         if(!ed.id || ed.id !== d.id) return;
@@ -423,6 +433,8 @@ body.stale-deck .now-pv .pvbox iframe{pointer-events:none}
         else ed.status.textContent = typeof d.error === 'string' && d.error ? d.error.slice(0, 200) : 'Could not save.';
       });
     });
+    askEdit();
+    editTimer = setInterval(askEdit, 1000);
   }
   function handleKey(k){
     if(k === 'ArrowRight' || k === 'PageDown' || k === ' '){ cmd('next'); }

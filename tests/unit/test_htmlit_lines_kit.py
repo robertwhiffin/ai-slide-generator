@@ -3,8 +3,9 @@
 * host_toolbar.py: ``line`` is heard only from the parent on the deck's own origin, with a string id and text; a line
   is set with ``setAttribute`` or, for notes, ``textContent``, never as markup from the message; ``htmlit:host-where``
   goes only to the deck's own origin and only after the host asked.
-* presenter_line_edit.py: the controls exist only with ``edit=1`` and a ``home=`` page on the presenter's origin;
-  an edit is posted to that origin, never to ``'*'``; an answer is taken only from the opener on that origin.
+* presenter_line_edit.py: the controls exist only after Tellr's ``htmlit:line-edit-ok``, from the opener on the
+  ``home=`` page's origin; the ask and each edit are posted to that origin, never to ``'*'``; an answer is taken
+  only from the opener on that origin.
 """
 from __future__ import annotations
 
@@ -44,13 +45,15 @@ def test_where_goes_only_to_the_deck_s_own_origin_after_the_host_asked():
     assert "'*'" not in where
 
 
-def test_the_presenter_edits_only_with_edit_1_and_its_own_home_and_posts_only_there():
+def test_the_presenter_edits_only_on_tellr_s_yes_from_its_own_home_and_posts_only_there():
     new = presenter_line_edit.NEW
-    assert "if(!/[?&]edit=1(?:[&#]|$)/.test(location.search + location.hash)) return null;" in new
     assert "var home = hostHome();" in new                  # presenter_link's check: http(s) and this page's origin
+    assert "host.postMessage({type:'htmlit:line-edit-ask', version:1}, EDIT_ORIGIN);" in new
+    assert "if(d.type === 'htmlit:line-edit-ok'){ clearInterval(editTimer); startEditing(); return; }" in new
+    assert new.index("if(ev.source !== host || ev.origin !== EDIT_ORIGIN || !d) return;") < new.index("startEditing(); return;")
     assert "host.postMessage({type:'htmlit:line-edit', version:1, id:ed.id, text:box.value}, EDIT_ORIGIN);" in new
     assert "'*'" not in new
-    assert "if(ev.source !== host || ev.origin !== EDIT_ORIGIN || !d || d.type !== 'htmlit:line-saved') return;" in new
-    assert "if(EDIT_ORIGIN){" in new
+    assert "if(d.type !== 'htmlit:line-saved') return;" in new
+    assert "if(EDIT_ORIGIN && host){" in new
     assert "innerHTML" not in new
     assert "ed.status.textContent = typeof d.error === 'string'" in new
