@@ -769,11 +769,13 @@ async def create_version(request: CreateVersionRequest):
 
     # Outside the try: a failed lookup raises HtmlitKindUnavailableError, which
     # the app's handler answers with 503 (the except below would make it a 500).
-    kind = htmlit_deck.session_kind(request.session_id)
+    # Both reads block on the database, so they run off the event loop as the
+    # other html-it guard calls do.
+    kind = await asyncio.to_thread(htmlit_deck.session_kind, request.session_id)
 
     try:
         if kind == "htmlit":
-            loaded = htmlit_deck.load(request.session_id)
+            loaded = await asyncio.to_thread(htmlit_deck.load, request.session_id)
             if loaded is None:
                 raise ValueError("No html-it story available to save")
             version_info = await asyncio.to_thread(
