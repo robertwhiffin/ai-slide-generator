@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import pathlib
+import re
 
 import pytest
 
@@ -70,10 +71,19 @@ def test_a_saved_line_is_applied_to_the_deck_and_read_as_the_notes() -> None:
     assert 'id="tellr-lines"' in docs[0]["html"]
 
 
-def test_a_saved_whole_line_replaces_the_whole_slide_script() -> None:
-    story = _story(lines={"big-picture/whole": "Saved whole-slide script."})
+def test_a_saved_settled_line_replaces_the_settled_script_the_export_reads() -> None:
+    story = _story(lines={"big-picture/settled": "Saved settled script."})
     docs = htmlit_deck.export_documents(story)
-    assert docs[1]["notes"].startswith("Saved whole-slide script.")
+    assert docs[1]["notes"].startswith("Saved settled script.")
+
+
+def test_a_topic_with_no_settled_script_reads_its_whole_slide_script(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = htmlit_deck.render(DEMO, "deck.html")
+    bare = re.sub(r' data-settled-(?:say|caption)="[^"]*"', "", real)
+    monkeypatch.setattr(htmlit_deck, "render", lambda story, which: bare)
+    whole = htmlit_deck.topics(DEMO)[1].whole_say
+    assert whole
+    assert htmlit_deck.export_documents(DEMO)[1]["notes"].startswith(whole)
 
 
 def test_notes_carry_the_notes_block_as_plain_text() -> None:
