@@ -825,6 +825,63 @@ def test_a_first_build_payload_has_the_outline_and_no_current_story(writer_env):
     assert p["changes"] is None
 
 
+# The payload tests above pin what reaches build_prompt; these pin that build_prompt
+# puts it in front of the model. Without them, a prompt that dropped the DATA, the
+# OUTLINE or the architect's message kept every other test green.
+
+
+def _payload(**over):
+    payload = {
+        "request": "REQUEST-MARK",
+        "outline": {"title": "OUTLINE-MARK", "slides": []},
+        "changes": None,
+        "data": {
+            "figures": [{"key": "Churn", "value": "4%", "source": "Genie"}],
+            "synthesis": "SYNTHESIS-MARK",
+            "resolved_data": {"Leakage": "12%"},
+        },
+        "architect_message": "ARCHITECT-MARK",
+        "current_story": None,
+    }
+    payload.update(over)
+    return payload
+
+
+def test_a_first_build_prompt_carries_the_outline_request_message_and_data():
+    prompt = htmlit_deck.build_prompt(_payload())
+    assert "OUTLINE (the architect's plan" in prompt and "OUTLINE-MARK" in prompt
+    assert "REQUEST:\nREQUEST-MARK" in prompt
+    assert "WHAT THE ARCHITECT TOLD THE USER:\nARCHITECT-MARK" in prompt
+    data = prompt[prompt.index("DATA:\n"):]
+    for mark in ("SYNTHESIS-MARK", '"Churn"', '"4%"', '"Leakage"', '"12%"'):
+        assert mark in data
+    assert "CURRENT STORY:" not in prompt and RETRY_LEAD not in prompt
+
+
+def test_a_revise_prompt_carries_the_current_story_changes_message_and_data():
+    changes = {"target_positions": [2], "operations": [], "deck_changes": None}
+    prompt = htmlit_deck.build_prompt(
+        _payload(current_story={"title": "CURRENT-MARK"}, changes=changes)
+    )
+    assert htmlit_deck.REVISE_RULES in prompt
+    assert "CURRENT STORY:" in prompt and "CURRENT-MARK" in prompt
+    assert "CHANGES:" in prompt
+    assert "REQUEST:\nREQUEST-MARK" in prompt
+    assert "WHAT THE ARCHITECT TOLD THE USER:\nARCHITECT-MARK" in prompt
+    assert "SYNTHESIS-MARK" in prompt[prompt.index("DATA:\n"):]
+
+
+def test_the_writing_rules_ask_for_whole_say_and_no_invented_figures():
+    """The two rules the spec adds from html-it 0.5.3, in the prompt the model gets."""
+    flat = " ".join(htmlit_deck.build_prompt({"request": "x"}).split())
+    assert (
+        'Write "deck.whole_say" for every topic that has builds: two to four short spoken '
+        "beats for the slide shown whole, ending on the topic's settled question. "
+        "Key each entry by the topic's id."
+    ) in flat
+    assert "Use only names and figures from DATA and REQUEST. Never invent one." in flat
+
+
 # ---------------------------------------------------------------------------
 # Review Focus 5: an answer that is not a story object
 # ---------------------------------------------------------------------------
