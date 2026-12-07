@@ -5573,7 +5573,8 @@ test.describe('edit bridge: Task 7 round 2 (movable boxes, G19, G20)', () => {
 //
 // The fixture's slide script stands in for Chart.js. Canvas #c1 gets the four declarations; #c2 gets
 // them with height !important; #c3 gets them plus an opacity, which is not carried. The .tile div
-// gets a script-written opacity, the scope control.
+// gets a script-written opacity, the scope control. The empty #p1 div (not a canvas, outside every
+// text unit) gets the same four declarations as #c1, the canvas-only control.
 
 const CHART_SCRIPT =
   '<script>(function () {' +
@@ -5583,6 +5584,7 @@ const CHART_SCRIPT =
   'sized("c2").style.setProperty("height", "150px", "important");' +
   'sized("c3").style.opacity = "0.5";' +
   'document.querySelector(".tile").style.opacity = "0.5";' +
+  'sized("p1");' +
   '})();</script>';
 
 const CHART_SLIDE: Slide = {
@@ -5592,6 +5594,7 @@ const CHART_SLIDE: Slide = {
     '<div class="chart-box"><canvas id="c2" width="600" height="300"></canvas></div>' +
     '<div class="chart-box"><canvas id="c3" width="600" height="300"></canvas></div>' +
     '<div class="tile"><h3>Tile</h3><p>Tile body</p></div>' +
+    '<div id="p1"></div>' +
     CHART_SCRIPT +
     '</div>',
   css: '.slide{padding:40px}.chart-box{width:400px;margin-bottom:10px}.tile{padding:20px}',
@@ -5715,5 +5718,22 @@ test.describe('edit bridge: edit-apply keeps a chart canvas’s runtime size (mo
     expect(await slideAttr(frame, '.tile', 'data-tellr-hand')).toBe('translate');
     await applyText(page, frame, '.tile', '', '');
     expect(await slideAttr(frame, '.tile', 'style')).toBeNull();
+  });
+
+  test('G21 scope (a pin): only a canvas carries: a div outside every text unit loses a script-written display, box-sizing, width and height', async ({ page }) => {
+    const frame = await mountCharts(page);
+    const p1 = frame.locator('#p1');
+    expect(await p1.evaluate((el) => el.tagName), 'harness: #p1 is not a canvas').toBe('DIV');
+    expect(
+      await p1.evaluate((el) => el.closest('[data-tellr-edit]') !== null),
+      'harness: #p1 is not inside a text unit',
+    ).toBe(false);
+    expect(await inlineDecls(frame, '#p1'), 'harness: the script sized #p1 like #c1').toEqual(CHART_SIZE);
+    await applyText(page, frame, '#p1', 'translate: 1px 2px', 'translate');
+    expect(await slideAttr(frame, '#p1', 'style')).toBe('translate: 1px 2px');
+    expect(await inlineDecls(frame, '#p1')).toEqual({ translate: ['1px 2px', ''] });
+    expect(await slideAttr(frame, '#p1', 'data-tellr-hand')).toBe('translate');
+    await applyText(page, frame, '#p1', '', '');
+    expect(await slideAttr(frame, '#p1', 'style')).toBeNull();
   });
 });
