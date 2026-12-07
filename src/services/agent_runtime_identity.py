@@ -148,8 +148,16 @@ class LoggingAgentInvocationIdentitySink:
         self._logger = logger
 
     def _permitted(self, identity: AgentInvocationIdentity) -> dict[str, object]:
-        """Project exactly the permitted identity fields — never the whole dataclass."""
-        return {field: getattr(identity, field) for field in _LOGGED_IDENTITY_FIELDS}
+        """Project exactly the permitted identity fields — never the whole dataclass.
+
+        ``prompt_owner`` is added only when it is set: it is a code-owned constant
+        (``"htmlit"`` on the story writer's call), never user data, and it is what
+        tells a story-writer record from a builder record.  Every other call leaves
+        it None, so those records keep exactly the field set above."""
+        fields = {field: getattr(identity, field) for field in _LOGGED_IDENTITY_FIELDS}
+        if identity.prompt_owner is not None:
+            fields["prompt_owner"] = identity.prompt_owner
+        return fields
 
     def invoke(
         self,
