@@ -850,6 +850,12 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
   const handHistoryRef = useRef(new Map<string, SlideHistory>());
   /** U11: the selection a structural op's result takes on its rebuilt frame's first edit-ready. */
   const resultRef = useRef<PendingResult | null>(null);
+  /**
+   * U16: the frame window the latest rebuild replaced. Its new iframe goes on screen at the next
+   * render, which a message event's rebuild leaves to a later task, so until then frameRef still
+   * names the old frame. Nothing it posts counts: its point ids are not the rebuilt frame copy's.
+   */
+  const retiredFrameRef = useRef<Window | null>(null);
   /** The latest render's hand ops, for the handle and measure answers (U2: never a stale closure). */
   const handOpsRef = useRef<HandOps | null>(null);
   useImperativeHandle(
@@ -1357,6 +1363,7 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
     const active = document.activeElement;
     const typingOutside = isTypingTarget(active) && !(stageEl?.contains(active) ?? false);
     if (stageEl && !typingOutside) stageEl.focus({ preventScroll: true });
+    retiredFrameRef.current = frameRef.current?.contentWindow ?? null;
     setRebuilds((n) => n + 1);
   };
 
@@ -1944,6 +1951,8 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
     // user could (spec §7).
     const frameWin = frameRef.current?.contentWindow ?? null;
     if (!canEdit || frameWin === null || e.source !== frameWin) return;
+    // U16: a frame a rebuild replaced counts for nothing, even before its successor is rendered.
+    if (frameWin === retiredFrameRef.current) return;
     switch (msg.type) {
       case 'tellr:edit-start':
         onActivityRef.current?.();

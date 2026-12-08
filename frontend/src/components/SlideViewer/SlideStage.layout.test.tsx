@@ -3681,6 +3681,45 @@ describe('SlideStage hand layout: undo when the slide moved on', () => {
 // ── Task 8 review pins ────────────────────────────────────────────────────────
 
 describe('SlideStage hand layout: Task 8 review pins', () => {
+  /** Dispatches each message from `source` inside one act, so React does not re-render between them. */
+  async function postTogether(source: Source, ...messages: unknown[]) {
+    await act(async () => {
+      for (const data of messages) window.dispatchEvent(new MessageEvent('message', { data, source }));
+      await flush();
+    });
+  }
+
+  it("the replaced frame's messages count for nothing even before the rebuilt frame is rendered (U16)", async () => {
+    // In a browser the rebuild's new iframe goes on screen in a later task than the measure answer
+    // that caused it, so the old frame's queued messages can land first. Its point ids are not the
+    // rebuilt frame copy's: the second card's id names the list there.
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const ids = layoutIds();
+    const spy = vi.spyOn(win, 'postMessage');
+    await point(ids.card, win, { rect: BOX_RECT });
+    await key('Delete', win);
+    const seq = lastSeq(measurePosts(spy));
+    await postTogether(
+      win,
+      { type: 'tellr:edit-measured', seq, items: [mItem(ids.card, BOX_RECT)], root: ROOT_MEASURED },
+      {
+        type: 'tellr:edit-layout-change',
+        kind: 'move',
+        items: [{ pointId: ids.card2, rect: RECT, styles: { translate: '0px 24px' } }],
+      },
+      { type: 'tellr:edit-point', pointId: ids.card2, rect: RECT, additive: false },
+    );
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expect(parseBody(commits.html(0)).querySelector('[data-tellr-hand-made="spacer"]')).not.toBeNull();
+    expect(askButton()).toBeNull();
+    const now = frameWin();
+    expect(now).not.toBe(win);
+    await ready(now);
+    expect(askButton()).toBeNull();
+  });
+
   it("a rejected save from a record the deck has replaced since clears the slide's history too (U6: from any record)", async () => {
     const { commits, update } = renderLayout();
     const win = frameWin();
