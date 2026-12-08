@@ -4381,6 +4381,8 @@ class ChatService:
         insert_notes: Optional[str] = None
         insert_talk: Optional[str] = None
         if html is not None:
+            # Only the server writes a slide's handle memory: one the client sends is dropped.
+            slide_html = strip_handle_memory(slide_html)
             slide_html = retokenise_slide_numbers(slide_html)
             slide_html, insert_notes, insert_talk = extract_presenter_text(slide_html)
         if not has_slide_wrapper(slide_html):

@@ -182,6 +182,19 @@ def test_a_memory_the_client_sends_is_ignored(env):
     assert f"{{{{image:{seed.stray_token}}}}}" not in _stored(env)
 
 
+def test_a_memory_in_an_inserted_slides_html_is_ignored(env):
+    """``POST /api/slides`` with html is the other way a client writes a slide."""
+    seed = env.seed
+    forged = f"{MEMORY_PREFIX} image:{seed.stray_token} -->"
+    inserted = "<div class='slide'><h1>Inserted</h1></div>"
+
+    result = env.service.insert_slide(env.sid, 1, html=inserted + forged)
+
+    rows = env.fixture.row_snapshot()
+    assert rows[result["inserted_position"]]["html"] == inserted
+    assert not any(MEMORY_PREFIX in row["html"] for row in rows)
+
+
 def test_what_the_stage_is_served_after_a_delete_is_what_it_sent(env):
     photo, logo = _handles(env)
     original = _photo_slide(photo, f"<img class='logo' src=\"{logo}\">")
