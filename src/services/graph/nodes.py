@@ -106,6 +106,7 @@ from src.domain.finding_copy import (
     REVIEWER_DETAILS_SEPARATOR,
     deck_advisory_issue,
 )
+from src.domain.hand_edits import is_hand_edit_finding, is_hand_edit_message, keeps_hand_edits
 from src.domain.slide_alignment import AlignmentRefused, SlideAlignment, align_slides
 from src.domain.slide_deck import SlideDeck
 from src.domain.slide_numbering import architect_slide_payload, edit_ignores_references
@@ -1001,8 +1002,11 @@ def rereview_committed_slides(
                     "objective": bool(item.objective),
                 }
             )
+        # A finding about a hand edit is surfaced but never fails the slide, so it
+        # never earns a revise (spec §7).
         if any(
-            item.objective or item.criterion in _REREVIEW_FAILING_CRITERIA
+            not is_hand_edit_finding(item)
+            and (item.objective or item.criterion in _REREVIEW_FAILING_CRITERIA)
             for item in findings
         ):
             failing.add(position)
@@ -1034,14 +1038,15 @@ def _review_edit_instructions(
     order it surfaced them.  A placeheld position has no slide to edit (and no
     message), so it gets none (R7); the caller's *skipped* are the uncovered
     positions, which have no slide either, and the edit's own targets, which keep
-    exactly what their operation gave them (S3).
+    exactly what their operation gave them (S3).  A message about a hand edit is
+    left out: such a finding never earns a revise (spec §7).
     """
     instructions: Dict[int, str] = {}
     for position in sorted(verdicts["failing"] - verdicts["placeheld"] - skipped):
         messages = [
             item["message"]
             for item in verdicts["surfaced"]
-            if item["position"] == position
+            if item["position"] == position and not is_hand_edit_message(item["message"])
         ]
         instructions[position] = _REVIEW_EDIT_INSTRUCTION_PREFIX + "; ".join(messages)
     return instructions
@@ -7163,7 +7168,9 @@ def build_reviewer_node(payload: dict) -> Dict[str, Any]:
         findings = _stamp_findings(
             _skill_findings(out), subject_hash=content_hash, slide_index=position
         )
-        objective = [f for f in findings if f.objective]
+        # A finding about a hand edit is stored and shown like any other, but it
+        # never opens a fix (spec §7): the fixer may not change a hand edit.
+        objective = [f for f in findings if f.objective and not is_hand_edit_finding(f)]
 
         if not objective:
             verdict = "surfaced" if findings else "clean"
@@ -7473,6 +7480,25 @@ def fixer_node(state: dict) -> Dict[str, Any]:
         fixed_notes = captured["notes"]
         fixed_talk = captured["talk"]
         html = strip_inter_tag_escapes(html)
+        scripts = out.scripts
+        changed = bool(getattr(out, "changed", False))
+        change_summary = getattr(out, "change_summary", "")
+        # The fixer never changes a hand edit (spec §7), whatever its prompt says.
+        # Judged on the html that would land: a candidate that changed one becomes
+        # the whole original, which the fix reviewer then judges as it was.  The
+        # warning names the position only, never slide content.
+        if not keeps_hand_edits(entry.get("original_html", ""), html):
+            logger.warning(
+                "hand_edit_guard: the fix at position %s changed a hand edit; "
+                "keeping the original",
+                position,
+            )
+            html = entry["original_html"]
+            scripts = entry["original_scripts"]
+            fixed_notes = entry.get("original_speaker_notes")
+            fixed_talk = entry.get("original_talk_track")
+            changed = False
+            change_summary = ""
     except TurnFencedError:
         # The turn was stopped (its tool loop checks between rounds): not a failed
         # fix, so no ERROR and no landing attempt.
@@ -7501,11 +7527,11 @@ def fixer_node(state: dict) -> Dict[str, Any]:
             {
                 position: {
                     "html": html,
-                    "scripts": out.scripts,
+                    "scripts": scripts,
                     "speaker_notes": fixed_notes,
                     "talk_track": fixed_talk,
-                    "changed": bool(getattr(out, "changed", False)),
-                    "change_summary": getattr(out, "change_summary", ""),
+                    "changed": changed,
+                    "change_summary": change_summary,
                 }
             },
         ),
@@ -7628,7 +7654,13 @@ def fix_reviewer_node(state: dict) -> Dict[str, Any]:
                     subject_hash=compute_slide_hash(fixed_html),
                     slide_index=position,
                 )
-                still_open = [f for f in re_findings if f.criterion == criterion]
+                # A finding about a hand edit never keeps a real fix from winning,
+                # and no fix handled it, so it is never marked fixed (spec §7).
+                still_open = [
+                    f
+                    for f in re_findings
+                    if f.criterion == criterion and not is_hand_edit_finding(f)
+                ]
                 if not still_open:
                     winner_html = fixed_html
                     winner_scripts = fixed_scripts
@@ -7639,7 +7671,9 @@ def fix_reviewer_node(state: dict) -> Dict[str, Any]:
                     verdict = "fixed"
                     findings = [
                         f.model_copy(update={"status": "fixed"})
-                        if f.criterion == criterion and f.objective
+                        if f.criterion == criterion
+                        and f.objective
+                        and not is_hand_edit_finding(f)
                         else f
                         for f in prior_findings
                     ]
