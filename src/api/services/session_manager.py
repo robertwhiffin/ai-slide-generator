@@ -1108,6 +1108,7 @@ def _restore_response_deck(deck_dict: Dict[str, Any], session_id: str) -> Dict[s
     """
     from src.api.services.chat_service import resolve_active_design_system_id
     from src.utils.ds_asset_utils import substitute_deck_dict_ds_assets
+    from src.utils.handle_memory import strip_deck_handle_memory
     from src.utils.image_utils import substitute_deck_dict_images
     from src.utils.slide_number_tokens import substitute_deck_slide_numbers
 
@@ -1115,7 +1116,8 @@ def _restore_response_deck(deck_dict: Dict[str, Any], session_id: str) -> Dict[s
         out = dict(deck_dict)
         if isinstance(out.get("slides"), list):
             out["slides"] = [dict(s) if isinstance(s, dict) else s for s in out["slides"]]
-        return substitute_deck_slide_numbers(out)
+        # The handles a slide's saves dropped are the server's alone (handle_memory).
+        return strip_deck_handle_memory(substitute_deck_slide_numbers(out))
 
     out = _copy()
     try:
@@ -3835,11 +3837,14 @@ class SessionManager:
             # system so a foreign handle cannot leak another system's bytes.
             from src.api.services.chat_service import resolve_active_design_system_id
             from src.utils.ds_asset_utils import substitute_deck_dict_ds_assets
+            from src.utils.handle_memory import strip_deck_handle_memory
             from src.utils.image_utils import substitute_deck_dict_images
 
             from src.utils.slide_number_tokens import substitute_deck_slide_numbers
 
             substitute_deck_slide_numbers(deck_dict)
+            # The handles a slide's saves dropped are the server's alone (handle_memory).
+            strip_deck_handle_memory(deck_dict)
             ds_id = resolve_active_design_system_id(session_id)
             substitute_deck_dict_images(deck_dict, db)
             substitute_deck_dict_ds_assets(deck_dict, db, design_system_id=ds_id)

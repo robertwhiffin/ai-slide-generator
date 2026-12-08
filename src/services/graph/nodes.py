@@ -238,6 +238,7 @@ from src.services.template_sections import (
 )
 from src.utils.generated_images import sanitize_generated_images
 from src.utils.graph_safety import gate_emitted_html, spotlight_prior_slides
+from src.utils.handle_memory import strip_handle_memory
 from src.utils.html_utils import extract_presenter_text, strip_inter_tag_escapes
 from src.utils.image_refs import (
     IMAGE_REF_RE,
@@ -612,11 +613,14 @@ def _release_slides(state: dict) -> List[int]:
         to_release.append((position, row))
 
     # The REST readers' order: page tokens, then brand assets, the latter for the
-    # whole wake in one read (and no read when no slide carries a handle).
+    # whole wake in one read (and no read when no slide carries a handle).  The
+    # handle memory a slide's saves left never leaves the server (handle_memory).
     htmls = resolve_streamed_ds_assets(
         session_id,
         [
-            substitute_slide_numbers(row["html"] or "", position + 1, spec_count)
+            strip_handle_memory(
+                substitute_slide_numbers(row["html"] or "", position + 1, spec_count)
+            )
             for position, row in to_release
         ],
     )
