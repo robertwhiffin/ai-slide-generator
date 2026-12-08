@@ -230,7 +230,7 @@ Save points are created **on the backend** immediately after the deck is persist
 
 **Backend triggers** (in `ChatService`):
 - `send_message` / `send_message_streaming` -- after slide generation or chat-driven edits
-- `update_slide` -- after hand edits on the stage. A hand edit does **not** create a save point: `fold_into_latest_save_point` overwrites the deck and verification map of the latest save point in place (`SessionManager.update_latest_version`; description, `created_at`, chat history and spec snapshot are unchanged). Only when the session has no save point does it create the first one, described "Hand edits on slide N". Rolling back to an earlier save point therefore keeps the hand edits made on top of it. The four slide-level hand operations (insert, delete, reorder, duplicate) still create their own save points.
+- `update_slide` -- after hand edits on the stage. A hand edit does **not** create a save point: `fold_into_latest_save_point` overwrites the deck and verification map of the latest save point in place (`SessionManager.update_latest_version`; description, `created_at`, chat history and spec snapshot are unchanged). Only when the session has no save point does it create the first one, described "Hand edits on slide N". Rolling back to an earlier save point therefore keeps the hand edits made on top of it. The four slide-level hand operations (insert, delete, reorder, duplicate) still create their own save points. The folded slide keeps its `{{image:ID}}` and `{{ds-asset:ID}}` handles, never the base64 the browser edited: `update_slide` maps the data URIs back, including those of handles an earlier save of the slide dropped, which it remembers in a trailing comment in the stored slide (the handle memory, see [Slide Viewer](slide-viewer.md#in-place-text-editing)). Snapshots carry that comment with the slide, and the preview and restore responses drop it.
 
 **Verification backfill:** Save points initially capture the deck without verification scores. After auto-verification completes, the frontend calls `POST /api/slides/versions/sync-verification` to retroactively update the latest save point's `verification_map_json` with current results. This two-phase approach ensures deck content is never lost due to timing issues while still preserving verification data.
 
@@ -341,6 +341,10 @@ If a manual edit bumped the version during the LLM call, `VersionConflictError` 
 ### Backend: Atomic Session Lock
 
 `acquire_session_lock` uses `SELECT FOR UPDATE` on PostgreSQL/Lakebase to prevent two workers from acquiring the lock simultaneously (TOCTOU race). Falls back to plain query on SQLite (tests).
+
+### Frontend: Text and Hand Saves Send the Deck Version
+
+Every slide save from the stage (a text edit or a hand edit) goes through `SlideViewer.handleCommitText`, one at a time, and sends the deck version it was made against as `expected_version`: the deck prop's, or the version the previous save's refetch brought. A stale tab's save gets a 409 instead of overwriting a newer slide. The refusal shows a toast, refetches the deck and drops the slide's record and undo history. A save of the same slide already queued behind it was built from the same stale copy, so it is never sent (it answers `rejected` with no second toast); a save queued after the refusal carries the refetched version. Without this, the queued save would land over the AI's newer slide and the fold would write it into that turn's own save point, where a rollback could not recover it.
 
 ### Frontend: Version-Gated State Updates
 
