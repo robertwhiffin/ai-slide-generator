@@ -7,14 +7,14 @@ import {
   useRef,
   useState,
 } from 'react';
-import { LayoutGrid, Loader2, Plus, Trash2, WandSparkles } from 'lucide-react';
+import { LayoutGrid, Loader2, Plus, Square, Trash2, Type, WandSparkles } from 'lucide-react';
 import { Button } from '@/ui/button';
 import { Tooltip } from '../common/Tooltip';
 import type { SlideDeck, StageElementRef, StageSlideContext } from '../../types/slide';
 import type { VerificationResult } from '../../types/verification';
 import { DECK_LEVEL_CRITERIA, type DrawerCallbacks, type SlideFinding } from '../../types/finding';
 import { ViewerProvider, useViewer, type DrawerTab } from '../../contexts/ViewerContext';
-import { SlideStage, type TextCommitResult } from './SlideStage';
+import { SlideStage, type SlideStageHandle, type TextCommitResult } from './SlideStage';
 import { isTypingTarget } from './typingTarget';
 import { ThumbnailRibbon } from './ThumbnailRibbon';
 import { FeedbackDrawer } from './FeedbackDrawer';
@@ -117,6 +117,8 @@ const ViewerBody = forwardRef<
   const [seen, setSeen] = useState<Set<string>>(() => loadSeen(deckKey));
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const stageRef = useRef<HTMLDivElement | null>(null);
+  /** The stage's hand ops (movable boxes U4): the toolbar's Add text box and Add box call them. */
+  const stageHandleRef = useRef<SlideStageHandle | null>(null);
 
   // Stage CRUD state
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -915,6 +917,39 @@ const ViewerBody = forwardRef<
               )}
               {!readOnly && (
                 <>
+                  {onSlideChange && handLayoutTools && (
+                    <>
+                      {/* Movable boxes U4: hand-made elements, added in the middle of the slide on stage. */}
+                      <Tooltip text="Add a text box to this slide">
+                        <Button
+                          data-testid="stage-add-text"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => stageHandleRef.current?.add('text')}
+                          disabled={insertDisabled}
+                          className="h-7 gap-1 px-2 text-xs"
+                          aria-label="Add text box"
+                        >
+                          <Type className="size-3.5" />
+                          Add text box
+                        </Button>
+                      </Tooltip>
+                      <Tooltip text="Add a box to this slide">
+                        <Button
+                          data-testid="stage-add-box"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => stageHandleRef.current?.add('box')}
+                          disabled={insertDisabled}
+                          className="h-7 gap-1 px-2 text-xs"
+                          aria-label="Add box"
+                        >
+                          <Square className="size-3.5" />
+                          Add box
+                        </Button>
+                      </Tooltip>
+                    </>
+                  )}
                   {onSlideChange && (
                     <Tooltip text="New slide after this one">
                       <Button
@@ -956,6 +991,7 @@ const ViewerBody = forwardRef<
         <div ref={stageRef} tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
           <SlideStage
             key={deckKey}
+            ref={stageHandleRef}
             slides={slideDeck.slides}
             css={slideDeck.css}
             externalScripts={slideDeck.external_scripts}
@@ -969,6 +1005,7 @@ const ViewerBody = forwardRef<
             }}
             onActivity={onStageActivity}
             onRetryConflict={handleRetryConflict}
+            onNotice={(message) => showToast(message, 'info')}
           />
         </div>
         <FeedbackDrawer

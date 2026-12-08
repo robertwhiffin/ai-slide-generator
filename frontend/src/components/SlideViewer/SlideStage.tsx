@@ -1,4 +1,13 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/ui/button';
 import type { Slide } from '../../types/slide';
@@ -21,9 +30,15 @@ import {
   type TextStyleProperty,
 } from '../../services/editBridgeProtocol';
 import {
+  addHandElement,
+  deckLook,
+  deleteElements,
+  duplicateElements,
   handAttrOf,
   readHandStyles,
   setHandStyles,
+  slideRootRef,
+  stackingStyles,
   styleAttrOf,
   validateHandStyles,
   type ElementRef,
@@ -44,7 +59,17 @@ import {
 } from '../../services/pointing';
 import { FormatBar } from './FormatBar';
 import { AskTellr } from './AskTellr';
-import { nudgeStep, outermost, parseTranslate, unitPlace, type UnitPlace } from './stageLayout';
+import {
+  addedRect,
+  copyRect,
+  handCommand,
+  nudgeStep,
+  outermost,
+  parseTranslate,
+  unitPlace,
+  type KeyPress,
+  type UnitPlace,
+} from './stageLayout';
 import { isTypingTarget } from './typingTarget';
 
 /**
@@ -96,6 +121,21 @@ interface SlideStageProps {
    * exactly as it did before hand layout existed (G1).
    */
   layoutTools?: boolean;
+  /** A short message for the user from a hand-layout op the stage refused (U3: a chart's delete). */
+  onNotice?: (message: string) => void;
+}
+
+/**
+ * What the stage lets its parent do (U2). Each method is safe to call at any time and does nothing
+ * unless layout mode is on and the live slide is pointing; the selection ops also need a non-empty
+ * set and no box open on it (U8).
+ */
+export interface SlideStageHandle {
+  /** Adds a text box or a box in the middle of the slide and selects it (spec §6.8). */
+  add(kind: 'text' | 'box'): void;
+  duplicateSelection(): void;
+  deleteSelection(): void;
+  stackSelection(to: 'front' | 'back'): void;
 }
 
 /** Slides author against a fixed 1280x720 canvas (the size ThumbnailRibbon and PresentationMode also assume). */
@@ -140,6 +180,8 @@ const NUDGES: Readonly<Record<string, readonly [number, number]>> = {
 const UNMEASURED: SelectionRect = { x: 0, y: 0, width: 0, height: 0 };
 
 const FAILED: TextCommitResult = { status: 'failed' };
+/** U10: the notice for a refused delete (Addendum (Task 4)). */
+const CHART_DELETE_REFUSED = "This chart can't be deleted by hand. Ask Tellr to remove it.";
 
 // ── documents ────────────────────────────────────────────────────────────────
 
@@ -293,6 +335,8 @@ interface HandChange {
    * and marker (edit-apply, G5). Omitted when the frame already shows the change it made.
    */
   pointId?: string;
+  /** The target is the slide root (Send to back's isolation): it has no point id, so it goes as edit-apply's `root` (U12). */
+  root?: boolean;
 }
 
 /** G6: one slide's coalesced hand save, waiting for HAND_SAVE_IDLE_MS of idle. */
@@ -307,6 +351,86 @@ interface MeasureRequest {
   /** The frame window it was posted to: only its answer counts. */
   source: Window;
   onAnswer: (items: Measured[], root: RootMeasured) => void;
+}
+
+/** One undo step: the stored (stripped) slide html before and after it. */
+interface HandHistoryEntry {
+  before: string;
+  after: string;
+}
+
+/**
+ * U5: one slide's undo and redo stacks, and its base: the slide as the stage last built or sent
+ * it, which the next step's `before` is.
+ */
+interface SlideHistory {
+  undo: HandHistoryEntry[];
+  redo: HandHistoryEntry[];
+  base: string;
+}
+
+/** U6: a slide's history from a record built from the deck: nothing to undo, based on its html. */
+function freshHistory(record: LiveRecord): SlideHistory {
+  return { undo: [], redo: [], base: stripEditAnnotations(record.annotatedHtml) };
+}
+
+/** U9: an op that adds or removes elements, so the frame needs a new document. */
+type StructuralOp = { kind: 'add'; what: 'text' | 'box' } | { kind: 'duplicate' | 'delete'; items: PointItem[] };
+
+/** U11: the selection an op's result takes once its rebuilt frame says edit-ready. */
+interface PendingResult {
+  record: LiveRecord;
+  /** The frame window the op replaced: an edit-ready from it is not the rebuilt frame's. */
+  replaced: Window | null;
+  items: Array<{ target: ElementRef; rect: SelectionRect }>;
+  /** Add text box: the new element's box opens, its text selected. */
+  open: boolean;
+}
+
+/**
+ * U9, U10: what a structural op makes of the record's stored slide: the new slide (annotated, as
+ * `annotatedHtml`) and the elements its result selects, with their rects (U11). Null when it does
+ * nothing: a set item the frame did not measure, a target not found, or a chart duplicated (Task 9
+ * disables that button). `'refused-chart-delete'` for a chart whose script is not guarded.
+ */
+function runStructuralOp(
+  rec: LiveRecord,
+  op: StructuralOp,
+  measuredItems: Measured[],
+  root: RootMeasured,
+): { html: string; select: PendingResult['items'] } | 'refused-chart-delete' | null {
+  if (op.kind === 'add') {
+    const { html, added } = addHandElement(rec.annotatedHtml, op.what, deckLook(rec.css, rec.annotatedHtml), root);
+    return { html, select: [{ target: added, rect: addedRect(op.what) }] };
+  }
+  const byId = new Map(measuredItems.map((m) => [m.pointId, m]));
+  const targets = op.items.flatMap((item) => {
+    const measured = byId.get(item.id);
+    return measured ? [{ target: targetOf(item), measured }] : [];
+  });
+  if (targets.length < op.items.length) return null;
+  if (op.kind === 'delete') {
+    const deleted = deleteElements(rec.annotatedHtml, targets, rec.scripts);
+    if (deleted !== null && 'refused' in deleted) return 'refused-chart-delete';
+    return deleted === null ? null : { html: deleted.html, select: [] };
+  }
+  const duplicated = duplicateElements(rec.annotatedHtml, targets);
+  if (duplicated === null || 'refused' in duplicated) return null;
+  // One copy per outermost item, in set order (Addendum (Task 4)), each where its original was, 16 px on.
+  const originals = outermost(op.items);
+  return {
+    html: duplicated.html,
+    select: duplicated.copies.flatMap((target, k) => {
+      const original = originals[k] === undefined ? undefined : byId.get(originals[k].id);
+      return original ? [{ target, rect: copyRect(original.rect) }] : [];
+    }),
+  };
+}
+
+/** The stage's hand ops, as the latest render defines them (the handle and measure answers call these). */
+interface HandOps extends SlideStageHandle {
+  finishOp(rec: LiveRecord, op: StructuralOp, items: Measured[], root: RootMeasured): void;
+  finishStack(rec: LiveRecord, moved: PointItem[], to: 'front' | 'back', items: Measured[]): void;
 }
 
 function removeOne(list: string[], value: string): void {
@@ -355,13 +479,31 @@ interface SaveTicket {
    * map, since its base came from the record (S11).
    */
   unitEdits: ReadonlyMap<string, UnitEdit>;
+  /**
+   * U13: a hand save (applyHand, a structural op, undo, redo, or a Retry of one), the record's
+   * whole slide. Failed, it is its slide's failure even with no unit edits, until Retry is sent or
+   * a later save from the same record succeeds.
+   */
+  whole?: boolean;
 }
 
-/** Enough of a save to tell which units of which slide it wrote, and when it was sent. */
-type SaveCover = Pick<SaveTicket, 'seq' | 'slideId'> & { units: readonly string[] };
+/** Enough of a save to tell which units of which slide it wrote, from which record, and when it was sent. */
+type SaveCover = Pick<SaveTicket, 'seq' | 'slideId' | 'record'> & { units: readonly string[] };
 
 function coverOf(save: SaveTicket): SaveCover {
-  return { seq: save.seq, slideId: save.slideId, units: [...save.unitEdits.keys()] };
+  return { seq: save.seq, slideId: save.slideId, record: save.record, units: [...save.unitEdits.keys()] };
+}
+
+/**
+ * U13: whether a save sent from the same record after the whole-record save `failure` is among
+ * `saves`: it carried that record's whole slide, so the failed one's changes with it.
+ */
+function storedLater(failure: SaveTicket, saves: Iterable<SaveCover>): boolean {
+  if (failure.record === null) return false;
+  for (const save of saves) {
+    if (save.slideId === failure.slideId && save.seq > failure.seq && save.record === failure.record) return true;
+  }
+  return false;
 }
 
 /**
@@ -506,10 +648,15 @@ function useSaveStatus() {
     if (status === 'failed') {
       if (!current || save.seq > current.seq) {
         // Answers can come back out of order: later saves that already succeeded may have
-        // stored every unit this one edited, and then there is nothing to retry.
+        // stored every unit this one edited, and then there is nothing to retry. U13: a
+        // whole-record save is stored only by a later one from the same record.
         const left = uncovered(save, succeededRef.current);
-        if (left.size > 0) setFailure(save.slideId, { ...save, unitEdits: left });
+        const outstanding = save.whole ? !storedLater(save, succeededRef.current) : left.size > 0;
+        if (outstanding) setFailure(save.slideId, { ...save, unitEdits: left });
       }
+    } else if (status === 'saved' && current?.whole) {
+      // U13: only a later save from the same record carried the failed hand change.
+      if (storedLater(current, [coverOf(save)])) setFailure(save.slideId, null);
     } else if (status === 'saved' && current) {
       // A partial cover drops those units from the failure; a full cover clears it.
       const left = uncovered(current, [coverOf(save)]);
@@ -609,19 +756,23 @@ function placeAsk(
 
 // ── the stage ────────────────────────────────────────────────────────────────
 
-export const SlideStage: React.FC<SlideStageProps> = ({
-  slides,
-  css,
-  externalScripts,
-  editable = false,
-  onCommitText,
-  onEditingChange,
-  onHoldChange,
-  onActivity,
-  onRetryConflict,
-  onAsk,
-  layoutTools,
-}) => {
+export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function SlideStage(
+  {
+    slides,
+    css,
+    externalScripts,
+    editable = false,
+    onCommitText,
+    onEditingChange,
+    onHoldChange,
+    onActivity,
+    onRetryConflict,
+    onAsk,
+    layoutTools,
+    onNotice,
+  },
+  ref,
+) {
   const { currentIndex, next, prev, first, last } = useViewer();
   const lastWheelRef = useRef(0);
   const fitRef = useRef<HTMLDivElement | null>(null);
@@ -652,6 +803,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   onRetryConflictRef.current = onRetryConflict;
   const onAskRef = useRef(onAsk);
   onAskRef.current = onAsk;
+  const onNoticeRef = useRef(onNotice);
+  onNoticeRef.current = onNotice;
   // Y4: one ordered set of pointed elements per slide (slide_id → items), replaced, never mutated.
   const pointedRef = useRef(new Map<string, PointItem[]>());
   const [, bumpPointed] = useState(0);
@@ -693,6 +846,22 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     flush: () => Promise.resolve(),
     due: () => {},
   });
+  /** U5: slide_id → its undo history, kept while the slide's record is (U6). */
+  const handHistoryRef = useRef(new Map<string, SlideHistory>());
+  /** U11: the selection a structural op's result takes on its rebuilt frame's first edit-ready. */
+  const resultRef = useRef<PendingResult | null>(null);
+  /** The latest render's hand ops, for the handle and measure answers (U2: never a stale closure). */
+  const handOpsRef = useRef<HandOps | null>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      add: (kind) => handOpsRef.current?.add(kind),
+      duplicateSelection: () => handOpsRef.current?.duplicateSelection(),
+      deleteSelection: () => handOpsRef.current?.deleteSelection(),
+      stackSelection: (to) => handOpsRef.current?.stackSelection(to),
+    }),
+    [],
+  );
 
   // Fit the 1280x720 slide inside the stage, preserving aspect ratio. The iframe
   // must lay out at its intrinsic size and be transform-scaled (the approach
@@ -804,6 +973,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     // so a pending nudge goes now, while its record is still its slide's cached one.
     if (record !== recordRef.current) void handRef.current.flush();
     if (record && inputs && recordSrcDoc !== null) {
+      // U6: a record built from the deck (the slide's first showing, an AI turn, pointing flipped)
+      // starts the slide's undo history afresh; its cached record coming back keeps it.
+      if (records.get(record.slideId) !== record) handHistoryRef.current.set(record.slideId, freshHistory(record));
       record.srcDoc = recordSrcDoc;
       if (remounting && record.pointed && remountHtml !== undefined) record.frameHtml = remountHtml;
       record.seenHtml = inputs.html;
@@ -811,6 +983,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     }
     // The document a session was opened in has left the screen: it is no open box any more.
     if (record !== recordRef.current && sessionRef.current) sessionRef.current.detached = true;
+    // U11: another record on screen first drops an op's result selection.
+    if (resultRef.current !== null && resultRef.current.record !== record) resultRef.current = null;
     recordRef.current = record;
     // S13.1: forget slides that left the deck.
     const ids = new Set(slides.map((s) => s.slide_id));
@@ -820,6 +994,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     }
     for (const id of Array.from(armedRef.current.keys())) {
       if (!ids.has(id)) armedRef.current.delete(id);
+    }
+    for (const id of Array.from(handHistoryRef.current.keys())) {
+      if (!ids.has(id)) handHistoryRef.current.delete(id);
     }
   });
 
@@ -846,6 +1023,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     if (was.on && !layoutMode) {
       win?.postMessage({ type: 'tellr:edit-layout', enabled: false, scale } satisfies ParentToBridge, '*');
       void handRef.current.flush();
+      resultRef.current = null; // U11: an op's result selection is dropped too
     } else if (layoutMode && was.on && was.scale !== scale && win !== null && win === layoutReadyRef.current) {
       win.postMessage({ type: 'tellr:edit-layout', enabled: true, scale } satisfies ParentToBridge, '*');
     }
@@ -922,15 +1100,23 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         }
       }
     }
+    // U6, spec §6.11: a refused save of a slide, from any record, drops that slide's undo history.
+    if (result.status === 'rejected') clearHistory(save.slideId);
     chip.settle(save, result.status);
   };
 
-  /** Sends one save; resolves once its result is settled (flushHandSaves waits on it). */
-  const submit = (draft: Omit<SaveTicket, 'seq'>): Promise<void> => {
+  /**
+   * Sends one save; resolves once its result is settled (flushHandSaves waits on it). `step`: an
+   * undo step in layout mode (U5), pushed by noteSent when the save comes from its slide's record.
+   */
+  const submit = (draft: Omit<SaveTicket, 'seq'>, step = false): Promise<void> => {
     if (!onCommitText) return Promise.resolve();
     const save: SaveTicket = { ...draft, seq: ++seqRef.current };
     // C3: registered before the await, so a refresh that lands first keeps the frame.
     save.record?.pendingKeys.push(save.html);
+    if (save.record !== null && recordsRef.current.get(save.slideId) === save.record) {
+      noteSent(save.slideId, save.html, step);
+    }
     chip.begin(save);
     let pending: Promise<TextCommitResult>;
     try {
@@ -955,12 +1141,14 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     const cached = recordsRef.current.get(failed.slideId) ?? null;
     if (cached !== null && failed.record === cached) {
       // S4: the slide's record still holds the failed edit and every later one on that slide,
-      // so re-send all of it; the failed payload alone would revert the later edits.
+      // so re-send all of it; the failed payload alone would revert the later edits. U13: a
+      // retried hand save stays a whole-record save, so failing again it is shown again.
       submit({
         slideId: cached.slideId,
         html: stripEditAnnotations(cached.annotatedHtml),
         record: cached,
         unitEdits: new Map(cached.unitEdits),
+        whole: failed.whole,
       });
       return;
     }
@@ -1013,16 +1201,21 @@ export const SlideStage: React.FC<SlideStageProps> = ({
   /**
    * G6: a hand save of a record, as a text save from it: the stored slide with every box and hand
    * change on it, through the viewer's chain (so it carries expected_version). A record a rejected
-   * save dropped since (C6) sends nothing: the user was told already.
+   * save dropped since (C6) sends nothing: the user was told already. It is a whole-record save
+   * (U13), and an undo step unless `step` is false (undo and redo, U5).
    */
-  const sendHandSave = (rec: LiveRecord): Promise<void> => {
+  const sendHandSave = (rec: LiveRecord, step = true): Promise<void> => {
     if (recordsRef.current.get(rec.slideId) !== rec) return Promise.resolve();
-    return submit({
-      slideId: rec.slideId,
-      html: stripEditAnnotations(rec.annotatedHtml),
-      record: rec,
-      unitEdits: new Map(rec.unitEdits),
-    });
+    return submit(
+      {
+        slideId: rec.slideId,
+        html: stripEditAnnotations(rec.annotatedHtml),
+        record: rec,
+        unitEdits: new Map(rec.unitEdits),
+        whole: true,
+      },
+      step,
+    );
   };
 
   /** Takes a slide's pending coalesced save off the clock (and returns it). */
@@ -1042,7 +1235,7 @@ export const SlideStage: React.FC<SlideStageProps> = ({
    */
   const flushHandSaves = (): Promise<void> => {
     const due = Array.from(handSavesRef.current.keys()).flatMap((id) => takeHandSave(id)?.record ?? []);
-    return Promise.all(due.map(sendHandSave)).then(() => undefined);
+    return Promise.all(due.map((rec) => sendHandSave(rec))).then(() => undefined);
   };
 
   handRef.current = {
@@ -1055,18 +1248,24 @@ export const SlideStage: React.FC<SlideStageProps> = ({
 
   /**
    * G5: tells the frame on screen the stored style text and marker of each element (edit-apply),
-   * so its live elements equal the stored ones (a list text edit compares them exactly).
+   * so its live elements equal the stored ones (a list text edit compares them exactly). The slide
+   * root, which has no point id, goes as the message's `root` (U12).
    */
-  const pushHand = (rec: LiveRecord, targets: ReadonlyArray<{ pointId: string; target: ElementRef }>) => {
-    if (targets.length === 0 || rec !== recordRef.current) return;
+  const pushHand = (
+    rec: LiveRecord,
+    targets: ReadonlyArray<{ pointId: string; target: ElementRef }>,
+    root?: ElementRef,
+  ) => {
+    if ((targets.length === 0 && root === undefined) || rec !== recordRef.current) return;
+    const stored = (target: ElementRef) => ({
+      style: styleAttrOf(rec.annotatedHtml, target),
+      hand: handAttrOf(rec.annotatedHtml, target),
+    });
     frameRef.current?.contentWindow?.postMessage(
       {
         type: 'tellr:edit-apply',
-        items: targets.map(({ pointId, target }) => ({
-          pointId,
-          style: styleAttrOf(rec.annotatedHtml, target),
-          hand: handAttrOf(rec.annotatedHtml, target),
-        })),
+        items: targets.map(({ pointId, target }) => ({ pointId, ...stored(target) })),
+        ...(root === undefined ? {} : { root: stored(root) }),
       } satisfies ParentToBridge,
       '*',
     );
@@ -1097,7 +1296,8 @@ export const SlideStage: React.FC<SlideStageProps> = ({
 
     pushHand(
       rec,
-      changes.flatMap(({ target, pointId }) => (pointId === undefined ? [] : [{ pointId, target }])),
+      changes.flatMap(({ target, pointId, root }) => (pointId === undefined || root ? [] : [{ pointId, target }])),
+      changes.find((c) => c.root)?.target,
     );
 
     takeHandSave(slideId);
@@ -1108,6 +1308,103 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         timer: setTimeout(() => handRef.current.due(slideId), HAND_SAVE_IDLE_MS),
       });
     }
+    return true;
+  };
+
+  // ── hand layout: undo history (U5–U7, U9) ──
+
+  /**
+   * U5: a save of a slide went from its cached record, so it moves the slide's base. A `step` (a
+   * text commit, hand save or structural op in layout mode) whose html differs from the base is
+   * first pushed as an undo step, and clears redo.
+   */
+  const noteSent = (slideId: string, html: string, step: boolean) => {
+    const history = handHistoryRef.current.get(slideId);
+    if (!history) {
+      handHistoryRef.current.set(slideId, { undo: [], redo: [], base: html });
+      return;
+    }
+    if (step && html !== history.base) {
+      history.undo.push({ before: history.base, after: html });
+      history.redo = [];
+    }
+    history.base = html;
+  };
+
+  /** U6, U7: forgets a slide's undo and redo steps; its base stays. */
+  const clearHistory = (slideId: string) => {
+    const history = handHistoryRef.current.get(slideId);
+    if (history) {
+      history.undo = [];
+      history.redo = [];
+    }
+  };
+
+  /**
+   * U9: puts `html` (a stored, stripped slide) on the slide's cached record in place, so saves in
+   * flight still settle on it and a refresh with html the stage sent still reuses it, and replaces
+   * the frame on screen with a new iframe built from it, so nothing the old document posts counts.
+   * The stage root takes focus as the frame goes (a removed frame would drop it to the body), unless
+   * a field outside the stage (the chat box) holds it, so the next arrow, Delete or ⌘Z reaches the
+   * stage. An earlier op's result selection was for the frame this one replaces, so it is dropped.
+   */
+  const rebuildSlide = (rec: LiveRecord, html: string) => {
+    rec.annotatedHtml = annotateEditableUnits(html).html;
+    rec.frameHtml = rec.pointed ? annotatePointables(rec.annotatedHtml).html : rec.annotatedHtml;
+    rec.srcDoc = stageDocument(rec.frameHtml, rec, true);
+    resultRef.current = null;
+    const stageEl = stageRef.current;
+    const active = document.activeElement;
+    const typingOutside = isTypingTarget(active) && !(stageEl?.contains(active) ?? false);
+    if (stageEl && !typingOutside) stageEl.focus({ preventScroll: true });
+    setRebuilds((n) => n + 1);
+  };
+
+  /**
+   * U7, C22: undo or redo one step on the live slide. A pending nudge is sent first, so it is the
+   * step undone. A step applies only to the slide it left: when the slide the stage holds is not
+   * that (a Retry rebased an edit onto it since), the slide's history is forgotten instead.
+   * Otherwise the slide is rebuilt from the step's other side and saved (no step of its own), and
+   * the step moves to the other stack. The set and its arming stay; the rebuilt frame remaps them.
+   */
+  const stepHistory = (live: LiveRecord, direction: 'undo' | 'redo') => {
+    void flushHandSaves();
+    const history = handHistoryRef.current.get(live.slideId);
+    const from = direction === 'undo' ? history?.undo : history?.redo;
+    const entry = from?.at(-1);
+    if (!history || !from || !entry) return;
+    const [left, restored] = direction === 'undo' ? [entry.after, entry.before] : [entry.before, entry.after];
+    if (stripEditAnnotations(live.annotatedHtml) !== left) {
+      clearHistory(live.slideId);
+      return;
+    }
+    from.pop();
+    (direction === 'undo' ? history.redo : history.undo).push(entry);
+    rebuildSlide(live, restored);
+    void sendHandSave(live, false);
+  };
+
+  /**
+   * U7, U8: what a key means to hand layout on the live slide, in layout mode with no box and no Ask
+   * Tellr input open there. Undo and redo are the stage's even with nothing to undo; Delete,
+   * Backspace and ⌘D act only on an armed, non-empty set. True when the key was the stage's (its
+   * root prevents it, so the viewer does not page too), false when it keeps today's meaning.
+   */
+  const handKey = (press: KeyPress): boolean => {
+    const command = handCommand(press);
+    const live = layoutMode ? livePointing() : null;
+    if (command === null || !live || isBoxOpen(sessionRef.current, live) || askOpenFor === live.slideId) {
+      return false;
+    }
+    if (command === 'undo' || command === 'redo') {
+      stepHistory(live, command);
+      return true;
+    }
+    if (!armedRef.current.get(live.slideId) || (pointedRef.current.get(live.slideId)?.length ?? 0) === 0) {
+      return false;
+    }
+    if (command === 'delete') deleteSelection();
+    else duplicateSelection();
     return true;
   };
 
@@ -1421,6 +1718,119 @@ export const SlideStage: React.FC<SlideStageProps> = ({
     return true;
   };
 
+  // ── hand layout: add, duplicate, delete and stacking (U8–U12) ──
+
+  /** U8: the live record when layout mode is on and it is pointing, else null. */
+  const layoutLive = () => (layoutMode ? livePointing() : null);
+
+  /** U8: the live record and its set, when the set is not empty and no box is open on it. */
+  const selectionLive = (): { live: LiveRecord; items: PointItem[] } | null => {
+    const live = layoutLive();
+    const items = live ? pointedRef.current.get(live.slideId) : undefined;
+    if (!live || !items || items.length === 0 || isBoxOpen(sessionRef.current, live)) return null;
+    return { live, items };
+  };
+
+  /** U9: a pending nudge is sent first, then the frame measures `ids`; the op runs on its answer. */
+  const startOp = (live: LiveRecord, op: StructuralOp, ids: string[]) => {
+    void flushHandSaves();
+    measure(ids, (items, root) => handOpsRef.current?.finishOp(live, op, items, root));
+  };
+
+  const add = (what: 'text' | 'box') => {
+    const live = layoutLive();
+    // U10: on a slide with no .slide the new element would be a child of <body>, never selectable.
+    if (!live || slideRootRef(live.annotatedHtml).tag === 'body') return;
+    // U8: an open box commits and ends first; the bridge answers the measure after that.
+    postToBox({ type: 'tellr:edit-exit' });
+    startOp(live, { kind: 'add', what }, []);
+  };
+
+  const duplicateSelection = () => {
+    const sel = selectionLive();
+    if (sel) startOp(sel.live, { kind: 'duplicate', items: sel.items }, sel.items.map((i) => i.id));
+  };
+
+  const deleteSelection = () => {
+    const sel = selectionLive();
+    if (sel) startOp(sel.live, { kind: 'delete', items: sel.items }, sel.items.map((i) => i.id));
+  };
+
+  /**
+   * U9: an op's measured answer. It runs only while its record is still the live one with no box
+   * open on it (the answer counts only in layout mode), on the stored slide, never the frame's copy.
+   * Done, the set empties, the slide is rebuilt and saved (an undo step), and the rebuilt frame's
+   * first edit-ready selects the result (U11). A refused delete tells the user and changes nothing.
+   */
+  const finishOp = (rec: LiveRecord, op: StructuralOp, measuredItems: Measured[], root: RootMeasured) => {
+    if (rec !== recordRef.current || !layoutMode || isBoxOpen(sessionRef.current, rec)) return;
+    void flushHandSaves();
+    const outcome = runStructuralOp(rec, op, measuredItems, root);
+    if (outcome === 'refused-chart-delete') onNoticeRef.current?.(CHART_DELETE_REFUSED);
+    if (outcome === null || outcome === 'refused-chart-delete') return;
+    if ((pointedRef.current.get(rec.slideId)?.length ?? 0) > 0) setPointedItems(rec, []);
+    const replaced = frameRef.current?.contentWindow ?? null;
+    rebuildSlide(rec, stripEditAnnotations(outcome.html));
+    resultRef.current = {
+      record: rec,
+      replaced,
+      items: outcome.select,
+      open: op.kind === 'add' && op.what === 'text',
+    };
+    void sendHandSave(rec);
+  };
+
+  /**
+   * U11: the first edit-ready from an op's rebuilt frame, in layout mode, selects the op's result,
+   * armed, in one edit-pointed. Add text box then opens the new element's box, its text selected.
+   */
+  const selectResult = (live: LiveRecord, source: Window) => {
+    const pending = resultRef.current;
+    if (!pending || !layoutMode || pending.record !== live || source === pending.replaced) return;
+    resultRef.current = null;
+    const items = pending.items.flatMap(({ target, rect }): PointItem[] => {
+      const id = pointIdAt(live.frameHtml, target.path, target.tag);
+      const d = id === null ? null : describePoint(live.frameHtml, id);
+      return id !== null && d ? [{ ...d, id, rect }] : [];
+    });
+    if (items.length === 0) return;
+    setPointedItems(live, items, true);
+    if (pending.open) {
+      frameRef.current?.focus({ preventScroll: true });
+      source.postMessage({ type: 'tellr:edit-open', pointId: items[0].id } satisfies ParentToBridge, '*');
+    }
+  };
+
+  /**
+   * U12: Bring to front or Send to back. The frame measures the outermost items for their computed
+   * position; on its answer (the op checks, every item measured) each takes stackingStyles' z-index,
+   * Send to back also isolates the slide root, and it all saves now as one change (an undo step). No
+   * rebuild: the set and its arming stay.
+   */
+  const stackSelection = (to: 'front' | 'back') => {
+    const sel = selectionLive();
+    if (!sel) return;
+    const moved = outermost(sel.items);
+    measure(
+      moved.map((i) => i.id),
+      (items) => handOpsRef.current?.finishStack(sel.live, moved, to, items),
+    );
+  };
+
+  const finishStack = (rec: LiveRecord, moved: PointItem[], to: 'front' | 'back', measuredItems: Measured[]) => {
+    if (rec !== recordRef.current || !layoutMode || isBoxOpen(sessionRef.current, rec)) return;
+    const byId = new Map(measuredItems.map((m) => [m.pointId, m]));
+    const positions = moved.flatMap((item) => byId.get(item.id)?.position ?? []);
+    if (positions.length < moved.length) return;
+    const entries = stackingStyles(rec.annotatedHtml, moved.map(targetOf), to, positions);
+    const changes = entries.map(
+      (entry, k): HandChange => (k < moved.length ? { ...entry, pointId: moved[k].id } : { ...entry, root: true }),
+    );
+    applyHand(rec.slideId, changes, 'now');
+  };
+
+  handOpsRef.current = { add, duplicateSelection, deleteSelection, stackSelection, finishOp, finishStack };
+
   // ── bridge messages ──
 
   const openBox = (source: Window, unitId: string, kind: UnitKind) => {
@@ -1474,12 +1884,16 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         before: before.includes(unit.content) ? before : [...before, unit.content],
       });
     }
-    submit({
-      slideId: s.slideId,
-      html: stripEditAnnotations(merged.html),
-      record: cachedRecord ? s.record : null,
-      unitEdits: new Map(s.record.unitEdits),
-    });
+    // U18: in layout mode a committed text edit is an undo step too.
+    submit(
+      {
+        slideId: s.slideId,
+        html: stripEditAnnotations(merged.html),
+        record: cachedRecord ? s.record : null,
+        unitEdits: new Map(s.record.unitEdits),
+      },
+      layoutMode,
+    );
   };
 
   const endBox = (s: EditSession) => {
@@ -1563,8 +1977,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         if (!isBoxOpen(sessionRef.current, recordRef.current)) {
           // Y8: Escape with no box open (a box's own Escape cancelled it first).
           if (msg.key === 'Escape') clearPointed();
-          // G9: an arrow that nudges an armed set does not page.
-          if (!nudge(msg.key, msg.shiftKey)) pageByKey(msg.key);
+          // U8: then undo and redo, delete and duplicate; G9: an arrow that nudges an armed set
+          // does not page.
+          else if (!handKey(msg) && !nudge(msg.key, msg.shiftKey)) pageByKey(msg.key);
         }
         break;
       case 'tellr:edit-wheel':
@@ -1582,7 +1997,11 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         }
         // Y5: a (re)built frame has new point ids. No activity: the user did nothing.
         const live = livePointing();
-        if (live) remapPointed(live);
+        if (live) {
+          remapPointed(live);
+          // U11: a structural op's rebuilt frame then selects its result.
+          selectResult(live, frameWin);
+        }
         break;
       }
       // G2: layout messages count only in layout mode (and, as above, from the frame on screen).
@@ -1722,8 +2141,9 @@ export const SlideStage: React.FC<SlideStageProps> = ({
         if (e.key === 'Escape') {
           // Y8: Escape with focus on the stage itself (after a box or the input closed) clears the set.
           if (e.target === e.currentTarget) clearPointed();
-        } else if (nudge(e.key, e.shiftKey)) {
-          // G11: the viewer's window listener skips a prevented key, so a nudge does not page too.
+        } else if (handKey(e) || nudge(e.key, e.shiftKey)) {
+          // G11: the viewer's window listener skips a prevented key, so a nudge (or undo, delete,
+          // duplicate) does not page too.
           e.preventDefault();
         }
       }}
@@ -1879,4 +2299,6 @@ export const SlideStage: React.FC<SlideStageProps> = ({
       </div>
     </div>
   );
-};
+});
+
+SlideStage.displayName = 'SlideStage';

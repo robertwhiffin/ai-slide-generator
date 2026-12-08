@@ -465,20 +465,36 @@ describe('SlideViewer: hand layout keys and handLayoutTools (movable boxes Task 
     };
   }
 
-  function renderHandViewer({ handLayoutTools, readOnly = false }: { handLayoutTools?: boolean; readOnly?: boolean }) {
+  function renderHandViewer({
+    handLayoutTools,
+    readOnly = false,
+    insertDisabled,
+    withoutSlideChange = false,
+    deck,
+  }: {
+    handLayoutTools?: boolean;
+    readOnly?: boolean;
+    /** Task 8: AppLayout's `isGenerating` (a turn is running). */
+    insertDisabled?: boolean;
+    /** Task 8: a viewer given no onSlideChange. */
+    withoutSlideChange?: boolean;
+    /** Task 8: a deck other than makeBoxDeck(). */
+    deck?: SlideDeck;
+  }) {
     return render(
       <ToastProvider>
         <SlideViewer
-          slideDeck={makeBoxDeck()}
+          slideDeck={deck ?? makeBoxDeck()}
           deckKey="hand-deck"
           findings={[]}
           callbacks={callbacks}
           onReorder={noop}
           sessionId="s1"
-          onSlideChange={vi.fn()}
+          onSlideChange={withoutSlideChange ? undefined : vi.fn()}
           onAskTellr={vi.fn()}
           readOnly={readOnly}
           {...(handLayoutTools === undefined ? {} : { handLayoutTools })}
+          {...(insertDisabled === undefined ? {} : { insertDisabled })}
         />
       </ToastProvider>,
     );
@@ -569,5 +585,148 @@ describe('SlideViewer: hand layout keys and handLayoutTools (movable boxes Task 
       expect(layoutPosts(spy), JSON.stringify(props)).toEqual(expected);
       r.unmount();
     }
+  });
+
+  // ── Movable boxes, Task 8: the toolbar's Add text box and Add box, and the stage's notice ──
+  //
+  // U4: in the toolbar's !readOnly group, before New slide, `stage-add-text` ("Add text box") and
+  // `stage-add-box` ("Add box"), only when onSlideChange && handLayoutTools, disabled on
+  // insertDisabled, each calling the stage handle's add. U3: the stage's onNotice is a toast ('info').
+
+  function measures(spy: { mock: { calls: unknown[][] } }): Array<Record<string, unknown>> {
+    return spy.mock.calls
+      .map(([m]) => m as Record<string, unknown> | null)
+      .filter((m): m is Record<string, unknown> => !!m && m.type === 'tellr:edit-measure');
+  }
+  const ROOT_ANSWER = { rect: { x: 0, y: 0, width: 1280, height: 720 }, positioned: false };
+
+  it('Add text box and Add box render only with handLayoutTools', () => {
+    const buttons = () => [screen.queryByTestId('stage-add-text'), screen.queryByTestId('stage-add-box')];
+
+    let r = renderHandViewer({ handLayoutTools: true });
+    const [text, box] = buttons();
+    expect(text).not.toBeNull();
+    expect(box).not.toBeNull();
+    expect(text!.textContent).toBe('Add text box');
+    expect(text).toHaveAttribute('aria-label', 'Add text box');
+    expect(box!.textContent).toBe('Add box');
+    expect(box).toHaveAttribute('aria-label', 'Add box');
+    expect(text).toBeEnabled();
+    expect(box).toBeEnabled();
+    // In the toolbar, before New slide.
+    const newSlide = screen.getByTestId('stage-insert-slide');
+    expect(screen.getByTestId('stage-toolbar').contains(text)).toBe(true);
+    expect(text!.compareDocumentPosition(box!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box!.compareDocumentPosition(newSlide) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    r.unmount();
+
+    // A turn running: shown, and disabled like New slide.
+    r = renderHandViewer({ handLayoutTools: true, insertDisabled: true });
+    expect(buttons().map((b) => b?.hasAttribute('disabled'))).toEqual([true, true]);
+    r.unmount();
+
+    // Absent without handLayoutTools, on a read-only viewer, and with no onSlideChange.
+    const without: Array<Parameters<typeof renderHandViewer>[0]> = [
+      {},
+      { handLayoutTools: false },
+      { handLayoutTools: true, readOnly: true },
+      { handLayoutTools: true, withoutSlideChange: true },
+    ];
+    for (const props of without) {
+      r = renderHandViewer(props);
+      expect(screen.getByTestId('stage-toolbar')).toBeInTheDocument();
+      expect(buttons(), JSON.stringify(props)).toEqual([null, null]);
+      r.unmount();
+    }
+  });
+
+  it('a click on Add box reaches the stage: the stage frame is asked to measure, and its answer saves the new box through the viewer (U4)', async () => {
+    vi.mocked(api.updateSlide).mockReset();
+    vi.mocked(api.updateSlide).mockResolvedValue({} as never);
+    renderHandViewer({ handLayoutTools: true });
+    const win = stageFrameWin();
+    const spy = vi.spyOn(win, 'postMessage');
+    await fromFrame({ type: 'tellr:edit-ready', unitCount: 2 }, win);
+
+    fireEvent.click(screen.getByTestId('stage-add-box'));
+    const asked = measures(spy);
+    expect(asked).toEqual([{ type: 'tellr:edit-measure', seq: expect.any(Number), ids: [] }]);
+    await fromFrame({ type: 'tellr:edit-measured', seq: asked[0].seq, items: [], root: ROOT_ANSWER }, win);
+    await waitFor(() => expect(api.updateSlide).toHaveBeenCalledTimes(1));
+    const [index, html, session] = vi.mocked(api.updateSlide).mock.calls[0];
+    expect([index, session]).toEqual([0, 's1']);
+    const root = new DOMParser().parseFromString(`<!DOCTYPE html><body>${html}`, 'text/html').body.querySelector('.slide')!;
+    expect(root.getAttribute('style')).toBe('position: relative');
+    expect(root.getAttribute('data-tellr-hand')).toBe('position');
+    expect(root.children).toHaveLength(2);
+    expect(root.children[0].outerHTML).toBe('<div class="card"><h3>North</h3><p>Up 4%</p></div>');
+    const box = root.children[1];
+    expect(box.outerHTML).toBe(
+      '<div data-tellr-hand-made="box" style="box-sizing: border-box; margin: 0px; width: 320px; height: 200px; ' +
+        'background-color: #ffffff; border-color: #e5e7eb; border-width: 1px; border-style: solid; position: absolute; ' +
+        'left: 480px; top: 260px" data-tellr-hand="width height background-color border-color border-width border-style position left top"></div>',
+    );
+
+    // Add text box reaches the stage too (its frame is the rebuilt one now).
+    const now = stageFrameWin();
+    expect(now).not.toBe(win);
+    const spyNow = vi.spyOn(now, 'postMessage');
+    fireEvent.click(screen.getByTestId('stage-add-text'));
+    expect(measures(spyNow).map((m) => m.ids)).toEqual([[]]);
+  });
+
+  it("the refused delete of an unguarded chart shows its message as a toast and saves nothing (U3, U10)", async () => {
+    vi.mocked(api.updateSlide).mockReset();
+    const chartDeck: SlideDeck = {
+      title: 'Chart Deck',
+      slide_count: 1,
+      css: '',
+      external_scripts: [],
+      scripts: '',
+      slides: [
+        {
+          index: 0,
+          slide_id: 'chart-1',
+          html: '<div class="slide"><h2>Usage</h2><div class="uc-chart"><canvas id="x"></canvas></div></div>',
+          scripts: "// Canvas: x\nnew Chart(document.getElementById('x').getContext('2d'), {});\n",
+        },
+      ],
+    };
+    renderHandViewer({ handLayoutTools: true, deck: chartDeck });
+    const win = stageFrameWin();
+    const spy = vi.spyOn(win, 'postMessage');
+    await fromFrame({ type: 'tellr:edit-ready', unitCount: 1 }, win);
+    const chart = pointIdOf('.uc-chart');
+    const rect = { x: 100, y: 200, width: 600, height: 300 };
+    await fromFrame({ type: 'tellr:edit-point', pointId: chart, rect, additive: false }, win);
+    act(() => stageRoot().focus());
+    expect(fireEvent.keyDown(stageRoot(), { key: 'Delete' })).toBe(false);
+    const asked = measures(spy);
+    expect(asked.map((m) => m.ids)).toEqual([[chart]]);
+    await fromFrame(
+      {
+        type: 'tellr:edit-measured',
+        seq: asked[0].seq,
+        items: [
+          {
+            pointId: chart,
+            rect,
+            offset: { left: 100, top: 200 },
+            size: { width: 600, height: 300 },
+            margin: { top: 0, right: 0, bottom: 0, left: 0 },
+            border: { width: 0, style: 'none' },
+            position: 'static',
+            inFlow: true,
+            translate: [0, 0],
+          },
+        ],
+        root: ROOT_ANSWER,
+      },
+      win,
+    );
+    const toast = await screen.findByText("This chart can't be deleted by hand. Ask Tellr to remove it.");
+    // An 'info' toast (ToastContext's neutral style).
+    expect(toast.closest('[data-testid="toast"]')).toHaveClass('bg-gray-800');
+    expect(api.updateSlide).not.toHaveBeenCalled();
   });
 });

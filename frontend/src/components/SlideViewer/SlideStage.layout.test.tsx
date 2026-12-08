@@ -21,9 +21,10 @@
  *     (order aside) and text must equal the stored slide's, except the targets, whose style text
  *     and data-tellr-hand marker are spelled out exactly (Addendum (Task 3) style-text rules).
  */
+import { createRef, type Ref } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
-import { SlideStage, type TextCommitResult } from './SlideStage';
+import { SlideStage, type SlideStageHandle, type TextCommitResult } from './SlideStage';
 import { ViewerProvider } from '../../contexts/ViewerContext';
 import { annotateEditableUnits, EDIT_ID_ATTR, stripEditAnnotations } from '../../services/inlineEdit';
 import { annotatePointables, describePoint, POINT_ID_ATTR, type PointedElement } from '../../services/pointing';
@@ -106,15 +107,19 @@ interface StageProps {
   onAsk?: AskFn;
   /** Task 7 (G1): layout mode is canEdit && pointing && layoutTools. */
   layoutTools?: boolean;
+  /** Task 8 (U3): the refused delete's message. */
+  onNotice?: (message: string) => void;
+  /** Task 8 (U2): the stage's SlideStageHandle. Not a stage prop: the Harness passes it as `ref`. */
+  stageRef?: Ref<SlideStageHandle>;
 }
 
 /** The stage, with a textarea outside it standing in for the chat box. */
-function Harness(props: StageProps) {
+function Harness({ stageRef, ...props }: StageProps) {
   return (
     <div>
       <textarea aria-label="Chat input" />
       <ViewerProvider slideCount={props.slides.length}>
-        <SlideStage {...props} />
+        <SlideStage ref={stageRef} {...props} />
       </ViewerProvider>
     </div>
   );
@@ -150,6 +155,7 @@ function saves() {
 /** An editable stage with onAsk and layoutTools on deck(), unless `initial` says otherwise. */
 function renderLayout(initial: Partial<StageProps> = {}) {
   const commits = saves();
+  const stageRef = createRef<SlideStageHandle>();
   let current: StageProps = {
     slides: deck(),
     css: CSS,
@@ -159,6 +165,8 @@ function renderLayout(initial: Partial<StageProps> = {}) {
     onAsk: vi.fn<AskFn>(),
     onActivity: vi.fn<() => void>(),
     layoutTools: true,
+    onNotice: vi.fn<(message: string) => void>(),
+    stageRef,
     ...initial,
   };
   const r = render(<Harness {...current} />);
@@ -166,6 +174,12 @@ function renderLayout(initial: Partial<StageProps> = {}) {
     commits,
     onAsk: current.onAsk as Mock<AskFn>,
     onActivity: current.onActivity as Mock<() => void>,
+    onNotice: current.onNotice as Mock<(message: string) => void>,
+    /** U2: the stage's handle, or a failure naming its absence. */
+    handle(): SlideStageHandle {
+      if (!stageRef.current) throw new Error('the stage exposes no SlideStageHandle (its ref is null)');
+      return stageRef.current;
+    },
     update(patch: Partial<StageProps>) {
       current = { ...current, ...patch };
       r.rerender(<Harness {...current} />);
@@ -2029,5 +2043,1637 @@ describe('SlideStage hand layout: the G8 and G3 readings confirmed after the sto
     await change([{ pointId: '999', styles: { translate: '1px 1px' } }], win);
     expect(onActivity).toHaveBeenCalledTimes(2);
     expect(commits.fn).not.toHaveBeenCalled();
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Movable boxes, Task 8: undo, redo, add, duplicate, delete and stacking by hand.
+//
+// Contract, later sources overriding earlier ones: spec §4, §6.6–§6.9, §6.11; task-8-brief.md;
+// PLAN-CORRECTIONS C20, C21, C22, C30, C32 and the Task 2–7 addenda (Addendum (Task 4) for the exact
+// new-element, copy and spacer shapes); the Task 8 supervisor rulings U1–U19 (task-8-context.md).
+// Each test names the ruling it pins.
+//
+// Harness additions (every Task 7 call is unchanged): renderLayout's `handle()` reads the stage's
+// SlideStageHandle (U2) and `onNotice` is a spy (U3). A structural op, an undo or a redo puts a new
+// frame on screen (a new iframe element, so a new window): `trackFramePosts` records what the stage
+// posts to every frame window, and `frameWin()` / `frameId()` read the frame on screen at the time.
+// Expected slides are written out by the tests, the changed elements' style text and markers spelled
+// out exactly; saves are judged on what onCommitText receives (expectSlide).
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** Runs a SlideStageHandle call inside act (it posts to the frame and renders). */
+async function run(fn: () => void) {
+  await act(async () => {
+    fn();
+    await flush();
+  });
+}
+
+type MeasuredItem = ReturnType<typeof measuredItem>;
+type RootAnswer = { rect: Rect; positioned: boolean };
+
+/** One element's Measured: measuredItem's defaults (static, in flow, no margin), `over` replacing any. */
+function mItem(pointId: string, rect: Rect, over: Partial<Omit<MeasuredItem, 'pointId' | 'rect'>> = {}): MeasuredItem {
+  return { ...measuredItem(pointId, rect), ...over };
+}
+
+/** The frame's tellr:edit-measured answer, its items given whole. */
+const answer = (seq: number, items: MeasuredItem[], source: Source, root: RootAnswer = ROOT_MEASURED) =>
+  post({ type: 'tellr:edit-measured', seq, items, root }, source);
+
+const undoKey = (source: Source) => key('z', source, { meta: true });
+const redoKey = (source: Source) => key('z', source, { meta: true, shift: true });
+
+/**
+ * Records every message the stage posts to any stage frame window from now on, with that window. The
+ * stage reads its frame's window through HTMLIFrameElement.contentWindow each time it posts, so each
+ * window is wrapped the first time it is read (as the Task 7 "nothing is posted at mount" test does).
+ */
+function trackFramePosts() {
+  const sent: Array<{ win: Window; msg: Record<string, unknown> }> = [];
+  const real = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')!;
+  const wrapped = new WeakSet<Window>();
+  vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockImplementation(function (
+    this: HTMLIFrameElement,
+  ) {
+    const w = real.get!.call(this) as Window | null;
+    if (w && !wrapped.has(w)) {
+      wrapped.add(w);
+      const original = w.postMessage.bind(w);
+      w.postMessage = ((message: unknown, options?: unknown) => {
+        sent.push({ win: w, msg: message as Record<string, unknown> });
+        return original(message, options as string);
+      }) as typeof w.postMessage;
+    }
+    return w;
+  });
+  return {
+    sent,
+    /** Every message of `type` posted (to `win` only, when given), in order. */
+    of(type: string, win?: Window): Array<Record<string, unknown>> {
+      return sent.filter((s) => s.msg?.type === type && (win === undefined || s.win === win)).map((s) => s.msg);
+    },
+    clear() {
+      sent.length = 0;
+    },
+  };
+}
+
+/** The slide the frame on screen was built with, its edit and point annotations removed. */
+function shownSlide(): string {
+  const doc = new DOMParser().parseFromString(srcdoc() ?? '', 'text/html');
+  const root = doc.querySelector('.slide');
+  if (!root) throw new Error("the stage's frame document has no .slide");
+  return stripEditAnnotations(root.outerHTML);
+}
+
+/** The edit-pointed messages among `msgs` that name at least one element. */
+const naming = (msgs: Array<Record<string, unknown>>) => msgs.filter((m) => (m.ids as string[]).length > 0);
+
+/** The seq of the last tellr:edit-measure among `msgs` (it throws when there is none). */
+function lastSeq(msgs: Array<Record<string, unknown>>): number {
+  const m = msgs.at(-1);
+  if (!m) throw new Error('the stage posted no tellr:edit-measure');
+  return m.seq as number;
+}
+
+// ── fixtures (Task 8) ────────────────────────────────────────────────────────
+
+/** LAYOUT_0's first card, as stored. */
+const CARD_HTML =
+  '<div class="card" style="padding:12px"><h3>North</h3><p>Up 4% on slide {{slide:number}} of {{slide:count}}</p></div>';
+/** The slide root after an add on a root that is not positioned: a hand-marked position (Addendum (Task 4)). */
+const ROOT_POSITIONED = '<div class="slide" style="position: relative" data-tellr-hand="position">';
+/** `html` (one root element, closing last) with `child` appended as the root's last child. */
+const inRoot = (html: string, child: string) => html.slice(0, -'</div>'.length) + child + '</div>';
+/** LAYOUT_0 with its first card moved by a hand translate. */
+const CARD_AT = (t: string) => withHand(LAYOUT_0, [CARD(`padding:12px; translate: ${t}`, 'translate')]);
+const LI2_AT = (html: string, t: string) => withHand(html, [{ sel: 'li', i: 1, style: `translate: ${t}`, hand: 'translate' }]);
+
+/** Add text box on a 1280x720 root at the origin: 400x64 centred on (640, 360) (Addendum (Task 4)). */
+const NEW_TEXT =
+  '<div data-tellr-hand-made="text" style="box-sizing: border-box; margin: 0px; width: 400px; height: 64px; ' +
+  'position: absolute; left: 440px; top: 328px" data-tellr-hand="width height position left top">Text</div>';
+/** Add box with no deck card class: 320x200, a white fill and a 1 px hairline in the fallback line colour. */
+const NEW_BOX_STYLE =
+  'box-sizing: border-box; margin: 0px; width: 320px; height: 200px; background-color: #ffffff; ' +
+  'border-color: #e5e7eb; border-width: 1px; border-style: solid; position: absolute; left: 480px; top: 260px';
+const NEW_BOX_HAND = 'width height background-color border-color border-width border-style position left top';
+const NEW_BOX = `<div data-tellr-hand-made="box" style="${NEW_BOX_STYLE}" data-tellr-hand="${NEW_BOX_HAND}"></div>`;
+
+/** A deck whose CSS names a card class and a body class (deckLook). */
+const CARD_CSS = `${CSS} .deck-card { border-radius: 8px; } .deck-body { font-size: 18px; }`;
+/** A positioned root whose padding box starts at (40, 20). */
+const OFFSET_ROOT: RootAnswer = { rect: { x: 40, y: 20, width: 1200, height: 680 }, positioned: true };
+
+/** Charts: `.chart-a`'s script is guarded (a stored lookup tested by `if`), `.chart-b`'s is not. */
+const CHARTS =
+  '<div class="slide">' +
+  '<h2>Charts</h2>' +
+  '<div class="chart-a"><canvas id="guarded"></canvas></div>' +
+  '<div class="chart-b"><canvas id="bare"></canvas></div>' +
+  '</div>';
+const CHART_SCRIPTS =
+  "// Canvas: guarded\nconst g = document.getElementById('guarded');\nif (g) {\n  new Chart(g, {});\n}\n" +
+  "// Canvas: bare\nnew Chart(document.getElementById('bare').getContext('2d'), {});\n";
+function chartDeck(): Slide[] {
+  return deck({ 'slide-0': CHARTS }).map((s) => (s.slide_id === 'slide-0' ? { ...s, scripts: CHART_SCRIPTS } : s));
+}
+
+/** A slide with no `.slide`: its root is <body> (U10). */
+const LOOSE = '<div class="wrap"><h1>Loose title</h1><div class="panel"><img src="p.png"></div></div>';
+
+/** An AI turn's version of slide 0 (spec §6.9). */
+const AI_SLIDE =
+  '<div class="slide"><h1>Quarterly review, rewritten</h1>' +
+  '<div class="card" style="padding:12px"><h3>North</h3><p>Up 9% on slide {{slide:number}}</p></div></div>';
+
+const REFUSED_CHART = "This chart can't be deleted by hand. Ask Tellr to remove it.";
+const BOX_RECT: Rect = { x: 300, y: 200, width: 200, height: 150 };
+
+// ── undo and redo (brief Step 1, U5, U7, U18, C22) ────────────────────────────
+
+describe('SlideStage hand layout: undo and redo', () => {
+  it('undo restores the previous slide and redo re-applies it', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, li2 } = layoutIds();
+    const A = CARD_AT('13px -3px');
+    const AB = LI2_AT(A, '0px 24px');
+    await change([{ pointId: card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, SAVED());
+    await change([{ pointId: li2, styles: { translate: '0px 24px' } }], win);
+    await commits.settle(1, SAVED());
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+
+    // ⌘Z: the last hand edit goes, saved through onCommitText; a new frame shows the slide before it.
+    const before = frame();
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), A);
+    expect(frame()).not.toBe(before);
+    expectSlide(shownSlide(), A);
+
+    // ⌘Z again: back to the deck's slide. Then nothing is older, and ⌘Z sends nothing.
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3), LAYOUT_0);
+    expectSlide(shownSlide(), LAYOUT_0);
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+
+    // ⌘⇧Z re-applies them in order, then nothing.
+    await redoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(5);
+    expectSlide(commits.html(4), A);
+    await redoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(6);
+    expectSlide(commits.html(5), AB);
+    expectSlide(shownSlide(), AB);
+    await redoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(6);
+
+    // Undo and redo push nothing: ⌘Z undoes the li move again (not the redo).
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(7);
+    expectSlide(commits.html(6), A);
+    advance(5000);
+    expect(commits.fn).toHaveBeenCalledTimes(7);
+    expect(position()).toHaveTextContent('1 / 3');
+  });
+
+  it('Ctrl+Z, Ctrl+Y and Ctrl+⇧Z undo and redo; on the stage root ⌘Z and ⌘⇧Z do too and are default-prevented, even with nothing left; Alt is not undo (U7)', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const A = CARD_AT('13px -3px');
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    await key('z', frameWin(), { ctrl: true });
+    expectSlide(commits.html(1), LAYOUT_0);
+    await key('y', frameWin(), { ctrl: true });
+    expectSlide(commits.html(2), A);
+    await key('z', frameWin(), { ctrl: true });
+    expectSlide(commits.html(3), LAYOUT_0);
+    await key('Z', frameWin(), { ctrl: true, shift: true });
+    expectSlide(commits.html(4), A);
+    expect(commits.fn).toHaveBeenCalledTimes(5);
+    // Alt held: not undo.
+    await key('z', frameWin(), { meta: true, alt: true });
+    await key('z', frameWin(), { ctrl: true, alt: true });
+    expect(commits.fn).toHaveBeenCalledTimes(5);
+
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(false);
+    expect(commits.fn).toHaveBeenCalledTimes(6);
+    expectSlide(commits.html(5), LAYOUT_0);
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'Z', metaKey: true, shiftKey: true })).toBe(false);
+    expect(commits.fn).toHaveBeenCalledTimes(7);
+    expectSlide(commits.html(6), A);
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true, altKey: true })).toBe(true);
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(false);
+    expect(commits.fn).toHaveBeenCalledTimes(8);
+    expectSlide(commits.html(7), LAYOUT_0);
+    // Nothing left to undo: still the stage's key, so prevented, and nothing is sent.
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(false);
+    expect(commits.fn).toHaveBeenCalledTimes(8);
+  });
+
+  it('a nudge burst is one undo step (U5)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    await key('ArrowRight', win);
+    advance(200);
+    await key('ArrowRight', win);
+    advance(200);
+    await key('ArrowRight', win);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), CARD_AT('3px 0px'));
+
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('undo sends a pending nudge first, then reverts it, while the earlier save is still in flight (C22, U7)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await change([{ pointId: card, rect: BOX_RECT, styles: { translate: '13px -3px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1); // left unsettled: the stored slide lags
+    await key('ArrowRight', win);
+    await key('ArrowRight', win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(1), CARD_AT('15px -3px'));
+    expectSlide(commits.html(2), CARD_AT('13px -3px'));
+    advance(5000);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+
+    // The drag's own step is still there.
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3), LAYOUT_0);
+  });
+
+  it('a new hand save after an undo clears redo (U5)', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+
+    const now = frameWin();
+    await ready(now);
+    await change([{ pointId: frameId('li', 1), styles: { translate: '0px 24px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), LI2_AT(LAYOUT_0, '0px 24px'));
+    await redoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3), LAYOUT_0);
+  });
+
+  it('a committed text edit is undone and redone (U18)', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const TYPED = withHand(LAYOUT_0, [{ sel: 'h1', style: null, hand: null, text: 'New title' }]);
+    await point(layoutIds().h1, win);
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), TYPED);
+
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+    expectSlide(shownSlide(), LAYOUT_0);
+    await redoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), TYPED);
+    expectSlide(shownSlide(), TYPED);
+  });
+
+  it("a box commit that carries a pending nudge is one undo step; the nudge's own later save adds none (U5)", async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, h1 } = layoutIds();
+    const BOTH = withHand(LAYOUT_0, [
+      { sel: 'h1', style: null, hand: null, text: 'New title' },
+      CARD('padding:12px; translate: 1px 0px', 'translate'),
+    ]);
+    await point(card, win, { rect: BOX_RECT });
+    await key('ArrowRight', win);
+    await point(h1, win);
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), BOTH);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), BOTH);
+
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), LAYOUT_0);
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+  });
+
+  it('history is per slide (spec §6.9)', async () => {
+    const { commits } = renderLayout();
+    let win = frameWin();
+    await ready(win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    nextSlide();
+    win = frameWin();
+    await ready(win);
+    await change([{ pointId: frameId('h1'), styles: { translate: '0px 5px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2, 'slide-1'), HTML_1);
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+
+    prevSlide();
+    win = frameWin();
+    await ready(win);
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3, 'slide-0'), LAYOUT_0);
+  });
+
+  it('⌘Z sends nothing with a box open or the Ask Tellr input open, and is then not prevented on the stage root (U7)', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const A = CARD_AT('13px -3px');
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    // A box open: ⌘Z is the box's own (the bridge never forwards it); the stage does nothing with it.
+    await start(TITLE, 'text', win);
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(true);
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    await end(TITLE, win);
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+    await redoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), A);
+
+    // The Ask Tellr input open (the set and its arming are kept through undo and redo).
+    const now = frameWin();
+    await ready(now);
+    const input = openAsk();
+    expect(fireEvent.keyDown(input, { key: 'z', metaKey: true })).toBe(true);
+    await undoKey(now);
+    // A key reaching the stage root while the input stays open (focusing the root would close it).
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(true);
+    expect(askInput()).toBe(input);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+
+    // Control: with the input closed, the same key undoes.
+    fireEvent.keyDown(askInput()!, { key: 'Escape' });
+    expect(askInput()).toBeNull();
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(false);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3), LAYOUT_0);
+  });
+
+  it("with layout mode off nothing is an undo step and ⌘Z means nothing new; a save made then still moves the slide's base (U5, U7)", async () => {
+    const { commits, update } = renderLayout({ layoutTools: false });
+    const win = frameWin();
+    await ready(win);
+    const TYPED = withHand(LAYOUT_0, [{ sel: 'h1', style: null, hand: null, text: 'New title' }]);
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    await undoKey(win);
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(true);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    update({ layoutTools: true });
+    await ready(frameWin());
+    // The text commit made with layout mode off is no undo step.
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    // A hand edit now: its undo goes back to the slide with the typed title, not the deck's.
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), TYPED);
+
+    // Layout mode off again: ⌘⇧Z means nothing.
+    update({ layoutTools: false });
+    await redoKey(frameWin());
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'Z', metaKey: true, shiftKey: true })).toBe(true);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+  });
+
+  it('undo keeps the set and its arming (remapped by path and tag); undoing an add empties it (U7)', async () => {
+    useClock();
+    const tracker = trackFramePosts();
+    const { commits, handle } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await change([{ pointId: card, rect: BOX_RECT, styles: { translate: '13px -3px' } }], win);
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    let now = frameWin();
+    await ready(now);
+    expect(tracker.of('tellr:edit-pointed', now).at(-1)).toEqual({ type: 'tellr:edit-pointed', ids: [card], handles: true });
+    await key('ArrowRight', now);
+    expect(position()).toHaveTextContent('1 / 3');
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), CARD_AT('1px 0px'));
+
+    // Add a box (it becomes the set), then undo the add: the box is gone, so the set empties.
+    await run(() => handle().add('box'));
+    await answer(lastSeq(tracker.of('tellr:edit-measure', now)), [], now);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    now = frameWin();
+    await ready(now);
+    expect(naming(tracker.of('tellr:edit-pointed', now))).toHaveLength(1);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(5);
+    expectSlide(commits.html(4), CARD_AT('1px 0px'));
+    now = frameWin();
+    await ready(now);
+    expect(tracker.of('tellr:edit-pointed', now).at(-1)).toEqual({ type: 'tellr:edit-pointed', ids: [], handles: false });
+    expect(askButton()).toBeNull();
+    await key('ArrowRight', now);
+    expect(position()).toHaveTextContent('2 / 3');
+  });
+});
+
+// ── when a slide's history clears (brief Step 1, U6, Review Focus 4) ───────────
+
+describe("SlideStage hand layout: a slide's history clears", () => {
+  it("clears a slide's history when the AI changes it", async () => {
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, SAVED());
+
+    update({ slides: deck({ 'slide-0': AI_SLIDE }) });
+    expectSlide(shownSlide(), AI_SLIDE);
+    const now = frameWin();
+    await ready(now);
+    await undoKey(now);
+    await redoKey(now);
+    act(() => stage().focus());
+    // Still the stage's key (layout mode, no box, no input), with nothing to undo.
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(false);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(shownSlide(), AI_SLIDE);
+  });
+
+  it("the history the AI's change cleared does not come back when the deck shows the stage's earlier slide again (a version rollback) (U6)", async () => {
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const A = CARD_AT('13px -3px');
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, SAVED());
+    update({ slides: deck({ 'slide-0': AI_SLIDE }) });
+    update({ slides: deck({ 'slide-0': A }) });
+    expectSlide(shownSlide(), A);
+    const now = frameWin();
+    await ready(now);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    // Control: a hand edit on the slide as the deck now shows it is undone to that slide.
+    await change([{ pointId: frameId('li', 1), styles: { translate: '0px 24px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), A);
+  });
+
+  it("after the AI's change, undo goes back only to the AI's slide, never to the stage's older one (U5, U6)", async () => {
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, SAVED());
+    update({ slides: deck({ 'slide-0': AI_SLIDE }) });
+    const now = frameWin();
+    await ready(now);
+    await change([{ pointId: frameId('.card'), styles: { translate: '5px 5px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), withHand(AI_SLIDE, [CARD('padding:12px; translate: 5px 5px', 'translate')]));
+
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), AI_SLIDE);
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+  });
+
+  it("a rejected save clears the slide's history (U6, spec §6.11)", async () => {
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const A = CARD_AT('13px -3px');
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, { status: 'rejected' });
+    // The deck as refreshed: another tab had stored the same slide.
+    update({ slides: deck({ 'slide-0': A }) });
+    expectSlide(shownSlide(), A);
+    let now = frameWin();
+    await ready(now);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    // Control: a hand edit from here is undone to that slide.
+    await change([{ pointId: frameId('li', 1), styles: { translate: '0px 24px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), A);
+    now = frameWin();
+    expectSlide(shownSlide(), A);
+  });
+
+  it("the stage's own save coming back in the deck keeps the history and does not reload the frame, after a rebuild too (U6, U9)", async () => {
+    const tracker = trackFramePosts();
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const A = CARD_AT('13px -3px');
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    const shown = frame();
+    const doc = srcdoc();
+    update({ slides: deck({ 'slide-0': A }) }); // while the save is in flight
+    expect(frame()).toBe(shown);
+    expect(srcdoc()).toBe(doc);
+    await commits.settle(0, SAVED());
+    update({ slides: deck({ 'slide-0': A }) }); // a later refresh
+    expect(frame()).toBe(shown);
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+
+    // A duplicate rebuilds the frame; its own save coming back keeps that frame and the history.
+    let now = frameWin();
+    await ready(now);
+    await point(frameId('.card'), now, { rect: BOX_RECT });
+    await key('d', now, { meta: true });
+    await answer(lastSeq(tracker.of('tellr:edit-measure', now)), [mItem(frameId('.card'), BOX_RECT)], now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    const duplicated = commits.html(2);
+    const rebuilt = frame();
+    const rebuiltDoc = srcdoc();
+    update({ slides: deck({ 'slide-0': duplicated }) });
+    expect(frame()).toBe(rebuilt);
+    expect(srcdoc()).toBe(rebuiltDoc);
+    await commits.settle(2, SAVED());
+    update({ slides: deck({ 'slide-0': duplicated }) });
+    expect(frame()).toBe(rebuilt);
+    now = frameWin();
+    await ready(now);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3), LAYOUT_0);
+  });
+});
+
+// ── delete (brief Step 1, U8, U9, U10, Addendum (Task 4) spacers) ─────────────
+
+describe('SlideStage hand layout: delete', () => {
+  /** The first card's spacer for a footprint 200x150 with margins 0 8 4 0 (Addendum (Task 4)). */
+  const CARD_SPACER =
+    '<div class="card" data-tellr-hand-made="spacer" aria-hidden="true" style="visibility: hidden; ' +
+    'box-sizing: border-box; margin: 0px 8px 4px 0px; width: 200px; height: 150px; flex: none" ' +
+    'data-tellr-hand="width height flex"></div>';
+  const CARD_DELETED = LAYOUT_0.replace(CARD_HTML, CARD_SPACER);
+
+  it('delete saves a spacer and keeps the selection empty', async () => {
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    tracker.clear();
+
+    await key('Delete', win);
+    const asked = tracker.of('tellr:edit-measure', win);
+    expect(asked).toEqual([{ type: 'tellr:edit-measure', seq: expect.any(Number), ids: [card] }]);
+    expect(commits.fn).not.toHaveBeenCalled();
+    const before = frame();
+    await answer(
+      asked[0].seq as number,
+      [mItem(card, BOX_RECT, { size: { width: 200, height: 150 }, margin: { top: 0, right: 8, bottom: 4, left: 0 } })],
+      win,
+    );
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), CARD_DELETED);
+
+    // The set empties at once: the Ask Tellr control goes.
+    expect(askButton()).toBeNull();
+    // A new frame shows the slide; the spacer in it is not pointable, and its edit-ready selects nothing.
+    expect(frame()).not.toBe(before);
+    expectSlide(shownSlide(), CARD_DELETED);
+    const spacer = new DOMParser()
+      .parseFromString(srcdoc() ?? '', 'text/html')
+      .querySelector('[data-tellr-hand-made="spacer"]');
+    expect(spacer).not.toBeNull();
+    expect(spacer!.hasAttribute(POINT_ID_ATTR)).toBe(false);
+    const now = frameWin();
+    await ready(now);
+    expect(naming(tracker.of('tellr:edit-pointed', now))).toEqual([]);
+    expect(askButton()).toBeNull();
+    // Nothing is armed: an arrow pages.
+    await key('ArrowRight', now);
+    expect(position()).toHaveTextContent('2 / 3');
+
+    // Backspace on the stage root deletes too, and is default-prevented.
+    prevSlide();
+    const back = frameWin();
+    await ready(back);
+    const card2 = frameId('.card:not([data-tellr-hand-made])');
+    await point(card2, back, { rect: BOX_RECT });
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'Backspace' })).toBe(false);
+    const asked2 = tracker.of('tellr:edit-measure', back);
+    expect(asked2.at(-1)).toEqual({ type: 'tellr:edit-measure', seq: expect.any(Number), ids: [card2] });
+    await answer(lastSeq(asked2), [mItem(card2, BOX_RECT, { size: { width: 150, height: 100 } })], back);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(
+      commits.html(1),
+      CARD_DELETED.replace(
+        '<div class="card"><img class="icon" src="{{image:abc123}}"><h3>South</h3></div>',
+        '<div class="card" data-tellr-hand-made="spacer" aria-hidden="true" style="visibility: hidden; ' +
+          'box-sizing: border-box; margin: 0px 0px 0px 0px; width: 150px; height: 100px; flex: none" ' +
+          'data-tellr-hand="width height flex"></div>',
+      ),
+    );
+  });
+
+  it('an out-of-flow target is removed with no spacer (Addendum (Task 4))', async () => {
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const logo = frameId('img.logo');
+    await point(logo, win, { rect: RECT });
+    await key('Backspace', win);
+    await answer(
+      lastSeq(tracker.of('tellr:edit-measure', win)),
+      [mItem(logo, RECT, { position: 'absolute', inFlow: false })],
+      win,
+    );
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), LAYOUT_0.replace('<img class="logo" src="{{ds-asset:logo1}}">', ''));
+  });
+
+  it('unarmed, or with nothing selected, Delete and Backspace measure nothing, save nothing and are not prevented (U8)', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { h1, card } = layoutIds();
+    const spy = vi.spyOn(win, 'postMessage');
+    // A text click's set: pointed for Ask Tellr, not armed.
+    await point(h1, win);
+    await start(TITLE, 'text', win);
+    await end(TITLE, win);
+    await key('Delete', win);
+    await key('Backspace', win);
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'Delete' })).toBe(true);
+    expect(fireEvent.keyDown(stage(), { key: 'Backspace' })).toBe(true);
+    // Nothing selected.
+    await key('Escape', win);
+    await key('Delete', win);
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'Delete' })).toBe(true);
+    expect(measurePosts(spy)).toEqual([]);
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(position()).toHaveTextContent('1 / 3');
+
+    // Control: armed, the same key asks the frame to measure the set.
+    await point(card, win);
+    await key('Delete', win);
+    expect(measurePosts(spy).map((m) => m.ids)).toEqual([[card]]);
+  });
+
+  it('an unguarded chart delete is refused with the toast', async () => {
+    useClock();
+    const tracker = trackFramePosts();
+    const { commits, onNotice } = renderLayout({ slides: chartDeck() });
+    const win = frameWin();
+    await ready(win);
+    const bare = frameId('.chart-b');
+    const CHART_RECT: Rect = { x: 640, y: 200, width: 400, height: 300 };
+    await point(bare, win, { rect: CHART_RECT });
+    tracker.clear();
+    await key('Delete', win);
+    const before = frame();
+    await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [mItem(bare, CHART_RECT)], win);
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    expect(onNotice).toHaveBeenCalledWith(REFUSED_CHART);
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(frame()).toBe(before);
+    // The set and its arming are kept: still pointed, and an arrow nudges the chart.
+    expect(tracker.of('tellr:edit-pointed', win)).toEqual([]);
+    expect(askButton()).not.toBeNull();
+    await key('ArrowRight', win);
+    expect(position()).toHaveTextContent('1 / 3');
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    const MOVED = withHand(CHARTS, [{ sel: '.chart-b', style: 'translate: 1px 0px', hand: 'translate' }]);
+    expectSlide(commits.html(0), MOVED);
+
+    // A guarded chart's delete goes through: its spacer saves (the script is not part of a save).
+    const guarded = frameId('.chart-a');
+    await point(guarded, win, { rect: CHART_RECT });
+    await key('Delete', win);
+    await answer(
+      lastSeq(tracker.of('tellr:edit-measure', win)),
+      [mItem(guarded, CHART_RECT, { size: { width: 400, height: 300 } })],
+      win,
+    );
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(
+      commits.html(1),
+      MOVED.replace(
+        '<div class="chart-a"><canvas id="guarded"></canvas></div>',
+        '<div class="chart-a" data-tellr-hand-made="spacer" aria-hidden="true" style="visibility: hidden; ' +
+          'box-sizing: border-box; margin: 0px 0px 0px 0px; width: 400px; height: 300px; flex: none" ' +
+          'data-tellr-hand="width height flex"></div>',
+      ),
+    );
+  });
+});
+
+// ── duplicate (brief Step 1, U8–U11, Addendum (Task 4) copies) ────────────────
+
+describe('SlideStage hand layout: duplicate', () => {
+  /** A copy of the first card measured at offset (300, 200), size 200x150 and translate `t`, moved 16 px. */
+  const cardCopy = (left: number, top: number, extra = '', hand = 'width height position left top') =>
+    '<div class="card" style="padding:12px; box-sizing: border-box; margin: 0px; width: 200px; height: 150px; ' +
+    `position: absolute; left: ${left}px; top: ${top}px${extra}" data-tellr-hand-made="copy" data-tellr-hand="${hand}">` +
+    '<h3>North</h3><p>Up 4% on slide {{slide:number}} of {{slide:count}}</p></div>';
+
+  it('duplicate appends a copy and selects it', async () => {
+    useClock();
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    // 16 px to the right, the copy's right edge is the slide's.
+    const NEAR_EDGE: Rect = { x: 1064, y: 200, width: 200, height: 150 };
+    await point(card, win, { rect: NEAR_EDGE });
+    tracker.clear();
+
+    await key('d', win, { meta: true });
+    const asked = tracker.of('tellr:edit-measure', win);
+    expect(asked).toEqual([{ type: 'tellr:edit-measure', seq: expect.any(Number), ids: [card] }]);
+    const before = frame();
+    await answer(
+      asked[0].seq as number,
+      [mItem(card, NEAR_EDGE, { offset: { left: 300, top: 200 }, size: { width: 200, height: 150 }, translate: [5, -3] })],
+      win,
+    );
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    // The copy is the last child of its original's parent: offset + translate + 16.
+    expectSlide(commits.html(0), inRoot(LAYOUT_0, cardCopy(321, 213)));
+    // The set empties at once (U9): the Ask Tellr control goes until the new frame is ready.
+    expect(askButton()).toBeNull();
+
+    // The new frame's first edit-ready selects the copy, armed (handles on).
+    expect(frame()).not.toBe(before);
+    const now = frameWin();
+    const copyId = frameId('[data-tellr-hand-made="copy"]');
+    expect(naming(tracker.of('tellr:edit-pointed', now))).toEqual([]);
+    await ready(now);
+    expect(naming(tracker.of('tellr:edit-pointed', now))).toEqual([
+      { type: 'tellr:edit-pointed', ids: [copyId], handles: true },
+    ]);
+    expect(askButton()).not.toBeNull();
+    // Its rect is the original's moved by (16, 16): at the slide's right edge, Right moves nothing.
+    await key('ArrowRight', now);
+    expect(position()).toHaveTextContent('1 / 3');
+    advance(1000);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    await key('ArrowLeft', now);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(
+      commits.html(1),
+      inRoot(LAYOUT_0, cardCopy(321, 213, '; translate: -1px 0px', 'translate width height position left top')),
+    );
+  });
+
+  it('one copy per outermost item, in set order, each the last child of its parent and selected with its original\'s rect (U9, U11)', async () => {
+    useClock();
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { northH3, card, li2 } = layoutIds();
+    const H3_RECT: Rect = { x: 100, y: 100, width: 100, height: 30 };
+    const CARD_R: Rect = { x: 300, y: 200, width: 200, height: 150 };
+    // The li's copy (16 px right) ends at the slide's right edge.
+    const LI_RECT: Rect = { x: 964, y: 400, width: 300, height: 30 };
+    await point(northH3, win, { rect: H3_RECT });
+    await additive(card, win, CARD_R);
+    await additive(li2, win, LI_RECT);
+    tracker.clear();
+    await key('d', win, { ctrl: true });
+    const asked = tracker.of('tellr:edit-measure', win);
+    expect(asked.map((m) => m.ids)).toEqual([[northH3, card, li2]]);
+    await answer(
+      lastSeq(asked),
+      [
+        mItem(northH3, H3_RECT),
+        mItem(card, CARD_R, { offset: { left: 300, top: 200 }, size: { width: 200, height: 150 } }),
+        mItem(li2, LI_RECT, { offset: { left: 20, top: 40 }, size: { width: 300, height: 30 } }),
+      ],
+      win,
+    );
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    const LI_COPY = (extra = '', hand = 'width height position left top') =>
+      '<li style="box-sizing: border-box; margin: 0px; width: 300px; height: 30px; position: absolute; ' +
+      `left: 36px; top: 56px${extra}" data-tellr-hand-made="copy" data-tellr-hand="${hand}">Two</li>`;
+    const withCopies = (cardExtra = '', liExtra = '', hand?: string) =>
+      inRoot(
+        LAYOUT_0.replace('<li>Three</li></ul>', `<li>Three</li>${LI_COPY(liExtra, hand)}</ul>`),
+        cardCopy(316, 216, cardExtra, hand),
+      );
+    expectSlide(commits.html(0), withCopies());
+
+    const now = frameWin();
+    const ids = { card: frameId('div[data-tellr-hand-made="copy"]'), li: frameId('li[data-tellr-hand-made="copy"]') };
+    await ready(now);
+    expect(naming(tracker.of('tellr:edit-pointed', now))).toEqual([
+      { type: 'tellr:edit-pointed', ids: [ids.card, ids.li], handles: true },
+    ]);
+    // The li copy's rect is the li's moved by (16, 16): Right moves nothing; Left moves both copies.
+    await key('ArrowRight', now);
+    advance(1000);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    await key('ArrowLeft', now);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(
+      commits.html(1),
+      withCopies('; translate: -1px 0px', '; translate: -1px 0px', 'translate width height position left top'),
+    );
+  });
+
+  it("a copy is made from the stored slide, never the frame's copy: a committed box's raw html stays out (spec §6.8, §6.11)", async () => {
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { h1 } = layoutIds();
+    await point(h1, win, { rect: RECT });
+    await start(TITLE, 'text', win);
+    // The bridge posts the box's raw innerHTML; the stored slide keeps the sanitised merge.
+    await commit(TITLE, 'New <span style="color:red">title</span><script>steal()</script>', win);
+    await end(TITLE, win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    // A plain point at the closed title arms it (G8); ⌘D copies it.
+    await point(h1, win, { rect: RECT });
+    await key('d', win, { meta: true });
+    await answer(
+      lastSeq(tracker.of('tellr:edit-measure', win)),
+      [mItem(h1, RECT, { offset: { left: 40, top: 30 }, size: { width: 600, height: 60 } })],
+      win,
+    );
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    const H1_COPY =
+      '<h1 style="box-sizing: border-box; margin: 0px; width: 600px; height: 60px; position: absolute; left: 56px; top: 46px" ' +
+      'data-tellr-hand-made="copy" data-tellr-hand="width height position left top">New title</h1>';
+    expectSlide(
+      commits.html(1),
+      inRoot(withHand(LAYOUT_0, [{ sel: 'h1', style: null, hand: null, text: 'New title' }]), H1_COPY),
+    );
+    expect(commits.html(1)).not.toContain('steal()');
+    expect(commits.html(1)).not.toContain('color:red');
+  });
+
+  it('⌘D with a chart selected saves nothing and shows no notice; the set is kept (U10)', async () => {
+    const tracker = trackFramePosts();
+    const { commits, onNotice } = renderLayout({ slides: chartDeck() });
+    const win = frameWin();
+    await ready(win);
+    const chart = frameId('.chart-a');
+    await point(chart, win, { rect: RECT });
+    tracker.clear();
+    const before = frame();
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'd', metaKey: true })).toBe(false);
+    const asked = tracker.of('tellr:edit-measure', win);
+    if (asked.length > 0) await answer(lastSeq(asked), [mItem(chart, RECT)], win);
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(onNotice).not.toHaveBeenCalled();
+    expect(frame()).toBe(before);
+    expect(tracker.of('tellr:edit-pointed', win)).toEqual([]);
+    expect(askButton()).not.toBeNull();
+
+    // Control: ⌘D on the chart's heading copies it.
+    await point(frameId('h2'), win, { rect: RECT });
+    await key('d', win, { meta: true });
+    await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [mItem(frameId('h2'), RECT)], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── add (brief Step 1, U4, U8–U11, Addendum (Task 4) new elements) ────────────
+
+describe('SlideStage hand layout: add', () => {
+  it('add text box saves a centred hand-made text and opens it', async () => {
+    const tracker = trackFramePosts();
+    const { commits, handle } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    tracker.clear();
+
+    await run(() => handle().add('text'));
+    const asked = tracker.of('tellr:edit-measure', win);
+    expect(asked).toEqual([{ type: 'tellr:edit-measure', seq: expect.any(Number), ids: [] }]);
+    expect(commits.fn).not.toHaveBeenCalled();
+    const before = frame();
+    await answer(asked[0].seq as number, [], win, { rect: { x: 0, y: 0, width: 1280, height: 720 }, positioned: false });
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), inRoot(LAYOUT_0.replace('<div class="slide">', ROOT_POSITIONED), NEW_TEXT));
+
+    expect(frame()).not.toBe(before);
+    const now = frameWin();
+    const textId = frameId('[data-tellr-hand-made="text"]');
+    expect(tracker.of('tellr:edit-open', now)).toEqual([]);
+    await ready(now);
+    // After the new frame's edit-ready: the new text pointed (handles on), then opened.
+    const toNew = tracker.sent
+      .filter((s) => s.win === now)
+      .map((s) => s.msg)
+      .filter((m) => m.type === 'tellr:edit-open' || (m.type === 'tellr:edit-pointed' && (m.ids as string[]).length > 0));
+    expect(toNew).toEqual([
+      { type: 'tellr:edit-pointed', ids: [textId], handles: true },
+      { type: 'tellr:edit-open', pointId: textId },
+    ]);
+    expect(document.activeElement).toBe(frame());
+    expect(tracker.of('tellr:edit-open', win)).toEqual([]);
+  });
+
+  it("add box with no deck card class takes the fallback look; it is selected and armed, and the stage root has focus so an arrow nudges it (U9, U11)", async () => {
+    useClock();
+    const tracker = trackFramePosts();
+    const { commits, handle } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    // Focus on a toolbar button outside the stage, as after a click on Add box.
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    try {
+      // Something is selected: Add still asks the frame for the root alone (ids []).
+      await point(layoutIds().card, win, { rect: BOX_RECT });
+      act(() => button.focus());
+      tracker.clear();
+      await run(() => handle().add('box'));
+      expect(tracker.of('tellr:edit-measure', win)).toEqual([
+        { type: 'tellr:edit-measure', seq: expect.any(Number), ids: [] },
+      ]);
+      await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [], win);
+      expect(commits.fn).toHaveBeenCalledTimes(1);
+      const ADDED = inRoot(LAYOUT_0.replace('<div class="slide">', ROOT_POSITIONED), NEW_BOX);
+      expectSlide(commits.html(0), ADDED);
+      expect(document.activeElement).toBe(stage());
+
+      const now = frameWin();
+      const boxId = frameId('[data-tellr-hand-made="box"]');
+      await ready(now);
+      expect(naming(tracker.of('tellr:edit-pointed', now))).toEqual([
+        { type: 'tellr:edit-pointed', ids: [boxId], handles: true },
+      ]);
+      expect(tracker.of('tellr:edit-open')).toEqual([]);
+      // Its rect is the new box's (480, 260): Left moves it.
+      expect(fireEvent.keyDown(stage(), { key: 'ArrowLeft' })).toBe(false);
+      advance(600);
+      expect(commits.fn).toHaveBeenCalledTimes(2);
+      expectSlide(
+        commits.html(1),
+        inRoot(
+          LAYOUT_0.replace('<div class="slide">', ROOT_POSITIONED),
+          `<div data-tellr-hand-made="box" style="${NEW_BOX_STYLE}; translate: -1px 0px" data-tellr-hand="translate ${NEW_BOX_HAND}"></div>`,
+        ),
+      );
+    } finally {
+      button.remove();
+    }
+  });
+
+  it("add takes the deck's card and body classes, and places from the answer's root: a positioned root is left as it is (U9, Addendum (Task 4))", async () => {
+    const tracker = trackFramePosts();
+    const { commits, handle } = renderLayout({ css: CARD_CSS });
+    const win = frameWin();
+    await ready(win);
+    await run(() => handle().add('box'));
+    await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [], win, OFFSET_ROOT);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    const BOX =
+      '<div class="deck-card" data-tellr-hand-made="box" style="box-sizing: border-box; margin: 0px; width: 320px; ' +
+      'height: 200px; position: absolute; left: 440px; top: 240px" data-tellr-hand="width height position left top"></div>';
+    expectSlide(commits.html(0), inRoot(LAYOUT_0, BOX));
+
+    const now = frameWin();
+    await ready(now);
+    await run(() => handle().add('text'));
+    await answer(lastSeq(tracker.of('tellr:edit-measure', now)), [], now, OFFSET_ROOT);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    const TEXT =
+      '<div class="deck-body" data-tellr-hand-made="text" style="box-sizing: border-box; margin: 0px; width: 400px; ' +
+      'height: 64px; position: absolute; left: 400px; top: 308px" data-tellr-hand="width height position left top">Text</div>';
+    expectSlide(commits.html(1), inRoot(LAYOUT_0, BOX + TEXT));
+  });
+
+  it("add with a box open posts edit-exit to it first; the box's commit lands before the add (U8)", async () => {
+    const { commits, handle } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().h1, win);
+    await start(TITLE, 'text', win);
+    const spy = vi.spyOn(win, 'postMessage');
+    await run(() => handle().add('text'));
+    const steps = spy.mock.calls
+      .map(([m]) => (m as { type?: string }).type)
+      .filter((t) => t === 'tellr:edit-exit' || t === 'tellr:edit-measure');
+    expect(steps).toEqual(['tellr:edit-exit', 'tellr:edit-measure']);
+
+    // The bridge handles messages in order: the box commits (its raw innerHTML, which the stored
+    // slide sanitises) and ends, then the measure is answered.
+    await commit(TITLE, 'New <span style="color:red">title</span><script>steal()</script>', win);
+    await end(TITLE, win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    await answer(lastSeq(measurePosts(spy)), [], win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    // Built on the stored slide, never on the frame's copy (spec §6.11).
+    expectSlide(
+      commits.html(1),
+      inRoot(
+        withHand(LAYOUT_0, [{ sel: 'h1', style: null, hand: null, text: 'New title' }]).replace(
+          '<div class="slide">',
+          ROOT_POSITIONED,
+        ),
+        NEW_TEXT,
+      ),
+    );
+    expect(commits.html(1)).not.toContain('steal()');
+  });
+
+  it('a box still open when the answer comes: the add does nothing (U8, U9)', async () => {
+    const { commits, handle } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await start(TITLE, 'text', win);
+    const spy = vi.spyOn(win, 'postMessage');
+    await run(() => handle().add('box'));
+    const before = frame();
+    await answer(lastSeq(measurePosts(spy)), [], win);
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(frame()).toBe(before);
+
+    // Control: once it ends, Add box adds.
+    await end(TITLE, win);
+    await run(() => handle().add('box'));
+    await answer(lastSeq(measurePosts(spy)), [], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['on a slide with no .slide (its root is <body>)', { slides: deck({ 'slide-0': LOOSE }) }],
+    ['with layout mode off (layoutTools false)', { layoutTools: false }],
+    ['with layout mode off (no onAsk)', { onAsk: undefined }],
+    ['on a read-only stage', { editable: false }],
+  ] as const)('add does nothing %s (U8, U10)', async (_label, props) => {
+    const { commits, handle } = renderLayout(props);
+    const win = frameWin();
+    await ready(win);
+    const spy = vi.spyOn(win, 'postMessage');
+    const before = frame();
+    await run(() => handle().add('text'));
+    await run(() => handle().add('box'));
+    for (const m of measurePosts(spy)) await answer(m.seq as number, [], win);
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(frame()).toBe(before);
+    if (!('slides' in props)) expect(measurePosts(spy)).toEqual([]);
+  });
+});
+
+// ── an op's measure answer and the replaced frame (U9, U16) ───────────────────
+
+describe("SlideStage hand layout: a structural op's answer, and the replaced frame", () => {
+  it('the op does nothing when its answer is superseded, from the wrong window, or missing a set item (U9)', async () => {
+    const tracker = trackFramePosts();
+    const { commits, handle } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const before = frame();
+
+    // From another window, or none: nothing.
+    await run(() => handle().add('text'));
+    const first = lastSeq(tracker.of('tellr:edit-measure', win));
+    await answer(first, [], window);
+    await answer(first, [], null);
+    expect(commits.fn).not.toHaveBeenCalled();
+    // A newer request supersedes it: the older answer is ignored, the newer one counts.
+    await run(() => handle().add('box'));
+    const second = lastSeq(tracker.of('tellr:edit-measure', win));
+    expect(second).not.toBe(first);
+    await answer(first, [], win);
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(frame()).toBe(before);
+    await answer(second, [], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), inRoot(LAYOUT_0.replace('<div class="slide">', ROOT_POSITIONED), NEW_BOX));
+
+    // A set item missing from the answer: neither duplicate nor delete acts.
+    const now = frameWin();
+    await ready(now);
+    const ids = layoutIds();
+    await point(ids.card, now, { rect: BOX_RECT });
+    await additive(ids.li2, now, RECT);
+    await key('d', now, { meta: true });
+    await answer(lastSeq(tracker.of('tellr:edit-measure', now)), [mItem(ids.card, BOX_RECT)], now);
+    await key('Delete', now);
+    await answer(lastSeq(tracker.of('tellr:edit-measure', now)), [mItem(ids.li2, RECT)], now);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    // A selection rectangle's request supersedes a duplicate's.
+    await key('d', now, { meta: true });
+    const dup = lastSeq(tracker.of('tellr:edit-measure', now));
+    await additive(null, now);
+    await marquee([ids.h1], now, true);
+    expect(lastSeq(tracker.of('tellr:edit-measure', now))).not.toBe(dup);
+    await answer(dup, [mItem(ids.card, BOX_RECT), mItem(ids.li2, RECT)], now);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expect(frameWin()).toBe(now);
+  });
+
+  it('messages from the replaced frame are ignored after a rebuild (U16)', async () => {
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    const old = frameWin();
+    await ready(old);
+    const { card, li2 } = layoutIds();
+    await point(card, old, { rect: BOX_RECT });
+    await key('d', old, { meta: true });
+    const seq = lastSeq(tracker.of('tellr:edit-measure', old));
+    await answer(seq, [mItem(card, BOX_RECT)], old);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    const now = frameWin();
+    expect(now).not.toBe(old);
+    const copyId = frameId('[data-tellr-hand-made="copy"]');
+    tracker.clear();
+
+    // The old document's late messages: none counts.
+    await change([{ pointId: card, styles: { translate: '5px 5px' } }], old);
+    await point(li2, old, { rect: RECT });
+    await marquee([card, li2], old);
+    await answer(seq, [mItem(card, BOX_RECT)], old);
+    await key('Delete', old);
+    await key('z', old, { meta: true });
+    await ready(old);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expect(tracker.of('tellr:edit-pointed')).toEqual([]);
+    expect(tracker.of('tellr:edit-measure')).toEqual([]);
+    expect(askButton()).toBeNull();
+
+    // The new frame's edit-ready selects the copy.
+    await ready(now);
+    expect(naming(tracker.of('tellr:edit-pointed', now))).toEqual([
+      { type: 'tellr:edit-pointed', ids: [copyId], handles: true },
+    ]);
+  });
+
+  it("an op's result selection is dropped when another slide goes on screen first, or layout mode turns off (U11)", async () => {
+    const tracker = trackFramePosts();
+    const { commits, update } = renderLayout();
+    let win = frameWin();
+    await ready(win);
+    await point(frameId('.card'), win, { rect: BOX_RECT });
+    await key('d', win, { meta: true });
+    await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [mItem(frameId('.card'), BOX_RECT)], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    // Paged away and back before the rebuilt frame said edit-ready: the copy is not selected.
+    tracker.clear();
+    nextSlide();
+    prevSlide();
+    win = frameWin();
+    await ready(win);
+    expect(naming(tracker.of('tellr:edit-pointed'))).toEqual([]);
+    expect(askButton()).toBeNull();
+
+    // Layout mode off before the edit-ready: dropped too, also once it is back on.
+    await point(frameId('.card', 0), win, { rect: BOX_RECT });
+    await key('d', win, { meta: true });
+    await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [mItem(frameId('.card', 0), BOX_RECT)], win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    tracker.clear();
+    update({ layoutTools: false });
+    await ready(frameWin());
+    update({ layoutTools: true });
+    await ready(frameWin());
+    expect(naming(tracker.of('tellr:edit-pointed'))).toEqual([]);
+
+    // Control: an op whose rebuilt frame says edit-ready on screen selects its copy.
+    await point(frameId('.card', 0), frameWin(), { rect: BOX_RECT });
+    await key('d', frameWin(), { meta: true });
+    await answer(lastSeq(tracker.of('tellr:edit-measure')), [mItem(frameId('.card', 0), BOX_RECT)], frameWin());
+    tracker.clear();
+    await ready(frameWin());
+    expect(naming(tracker.of('tellr:edit-pointed'))).toHaveLength(1);
+  });
+
+  it('after an op or an undo the stage root has focus (the frame it replaced had it), unless the chat box holds it (U9)', async () => {
+    const tracker = trackFramePosts();
+    renderLayout();
+    let win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    act(() => frame().focus());
+    expect(document.activeElement).toBe(frame());
+    await key('Delete', win);
+    await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [mItem(layoutIds().card, BOX_RECT)], win);
+    expect(document.activeElement).toBe(stage());
+
+    // An undo replaces the frame too.
+    win = frameWin();
+    await ready(win);
+    act(() => frame().focus());
+    await undoKey(win);
+    expect(frameWin()).not.toBe(win);
+    expect(document.activeElement).toBe(stage());
+
+    // The chat box keeps focus.
+    win = frameWin();
+    await ready(win);
+    const card2 = frameId('.card', 1);
+    await point(card2, win, { rect: BOX_RECT });
+    act(() => chatInput().focus());
+    await key('Delete', win);
+    await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [mItem(card2, BOX_RECT)], win);
+    expect(frameWin()).not.toBe(win);
+    expect(document.activeElement).toBe(chatInput());
+  });
+});
+
+// ── stacking (brief Step 1, U12, Addendum (Task 3) stackingStyles) ────────────
+
+describe('SlideStage hand layout: stacking', () => {
+  it('send to back adds isolation to the root', async () => {
+    useClock();
+    const { commits, handle } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    const spy = vi.spyOn(win, 'postMessage');
+    const before = frame();
+
+    await run(() => handle().stackSelection('back'));
+    expect(measurePosts(spy).map((m) => m.ids)).toEqual([[card]]);
+    await answer(lastSeq(measurePosts(spy)), [mItem(card, BOX_RECT, { position: 'static' })], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    const BACK = withHand(LAYOUT_0, [
+      CARD('padding:12px; position: relative; z-index: -1', 'position z-index'),
+      { sel: '.slide', style: 'isolation: isolate', hand: 'isolation' },
+    ]);
+    expectSlide(commits.html(0), BACK);
+    // One edit-apply carries the item and the root.
+    expect(applyPosts(spy)).toEqual([
+      {
+        type: 'tellr:edit-apply',
+        items: [{ pointId: card, style: 'padding:12px; position: relative; z-index: -1', hand: 'position z-index' }],
+        root: { style: 'isolation: isolate', hand: 'isolation' },
+      },
+    ]);
+    // No rebuild; the set and its arming are kept, so an arrow nudges the card.
+    expect(frame()).toBe(before);
+    await key('ArrowRight', win);
+    expect(position()).toHaveTextContent('1 / 3');
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(
+      commits.html(1),
+      withHand(BACK, [CARD('padding:12px; position: relative; z-index: -1; translate: 1px 0px', 'translate position z-index')]),
+    );
+
+    // It is an undo step, root and all.
+    await undoKey(win);
+    expectSlide(commits.html(2), BACK);
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3), LAYOUT_0);
+  });
+
+  it('bring to front goes one above the highest hand z-index (deck z-index values ignored), on the outermost items only, with no root change (U12)', async () => {
+    const STACK =
+      '<div class="slide">' +
+      '<div class="a" style="position: relative; z-index: 5" data-tellr-hand="z-index"><img src="a.png"></div>' +
+      '<div class="b" style="z-index: 50"><img src="b.png"></div>' +
+      '<div class="c"><img class="ci" src="c.png"></div>' +
+      '</div>';
+    const { commits, handle } = renderLayout({ slides: deck({ 'slide-0': STACK }) });
+    const win = frameWin();
+    await ready(win);
+    const c = frameId('.c');
+    const ci = frameId('img.ci');
+    await point(ci, win, { rect: RECT });
+    await additive(c, win, RECT);
+    const spy = vi.spyOn(win, 'postMessage');
+    await run(() => handle().stackSelection('front'));
+    expect(measurePosts(spy).map((m) => m.ids)).toEqual([[c]]);
+    await answer(lastSeq(measurePosts(spy)), [mItem(c, RECT, { position: 'absolute' })], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), withHand(STACK, [{ sel: '.c', style: 'z-index: 6', hand: 'z-index' }]));
+    const applied = applyPosts(spy);
+    expect(applied).toHaveLength(1);
+    expect(applied[0].items).toEqual([{ pointId: c, style: 'z-index: 6', hand: 'z-index' }]);
+    expect(applied[0].root).toBeUndefined();
+  });
+});
+
+// ── Delete and ⌘D keys (U8, U15, C21, Review Focus 5) ─────────────────────────
+
+describe('SlideStage hand layout: Delete and ⌘D keys', () => {
+  it('Backspace and Delete typed in the Ask Tellr input delete nothing; a forwarded Delete with the input open does nothing (C21)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    const spy = vi.spyOn(win, 'postMessage');
+    await point(card, win, { rect: BOX_RECT });
+    const input = openAsk();
+    fireEvent.change(input, { target: { value: 'Make this bigger' } });
+    const chipBefore = screen.getByTestId('ask-tellr-chip').textContent;
+    for (const k of ['Backspace', 'Delete']) {
+      expect(fireEvent.keyDown(input, { key: k }), `${k} in the input`).toBe(true);
+    }
+    expect(fireEvent.keyDown(input, { key: 'd', metaKey: true }), '⌘D in the input').toBe(true);
+    await key('Delete', win);
+    await key('Backspace', win);
+    await key('d', win, { meta: true });
+    advance(1000);
+    expect(measurePosts(spy)).toEqual([]);
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(askInput()).toBe(input);
+    expect(input.value).toBe('Make this bigger');
+    expect(screen.getByTestId('ask-tellr-chip').textContent).toBe(chipBefore);
+    expect(pointedPosts(spy).at(-1)).toEqual([card]);
+
+    // Control: with the input closed (Escape gives the stage root focus), Delete deletes.
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(document.activeElement).toBe(stage());
+    expect(fireEvent.keyDown(stage(), { key: 'Delete' })).toBe(false);
+    expect(measurePosts(spy).map((m) => m.ids)).toEqual([[card]]);
+    await answer(lastSeq(measurePosts(spy)), [mItem(card, BOX_RECT)], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expect(parseBody(commits.html(0)).querySelector('[data-tellr-hand-made="spacer"]')).not.toBeNull();
+  });
+
+  it('on the stage root Delete, Backspace, ⌘D and Ctrl+D are default-prevented only when they act (U8)', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { h1, card } = layoutIds();
+    const spy = vi.spyOn(win, 'postMessage');
+    // Unarmed (a text click's set): not the stage's.
+    await point(h1, win);
+    await start(TITLE, 'text', win);
+    await end(TITLE, win);
+    act(() => stage().focus());
+    for (const init of [{ key: 'Delete' }, { key: 'Backspace' }, { key: 'd', metaKey: true }, { key: 'd', ctrlKey: true }]) {
+      expect(fireEvent.keyDown(stage(), init), JSON.stringify(init)).toBe(true);
+    }
+    expect(measurePosts(spy)).toEqual([]);
+
+    // Armed: each acts (the frame is asked to measure the set) and is prevented. Alt+⌘D is not the stage's.
+    await point(card, win, { rect: BOX_RECT });
+    act(() => stage().focus());
+    let asked = 0;
+    for (const init of [
+      { key: 'd', metaKey: true },
+      { key: 'd', ctrlKey: true },
+      { key: 'D', metaKey: true, shiftKey: true },
+      { key: 'Delete' },
+      { key: 'Backspace' },
+    ]) {
+      expect(fireEvent.keyDown(stage(), init), JSON.stringify(init)).toBe(false);
+      asked += 1;
+      expect(measurePosts(spy), JSON.stringify(init)).toHaveLength(asked);
+      expect(measurePosts(spy).at(-1)!.ids).toEqual([card]);
+    }
+    expect(fireEvent.keyDown(stage(), { key: 'd', metaKey: true, altKey: true })).toBe(true);
+    expect(measurePosts(spy)).toHaveLength(asked);
+    expect(commits.fn).not.toHaveBeenCalled();
+  });
+
+  it('with layout mode off the handle does nothing, and Delete, ⌘D and ⌘Z mean nothing new (U1, U8)', async () => {
+    const { commits, handle } = renderLayout({ layoutTools: false });
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await point(card, win, { rect: BOX_RECT }); // Ask Tellr's set, as today
+    const spy = vi.spyOn(win, 'postMessage');
+    await run(() => handle().duplicateSelection());
+    await run(() => handle().deleteSelection());
+    await run(() => handle().stackSelection('back'));
+    await run(() => handle().add('box'));
+    await key('Delete', win);
+    await key('d', win, { meta: true });
+    await key('z', win, { meta: true });
+    act(() => stage().focus());
+    for (const init of [{ key: 'Delete' }, { key: 'd', metaKey: true }, { key: 'z', metaKey: true }]) {
+      expect(fireEvent.keyDown(stage(), init), JSON.stringify(init)).toBe(true);
+    }
+    expect(spy).not.toHaveBeenCalled();
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(position()).toHaveTextContent('1 / 3');
+    expect(askButton()).not.toBeNull();
+  });
+});
+
+// ── failed hand saves are shown (U13, spec §4 "no silent loss", §6.11) ─────────
+
+describe('SlideStage hand layout: failed hand saves', () => {
+  it('a failed layout-change save shows "Not saved" with Retry, and Retry re-sends the slide; a failed nudge too (U13)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await change([{ pointId: card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, { status: 'failed' });
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), CARD_AT('13px -3px'));
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Saving…');
+    // The retried save stays a whole-slide save: failing again, it is shown again.
+    await commits.settle(1, { status: 'failed' });
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), CARD_AT('13px -3px'));
+    await commits.settle(2, SAVED());
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Saved');
+    expect(screen.queryByTestId('stage-edit-retry')).toBeNull();
+
+    // A coalesced nudge's save failing is shown the same way.
+    await key('ArrowRight', win);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    await commits.settle(3, { status: 'failed' });
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(commits.fn).toHaveBeenCalledTimes(5);
+    expectSlide(commits.html(4), CARD_AT('14px -3px'));
+  });
+
+  it('a failed delete save shows "Not saved" too, and Retry re-sends the slide with its spacer (U13)', async () => {
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await key('Delete', win);
+    await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [mItem(card, BOX_RECT)], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    const deleted = commits.html(0);
+    await commits.settle(0, { status: 'failed' });
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expect(commits.html(1)).toBe(deleted);
+  });
+
+  it('a later successful save from the same record clears a failed hand save (U13)', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, li2 } = layoutIds();
+    await change([{ pointId: card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, { status: 'failed' });
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+    await change([{ pointId: li2, styles: { translate: '0px 24px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    // The later save carries the slide's whole html, the failed move included.
+    expectSlide(commits.html(1), LI2_AT(CARD_AT('13px -3px'), '0px 24px'));
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+    await commits.settle(1, SAVED());
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Saved');
+    expect(screen.queryByTestId('stage-edit-retry')).toBeNull();
+  });
+
+  it("a successful save from another record (the slide rebuilt from the deck since) does not clear a failed hand save (U13)", async () => {
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, { status: 'failed' });
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+    update({ slides: deck({ 'slide-0': AI_SLIDE }) });
+    const now = frameWin();
+    await ready(now);
+    await change([{ pointId: frameId('h1'), styles: { translate: '0px 5px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await commits.settle(1, SAVED());
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+    expect(screen.queryByTestId('stage-edit-retry')).not.toBeNull();
+  });
+});
+
+// ── the undo guard (U7): the slide is no longer what the last step left ──────
+
+describe('SlideStage hand layout: undo when the slide moved on', () => {
+  it("undo does nothing, and forgets the slide's history, when the slide is not what its last step left (a Retry rebased a failed text edit onto it) (U7)", async () => {
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    // A text edit whose save fails (Retry is offered).
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await commits.settle(0, { status: 'failed' });
+    // An AI turn reworks another part of the slide; the title box still holds what it held.
+    const AI_CARD = LAYOUT_0.replace('Up 4% on slide', 'Up 9% on slide');
+    update({ slides: deck({ 'slide-0': AI_CARD }) });
+    const now = frameWin();
+    await ready(now);
+    // A hand edit on the AI's slide is one undo step.
+    await change([{ pointId: frameId('.card'), styles: { translate: '13px -3px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await commits.settle(1, SAVED());
+    // Retry puts the failed title onto the slide as it now is (no undo step of its own).
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    const REBASED = withHand(AI_CARD, [
+      { sel: 'h1', style: null, hand: null, text: 'New title' },
+      CARD('padding:12px; translate: 13px -3px', 'translate'),
+    ]);
+    expectSlide(commits.html(2), REBASED);
+
+    // The last step left the slide without the retried title: undoing it would drop the title.
+    await undoKey(now);
+    await redoKey(now);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+
+    // Control: a new hand edit is undone to the slide with the title.
+    await change([{ pointId: frameId('li', 1), styles: { translate: '0px 24px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(5);
+    expectSlide(commits.html(4), REBASED);
   });
 });

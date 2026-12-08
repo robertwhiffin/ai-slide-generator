@@ -1,7 +1,8 @@
 /**
  * Pure helpers for the stage's hand layout (SlideStage.tsx, movable boxes): which pointed items a
- * nudge moves and how far, how a stored hand translate reads, and where a pointed element sits
- * among the text units of the frame copy. DOMParser only, no React.
+ * nudge moves and how far, how a stored hand translate reads, where a pointed element sits among
+ * the text units of the frame copy, what a key means to hand layout, and where an added element or
+ * a copy lands. DOMParser only, no React.
  */
 import type { SelectionRect } from '../../services/editBridgeProtocol';
 import { TRANSLATE_LIMIT } from '../../services/handLayout';
@@ -79,4 +80,47 @@ export function unitPlace(frameHtml: string, pointId: string): UnitPlace | null 
     own: el.getAttribute(EDIT_ID_ATTR),
     inside: el.parentElement?.closest(`[${EDIT_ID_ATTR}]`)?.getAttribute(EDIT_ID_ATTR) ?? null,
   };
+}
+
+/** What a key means to the stage's hand layout (spec §6.6): undo, redo, delete or duplicate. */
+export type HandCommand = 'undo' | 'redo' | 'delete' | 'duplicate';
+
+/** A key press as both a DOM key event and the bridge's tellr:edit-key carry it. */
+export interface KeyPress {
+  key: string;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+}
+
+/**
+ * The hand-layout command a key names, or null (U7, U8): Delete or Backspace delete; ⌘Z or Ctrl+Z
+ * undo; ⌘⇧Z, Ctrl+⇧Z or Ctrl+Y redo; ⌘D or Ctrl+D duplicate, Shift ignored. Letters compare
+ * lower-case, and with Alt held a letter means nothing.
+ */
+export function handCommand(k: KeyPress): HandCommand | null {
+  if (k.key === 'Delete' || k.key === 'Backspace') return 'delete';
+  if (k.altKey || !(k.metaKey || k.ctrlKey)) return null;
+  const letter = k.key.toLowerCase();
+  if (letter === 'z') return k.shiftKey ? 'redo' : 'undo';
+  if (letter === 'y' && k.ctrlKey) return 'redo';
+  if (letter === 'd') return 'duplicate';
+  return null;
+}
+
+/** The size addHandElement gives a new element (handLayout.ts), in slide px. */
+const ADDED_SIZE = { text: { width: 400, height: 64 }, box: { width: 320, height: 200 } } as const;
+/** How far duplicateElements puts a copy right of and below its original (handLayout.ts), in slide px. */
+const COPY_OFFSET = 16;
+
+/** U11: where addHandElement puts a new element: centred on the 1280x720 slide, at its kind's size. */
+export function addedRect(kind: 'text' | 'box'): SelectionRect {
+  const { width, height } = ADDED_SIZE[kind];
+  return { x: 640 - width / 2, y: 360 - height / 2, width, height };
+}
+
+/** U11: where duplicateElements puts a copy: its original's rect, 16 px right and down. */
+export function copyRect(original: SelectionRect): SelectionRect {
+  return { ...original, x: original.x + COPY_OFFSET, y: original.y + COPY_OFFSET };
 }
