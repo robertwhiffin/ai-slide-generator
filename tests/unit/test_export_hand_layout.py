@@ -1,8 +1,8 @@
 """Hand layout (movable boxes) in the PPTX export: a hand-edited slide exports as the stage shows.
 
-Task 12's export check (task-12-brief.md Step 1, ruling J5 of task-12-context.md). One slide built
-from ``tests/fixtures/hand_layout/flow_row.{html,css}`` carries, as literal stored HTML in the exact
-formats the stage writes (PLAN-CORRECTIONS, Addenda (Task 3), (Task 4) and (Task 6)):
+One slide built from ``tests/fixtures/hand_layout/flow_row.{html,css}`` carries, as literal stored
+HTML in the exact formats the stage writes (``frontend/src/services/handLayout.ts`` and the layout
+bridge's resize in ``frontend/src/services/layoutBridge.ts``):
 
 * card 1 moved: ``translate: 0px 48px``, marked ``translate``;
 * card 2 resized as the bridge's resize writes it: ``width`` = round(S0 + dx), ``height`` =
