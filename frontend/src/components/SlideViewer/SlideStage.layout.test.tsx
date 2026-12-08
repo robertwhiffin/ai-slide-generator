@@ -4955,3 +4955,34 @@ describe('SlideStage selection bar: Escape on a bar button clears the set (Task 
     expect(selectionBar()).not.toBeNull();
   });
 });
+
+// ── no measure after an undo that empties the set (Task 9 review, M2, B13) ────
+
+describe('SlideStage selection bar: an undo that empties the set measures nothing (Task 9 review, M2, B13)', () => {
+  it("after ⌘Z undoes an add, the remapped set is empty, so the rebuilt frame's edit-ready asks for no measure", async () => {
+    useClock();
+    const tracker = trackFramePosts();
+    const { commits, handle } = renderLayout();
+    let now = frameWin();
+    await ready(now);
+    await run(() => handle().add('box'));
+    await answer(lastSeq(tracker.of('tellr:edit-measure', now)), [], now);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    now = frameWin();
+    await ready(now);
+    // The new box is the set, and the bar shows for it.
+    expect(naming(tracker.of('tellr:edit-pointed', now))).toHaveLength(1);
+    expect(selectionBar()).not.toBeNull();
+
+    tracker.clear();
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+    now = frameWin();
+    await ready(now);
+    expect(tracker.of('tellr:edit-pointed', now).at(-1)).toEqual({ type: 'tellr:edit-pointed', ids: [], handles: false });
+    expect(selectionBar()).toBeNull();
+    // B13: the mark is spent with nothing to measure, on this frame or any other.
+    expect(tracker.of('tellr:edit-measure')).toEqual([]);
+  });
+});
