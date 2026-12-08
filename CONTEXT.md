@@ -75,11 +75,11 @@ One part of the stage slide the user pointed at, sent as `{ path, tag, label, te
 _Avoid_: Selection, target (an Operation's target is a Slide Position)
 
 **Hand edit**:
-A change the user made by hand on the stage of an Agent deck: moving, resizing, recolouring, adding, duplicating or deleting a box. The stored HTML records it in two attributes, `data-tellr-hand` (the inline-style properties the user set on a deck element) and `data-tellr-hand-made` (an element the user created). No pass of the graph may change one: the fixer's result is discarded when it does (`keeps_hand_edits`), and the builder is told to keep them. A reviewer may still comment on one, with a finding that starts `Hand edit: `; such a finding is shown and never acted on. Hand edits fold into the latest save point and make no version of their own. See [AI slide edits](docs/technical/ai-slide-edits.md) and [Slide Viewer](docs/technical/slide-viewer.md).
+A change the user made by hand on the stage of an Agent deck: moving, resizing, recolouring, adding, duplicating or deleting a box. The stored HTML records it in two attributes, `data-tellr-hand` (the inline-style properties the user set on a deck element) and `data-tellr-hand-made` (an element the user created). No pass of the graph may change one unless the user's instruction is about it: the fixer's result is discarded when it does (`keeps_hand_edits`), and the builder is told to keep them. A reviewer may still comment on one, with a finding that starts `Hand edit: `; such a finding is shown and never acted on (no reviewer prompt writes the prefix yet, see AI slide edits). Hand edits fold into the latest save point and make no version of their own. See [AI slide edits](docs/technical/ai-slide-edits.md) and [Slide Viewer](docs/technical/slide-viewer.md).
 _Avoid_: Manual edit, user edit, override
 
 **Hand-made element**:
-An element the user created on the stage, marked `data-tellr-hand-made` with its kind: `text` or `box` (from Add text box and Add box), `copy` (from Duplicate) or `spacer`. Its whole subtree is protected as a hand edit. It is positioned freely (`position: absolute`) and pushes nothing aside.
+An element the user created on the stage, marked `data-tellr-hand-made` with its kind: `text` or `box` (from Add text box and Add box), `copy` (from Duplicate) or `spacer`. Its whole subtree is protected as a hand edit. A text box, box or copy is positioned freely (`position: absolute`) and pushes nothing aside; a spacer stays in flow, holding a deleted element's place.
 _Avoid_: Added element, custom box
 
 **Spacer**:
