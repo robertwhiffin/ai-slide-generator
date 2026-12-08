@@ -4,9 +4,9 @@ The stage holds each slide as ``GET .../slides`` served it, every ``{{image:ID}}
 ``{{ds-asset:ID}}`` handle resolved to a ``data:`` URI, and its undo history holds that form too.
 ``update_slide`` turns a URI back into a handle only when a candidate handle resolves to exactly
 that URI. The candidates used to be only the handles the stored slide held, so after a hand delete
-dropped the last reference to a handle, ⌘Z sent the URI and the base64 was stored for good (final
-review C1). A save now remembers the handles it dropped, with the slide, and the next save of that
-slide uses them as candidates too.
+dropped the last reference to a handle, ⌘Z sent the URI and the base64 was stored for good. A save
+now remembers the handles it dropped, with the slide, and the next save of that slide uses them as
+candidates too.
 
 Real pieces, as in ``test_update_slide_asset_handles.py`` (whose ``env`` fixture and helpers these
 tests reuse): the SQLite deck fixture, seeded image and design-system asset rows, the session's
