@@ -430,6 +430,19 @@ def test_an_empty_declaration_is_not_an_absent_one():
     assert _sig(absent) != _sig(empty)
 
 
+def test_a_semicolon_inside_single_quotes_with_no_parentheses_does_not_split():
+    """Style text, exactly: a ``;`` inside single quotes never ends a declaration.
+
+    The ``url('...')`` case in IGNORED sits inside parentheses too, so the
+    parenthesis rule alone keeps it whole; here nothing but the quotes does.  A
+    split would read ``width: 1px'`` as the last width, a change to the resize.
+    """
+    variant = _card1_style("width: 220px; height: 140px; font-family: 'A;width: 1px'")
+
+    assert _sig(variant) == _sig(MARKED)
+    assert keeps_hand_edits(MARKED, variant) is True
+
+
 # ===========================================================================
 # T6: nesting
 # ===========================================================================
