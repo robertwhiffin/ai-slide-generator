@@ -3677,3 +3677,51 @@ describe('SlideStage hand layout: undo when the slide moved on', () => {
     expectSlide(commits.html(4), REBASED);
   });
 });
+
+// ── Task 8 review pins ────────────────────────────────────────────────────────
+
+describe('SlideStage hand layout: Task 8 review pins', () => {
+  it("a rejected save from a record the deck has replaced since clears the slide's history too (U6: from any record)", async () => {
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    // Still in flight when an AI turn's deck replaces the slide's record.
+    update({ slides: deck({ 'slide-0': AI_SLIDE }) });
+    const now = frameWin();
+    await ready(now);
+    const MOVED = withHand(AI_SLIDE, [CARD('padding:12px; translate: 5px 5px', 'translate')]);
+    await change([{ pointId: frameId('.card'), styles: { translate: '5px 5px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await commits.settle(0, { status: 'rejected' });
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+
+    // Control: a hand edit from here is undone to the slide as the stage holds it.
+    await change([{ pointId: frameId('h1'), styles: { translate: '0px 5px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3), MOVED);
+  });
+
+  it("a late commit from a record the AI's deck replaced is no undo step and moves no base: undo never writes it over the AI's slide (U5, Review Focus 4)", async () => {
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await start(TITLE, 'text', win);
+    update({ slides: deck({ 'slide-0': AI_SLIDE }) });
+    const now = frameWin();
+    await ready(now);
+    // The replaced frame's box commits late: saved from no record.
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    await change([{ pointId: frameId('.card'), styles: { translate: '5px 5px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), AI_SLIDE);
+  });
+});
