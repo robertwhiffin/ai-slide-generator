@@ -71,6 +71,7 @@ const Picker: React.FC<PickerProps> = ({
   onNone,
 }) => {
   const anchorRef = useRef<HTMLSpanElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
@@ -106,6 +107,10 @@ const Picker: React.FC<PickerProps> = ({
       if (e.key !== 'Escape') return;
       e.preventDefault();
       e.stopPropagation();
+      // The panel is about to go. Focus inside it would fall to the page, where the stage root
+      // never sees the next key (an armed arrow would page, ⌘Z would undo nothing): hand it back
+      // to the trigger, inside the stage root.
+      if (panelRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
       setOpen(false);
     };
     document.addEventListener('pointerdown', onPointerDown, true);
@@ -120,6 +125,7 @@ const Picker: React.FC<PickerProps> = ({
     <span ref={anchorRef} className="inline-flex">
       <Button
         {...ICON_BUTTON}
+        ref={triggerRef}
         data-testid={buttonTestId}
         aria-label={label}
         title={label}

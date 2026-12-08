@@ -4822,3 +4822,69 @@ describe('SlideStage selection bar: the set is measured again after undo and red
     expect(tracker.of('tellr:edit-measure', now)).toEqual([]);
   });
 });
+
+// ── focus after Escape closes a picker (Task 9 review) ────────────────────────
+
+describe('SlideStage selection bar: focus after Escape closes a picker (Task 9 review)', () => {
+  // A swatch click (Chrome focuses a clicked button) or a typed hex puts focus in the portalled
+  // panel. When Escape closes the panel, that focus must not fall to the page: the stage root
+  // would never see the next key there, so an armed arrow would page the slide away (spec §6.6)
+  // and ⌘Z would undo nothing (§6.9). It goes back to the picker's button, inside the stage root.
+  it.each([
+    ['the hex field', 'color-hex-input'],
+    ['a swatch', 'color-swatch-010203'],
+    ['the No fill button', 'selection-no-fill'],
+  ])('focus in %s: Escape hands it to the Fill button, so the next arrow nudges the armed set', async (_label, testId) => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    openPicker('fill');
+    const inside = inPicker('fill', testId);
+    act(() => inside.focus());
+    expect(document.activeElement).toBe(inside);
+    fireEvent.keyDown(inside, { key: 'Escape' });
+    expect(picker('fill')).toBeNull();
+    expect(document.activeElement).toBe(barButton('selection-fill'));
+
+    expect(fireEvent.keyDown(document.activeElement as Element, { key: 'ArrowRight' })).toBe(false);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), CARD_AT('1px 0px'));
+  });
+
+  it('after a pick and Escape, ⌘Z typed where focus is undoes the pick', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    openPicker('fill');
+    const field = pickerHex('fill');
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: '00A972' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(picker('fill')).toBeNull();
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    await commits.settle(0, SAVED());
+
+    expect(fireEvent.keyDown(document.activeElement as Element, { key: 'z', metaKey: true })).toBe(false);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+  });
+
+  it('Escape with focus outside the panel (on the stage root) leaves focus where it is', async () => {
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    openPicker('border');
+    act(() => stage().focus());
+    fireEvent.keyDown(stage(), { key: 'Escape' });
+    expect(picker('border')).toBeNull();
+    expect(document.activeElement).toBe(stage());
+  });
+});
