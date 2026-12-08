@@ -63,6 +63,40 @@ The server stores `{"pointed": {"slide_number": n, "labels": [...], "names": [..
 
 ---
 
+## Hand edits
+
+On an Agent deck the user can also move, resize, recolour, add, duplicate and delete boxes on the stage (see [Hand layout](slide-viewer.md#hand-layout)). The owner's rule is that hand edits are **untouchable by the AI, but the reviewers can still say what they think**: no pass of the graph may undo or rewrite one, and a reviewer may still comment on one.
+
+**The markers.** A hand edit is recognisable in the stored HTML by two attributes (`src/domain/hand_edits.py`, mirrored from `frontend/src/services/handLayout.ts`; `tests/unit/test_hand_edit_conformance.py` pins `HAND_ATTR`, `HAND_MADE_ATTR`, `HAND_EDIT_PREFIX` and `HAND_PROPERTIES` against the TypeScript):
+- `data-tellr-hand="translate width …"` on a deck element lists the inline-style properties the user set (`HAND_PROPERTIES`: `translate`, `width`, `height`, `margin-right`, `margin-bottom`, `flex`, `max-width`, `background-color`, `border-color`, `border-width`, `border-style`, `position`, `left`, `top`, `z-index`, `isolation`).
+- `data-tellr-hand-made="text|box|copy|spacer"` marks an element the user created. A spacer is the invisible placeholder a delete leaves in flow (`visibility: hidden`, the deleted element's own tag and class, no children).
+
+**The signature.** `hand_edit_signature(html)` is what "unchanged" means. `keeps_hand_edits(before, after)` is signature equality.
+- A `data-tellr-hand` element counts as its tag plus, for each property its marker names (split on HTML ASCII whitespace, de-duplicated, sorted), the **last** inline declaration's value (trimmed, whitespace collapsed, ASCII lower-cased) or "absent". Its text, class, children and unlisted declarations do not count, so a builder that rewords a moved card keeps it, and one that drops the hand declaration but leaves the marker does not.
+- A `data-tellr-hand-made` element counts as its whole canonical subtree (outermost only). Attribute order, re-indentation, whitespace inside attribute values and comments do not count; any text, child, attribute value or declaration does (`box-sizing`, `margin` and `visibility` included). Text is not trimmed.
+- A candidate that **adds** a marker or a hand-made element is not "kept" either. Values are never validated here, because a spacer's `0px` is outside the TypeScript validator's range by design. It never raises, and its walks are iterative.
+- The style text is read the way the stage writes it: split on `;` outside parentheses and quotes, with no backslash or comment handling, ASCII case-insensitive names.
+
+**The prefix and the routing.** A reviewer finding about a hand edit starts with `HAND_EDIT_PREFIX`, `Hand edit: ` (`is_hand_edit_message` is an exact, case-sensitive `startswith`; `is_hand_edit_finding` applies it to a finding). Such a finding is shown to the user and never acted on:
+- `build_reviewer_node` opens no fix for it; it is stored open, and a review with only hand-edit findings lands through the no-fix path as `surfaced`. A fix's `finding` is the first non-hand finding.
+- `rereview_committed_slides` never counts it as failing (neither the `objective` arm nor the criterion arm of the test) but still surfaces it.
+- `_review_edit_instructions` leaves its message out of the revise instruction it joins, so a hand edit never earns a revise.
+- `fix_reviewer_node`'s `still_open` ignores it, and a winning fix never marks it `fixed`.
+
+**The fixer guard.** After `strip_inter_tag_escapes`, a fixer candidate that fails `keeps_hand_edits(original_html, html)` becomes the whole original: `html`, `scripts`, speaker notes and talk track from the `fixed` entry's `original_*` fields, `changed` false and `change_summary` empty. One WARNING, `hand_edit_guard: the fix at position N changed a hand edit; keeping the original`, is logged (no slide content). The fix reviewer still runs on the restored original, so the slide lands as the original with its finding open. The guard needs no prompt, so it protects hand edits on every install.
+
+**The prompt rules.** Two Agent Definitions carry hand-edit rules, promoted into the Graph Version 1 manifest through `evals.harness.promote`:
+- **Builder.** Three bullets in EDIT MODE: keep hand-marked properties, hand-made elements and both markers unless the instruction is about them; a `Revise this slide so it no longer fails review:` instruction is never about them; a spacer is an empty placeholder, not content.
+- **Fixer.** A `HAND EDITS:` block of its own, before DECK STYLE (outside it, because that block says to skip every rule when the payload has no `deck_style`): never change a hand edit; the inline-colour rule does not apply to one; a finding only a hand edit could fix is answered with the original unchanged.
+
+The configs are `evals/configs/{builder,fixer}/hand-edits.{yaml,md}`, scored by `hand_edits_kept` (builder and fixer) and `hand_edit_attribution` (build reviewer); see `evals/README.md`.
+
+**Interim: nothing writes the prefix yet.** The build reviewer's hand-edit prompt (`evals/configs/build_reviewer/hand-edits.md`) is measured but not promoted: the packaged build reviewer is on protected assembly v1, and changing its prompt needs a deliberate migration, so `build_reviewer.py` is unchanged. Until that is decided no finding carries `Hand edit: `, and the routing above is dormant in production. A hand-set fill that trips a `rogue_colour` finding still reaches the fixer. What keeps hand edits intact meanwhile is the fixer guard (any fix that touches a hand edit is discarded) and the builder's and fixer's own rules.
+
+**Where a hand edit meets a turn.** A hand save (`PATCH /api/slides`) is refused with 409 while a turn runs, so the builder reads the stored HTML, hand edits and markers included, as for any edit. A hand edit saved after a version is folded into the latest save point (see [Save Points / Versioning](save-points-versioning.md)), so rolling back the next generation lands on it with the hand edits intact.
+
+---
+
 ## How a prompt change ships
 
 The edit-mode instructions live in the architect's and builder's Agent Definitions, so changing what they say is a prompt change, not a code change alone. The path:
@@ -83,7 +117,7 @@ A new Graph Version does not move existing conversations. Each conversation keep
 
 ## Cross-references
 
-- [Slide Viewer](slide-viewer.md) — pointing and Ask Tellr in the browser
+- [Slide Viewer](slide-viewer.md) — pointing and Ask Tellr in the browser, and [hand layout](slide-viewer.md#hand-layout)
 - [Architect stage context](architect-stage-context.md) — the Stage Slide the architect is told about
 - [Backend Overview](backend-overview.md) — prompt shipping and rollout
 - `evals/README.md` — the eval harness and promotion

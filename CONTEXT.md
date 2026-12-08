@@ -74,6 +74,22 @@ _Avoid_: Slide selection, slide context (the monolith's UI selection)
 One part of the stage slide the user pointed at, sent as `{ path, tag, label, text }`. The `path` is the dot-joined 0-based element-child indices from `<body>`, in the tree html5lib and the browser both build from `<!DOCTYPE html><body>` plus the slide's HTML, and the `tag` must match the element found there. The `label` is `Title`, `Text`, `List`, `Table`, `Chart`, `Image`, `Shape` or `Box`, and `text` is at most 80 characters (code points), with `…` added when it was cut. A request carries at most 20. When the stored slide no longer holds an element at that path with that tag, the pointer is stale and the whole slide is edited instead.
 _Avoid_: Selection, target (an Operation's target is a Slide Position)
 
+**Hand edit**:
+A change the user made by hand on the stage of an Agent deck: moving, resizing, recolouring, adding, duplicating or deleting a box. The stored HTML records it in two attributes, `data-tellr-hand` (the inline-style properties the user set on a deck element) and `data-tellr-hand-made` (an element the user created). No pass of the graph may change one: the fixer's result is discarded when it does (`keeps_hand_edits`), and the builder is told to keep them. A reviewer may still comment on one, with a finding that starts `Hand edit: `; such a finding is shown and never acted on. Hand edits fold into the latest save point and make no version of their own. See [AI slide edits](docs/technical/ai-slide-edits.md) and [Slide Viewer](docs/technical/slide-viewer.md).
+_Avoid_: Manual edit, user edit, override
+
+**Hand-made element**:
+An element the user created on the stage, marked `data-tellr-hand-made` with its kind: `text` or `box` (from Add text box and Add box), `copy` (from Duplicate) or `spacer`. Its whole subtree is protected as a hand edit. It is positioned freely (`position: absolute`) and pushes nothing aside.
+_Avoid_: Added element, custom box
+
+**Spacer**:
+The invisible, empty, hand-made element a delete leaves in place of an element in flow, so nothing around it moves. It keeps the deleted element's own tag and `class` (so a table row stays a row and a list item stays an item), is `visibility: hidden` and `aria-hidden`, holds the deleted element's footprint, and is never pointable, never read as content and never exported as a shape. An element that was not in flow (a hand-made one) leaves none.
+_Avoid_: Placeholder, gap, Pending Slide
+
+**Layout selection**:
+The Pointed elements the user chose by a layout gesture (a drag, a selection rectangle, a ⌘/Ctrl/Shift-click, or a click on a non-text element) rather than by clicking text. It arms the arrow keys to nudge the selection instead of paging, shows the selection bar (and resize handles for one element), and lasts until Escape or an empty click clears it. A text click leaves the same Pointed elements for Ask Tellr but does not arm.
+_Avoid_: Selection (alone: the monolith's UI selection), armed set
+
 **Edit instruction**:
 The `instruction` of an `update` Operation: what to change in the slide, in the user's words. When it is present and non-blank, the builder edits the slide from its stored HTML instead of rebuilding it from the plan. An `update` without one rebuilds from the plan, as releases written before it do.
 _Avoid_: Brief (the plan's description of a slide), prompt
