@@ -4888,3 +4888,70 @@ describe('SlideStage selection bar: focus after Escape closes a picker (Task 9 r
     expect(document.activeElement).toBe(stage());
   });
 });
+
+// ── Escape on a bar button (Task 9 review, I2 ruling) ─────────────────────────
+
+describe('SlideStage selection bar: Escape on a bar button clears the set (Task 9 review, I2, spec §6.6)', () => {
+  // Fill, Border, Bring to front and Send to back leave focus on their button (B12), and so does
+  // Escape out of a picker (I1). Escape there, with no picker open, clears the set as Escape on the
+  // stage root does, so arrows page again; focus goes to the stage root before the bar goes.
+  it.each([
+    'selection-fill',
+    'selection-border',
+    'selection-duplicate',
+    'selection-front',
+    'selection-back',
+    'selection-delete',
+  ])('Escape on %s: the set clears (the frame is told), the bar and Ask Tellr go, focus is on the stage root, and an arrow there is not the stage\'s', async (testId) => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const spy = vi.spyOn(win, 'postMessage');
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    const button = barButton(testId);
+    act(() => button.focus());
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(selectionBar()).toBeNull();
+    expect(askButton()).toBeNull();
+    expect(pointedPosts(spy).at(-1)).toEqual([]);
+    expect(document.activeElement).toBe(stage());
+    // Nothing selected: the arrow is not prevented (the viewer pages), and nothing moves or saves.
+    expect(fireEvent.keyDown(stage(), { key: 'ArrowRight' })).toBe(true);
+    advance(1000);
+    expect(commits.fn).not.toHaveBeenCalled();
+    expect(measurePosts(spy)).toEqual([]);
+  });
+
+  it('a pick, then Escape (the picker closes, focus on its button), then Escape again: the set clears', async () => {
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    openPicker('fill');
+    const swatch = inPicker('fill', 'color-swatch-010203');
+    act(() => swatch.focus());
+    tap(swatch);
+    fireEvent.keyDown(swatch, { key: 'Escape' });
+    expect(picker('fill')).toBeNull();
+    expect(selectionBar()).not.toBeNull();
+    const focused = document.activeElement as Element;
+    expect(focused).toBe(barButton('selection-fill'));
+    fireEvent.keyDown(focused, { key: 'Escape' });
+    expect(selectionBar()).toBeNull();
+    expect(askButton()).toBeNull();
+    expect(document.activeElement).toBe(stage());
+  });
+
+  it('Escape on the Ask Tellr button keeps its rule with the bar showing: the set is kept (Task 7, Y8)', async () => {
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    const ask = askButton()!;
+    act(() => ask.focus());
+    fireEvent.keyDown(ask, { key: 'Escape' });
+    expect(askButton()).not.toBeNull();
+    expect(selectionBar()).not.toBeNull();
+  });
+});

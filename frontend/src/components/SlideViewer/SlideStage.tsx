@@ -171,6 +171,8 @@ const BAR_GAP = 8;
 const MAX_POINTED = 20;
 /** A burst of nudges is one hand save, this long after the last (spec §6.6). */
 const HAND_SAVE_IDLE_MS = 600;
+/** The selection bar's root (SelectionBar.tsx). */
+const SELECTION_BAR_SELECTOR = '[data-testid="selection-bar"]';
 /** How long the selection rectangle's "too many" hint stays up. */
 const HINT_MS = 3000;
 /** Arrow key → nudge direction (spec §6.6): 1 slide px, or 10 with Shift. */
@@ -2214,7 +2216,7 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
     const stageEl = stageRef.current;
     const frameEl = frameRef.current;
     const askEl = stageEl?.querySelector<HTMLElement>('[data-testid="ask-tellr"]');
-    const barEl = stageEl?.querySelector<HTMLElement>('[data-testid="selection-bar"]');
+    const barEl = stageEl?.querySelector<HTMLElement>(SELECTION_BAR_SELECTOR);
     if (!stageEl || !frameEl || !askEl || !barEl) return;
     const frame = frameEl.getBoundingClientRect();
     const anchor = {
@@ -2282,6 +2284,12 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
         if (e.key === 'Escape') {
           // Y8: Escape with focus on the stage itself (after a box or the input closed) clears the set.
           if (e.target === e.currentTarget) clearPointed();
+          // Spec §6.6: so does Escape on a selection bar button (an open picker takes Escape first).
+          // Focus goes to the stage root before the bar unmounts. Other controls keep Y8's rule.
+          else if (e.target instanceof Element && e.target.closest(SELECTION_BAR_SELECTOR) !== null) {
+            stageRef.current?.focus({ preventScroll: true });
+            clearPointed();
+          }
         } else if (handKey(e) || nudge(e.key, e.shiftKey)) {
           // G11: the viewer's window listener skips a prevented key, so a nudge (or undo, delete,
           // duplicate) does not page too.
