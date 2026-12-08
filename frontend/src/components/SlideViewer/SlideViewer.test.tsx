@@ -669,7 +669,7 @@ describe('SlideViewer: hand layout keys and handLayoutTools (movable boxes Task 
 
     // Add text box reaches the stage too (its frame is the rebuilt one now).
     const now = stageFrameWin();
-    expect(now).not.toBe(win);
+    expect(now === win).toBe(false);
     const spyNow = vi.spyOn(now, 'postMessage');
     fireEvent.click(screen.getByTestId('stage-add-text'));
     expect(measures(spyNow).map((m) => m.ids)).toEqual([[]]);

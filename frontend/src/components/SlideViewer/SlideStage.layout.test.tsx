@@ -3272,7 +3272,7 @@ describe("SlideStage hand layout: a structural op's answer, and the replaced fra
     await answer(seq, [mItem(card, BOX_RECT)], old);
     expect(commits.fn).toHaveBeenCalledTimes(1);
     const now = frameWin();
-    expect(now).not.toBe(old);
+    expect(now === old).toBe(false);
     const copyId = frameId('[data-tellr-hand-made="copy"]');
     tracker.clear();
 
@@ -3352,7 +3352,7 @@ describe("SlideStage hand layout: a structural op's answer, and the replaced fra
     await ready(win);
     act(() => frame().focus());
     await undoKey(win);
-    expect(frameWin()).not.toBe(win);
+    expect(frameWin() === win).toBe(false);
     expect(document.activeElement).toBe(stage());
 
     // The chat box keeps focus.
@@ -3363,7 +3363,7 @@ describe("SlideStage hand layout: a structural op's answer, and the replaced fra
     act(() => chatInput().focus());
     await key('Delete', win);
     await answer(lastSeq(tracker.of('tellr:edit-measure', win)), [mItem(card2, BOX_RECT)], win);
-    expect(frameWin()).not.toBe(win);
+    expect(frameWin() === win).toBe(false);
     expect(document.activeElement).toBe(chatInput());
   });
 });
@@ -3718,7 +3718,7 @@ describe('SlideStage hand layout: Task 8 review pins', () => {
     expect(parseBody(commits.html(0)).querySelector('[data-tellr-hand-made="spacer"]')).not.toBeNull();
     expect(askButton()).toBeNull();
     const now = frameWin();
-    expect(now).not.toBe(win);
+    expect(now === win).toBe(false);
     await ready(now);
     expect(askButton()).toBeNull();
   });
@@ -4730,7 +4730,7 @@ describe('SlideStage selection bar: the set is measured again after undo and red
     expect(commits.fn).toHaveBeenCalledTimes(2);
     expectSlide(commits.html(1), LAYOUT_0);
     const now = frameWin();
-    expect(now).not.toBe(win);
+    expect(now === win).toBe(false);
     expect(tracker.of('tellr:edit-measure')).toEqual([]);
     await ready(now);
     const asked = tracker.of('tellr:edit-measure', now);
