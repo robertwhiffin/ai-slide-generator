@@ -176,6 +176,11 @@ const ViewerBody = forwardRef<
   // Inline text editing: the tail of the serialised save chain, whether a text box is open on the
   // stage, who is waiting for it to close, and the re-entry guards of the actions that wait.
   const pendingTextSaveRef = useRef<Promise<void> | null>(null);
+  // How many saves of each slide (by session and slide id) the chain answered `rejected`: refused by
+  // the server, or the slide found gone. A save queued before its slide's refusal was built from the
+  // copy the refusal showed to be stale, so it is dropped unsent (spec §8: a hand edit never
+  // overwrites an AI edit the stage had not loaded); saves queued after it carry the refetched deck.
+  const refusalsRef = useRef(new Map<string, number>());
   const boxOpenRef = useRef(false);
   // A format menu (size or colour) is holding the open box: no paging (see the key handler).
   const boxHeldRef = useRef(false);
@@ -517,9 +522,19 @@ const ViewerBody = forwardRef<
     return `Your edit to slide ${n} wasn't saved because the server could not accept it. Showing the latest version.`;
   };
 
-  // One text save: look the slide up by id in the latest deck, PATCH it, refresh.
+  /** The key of a slide's count in refusalsRef: the session and the slide (duplicated decks share ids). */
+  const refusalKey = (saveSessionId: string, slideId: string) => JSON.stringify([saveSessionId, slideId]);
+  const refusalsOf = (saveSessionId: string, slideId: string) =>
+    refusalsRef.current.get(refusalKey(saveSessionId, slideId)) ?? 0;
+  const noteRefusal = (saveSessionId: string, slideId: string) => {
+    refusalsRef.current.set(refusalKey(saveSessionId, slideId), refusalsOf(saveSessionId, slideId) + 1);
+  };
+
+  // One text save: look the slide up by id in the latest deck, PATCH it, refresh. `refusalsSeen` is
+  // the slide's refusal count when the save was queued.
   const saveText = async (
     slideId: string, html: string, saveSessionId: string, saveDeckKey: string, typedAt: number,
+    refusalsSeen: number,
   ): Promise<TextCommitResult> => {
     const { showToast: toast } = latestRef.current;
     // A session switch while this save waited: do not send the old deck's text to the new session.
@@ -533,8 +548,12 @@ const ViewerBody = forwardRef<
       );
       return { status: 'failed' };
     }
+    // The slide was refused (or found gone) after this save was queued: it was built from the copy
+    // that refusal showed to be stale, and the user was told then. The stage drops it.
+    if (refusalsOf(saveSessionId, slideId) !== refusalsSeen) return { status: 'rejected' };
     const index = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
     if (index === -1) {
+      noteRefusal(saveSessionId, slideId);
       toast("Your edit wasn't saved because the slide was removed.", 'error');
       return { status: 'rejected' };
     }
@@ -560,6 +579,7 @@ const ViewerBody = forwardRef<
     } catch (error) {
       const copy = refusalCopy(error instanceof ApiError ? error.status : undefined, index + 1);
       if (copy !== null) {
+        noteRefusal(saveSessionId, slideId);
         toast(copy, 'error');
         await refetch('a refused text save');
         return { status: 'rejected' };
@@ -585,10 +605,11 @@ const ViewerBody = forwardRef<
     const saveDeckKey = deckKey;
     if (!saveSessionId) return Promise.resolve({ status: 'failed' });
     const typedAt = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
+    const refusalsSeen = refusalsOf(saveSessionId, slideId);
     const previous = pendingTextSaveRef.current;
     const link = (async () => {
       if (previous) await previous.catch(() => undefined);
-      return saveText(slideId, html, saveSessionId, saveDeckKey, typedAt);
+      return saveText(slideId, html, saveSessionId, saveDeckKey, typedAt, refusalsSeen);
     })();
     const tail: Promise<void> = link
       .then(() => undefined, () => undefined)

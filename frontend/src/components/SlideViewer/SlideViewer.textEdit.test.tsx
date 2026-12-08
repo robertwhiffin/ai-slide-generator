@@ -892,11 +892,17 @@ describe('S1: text saves are serialised (T4-A1)', () => {
         await flush();
       });
 
-      // A refused or failed first save does not block the second, which goes in commit order.
-      expect(updateCalls()).toEqual([
-        [0, first, 'sess-1'],
-        [2, both, 'sess-1'],
-      ]);
+      // A saved or failed first save does not block the second, which goes in commit order. A
+      // refused one drops it: the second was built from the same slide the refusal showed to be
+      // stale (spec §8), so it never sends.
+      expect(updateCalls()).toEqual(
+        outcome === 'refuse'
+          ? [[0, first, 'sess-1']]
+          : [
+              [0, first, 'sess-1'],
+              [2, both, 'sess-1'],
+            ],
+      );
     },
   );
 
@@ -1580,5 +1586,90 @@ describe('Movable boxes Task 7: hand saves on the viewer chain (G7, G14)', () =>
       [{ path: '0.0', tag: 'h1', label: 'Title', text: 'Title 1', name: 'Title 1' }],
     ]);
     expect(api.updateSlide).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── A save queued behind a refusal of its slide is dropped (spec §6.11, §8) ─────────────────
+//
+// A save is built from the stage's copy of the slide when it is queued. A refusal (409, 423, ...)
+// shows that copy to be stale: the stage drops the slide's record and the viewer refetches. A save
+// of that slide queued before the refusal was built from the stale copy too, so sending it with the
+// refetched version would land it over the newer slide (and the fold would write it into the
+// latest save point). It answers `rejected` unsent, with no second toast. Saves queued after the
+// refusal are built from the refreshed slide and carry the refreshed version.
+describe('SlideViewer: a save queued behind a refusal of its slide is never sent', () => {
+  const agent = '<div class="slide"><h1>Agent title</h1><p>Agent body</p></div>';
+
+  it('two saves of one slide queued: the first gets a 409, the second never PATCHes', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(deckOf(['s1', agent], ['s2', H2], ['s3', H3]), 12) });
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    await editBox(TITLE, 'Stale title', win); // in flight
+    await editBox(BODY, 'Stale body', win); // queued behind it, built from the same stale slide
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'Stale title'), 'sess-1', 7]]);
+
+    await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+    expect(sentCalls()).toHaveLength(1);
+    expect(screen.getByText(BUSY(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    expect(v.spies.onSlideChange.mock.calls[0][0].slides[0].html).toBe(agent);
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+
+    // A save made after the refusal, on the refreshed slide, goes with the refreshed version.
+    await editBox(TITLE, 'Fresh title', frameWin());
+    expect(sentCalls()).toEqual([
+      [0, withTitle(H1, 1, 'Stale title'), 'sess-1', 7],
+      [0, agent.replace('Agent title', 'Fresh title'), 'sess-1', 12],
+    ]);
+    await server.resolve(1);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  it('a 423 drops the queued save of that slide too', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    await editBox(TITLE, 'T-a', win);
+    await editBox(BODY, 'B-a', win);
+    await server.reject(0, new ApiError(423, 'Session is locked'));
+    expect(sentCalls()).toHaveLength(1);
+    expect(screen.getByText(LOCKED(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it('a refusal of another slide drops nothing', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    mount({ deck: withVersion(DECK(), 7) });
+    await editBox(TITLE, 'Slide one title', frameWin()); // in flight
+    goToSlide(2);
+    await editBox(TITLE, 'Slide two title', frameWin()); // queued, another slide
+    server.setVersion('sess-1', 9);
+    await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+
+    expect(sentCalls()).toEqual([
+      [0, withTitle(H1, 1, 'Slide one title'), 'sess-1', 7],
+      [1, withTitle(H2, 2, 'Slide two title'), 'sess-1', 9],
+    ]);
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it('a slide found gone tells the user once, and its other queued save is dropped silently', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    await editBox(TITLE, 'Slide two title', frameWin()); // in flight
+    goToSlide(1);
+    const win = frameWin();
+    await editBox(TITLE, 'Orphan title', win); // queued
+    await editBox(BODY, 'Orphan body', win); // queued
+    // Another editor deletes slide 1 before either queued save goes.
+    v.set({ deck: deckOf(['s2', H2], ['s3', H3]) });
+    await server.resolve(0);
+
+    expect(sentCalls()).toHaveLength(1);
+    expect(screen.getAllByText(GONE)).toHaveLength(1);
+    expect(toasts()).toHaveLength(1);
   });
 });
