@@ -495,10 +495,16 @@ interface SaveTicket {
 }
 
 /** Enough of a save to tell which units of which slide it wrote, from which record, and when it was sent. */
-type SaveCover = Pick<SaveTicket, 'seq' | 'slideId' | 'record'> & { units: readonly string[] };
+type SaveCover = Pick<SaveTicket, 'seq' | 'slideId' | 'record'> & { units: readonly string[]; whole: boolean };
 
 function coverOf(save: SaveTicket): SaveCover {
-  return { seq: save.seq, slideId: save.slideId, record: save.record, units: [...save.unitEdits.keys()] };
+  return {
+    seq: save.seq,
+    slideId: save.slideId,
+    record: save.record,
+    units: [...save.unitEdits.keys()],
+    whole: save.whole === true,
+  };
 }
 
 /**
@@ -509,6 +515,22 @@ function storedLater(failure: SaveTicket, saves: Iterable<SaveCover>): boolean {
   if (failure.record === null) return false;
   for (const save of saves) {
     if (save.slideId === failure.slideId && save.seq > failure.seq && save.record === failure.record) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a whole-record save (a hand save, an undo or a redo) sent from the same record after the
+ * text save `failure` is among `saves`. It carried that record's whole slide, every box committed on
+ * it, so the failed text with it, or the slide an undo went back to: nothing of the failure is left
+ * to retry, even when the record no longer lists the failed box among its unit edits.
+ */
+function wholeLater(failure: SaveTicket, saves: Iterable<SaveCover>): boolean {
+  if (failure.record === null) return false;
+  for (const save of saves) {
+    if (save.whole && save.slideId === failure.slideId && save.seq > failure.seq && save.record === failure.record) {
+      return true;
+    }
   }
   return false;
 }
@@ -658,16 +680,19 @@ function useSaveStatus() {
         // stored every unit this one edited, and then there is nothing to retry. U13: a
         // whole-record save is stored only by a later one from the same record.
         const left = uncovered(save, succeededRef.current);
-        const outstanding = save.whole ? !storedLater(save, succeededRef.current) : left.size > 0;
+        const outstanding = save.whole
+          ? !storedLater(save, succeededRef.current)
+          : left.size > 0 && !wholeLater(save, succeededRef.current);
         if (outstanding) setFailure(save.slideId, { ...save, unitEdits: left });
       }
     } else if (status === 'saved' && current?.whole) {
       // U13: only a later save from the same record carried the failed hand change.
       if (storedLater(current, [coverOf(save)])) setFailure(save.slideId, null);
     } else if (status === 'saved' && current) {
-      // A partial cover drops those units from the failure; a full cover clears it.
+      // A partial cover drops those units from the failure; a full cover clears it, and so does a
+      // later whole-record save from the same record.
       const left = uncovered(current, [coverOf(save)]);
-      if (left.size === 0) setFailure(save.slideId, null);
+      if (left.size === 0 || wholeLater(current, [coverOf(save)])) setFailure(save.slideId, null);
       else if (left.size < current.unitEdits.size) {
         setFailure(save.slideId, { ...current, unitEdits: left });
       }
@@ -1373,9 +1398,16 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
    * The stage root takes focus as the frame goes (a removed frame would drop it to the body), unless
    * a field outside the stage (the chat box) holds it, so the next arrow, Delete or ⌘Z reaches the
    * stage. An earlier op's result selection was for the frame this one replaces, so it is dropped.
+   * The record keeps only the unit edits `html` still carries (Retry rebases them onto a rebuilt
+   * slide, so an undone text edit, or one in a deleted box, must not come back through it).
    */
   const rebuildSlide = (rec: LiveRecord, html: string) => {
     rec.annotatedHtml = annotateEditableUnits(html).html;
+    for (const [key, edit] of Array.from(rec.unitEdits)) {
+      const unit = unitAtKey(rec.annotatedHtml, key);
+      const merged = unit === null ? null : mergeUnitEdit(rec.annotatedHtml, unit.id, edit.raw);
+      if (merged === null || merged.changed) rec.unitEdits.delete(key);
+    }
     rec.frameHtml = rec.pointed ? annotatePointables(rec.annotatedHtml).html : rec.annotatedHtml;
     rec.srcDoc = stageDocument(rec.frameHtml, rec, true);
     resultRef.current = null;

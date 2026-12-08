@@ -5083,3 +5083,76 @@ describe("SlideStage hand layout: Retry of a hand save whose record was rebuilt 
     expect(commits.fn).toHaveBeenCalledTimes(2);
   });
 });
+
+// ── an undone text edit stays undone through Retry, and its saved undo settles it ──────────
+
+describe('SlideStage hand layout: an undone text edit does not come back through Retry', () => {
+  it('after ⌘Z undoes a text commit, a Retry after a rebuild never resends that text', async () => {
+    const onRetryConflict = vi.fn<(slideId: string) => void>();
+    const { commits, update } = renderLayout({ onRetryConflict });
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().h1, win);
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await commits.settle(0, SAVED());
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+    await commits.settle(1, SAVED());
+
+    // A later hand save fails; then the AI changes another part of the slide.
+    const now = frameWin();
+    await ready(now);
+    await change([{ pointId: frameId('.card'), styles: { translate: '13px -3px' } }], now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expect(commits.html(2)).not.toContain('New title');
+    await commits.settle(2, { status: 'failed' });
+    const AI_CARD = LAYOUT_0.replace('Up 4% on slide', 'Up 9% on slide');
+    update({ slides: deck({ 'slide-0': AI_CARD }) });
+    await ready(frameWin());
+
+    fireEvent.click(screen.getByTestId('stage-edit-retry'));
+    // The undone title is not on the slide, so Retry has nothing of it to put back.
+    for (const [, html] of commits.fn.mock.calls.slice(3)) expect(html).not.toContain('New title');
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expect(onRetryConflict).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed text commit, then ⌘Z saved: the chip shows Saved and offers no Retry', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().h1, win);
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await commits.settle(0, { status: 'failed' });
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Not saved');
+
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+    await commits.settle(1, SAVED());
+    // The undo's save carried the whole slide the user went back to: nothing is left to retry.
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Saved');
+    expect(screen.queryByTestId('stage-edit-retry')).toBeNull();
+  });
+
+  it('the same when the text save fails only after the undo was saved (answers out of order)', async () => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().h1, win);
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await commits.settle(1, SAVED());
+    await commits.settle(0, { status: 'failed' });
+    expect(screen.getByTestId('stage-edit-status')).toHaveTextContent('Saved');
+    expect(screen.queryByTestId('stage-edit-retry')).toBeNull();
+  });
+});
