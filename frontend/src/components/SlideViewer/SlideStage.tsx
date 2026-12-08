@@ -35,6 +35,7 @@ import {
   deleteElements,
   duplicateElements,
   handAttrOf,
+  holdsChart,
   readHandStyles,
   setHandStyles,
   slideRootRef,
@@ -58,6 +59,7 @@ import {
   type PointedElement,
 } from '../../services/pointing';
 import { FormatBar } from './FormatBar';
+import { SelectionBar } from './SelectionBar';
 import { AskTellr } from './AskTellr';
 import {
   addedRect,
@@ -66,6 +68,8 @@ import {
   nudgeStep,
   outermost,
   parseTranslate,
+  placeSelectionBar,
+  sharedHandColor,
   unitPlace,
   type KeyPress,
   type UnitPlace,
@@ -431,6 +435,7 @@ function runStructuralOp(
 interface HandOps extends SlideStageHandle {
   finishOp(rec: LiveRecord, op: StructuralOp, items: Measured[], root: RootMeasured): void;
   finishStack(rec: LiveRecord, moved: PointItem[], to: 'front' | 'back', items: Measured[]): void;
+  finishBorder(rec: LiveRecord, hex: string, items: Measured[]): void;
 }
 
 function removeOne(list: string[], value: string): void {
@@ -811,6 +816,9 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
   // The slide whose Ask Tellr input is open (null: the button, or nothing).
   const [askOpenFor, setAskOpenFor] = useState<string | null>(null);
   const [askPos, setAskPos] = useState<{ top: number; left: number } | null>(null);
+  const [selectionBarPos, setSelectionBarPos] = useState<{ top: number; left: number } | null>(null);
+  /** B13: the record an undo or redo rebuilt; its next edit-ready re-measures the set. */
+  const remeasureRef = useRef<LiveRecord | null>(null);
   const seqRef = useRef(0);
   const [session, setSession] = useState<EditSession | null>(null);
   // The bridge has answered tellr:edit-hold for the open box: the menus' fields may take focus.
@@ -991,6 +999,8 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
     if (record !== recordRef.current && sessionRef.current) sessionRef.current.detached = true;
     // U11: another record on screen first drops an op's result selection.
     if (resultRef.current !== null && resultRef.current.record !== record) resultRef.current = null;
+    // B13: likewise an undo's or redo's re-measure mark.
+    if (remeasureRef.current !== null && remeasureRef.current !== record) remeasureRef.current = null;
     recordRef.current = record;
     // S13.1: forget slides that left the deck.
     const ids = new Set(slides.map((s) => s.slide_id));
@@ -1030,6 +1040,7 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
       win?.postMessage({ type: 'tellr:edit-layout', enabled: false, scale } satisfies ParentToBridge, '*');
       void handRef.current.flush();
       resultRef.current = null; // U11: an op's result selection is dropped too
+      remeasureRef.current = null; // B13
     } else if (layoutMode && was.on && was.scale !== scale && win !== null && win === layoutReadyRef.current) {
       win.postMessage({ type: 'tellr:edit-layout', enabled: true, scale } satisfies ParentToBridge, '*');
     }
@@ -1388,6 +1399,7 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
     from.pop();
     (direction === 'undo' ? history.redo : history.undo).push(entry);
     rebuildSlide(live, restored);
+    remeasureRef.current = live; // B13: the rebuilt frame's rects are not the old ones
     void sendHandSave(live, false);
   };
 
@@ -1836,7 +1848,72 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
     applyHand(rec.slideId, changes, 'now');
   };
 
-  handOpsRef.current = { add, duplicateSelection, deleteSelection, stackSelection, finishOp, finishStack };
+  // ── hand layout: the selection bar's fill and border ──
+
+  /** B5: the live record and its set while the selection bar shows (no box, no Ask input open). */
+  const barLive = () => {
+    const sel = selectionLive();
+    return sel && askOpenFor !== sel.live.slideId ? sel : null;
+  };
+
+  /** B7: every item of the set takes `value` as its fill; the burst saves once, 600 ms after the last pick. */
+  const fillSelection = (value: string) => {
+    const sel = barLive();
+    if (!sel) return;
+    const changes = sel.items.map(
+      (item): HandChange => ({ target: targetOf(item), styles: { 'background-color': value }, pointId: item.id }),
+    );
+    if (applyHand(sel.live.slideId, changes, 'coalesce')) bumpPointed((n) => n + 1);
+  };
+
+  /**
+   * B8: `none` removes the border of every item. A colour first measures the set, so an item with
+   * no visible border also gets 1 px solid (a colour on a border of width 0 or style none shows nothing).
+   */
+  const borderSelection = (value: string) => {
+    const sel = barLive();
+    if (!sel) return;
+    if (value === 'none') {
+      const changes = sel.items.map(
+        (item): HandChange => ({ target: targetOf(item), styles: { 'border-style': 'none' }, pointId: item.id }),
+      );
+      if (applyHand(sel.live.slideId, changes, 'coalesce')) bumpPointed((n) => n + 1);
+      return;
+    }
+    measure(
+      sel.items.map((i) => i.id),
+      (items) => handOpsRef.current?.finishBorder(sel.live, value, items),
+    );
+  };
+
+  const finishBorder = (rec: LiveRecord, hex: string, measuredItems: Measured[]) => {
+    const sel = barLive();
+    if (!sel || sel.live !== rec) return;
+    const byId = new Map(measuredItems.map((m) => [m.pointId, m]));
+    if (sel.items.some((item) => !byId.has(item.id))) return;
+    const changes = sel.items.map((item): HandChange => {
+      const border = byId.get(item.id)!.border;
+      const invisible = border.style === 'none' || border.width === 0;
+      return {
+        target: targetOf(item),
+        styles: invisible
+          ? { 'border-color': hex, 'border-width': '1px', 'border-style': 'solid' }
+          : { 'border-color': hex },
+        pointId: item.id,
+      };
+    });
+    if (applyHand(rec.slideId, changes, 'coalesce')) bumpPointed((n) => n + 1);
+  };
+
+  handOpsRef.current = {
+    add,
+    duplicateSelection,
+    deleteSelection,
+    stackSelection,
+    finishOp,
+    finishStack,
+    finishBorder,
+  };
 
   // ── bridge messages ──
 
@@ -2010,6 +2087,12 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
           remapPointed(live);
           // U11: a structural op's rebuilt frame then selects its result.
           selectResult(live, frameWin);
+          // B13: after an undo or redo the set sits where the restored slide puts it.
+          if (remeasureRef.current === live && layoutMode) {
+            remeasureRef.current = null;
+            const ids = (pointedRef.current.get(live.slideId) ?? []).map((i) => i.id);
+            if (ids.length > 0) measure(ids, (items) => takeRects(live.slideId, items));
+          }
         }
         break;
       }
@@ -2112,6 +2195,55 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
     setAskPos((p) => (p && p.top === pos.top && p.left === pos.left ? p : pos));
   }, [askRect, askOpen, scale]);
 
+  // ── selection bar (B5, B6a) ──
+
+  // B5: layout mode, the live pointing record, a non-empty set, no box and no Ask input open.
+  const barItems = layoutMode && record?.pointed && !isBoxOpen(session, record) && !askOpen ? askItems : undefined;
+  const barShown = barItems !== undefined && barItems.length > 0;
+  // A different set (or slide) is a new bar, so an open picker closes; a nudge or a pick is not.
+  const barKey = barShown ? `${record?.slideId}:${barItems.map((i) => i.id).join(' ')}` : '';
+
+  // B6a, B6, measured after render: the Ask control's rect (its own placement ran first), the
+  // element it is placed against (the set's last item, in viewport px as placeAsk puts it) and the
+  // bar's size decide where it goes. The closed Ask control has a fixed size, so its position, the
+  // set (replaced, never mutated, whenever its ids or rects change: Y4, so the anchor too) and the
+  // scale are everything that can move it.
+  useLayoutEffect(() => {
+    const last = barItems?.at(-1)?.rect;
+    if (!barShown || !last) return;
+    const stageEl = stageRef.current;
+    const frameEl = frameRef.current;
+    const askEl = stageEl?.querySelector<HTMLElement>('[data-testid="ask-tellr"]');
+    const barEl = stageEl?.querySelector<HTMLElement>('[data-testid="selection-bar"]');
+    if (!stageEl || !frameEl || !askEl || !barEl) return;
+    const frame = frameEl.getBoundingClientRect();
+    const anchor = {
+      left: frame.left + last.x * scale,
+      top: frame.top + last.y * scale,
+      width: last.width * scale,
+      height: last.height * scale,
+    };
+    const pos = placeSelectionBar(
+      askEl.getBoundingClientRect(),
+      stageEl.getBoundingClientRect(),
+      barEl.getBoundingClientRect(),
+      anchor,
+    );
+    setSelectionBarPos((p) => (p && p.top === pos.top && p.left === pos.left ? p : pos));
+  }, [barShown, barItems, askPos?.top, askPos?.left, scale]);
+
+  // B9, B10: what the bar shows, read from the stored slide. Each read parses it, so they run only
+  // when the stored slide or the set changes (a set is replaced, never mutated: Y4).
+  const barHtml = barShown && record ? record.annotatedHtml : null;
+  const { barFill, barBorder, barCanDuplicate } = useMemo(() => {
+    if (barHtml === null || !barItems) return { barFill: null, barBorder: null, barCanDuplicate: true };
+    const targets = barItems.map(targetOf);
+    return {
+      barFill: sharedHandColor(barHtml, targets, 'background-color'),
+      barBorder: sharedHandColor(barHtml, targets, 'border-color'),
+      barCanDuplicate: !holdsChart(barHtml, targets),
+    };
+  }, [barHtml, barItems]);
 
   // The deck's colours as picker swatches: its CSS plus the slide on stage.
   const swatches = useMemo(() => deckSwatches(css, slide?.html ?? ''), [css, slide?.html]);
@@ -2251,6 +2383,24 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
             stageRef.current?.focus();
           }}
           onSend={sendAsk}
+        />
+      )}
+
+      {barShown && (
+        <SelectionBar
+          key={barKey}
+          top={selectionBarPos?.top ?? 0}
+          left={selectionBarPos?.left ?? 0}
+          swatches={swatches}
+          fill={barFill}
+          border={barBorder}
+          canDuplicate={barCanDuplicate}
+          onFill={fillSelection}
+          onBorder={borderSelection}
+          onDuplicate={duplicateSelection}
+          onFront={() => stackSelection('front')}
+          onBack={() => stackSelection('back')}
+          onDelete={deleteSelection}
         />
       )}
 

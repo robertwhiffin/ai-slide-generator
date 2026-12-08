@@ -599,6 +599,18 @@ function holdsCanvas(el: Element): boolean {
   return tagOf(el) === 'canvas' || el.querySelector('canvas') !== null;
 }
 
+/**
+ * True when any target is or holds a canvas (a chart), by the rule `duplicateElements` refuses on.
+ * A target that names nothing is ignored. The selection bar disables Duplicate on it.
+ */
+export function holdsChart(html: string, targets: readonly ElementRef[]): boolean {
+  const body = parseBody(html);
+  return targets.some((t) => {
+    const el = resolveRef(body, t);
+    return el !== null && holdsCanvas(el);
+  });
+}
+
 /** Declarations of these properties never survive on a copy: it is positioned afresh. */
 function isLayoutProperty(name: string): boolean {
   return (

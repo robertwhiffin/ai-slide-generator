@@ -29,6 +29,7 @@ import { ViewerProvider } from '../../contexts/ViewerContext';
 import { annotateEditableUnits, EDIT_ID_ATTR, stripEditAnnotations } from '../../services/inlineEdit';
 import { annotatePointables, describePoint, POINT_ID_ATTR, type PointedElement } from '../../services/pointing';
 import type { Slide } from '../../types/slide';
+import { deckSwatches } from '../../services/textStyle';
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
@@ -3762,5 +3763,1062 @@ describe('SlideStage hand layout: Task 8 review pins', () => {
     await undoKey(now);
     expect(commits.fn).toHaveBeenCalledTimes(3);
     expectSlide(commits.html(2), AI_SLIDE);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Task 9: the selection bar.
+//
+// Contract, later sources overriding earlier ones: spec §4, §6.6–§6.9, §6.11; PLAN-CORRECTIONS C30,
+// C32 and the Task 3–8 addenda; task-9-brief.md (copy, test ids, props); the Task 9 supervisor
+// rulings B1–B16 (task-9-context.md). Each test names the ruling it pins; the brief's three stage
+// tests carry the brief's names.
+//
+// The bar is found by its test ids (B2, B3); its pickers are portalled to the body. Fill and border
+// are judged by the frame sync they post (tellr:edit-apply), the frame measures they ask for
+// (tellr:edit-measure, answered with tellr:edit-measured) and what onCommitText receives, parsed,
+// each target's style text and marker spelled out (Addendum (Task 3)). The deck's swatches are what
+// deckSwatches finds: CSS's rgb(1, 2, 3) (#010203), then black and white.
+// ═════════════════════════════════════════════════════════════════════════════
+
+type Which = 'fill' | 'border';
+
+const selectionBar = () => screen.queryByTestId('selection-bar');
+function mustBar(): HTMLElement {
+  const b = selectionBar();
+  if (!b) throw new Error('no selection bar on the stage');
+  return b;
+}
+function barButton(testId: string): HTMLButtonElement {
+  const el = mustBar().querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`);
+  if (!el) throw new Error(`the selection bar has no ${testId}`);
+  return el;
+}
+const picker = (which: Which) => screen.queryByTestId(`selection-${which}-menu`);
+
+/** A full pointer click on a control of the page (the bar's buttons, a picker's swatches). */
+function tap(el: Element) {
+  fireEvent.pointerDown(el, { button: 0 });
+  fireEvent.mouseDown(el);
+  fireEvent.pointerUp(el, { button: 0 });
+  fireEvent.mouseUp(el);
+  fireEvent.click(el);
+}
+
+function openPicker(which: Which): HTMLElement {
+  tap(barButton(`selection-${which}`));
+  const panel = picker(which);
+  if (!panel) throw new Error(`the bar's ${which} button opened no picker`);
+  return panel;
+}
+
+function inPicker(which: Which, testId: string): HTMLElement {
+  const panel = picker(which);
+  if (!panel) throw new Error(`no ${which} picker is open`);
+  const el = panel.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+  if (!el) throw new Error(`the ${which} picker has no ${testId}`);
+  return el;
+}
+/** Picks a swatch of the open picker. */
+const pick = (which: Which, hex: string) => tap(inPicker(which, `color-swatch-${hex.slice(1)}`));
+const pickerHex = (which: Which) => inPicker(which, 'color-hex-input') as HTMLInputElement;
+
+/** A list of edit-apply items, sorted as applyItems sorts a posted one. */
+const sortedItems = (items: ApplyItem[]) => applyItems({ items });
+
+/** The point id the stage gives `selector`'s element of `html` when it points (for stages whose srcdoc has none). */
+function pointIdIn(html: string, selector: string, index = 0): string {
+  const frameCopy = annotatePointables(annotateEditableUnits(html).html).html;
+  const id = parseBody(frameCopy).querySelectorAll(selector)[index]?.getAttribute(POINT_ID_ATTR);
+  if (id == null) throw new Error(`no ${POINT_ID_ATTR} on ${selector} [${index}]`);
+  return id;
+}
+
+// ── fixtures (Task 9) ─────────────────────────────────────────────────────────
+
+const CARD2 = (style: string, hand: string): HandEdit => ({ sel: '.card', i: 1, style, hand });
+const NORTH_H3 = (style: string, hand: string): HandEdit => ({ sel: '.card h3', i: 0, style, hand });
+
+/**
+ * B10: both cards share a hand fill (#ff3621) and a hand border colour (#1b3139); the South h3 has a
+ * hand fill of its own (#1b3139); the logo's fill (#ff3621) is the deck's own, unmarked.
+ */
+const FILLED = withHand(LAYOUT_0, [
+  CARD('padding:12px; background-color: #ff3621; border-color: #1b3139', 'background-color border-color'),
+  CARD2('background-color: #ff3621; border-color: #1b3139', 'background-color border-color'),
+  { sel: '.card h3', i: 1, style: 'background-color: #1b3139', hand: 'background-color' },
+  { sel: 'img.logo', style: 'background-color: #ff3621', hand: null },
+]);
+
+/** LAYOUT_0 reworded by an AI turn: the same shape, so every path and point id is as before. */
+const REWORDED = LAYOUT_0.replace('Quarterly review', 'Quarterly review, reworded');
+
+/** The title as the frame measures it in the B11 tests. */
+const H1_RECT: Rect = { x: 40, y: 30, width: 600, height: 60 };
+
+describe('SlideStage selection bar: fixtures', () => {
+  it('fixture sanity: the Task 9 slides round-trip, REWORDED keeps every path, and the decks offer the swatches the tests pick', () => {
+    for (const html of [FILLED, REWORDED]) {
+      expect(stripEditAnnotations(annotateEditableUnits(html).html)).toBe(html);
+    }
+    for (const selector of ['h1', '.card', '.card h3', 'li']) {
+      expect(pointIdIn(REWORDED, selector), selector).toBe(pointIdIn(LAYOUT_0, selector));
+    }
+    for (const html of [LAYOUT_0, FILLED]) {
+      expect(deckSwatches(CSS, html)).toEqual(expect.arrayContaining(['#010203', '#000000', '#ffffff']));
+    }
+  });
+});
+
+// ── when the bar shows (brief, B5) ────────────────────────────────────────────
+
+describe('SlideStage selection bar: when it shows (B5)', () => {
+  it('shows for a box, a rectangle, and a text click left after typing (not armed); never with nothing selected; it sits inside the stage root', async () => {
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, h1, li2 } = layoutIds();
+    expect(selectionBar()).toBeNull();
+
+    await point(card, win, { rect: BOX_RECT });
+    expect(stage().contains(mustBar())).toBe(true);
+    await key('Escape', win);
+    expect(selectionBar()).toBeNull();
+
+    await marquee([card, li2], win);
+    expect(selectionBar()).not.toBeNull();
+    await point(null, win);
+    expect(selectionBar()).toBeNull();
+
+    // A text click: no bar while its box is open; typed and left, its set (not armed) shows the bar.
+    await point(h1, win);
+    await start(TITLE, 'text', win);
+    expect(selectionBar()).toBeNull();
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(selectionBar()).not.toBeNull();
+    // Not armed, so an arrow pages: the bar does not need arming.
+    await key('ArrowRight', win);
+    expect(position()).toHaveTextContent('2 / 3');
+    // The next slide has nothing selected; back on the first, its set (kept) shows the bar again.
+    expect(selectionBar()).toBeNull();
+    prevSlide();
+    expect(selectionBar()).not.toBeNull();
+  });
+
+  it('the bar hides while a box is open or the Ask input is open', async () => {
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, h1 } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    expect(selectionBar()).not.toBeNull();
+
+    // A box open elsewhere on the slide (the title's), the card still selected: no bar.
+    await start(TITLE, 'text', win);
+    expect(askButton()).not.toBeNull();
+    expect(selectionBar()).toBeNull();
+    await end(TITLE, win);
+    expect(selectionBar()).not.toBeNull();
+
+    // The selected text's own box open: no bar.
+    await point(h1, win);
+    await start(TITLE, 'text', win);
+    expect(selectionBar()).toBeNull();
+    await end(TITLE, win);
+    expect(selectionBar()).not.toBeNull();
+
+    // The Ask Tellr input open: no bar; closed again, the bar is back.
+    const input = openAsk();
+    expect(selectionBar()).toBeNull();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(askInput()).toBeNull();
+    expect(selectionBar()).not.toBeNull();
+  });
+
+  it.each([
+    ['layoutTools false', { layoutTools: false }],
+    ['layoutTools omitted', { layoutTools: undefined }],
+    ['no onAsk', { onAsk: undefined }],
+    ['not editable', { editable: false }],
+    ['no onCommitText', { onCommitText: undefined }],
+  ] as const)('with layout mode off (%s) no bar shows, whatever is pointed at (B1, B5)', async (_label, props) => {
+    renderLayout(props);
+    const win = frameWin();
+    await ready(win);
+    const card = pointIdIn(LAYOUT_0, '.card');
+    await point(card, win, { rect: BOX_RECT });
+    await marquee([card], win);
+    expect(selectionBar()).toBeNull();
+    expect(picker('fill')).toBeNull();
+  });
+
+  it('layout mode turning off hides the bar and its picker, the set kept for Ask Tellr; on again, the bar is back; editing switched off hides it too (B5)', async () => {
+    const { update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    openPicker('fill');
+    update({ layoutTools: false });
+    expect(selectionBar()).toBeNull();
+    expect(picker('fill')).toBeNull();
+    expect(askButton()).not.toBeNull();
+    update({ layoutTools: true });
+    expect(selectionBar()).not.toBeNull();
+    update({ editable: false });
+    expect(selectionBar()).toBeNull();
+  });
+});
+
+// ── where the bar sits (B6a, B6) ──────────────────────────────────────────────
+
+describe('SlideStage selection bar: placement (B6a, B6)', () => {
+  type Box = { left: number; top: number; width: number; height: number };
+  /**
+   * The fit box is 500 x 281.25, so the scale is 500 / 1280 (exact in binary), close to the ask-tellr e2e
+   * stage's ≈ 0.39. The frame (the slide on screen) has this viewport box.
+   */
+  const SCALE = 500 / 1280;
+  const FRAME: Box = { left: 760, top: 150, width: 500, height: 281.25 };
+  const STAGE_TALL: Box = { left: 740, top: 40, width: 540, height: 640 };
+  const STAGE_SHORT: Box = { left: 740, top: 40, width: 540, height: 250 };
+  const BAR_SIZE = { width: 208, height: 38 };
+  /** A line of text (slide px): on screen its top is 150 + 156 x SCALE = 210.94. */
+  const LINE: Rect = { x: 0, y: 156, width: 1280, height: 18 };
+  /** A box near the slide's foot (slide px): on screen its top is 150 + 600 x SCALE = 384.38. */
+  const LOW: Rect = { x: 0, y: 600, width: 600, height: 60 };
+  /** The Ask control below LINE (where placeAsk puts it), and one above LOW. */
+  const ASK_UNDER_LINE: Box = { left: 760, top: 226, width: 97, height: 36 };
+  const ASK_OVER_LOW: Box = { left: 760, top: 340, width: 97, height: 36 };
+  /** The centre of the line under the pointed one, where the ask-tellr e2e spec ⌘/Ctrl-clicks next (B6a). */
+  const NEXT_LINE_CENTRE = { x: 1020, y: 235 };
+
+  /**
+   * Viewport rects: the stage root; the frame and the fit box holding it (so the stage's scale is SCALE);
+   * the Ask Tellr control and its button; the bar (208 x 38). Everything else is zero.
+   */
+  function stubRects(stageBox: Box, ask: Box) {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const id = this.getAttribute('data-testid');
+      const holdsFrame =
+        id !== 'slide-stage' &&
+        this.closest('[data-testid="slide-stage"]') !== null &&
+        this.querySelector('[data-testid="slide-stage-frame"]') !== null;
+      const r: Box =
+        id === 'slide-stage'
+          ? stageBox
+          : id === 'slide-stage-frame' || holdsFrame
+            ? FRAME
+            : id === 'ask-tellr' || id === 'ask-tellr-button'
+              ? ask
+              : id === 'selection-bar'
+                ? { left: 0, top: 0, ...BAR_SIZE }
+                : { left: 0, top: 0, width: 0, height: 0 };
+      return { ...r, x: r.left, y: r.top, right: r.left + r.width, bottom: r.top + r.height, toJSON: () => r } as DOMRect;
+    });
+  }
+
+  function expectBarAt(want: { top: number; left: number }) {
+    expect(mustBar().style.top).toBe(`${want.top}px`);
+    expect(mustBar().style.left).toBe(`${want.left}px`);
+  }
+  /** The bar's viewport box, from its inline top and left in the stage root. */
+  function barOnScreen(stageBox: Box): Box {
+    const b = mustBar();
+    return { left: stageBox.left + parseFloat(b.style.left), top: stageBox.top + parseFloat(b.style.top), ...BAR_SIZE };
+  }
+  const contains = (box: Box, p: { x: number; y: number }) =>
+    p.x >= box.left && p.x <= box.left + box.width && p.y >= box.top && p.y <= box.top + box.height;
+
+  it('under the Ask control when it sits below the selection, at its left: the line under the selection stays clickable; when the selection moves below the Ask control, the bar goes over it', async () => {
+    useClock();
+    stubRects(STAGE_TALL, ASK_UNDER_LINE);
+    renderLayout();
+    expect(frame().style.transform).toBe(`scale(${SCALE})`);
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().h1, win, { rect: LINE });
+    // (226 + 36) - 40 + 8, and 760 - 740.
+    expectBarAt({ top: 230, left: 20 });
+    const box = barOnScreen(STAGE_TALL);
+    expect(box.top).toBeGreaterThanOrEqual(ASK_UNDER_LINE.top + ASK_UNDER_LINE.height);
+    // B6 put the bar at (865, 226), over the next line's centre; it is clear of it now.
+    expect(contains(box, NEXT_LINE_CENTRE)).toBe(false);
+
+    // Four Shift-nudges move the line 40 slide px down: on screen its top (226.56) passes the Ask
+    // control's (226), so the Ask control is above it and the bar goes over it: 226 - 40 - 8 - 38.
+    for (let i = 0; i < 4; i++) await key('ArrowDown', win, { shift: true });
+    expectBarAt({ top: 140, left: 20 });
+  });
+
+  it('over the Ask control when it sits above the selection; the anchor is the last item, scaled and offset by the frame', async () => {
+    stubRects(STAGE_TALL, ASK_OVER_LOW);
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { h1, card } = layoutIds();
+    await point(h1, win, { rect: LINE });
+    await additive(card, win, LOW);
+    // The card (the last item) is on screen at top 384.38, below the Ask control: 340 - 40 - 8 - 38.
+    expectBarAt({ top: 254, left: 20 });
+    expect(barOnScreen(STAGE_TALL).top + BAR_SIZE.height).toBeLessThanOrEqual(ASK_OVER_LOW.top);
+  });
+
+  it.each([
+    ['right of it', ASK_UNDER_LINE, { top: 186, left: 125 }],
+    ['flipped left of it when the right has no room', { left: 1150, top: 226, width: 97, height: 36 }, { top: 186, left: 194 }],
+  ])("beside the Ask control, at its top (B6), when the far side has no room: %s", async (_label, ask, want) => {
+    // Under the Ask control would end at 230 + 38 = 268, past the short stage's 250.
+    stubRects(STAGE_SHORT, ask);
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().h1, win, { rect: LINE });
+    expectBarAt(want);
+  });
+});
+
+// ── Fill (brief, B7) ──────────────────────────────────────────────────────────
+
+describe('SlideStage selection bar: Fill (B7)', () => {
+  it('fill applies to every selected element with one save', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, northH3, card2 } = layoutIds();
+    // Every item, the card's own h3 (inside a selected item) included.
+    await point(card, win, { rect: BOX_RECT });
+    await additive(northH3, win);
+    await additive(card2, win);
+    const spy = vi.spyOn(win, 'postMessage');
+    openPicker('fill');
+    expect(applyPosts(spy)).toEqual([]);
+
+    const filled = (hex: string) =>
+      sortedItems([
+        { pointId: card, style: `padding:12px; background-color: ${hex}`, hand: 'background-color' },
+        { pointId: northH3, style: `background-color: ${hex}`, hand: 'background-color' },
+        { pointId: card2, style: `background-color: ${hex}`, hand: 'background-color' },
+      ]);
+    pick('fill', '#010203');
+    expect(applyPosts(spy)).toHaveLength(1);
+    expect(applyItems(applyPosts(spy)[0])).toEqual(filled('#010203'));
+    expect(applyPosts(spy)[0].root).toBeUndefined();
+    expect(commits.fn).not.toHaveBeenCalled();
+
+    advance(300);
+    pick('fill', '#ffffff');
+    expect(applyPosts(spy)).toHaveLength(2);
+    expect(applyItems(applyPosts(spy)[1])).toEqual(filled('#ffffff'));
+    // The picker stays open through a burst.
+    expect(picker('fill')).not.toBeNull();
+
+    // One save, 600 ms after the last pick.
+    advance(599);
+    expect(commits.fn).not.toHaveBeenCalled();
+    advance(1);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(
+      commits.html(0),
+      withHand(LAYOUT_0, [
+        CARD('padding:12px; background-color: #ffffff', 'background-color'),
+        NORTH_H3('background-color: #ffffff', 'background-color'),
+        CARD2('background-color: #ffffff', 'background-color'),
+      ]),
+    );
+    advance(5000);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expect(measurePosts(spy)).toEqual([]);
+  });
+
+  it('No fill writes transparent and No border writes border-style: none on every item, with no measure; picks within 600 ms of each other are one save (B7, B8)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, li2 } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await additive(li2, win);
+    const spy = vi.spyOn(win, 'postMessage');
+
+    openPicker('fill');
+    tap(inPicker('fill', 'selection-no-fill'));
+    expect(applyItems(applyPosts(spy).at(-1)!)).toEqual(
+      sortedItems([
+        { pointId: card, style: 'padding:12px; background-color: transparent', hand: 'background-color' },
+        { pointId: li2, style: 'background-color: transparent', hand: 'background-color' },
+      ]),
+    );
+    advance(300);
+    openPicker('border');
+    tap(inPicker('border', 'selection-no-border'));
+    expect(applyItems(applyPosts(spy).at(-1)!)).toEqual(
+      sortedItems([
+        { pointId: card, style: 'padding:12px; background-color: transparent; border-style: none', hand: 'background-color border-style' },
+        { pointId: li2, style: 'background-color: transparent; border-style: none', hand: 'background-color border-style' },
+      ]),
+    );
+    expect(measurePosts(spy)).toEqual([]);
+
+    advance(599);
+    expect(commits.fn).not.toHaveBeenCalled();
+    advance(1);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(
+      commits.html(0),
+      withHand(LAYOUT_0, [
+        CARD('padding:12px; background-color: transparent; border-style: none', 'background-color border-style'),
+        { sel: 'li', i: 1, style: 'background-color: transparent; border-style: none', hand: 'background-color border-style' },
+      ]),
+    );
+  });
+
+  it('a burst of picks is one undo step: ⌘Z after it restores the slide from before the burst (B7, U5, spec §6.9)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, card2 } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await additive(card2, win);
+    openPicker('fill');
+    pick('fill', '#010203');
+    advance(200);
+    // A typed hex applies on Enter, like a swatch.
+    const hex = pickerHex('fill');
+    fireEvent.change(hex, { target: { value: '00A972' } });
+    fireEvent.keyDown(hex, { key: 'Enter' });
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(
+      commits.html(0),
+      withHand(LAYOUT_0, [
+        CARD('padding:12px; background-color: #00a972', 'background-color'),
+        CARD2('background-color: #00a972', 'background-color'),
+      ]),
+    );
+
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+    await undoKey(frameWin());
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ── Border (brief, B8) ────────────────────────────────────────────────────────
+
+describe('SlideStage selection bar: Border (B8)', () => {
+  it('a border on a borderless box adds 1 px solid', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, card2 } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await additive(card2, win);
+    const spy = vi.spyOn(win, 'postMessage');
+    openPicker('border');
+    pick('border', '#010203');
+
+    // The frame is asked for every item's border first; nothing changes until it answers.
+    const asked = measurePosts(spy);
+    expect(asked).toHaveLength(1);
+    expect([...(asked[0].ids as string[])].sort()).toEqual([card, card2].sort());
+    expect(applyPosts(spy)).toEqual([]);
+    advance(1000);
+    expect(commits.fn).not.toHaveBeenCalled();
+
+    await answer(
+      asked[0].seq as number,
+      [
+        mItem(card, BOX_RECT, { border: { width: 0, style: 'none' } }),
+        mItem(card2, BOX_RECT, { border: { width: 2, style: 'solid' } }),
+      ],
+      win,
+    );
+    expect(applyPosts(spy)).toHaveLength(1);
+    expect(applyItems(applyPosts(spy)[0])).toEqual(
+      sortedItems([
+        {
+          pointId: card,
+          style: 'padding:12px; border-color: #010203; border-width: 1px; border-style: solid',
+          hand: 'border-color border-width border-style',
+        },
+        { pointId: card2, style: 'border-color: #010203', hand: 'border-color' },
+      ]),
+    );
+    expect(commits.fn).not.toHaveBeenCalled();
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(
+      commits.html(0),
+      withHand(LAYOUT_0, [
+        CARD('padding:12px; border-color: #010203; border-width: 1px; border-style: solid', 'border-color border-width border-style'),
+        CARD2('border-color: #010203', 'border-color'),
+      ]),
+    );
+  });
+
+  it('1 px solid goes with the colour when the measured border style is none or its width is 0, and never otherwise (B8)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, card2, h1 } = layoutIds();
+    const logo = frameId('img.logo');
+    await point(card, win, { rect: BOX_RECT });
+    await additive(card2, win);
+    await additive(h1, win);
+    await additive(logo, win);
+    const spy = vi.spyOn(win, 'postMessage');
+    openPicker('border');
+    pick('border', '#ffffff');
+    await answer(
+      lastSeq(measurePosts(spy)),
+      [
+        mItem(card, BOX_RECT, { border: { width: 3, style: 'none' } }),
+        mItem(card2, BOX_RECT, { border: { width: 0, style: 'solid' } }),
+        mItem(h1, BOX_RECT, { border: { width: 2, style: 'dashed' } }),
+        mItem(logo, BOX_RECT, { border: { width: 1, style: 'solid' } }),
+      ],
+      win,
+    );
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    const NEW_BORDER = 'border-color: #ffffff; border-width: 1px; border-style: solid';
+    expectSlide(
+      commits.html(0),
+      withHand(LAYOUT_0, [
+        CARD(`padding:12px; ${NEW_BORDER}`, 'border-color border-width border-style'),
+        CARD2(NEW_BORDER, 'border-color border-width border-style'),
+        { sel: 'h1', style: 'border-color: #ffffff', hand: 'border-color' },
+        { sel: 'img.logo', style: 'border-color: #ffffff', hand: 'border-color' },
+      ]),
+    );
+  });
+
+  const stale: Array<{
+    name: string;
+    between: (ctx: { win: Window; update: (patch: Partial<StageProps>) => void }) => Promise<void>;
+    /** The answer leaves out the second card. */
+    partial?: boolean;
+  }> = [
+    { name: 'a box opened on the slide', between: ({ win }) => start(TITLE, 'text', win) },
+    {
+      name: 'the Ask Tellr input opened',
+      between: async () => {
+        openAsk();
+      },
+    },
+    {
+      name: "the slide's record rebuilt from a new deck (an AI turn), the same frame on screen",
+      between: async ({ win, update }) => {
+        update({ slides: deck({ 'slide-0': REWORDED }) });
+        await ready(win);
+      },
+    },
+    {
+      name: 'layout mode turned off',
+      between: async ({ update }) => {
+        update({ layoutTools: false });
+      },
+    },
+    { name: 'an answer missing a selected item', between: async () => {}, partial: true },
+  ];
+
+  it.each(stale)('a border answer changes nothing and saves nothing after $name (B8)', async ({ between, partial }) => {
+    useClock();
+    const { commits, update } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, card2 } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await additive(card2, win);
+    const spy = vi.spyOn(win, 'postMessage');
+    openPicker('border');
+    pick('border', '#010203');
+    const asked = measurePosts(spy);
+    expect(asked).toHaveLength(1);
+
+    await between({ win, update });
+    const items = [mItem(card, BOX_RECT), mItem(card2, BOX_RECT)].filter((m) => !partial || m.pointId === card);
+    await answer(asked[0].seq as number, items, win);
+    advance(2000);
+    expect(applyPosts(spy)).toEqual([]);
+    expect(commits.fn).not.toHaveBeenCalled();
+  });
+
+  it('a newer border pick, or a stacking measure, supersedes a pending border pick: its answer then does nothing (B8)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    const spy = vi.spyOn(win, 'postMessage');
+    openPicker('border');
+    pick('border', '#010203');
+    pick('border', '#ffffff');
+    expect(measurePosts(spy)).toHaveLength(2);
+    const [first, second] = measurePosts(spy);
+    await answer(first.seq as number, [mItem(card, BOX_RECT)], win);
+    expect(applyPosts(spy)).toEqual([]);
+    await answer(second.seq as number, [mItem(card, BOX_RECT)], win);
+    const WHITE = 'padding:12px; border-color: #ffffff; border-width: 1px; border-style: solid';
+    expect(applyItems(applyPosts(spy)[0])).toEqual([{ pointId: card, style: WHITE, hand: 'border-color border-width border-style' }]);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), withHand(LAYOUT_0, [CARD(WHITE, 'border-color border-width border-style')]));
+
+    // A pick, then Bring to front before its answer: the pick's answer does nothing, the stacking one stacks.
+    pick('border', '#010203');
+    const pickSeq = lastSeq(measurePosts(spy));
+    tap(barButton('selection-front'));
+    const stackSeq = lastSeq(measurePosts(spy));
+    expect(stackSeq).not.toBe(pickSeq);
+    await answer(pickSeq, [mItem(card, BOX_RECT)], win);
+    expect(applyPosts(spy)).toHaveLength(1);
+    await answer(stackSeq, [mItem(card, BOX_RECT, { position: 'static' })], win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(
+      commits.html(1),
+      withHand(LAYOUT_0, [CARD(`${WHITE}; position: relative; z-index: 1`, 'border-color border-width border-style position z-index')]),
+    );
+    advance(2000);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ── Duplicate and charts (B9) ─────────────────────────────────────────────────
+
+describe('SlideStage selection bar: Duplicate and charts (B9)', () => {
+  it("Duplicate is disabled, titled \"Charts can't be duplicated.\", while a selected element is or holds a canvas; enabled, titled Duplicate, otherwise (B9, B2a)", async () => {
+    const { commits } = renderLayout({ slides: chartDeck() });
+    const win = frameWin();
+    await ready(win);
+    const spy = vi.spyOn(win, 'postMessage');
+    const dup = () => barButton('selection-duplicate');
+    const disabled = (label: string) => {
+      expect(dup(), label).toBeDisabled();
+      expect(dup(), label).toHaveAttribute('title', "Charts can't be duplicated.");
+      // B2a: its name stays its copy.
+      expect(dup(), label).toHaveAccessibleName('Duplicate');
+    };
+    const enabled = (label: string) => {
+      expect(dup(), label).toBeEnabled();
+      expect(dup(), label).toHaveAttribute('title', 'Duplicate');
+      expect(dup(), label).toHaveAccessibleName('Duplicate');
+    };
+
+    // A box holding a canvas.
+    await point(frameId('.chart-a'), win, { rect: RECT });
+    disabled('a box holding a canvas');
+    tap(dup());
+    expect(measurePosts(spy)).toEqual([]);
+    // The canvas itself.
+    await point(frameId('canvas#bare'), win, { rect: RECT });
+    disabled('the canvas');
+    // The heading: enabled.
+    const h2 = frameId('h2');
+    await point(h2, win, { rect: RECT });
+    enabled('the heading');
+    // The heading and a chart: disabled; the chart taken out again: enabled.
+    await additive(frameId('.chart-b'), win);
+    disabled('the heading and a chart');
+    await additive(frameId('.chart-b'), win);
+    enabled('the heading again');
+
+    tap(dup());
+    expect(measurePosts(spy).map((m) => m.ids)).toEqual([[h2]]);
+    await answer(lastSeq(measurePosts(spy)), [mItem(h2, RECT)], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── the other buttons (B11, B12) ──────────────────────────────────────────────
+
+describe('SlideStage selection bar: Duplicate, Bring to front, Send to back and Delete (B11, B12)', () => {
+  const H1_COPY =
+    '<h1 style="box-sizing: border-box; margin: 0px; width: 600px; height: 60px; position: absolute; left: 56px; top: 46px" ' +
+    'data-tellr-hand-made="copy" data-tellr-hand="width height position left top">Quarterly review</h1>';
+  const H1_SPACER =
+    '<h1 data-tellr-hand-made="spacer" aria-hidden="true" style="visibility: hidden; box-sizing: border-box; ' +
+    'margin: 0px 0px 0px 0px; width: 600px; height: 60px; flex: none" data-tellr-hand="width height flex"></h1>';
+
+  it.each([
+    [
+      'Bring to front',
+      'selection-front',
+      { position: 'static' as const },
+      withHand(LAYOUT_0, [{ sel: 'h1', style: 'position: relative; z-index: 1', hand: 'position z-index' }]),
+    ],
+    [
+      'Send to back',
+      'selection-back',
+      { position: 'static' as const },
+      withHand(LAYOUT_0, [
+        { sel: 'h1', style: 'position: relative; z-index: -1', hand: 'position z-index' },
+        { sel: '.slide', style: 'isolation: isolate', hand: 'isolation' },
+      ]),
+    ],
+    ['Duplicate', 'selection-duplicate', { offset: { left: 40, top: 30 }, size: { width: 600, height: 60 } }, inRoot(LAYOUT_0, H1_COPY)],
+    ['Delete', 'selection-delete', { size: { width: 600, height: 60 } }, LAYOUT_0.replace('<h1>Quarterly review</h1>', H1_SPACER)],
+  ])("%s runs the stage's own op on the set, armed or not: the frame measures the set, and its answer saves the op's result (B11)", async (_name, testId, over, expected) => {
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { h1 } = layoutIds();
+    // A text click's set: pointed, not armed.
+    await point(h1, win, { rect: H1_RECT });
+    await start(TITLE, 'text', win);
+    await end(TITLE, win);
+    const spy = vi.spyOn(win, 'postMessage');
+    // Not armed: the Delete key does nothing.
+    await key('Delete', win);
+    expect(measurePosts(spy)).toEqual([]);
+
+    tap(barButton(testId));
+    expect(measurePosts(spy).map((m) => m.ids)).toEqual([[h1]]);
+    expect(commits.fn).not.toHaveBeenCalled();
+    await answer(lastSeq(measurePosts(spy)), [mItem(h1, H1_RECT, over)], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), expected);
+  });
+
+  it('a key typed on a bar button reaches the stage root: an armed arrow there nudges and is default-prevented (B12)', async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    const button = barButton('selection-front');
+    act(() => button.focus());
+    expect(fireEvent.keyDown(button, { key: 'ArrowRight' })).toBe(false);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expectSlide(commits.html(0), CARD_AT('1px 0px'));
+  });
+});
+
+// ── the pickers' colour (B10) ─────────────────────────────────────────────────
+
+describe('SlideStage selection bar: the pickers open on the shared hand colour (B10)', () => {
+  it("Fill and Border open on the hand colour every selected element carries; on none when they differ, one has none, or it is the deck's own", async () => {
+    renderLayout({ slides: deck({ 'slide-0': FILLED }) });
+    const win = frameWin();
+    await ready(win);
+    const { card, card2, h1 } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await additive(card2, win);
+    openPicker('fill');
+    expect(pickerHex('fill').value).toBe('FF3621');
+    openPicker('border');
+    expect(pickerHex('border').value).toBe('1B3139');
+
+    const others: Array<[string, string]> = [
+      [frameId('.card h3', 1), 'a different hand fill'],
+      [h1, 'no fill'],
+      [frameId('img.logo'), "the deck's own fill"],
+    ];
+    for (const [other, label] of others) {
+      await point(card, win, { rect: BOX_RECT });
+      await additive(other, win);
+      openPicker('fill');
+      expect(pickerHex('fill').value, label).toBe('000000');
+      openPicker('border');
+      expect(pickerHex('border').value, label).toBe('000000');
+    }
+  });
+
+  it('after a pick, the picker opened again shows the colour now stored (B10)', async () => {
+    useClock();
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, h1 } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    await additive(h1, win);
+    openPicker('fill');
+    expect(pickerHex('fill').value).toBe('000000');
+    pick('fill', '#010203');
+    tap(barButton('selection-fill'));
+    expect(picker('fill')).toBeNull();
+    openPicker('fill');
+    expect(pickerHex('fill').value).toBe('010203');
+    // Saved or not yet, the stage's slide is what the picker reads.
+    advance(600);
+    tap(barButton('selection-fill'));
+    openPicker('fill');
+    expect(pickerHex('fill').value).toBe('010203');
+  });
+});
+
+// ── keys while a picker is open (B4, test 10, Review Focus 5) ─────────────────
+
+describe('SlideStage selection bar: keys while a picker is open (B4)', () => {
+  const KEYS: KeyboardEventInit[] = [
+    { key: 'Backspace' },
+    { key: 'Delete' },
+    { key: 'z', metaKey: true },
+    { key: 'z', ctrlKey: true },
+    { key: 'Z', metaKey: true, shiftKey: true },
+    { key: 'y', ctrlKey: true },
+    { key: 'd', metaKey: true },
+    { key: 'd', ctrlKey: true },
+    { key: 'ArrowRight' },
+    { key: 'ArrowLeft', shiftKey: true },
+    { key: 'ArrowDown' },
+    { key: 'ArrowUp' },
+    { key: 'PageDown' },
+    { key: 'End' },
+  ];
+
+  it("test 10: Backspace, Delete, ⌘Z, ⌘D and an arrow typed in the open picker's hex field (or on its swatches and buttons) with an armed set: no measure, no save, no nudge, no page, set kept", async () => {
+    useClock();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    const spy = vi.spyOn(win, 'postMessage');
+    await point(card, win, { rect: BOX_RECT });
+    // A hand edit first, so ⌘Z has a step to undo; the set is armed.
+    await change([{ pointId: card, rect: BOX_RECT, styles: { translate: '13px -3px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    await commits.settle(0, SAVED());
+    const before = { measures: measurePosts(spy).length, applies: applyPosts(spy).length, pointed: pointedPosts(spy).length };
+
+    openPicker('fill');
+    const windowKeys = vi.fn();
+    window.addEventListener('keydown', windowKeys);
+    try {
+      for (const init of KEYS) {
+        // The field keeps its own default action (typing, Backspace, its own undo).
+        expect(fireEvent.keyDown(pickerHex('fill'), init), `${JSON.stringify(init)} in the hex field`).toBe(true);
+      }
+      for (const testId of ['color-swatch-010203', 'selection-no-fill', 'color-alpha-input']) {
+        for (const init of KEYS) fireEvent.keyDown(inPicker('fill', testId), init);
+      }
+      advance(2000);
+      // Nor does the viewer's window listener see them (no paging).
+      expect(windowKeys).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', windowKeys);
+    }
+    expect(measurePosts(spy)).toHaveLength(before.measures);
+    expect(applyPosts(spy)).toHaveLength(before.applies);
+    expect(pointedPosts(spy)).toHaveLength(before.pointed);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expect(position()).toHaveTextContent('1 / 3');
+    expect(picker('fill')).not.toBeNull();
+    expect(selectionBar()).not.toBeNull();
+    expect(askButton()).not.toBeNull();
+
+    // Control: the picker closed, ⌘Z on the stage root undoes the drag.
+    fireEvent.keyDown(pickerHex('fill'), { key: 'Escape' });
+    expect(picker('fill')).toBeNull();
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'z', metaKey: true })).toBe(false);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+  });
+
+  it('Escape with a picker open closes only the picker, wherever focus is; the set and the bar stay. With none open, Escape on the stage root clears the set as before (B4)', async () => {
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+
+    // Focus on the stage root.
+    openPicker('fill');
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'Escape' })).toBe(false);
+    expect(picker('fill')).toBeNull();
+    expect(selectionBar()).not.toBeNull();
+    expect(askButton()).not.toBeNull();
+
+    // Focus in the picker's field.
+    openPicker('border');
+    expect(fireEvent.keyDown(pickerHex('border'), { key: 'Escape' })).toBe(false);
+    expect(picker('border')).toBeNull();
+    expect(selectionBar()).not.toBeNull();
+
+    // Focus on a bar button.
+    openPicker('fill');
+    const trigger = barButton('selection-fill');
+    act(() => trigger.focus());
+    expect(fireEvent.keyDown(trigger, { key: 'Escape' })).toBe(false);
+    expect(picker('fill')).toBeNull();
+    expect(selectionBar()).not.toBeNull();
+    expect(askButton()).not.toBeNull();
+
+    // No picker open: Escape on the stage root clears the set, and the bar goes with it.
+    act(() => stage().focus());
+    expect(fireEvent.keyDown(stage(), { key: 'Escape' })).toBe(true);
+    expect(selectionBar()).toBeNull();
+    expect(askButton()).toBeNull();
+  });
+
+  it('Escape typed in the frame keeps its meaning with a picker open: the set clears, and the bar and its picker go (B4)', async () => {
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    await point(layoutIds().card, win, { rect: BOX_RECT });
+    openPicker('fill');
+    await key('Escape', win);
+    expect(askButton()).toBeNull();
+    expect(selectionBar()).toBeNull();
+    expect(picker('fill')).toBeNull();
+  });
+});
+
+// ── a picker and the selection (B5) ───────────────────────────────────────────
+
+describe('SlideStage selection bar: a picker and the selection (B5)', () => {
+  it('a new selection closes an open picker; a nudge, a pick or a point at the same element keeps it open', async () => {
+    useClock();
+    renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card, card2, li2 } = layoutIds();
+    await point(card, win, { rect: BOX_RECT });
+    openPicker('fill');
+    await key('ArrowRight', win);
+    expect(picker('fill')).not.toBeNull();
+    pick('fill', '#010203');
+    expect(picker('fill')).not.toBeNull();
+    await point(card, win, { rect: BOX_RECT });
+    expect(picker('fill')).not.toBeNull();
+
+    await additive(card2, win);
+    expect(picker('fill')).toBeNull();
+    expect(selectionBar()).not.toBeNull();
+    openPicker('border');
+    await point(li2, win);
+    expect(picker('border')).toBeNull();
+    expect(selectionBar()).not.toBeNull();
+  });
+});
+
+// ── measured again after undo and redo (B13, closes Addendum (Task 8) M2) ─────
+
+describe('SlideStage selection bar: the set is measured again after undo and redo (B13)', () => {
+  const LEFT_AT: Rect = { x: 100, y: 200, width: 200, height: 150 };
+  /** Its right edge is the slide's. */
+  const EDGE_AT: Rect = { x: 1080, y: 200, width: 200, height: 150 };
+
+  it("after ⌘Z the rebuilt frame's edit-ready asks it to measure the set, and the answer's rects are used: an arrow then nudges instead of meeting the stale clamp", async () => {
+    useClock();
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    const win = frameWin();
+    await ready(win);
+    const { card } = layoutIds();
+    await point(card, win, { rect: LEFT_AT });
+    await change([{ pointId: card, rect: EDGE_AT, styles: { translate: '780px 0px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    // At the slide's right edge, ArrowRight moves nothing.
+    await key('ArrowRight', win);
+    advance(1000);
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+
+    tracker.clear();
+    await undoKey(win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expectSlide(commits.html(1), LAYOUT_0);
+    const now = frameWin();
+    expect(now).not.toBe(win);
+    expect(tracker.of('tellr:edit-measure')).toEqual([]);
+    await ready(now);
+    const asked = tracker.of('tellr:edit-measure', now);
+    expect(asked).toEqual([{ type: 'tellr:edit-measure', seq: expect.any(Number), ids: [frameId('.card')] }]);
+    await answer(asked[0].seq as number, [mItem(frameId('.card'), LEFT_AT)], now);
+    // The mark is spent: another edit-ready from that frame asks for nothing.
+    await ready(now);
+    expect(tracker.of('tellr:edit-measure', now)).toHaveLength(1);
+
+    await key('ArrowRight', now);
+    expect(position()).toHaveTextContent('1 / 3');
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), CARD_AT('1px 0px'));
+  });
+
+  it("after ⌘⇧Z too: the redone slide's frame measures the set on its edit-ready, and the answer's rects are used", async () => {
+    useClock();
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    let now = frameWin();
+    await ready(now);
+    const { card } = layoutIds();
+    await point(card, now, { rect: LEFT_AT });
+    await change([{ pointId: card, rect: EDGE_AT, styles: { translate: '780px 0px' } }], now);
+    await undoKey(now);
+    now = frameWin();
+    await ready(now);
+    await answer(lastSeq(tracker.of('tellr:edit-measure', now)), [mItem(frameId('.card'), LEFT_AT)], now);
+
+    tracker.clear();
+    await redoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), CARD_AT('780px 0px'));
+    now = frameWin();
+    await ready(now);
+    const asked = tracker.of('tellr:edit-measure', now);
+    expect(asked).toEqual([{ type: 'tellr:edit-measure', seq: expect.any(Number), ids: [frameId('.card')] }]);
+    await answer(asked[0].seq as number, [mItem(frameId('.card'), EDGE_AT)], now);
+    // Back at the edge: Right moves nothing, Left moves it.
+    await key('ArrowRight', now);
+    advance(1000);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    await key('ArrowLeft', now);
+    advance(600);
+    expect(commits.fn).toHaveBeenCalledTimes(4);
+    expectSlide(commits.html(3), CARD_AT('779px 0px'));
+  });
+
+  it("only undo and redo mark it: paging away before the rebuilt frame is ready clears the mark, and an op's rebuilt frame or a frame shown again by paging measures nothing (B13)", async () => {
+    const tracker = trackFramePosts();
+    const { commits } = renderLayout();
+    let now = frameWin();
+    await ready(now);
+    const { card } = layoutIds();
+    await point(card, now, { rect: BOX_RECT });
+    await change([{ pointId: card, rect: BOX_RECT, styles: { translate: '13px -3px' } }], now);
+    // ⌘Z, then paging away before the rebuilt frame says edit-ready: back again, nothing is measured.
+    await undoKey(now);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    nextSlide();
+    await ready(frameWin());
+    prevSlide();
+    now = frameWin();
+    await ready(now);
+    // The set is kept (remapped), so a measure would have had something to ask for.
+    expect(selectionBar()).not.toBeNull();
+    expect(tracker.of('tellr:edit-measure', now)).toEqual([]);
+
+    // An op's rebuilt frame: its result is selected (U11), and nothing is measured.
+    const shown = frameId('.card');
+    tap(barButton('selection-duplicate'));
+    await answer(
+      lastSeq(tracker.of('tellr:edit-measure', now)),
+      [mItem(shown, BOX_RECT, { offset: { left: 300, top: 200 }, size: { width: 200, height: 150 } })],
+      now,
+    );
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    now = frameWin();
+    await ready(now);
+    expect(naming(tracker.of('tellr:edit-pointed', now))).toHaveLength(1);
+    expect(tracker.of('tellr:edit-measure', now)).toEqual([]);
+
+    // Paged away and back: the set is kept, and nothing is measured.
+    nextSlide();
+    await ready(frameWin());
+    prevSlide();
+    now = frameWin();
+    await ready(now);
+    expect(selectionBar()).not.toBeNull();
+    expect(tracker.of('tellr:edit-measure', now)).toEqual([]);
   });
 });

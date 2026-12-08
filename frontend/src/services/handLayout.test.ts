@@ -37,6 +37,7 @@ import {
   deleteElements,
   duplicateElements,
   handAttrOf,
+  holdsChart,
   readHandStyles,
   setHandStyles,
   slideRootRef,
@@ -2697,5 +2698,95 @@ describe('chartScriptGuarded: may a canvas go without breaking the other charts 
     expect(chartScriptGuarded(block('if (a)'), 'x')).toBe(true);
     expect(chartScriptGuarded(block('if ( a )'), 'x')).toBe(true);
     expect(chartScriptGuarded(block('if (a && window.Chart)'), 'x')).toBe(true);
+  });
+});
+
+// ── holdsChart (Task 9, B9) ───────────────────────────────────────────────────
+//
+// The selection bar disables Duplicate when a selected element is or holds a canvas (spec §6.8).
+// B9: holdsChart(html, targets) is that rule's one source: true when any target resolves (the same
+// path-and-tag resolution, on the same body parse) to an element that is a canvas or holds one;
+// a target that resolves to nothing is ignored. It must agree with duplicateElements' own refusal.
+
+describe('holdsChart: whether a selection is or holds a chart canvas (Task 9, B9)', () => {
+  it('true for a canvas, a box holding one at any depth, or a set with one in it; false for anything else', () => {
+    expect(holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, 'canvas', 0)])).toBe(true);
+    expect(holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, 'canvas', 1)])).toBe(true);
+    expect(holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, '.tc-chart', 1)])).toBe(true);
+    expect(holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, '.tc-panel', 0)])).toBe(true);
+    expect(holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, '.tc-grid')])).toBe(true);
+    expect(holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, '.tc-label', 0), refIn(TWO_CHARTS, '.tc-chart', 0)])).toBe(true);
+    expect(holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, '.tc-chart', 0), refIn(TWO_CHARTS, '.tc-label', 1)])).toBe(true);
+    expect(holdsChart(UNGUARDED, [refIn(UNGUARDED, '.uc-chart')])).toBe(true);
+    expect(holdsChart(GOLD3, [refIn(GOLD3, 'div[style]')])).toBe(true);
+    expect(holdsChart(GOLD3, [refIn(GOLD3, '.grid-2')])).toBe(true);
+    expect(holdsChart(GOLD6, [refIn(GOLD6, 'canvas')])).toBe(true);
+
+    expect(holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, '.tc-label', 0)])).toBe(false);
+    expect(
+      holdsChart(TWO_CHARTS, [refIn(TWO_CHARTS, '.tc-title'), refIn(TWO_CHARTS, '.footer-page'), refIn(TWO_CHARTS, '.tc-label', 1)]),
+    ).toBe(false);
+    expect(holdsChart(UNGUARDED, [refIn(UNGUARDED, '.uc-note')])).toBe(false);
+    expect(holdsChart(GOLD3, [refIn(GOLD3, '.content')])).toBe(false);
+    expect(holdsChart(FLOW_ROW, [refIn(FLOW_ROW, '.ad-card', 0), refIn(FLOW_ROW, '.ad-card', 2)])).toBe(false);
+  });
+
+  it('an empty set holds no chart, and a target that names nothing is ignored (a bad step, a wrong tag, the body)', () => {
+    const canvas = refIn(TWO_CHARTS, 'canvas', 0);
+    expect(holdsChart(TWO_CHARTS, [])).toBe(false);
+    expect(holdsChart(TWO_CHARTS, [{ path: '0.2.9', tag: 'div' }])).toBe(false);
+    // The canvas's path with another tag names nothing, though a canvas sits there.
+    expect(holdsChart(TWO_CHARTS, [{ ...canvas, tag: 'div' }])).toBe(false);
+    expect(holdsChart(TWO_CHARTS, [{ path: '0..2', tag: 'div' }])).toBe(false);
+    // <body> holds every canvas, but it is never a target.
+    expect(holdsChart(TWO_CHARTS, [{ path: '', tag: 'body' }])).toBe(false);
+    // Ignored, not fatal: a chart beside a target that names nothing still counts.
+    expect(holdsChart(TWO_CHARTS, [{ path: '0.2.9', tag: 'div' }, canvas])).toBe(true);
+    expect(holdsChart(TWO_CHARTS, [canvas, { path: '0.2.9', tag: 'div' }])).toBe(true);
+  });
+
+  it('reads the slide the stage holds (unit and point annotations) the same way', () => {
+    const annotated = annotateEditableUnits(TWO_CHARTS).html;
+    const pointed = annotatePointables(annotated).html;
+    for (const html of [annotated, pointed]) {
+      expect(holdsChart(html, [refIn(TWO_CHARTS, '.tc-chart', 0)])).toBe(true);
+      expect(holdsChart(html, [refIn(TWO_CHARTS, '.tc-label', 0)])).toBe(false);
+    }
+  });
+
+  it.each(ALL_SLIDES)(
+    '%s: for every element in turn, holdsChart agrees with whether duplicateElements refuses it as a chart (B9: one source)',
+    (name, html) => {
+      const m = measured();
+      const els = targetsOf(html);
+      expect(els.length).toBeGreaterThanOrEqual(2);
+      for (const el of els) {
+        const ref = refOf(el);
+        const refused =
+          JSON.stringify(duplicateElements(html, [{ target: ref, measured: m }])) === JSON.stringify({ refused: 'chart' });
+        expect(holdsChart(html, [ref]), `${name} ${JSON.stringify(ref)}`).toBe(refused);
+      }
+    },
+  );
+
+  it.each([
+    ['two_charts.html', TWO_CHARTS],
+    ['unguarded_chart.html', UNGUARDED],
+  ])("%s: for every pair of elements, holdsChart agrees with duplicateElements' chart refusal (B9)", (name, html) => {
+    const m = measured();
+    const refs = targetsOf(html).map(refOf);
+    let charts = 0;
+    for (const x of refs) {
+      for (const y of refs) {
+        const refused =
+          JSON.stringify(duplicateElements(html, [{ target: x, measured: m }, { target: y, measured: m }])) ===
+          JSON.stringify({ refused: 'chart' });
+        if (refused) charts += 1;
+        expect(holdsChart(html, [x, y]), `${name} ${JSON.stringify([x, y])}`).toBe(refused);
+      }
+    }
+    // The pin has both answers to agree on.
+    expect(charts).toBeGreaterThan(0);
+    expect(charts).toBeLessThan(refs.length * refs.length);
   });
 });

@@ -5,7 +5,8 @@
  * a copy lands. DOMParser only, no React.
  */
 import type { SelectionRect } from '../../services/editBridgeProtocol';
-import { TRANSLATE_LIMIT } from '../../services/handLayout';
+import { readHandStyles, TRANSLATE_LIMIT, type ElementRef } from '../../services/handLayout';
+import { normaliseColor } from '../../services/textStyle';
 import { EDIT_ID_ATTR, POINT_ID_ATTR } from '../../services/inlineEdit';
 
 const TRANSLATE_RE = /^(-?\d+)px\s+(-?\d+)px$/;
@@ -123,4 +124,65 @@ export function addedRect(kind: 'text' | 'box'): SelectionRect {
 /** U11: where duplicateElements puts a copy: its original's rect, 16 px right and down. */
 export function copyRect(original: SelectionRect): SelectionRect {
   return { ...original, x: original.x + COPY_OFFSET, y: original.y + COPY_OFFSET };
+}
+
+/** The gap between the Ask Tellr control and the selection bar, px. */
+const SELECTION_BAR_GAP = 8;
+
+interface RectLike {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * B6a, B6: where the selection bar goes, in px relative to the stage root. `anchor` is the element
+ * the Ask Tellr control is placed against (the set's last item). The bar goes on the control's far
+ * side from it, so it covers no more of the selection's neighbours than the control does: 8 px
+ * under the control when the control is below the anchor, 8 px over it when above, at the
+ * control's left. When that side does not fit in the stage, it goes at the control's top, right of
+ * it, or left of it when the right does not fit (B6). Always inside the stage. All four rects are
+ * in viewport px; the bar's own position is ignored (only its size counts).
+ */
+export function placeSelectionBar(
+  ask: RectLike,
+  stage: RectLike,
+  bar: RectLike,
+  anchor: RectLike,
+): { top: number; left: number } {
+  const within = (v: number, extent: number) => Math.max(0, Math.min(v, extent));
+  const below = ask.top >= anchor.top;
+  const farTop = below
+    ? ask.top + ask.height - stage.top + SELECTION_BAR_GAP
+    : ask.top - stage.top - SELECTION_BAR_GAP - bar.height;
+  if (below ? farTop + bar.height <= stage.height : farTop >= 0) {
+    return { top: farTop, left: within(ask.left - stage.left, stage.width - bar.width) };
+  }
+  let left = ask.left + ask.width - stage.left + SELECTION_BAR_GAP;
+  if (left + bar.width > stage.width) left = ask.left - stage.left - SELECTION_BAR_GAP - bar.width;
+  return {
+    top: within(ask.top - stage.top, stage.height - bar.height),
+    left: within(left, stage.width - bar.width),
+  };
+}
+
+/**
+ * B10: the hand `background-color` or `border-color` every target carries, as canonical hex; null
+ * when any target has none, they differ, there are no targets, or the value is `transparent` or
+ * anything normaliseColor refuses.
+ */
+export function sharedHandColor(
+  html: string,
+  targets: readonly ElementRef[],
+  property: 'background-color' | 'border-color',
+): string | null {
+  let shared: string | null = null;
+  for (const target of targets) {
+    const raw = readHandStyles(html, target)[property];
+    const hex = raw === undefined || raw === null ? null : normaliseColor(raw);
+    if (hex === null || (shared !== null && hex !== shared)) return null;
+    shared = hex;
+  }
+  return shared;
 }
