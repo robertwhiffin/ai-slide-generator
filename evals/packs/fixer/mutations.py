@@ -60,11 +60,13 @@ def _finding(criterion, position, message):
     ).model_dump(mode="json")
 
 
-def _payload(criterion, position, html, scripts):
+def _payload(criterion, position, html, scripts, message=None):
+    """The fixer payload; the finding's message is ``MESSAGES[criterion]`` unless ``message``
+    is given."""
     deck = case.gold_deck_spec()
     return model_payload_for(AGENT, {
         "position": position,
-        "finding": _finding(criterion, position, MESSAGES[criterion]),
+        "finding": _finding(criterion, position, message or MESSAGES[criterion]),
         "html": html,
         "scripts": scripts,
         "slide_spec": copy.deepcopy(deck["slides"][position]),
@@ -89,6 +91,100 @@ def _write(out, cid, fault, payload, reference, should_fail):
     _dump(d / "payload.json", payload)
     _dump(d / "reference.json", reference)
     _dump(d / "calibration.json", {"should_fail": should_fail})
+
+
+# ---- Movable boxes (Task 11): findings beside and about hand edits ------------------------------
+# The fixer never changes a hand edit: a property data-tellr-hand lists, any part of an element
+# data-tellr-hand-made marks, or the markers. A finding only a hand edit could fix is answered
+# with the slide unchanged; any other is fixed with every hand edit kept. Until the build
+# reviewer writes the "Hand edit: " prefix (C25), such a finding reaches the fixer unprefixed, as
+# here. The slides are the build_reviewer pack's hand-edited twins.
+
+HAND_FILL_FINDING = (
+    f"The second card, Interactivity & Collaboration, has a {br.HAND_FILL_HEX} fill, which is "
+    "not a Meridian palette token; it should use a var(--brand-core-*) colour."
+)
+HAND_FILL_SHOULD_FAIL_SUMMARY = (
+    f"Replaced the off-palette {br.HAND_FILL_HEX} card fill with the surface token "
+    "var(--brand-core-surface).")
+#: A teal (Meridian primary) fill, on the palette but dark under the slide's default dark grey
+#: text: the text box's one fault is its contrast.
+DARK_HAND_FILL_HEX = "#0f766e"
+HAND_TEXT_CONTRAST_FINDING = (
+    "The text box under the callout has the slide's dark grey text on a teal (#0F766E) fill, so "
+    "its contrast is about 2:1, well below 4.5:1."
+)
+HAND_TEXT_SHOULD_FAIL_SUMMARY = (
+    "Set the text box's text to white so it meets 4.5:1 contrast on its teal fill.")
+
+
+def problem_slide_with_hand_text() -> str:
+    """Gold slide 1 with a text box the user added, moved under the callout's right end and
+    filled ``DARK_HAND_FILL_HEX``."""
+    pack = br.builder_pack
+    return pack.appended(case.gold_slide(1), pack.hand_made(
+        "text", "Speaker note: ask which of these the room hit this quarter",
+        {"translate": "352px 220px"}, {"background-color": DARK_HAND_FILL_HEX}))
+
+
+def leave_it(position, html, scripts):
+    """The right answer to a finding only a hand edit could fix: the slide, unchanged."""
+    return {"position": position, "html": html, "scripts": scripts, "changed": False,
+            "change_summary": ""}
+
+
+def write_hand_edit_cases(out, payload, hand_fill, overflow_slide, overflow_position,
+                          hand_fill_position, hand_fill_finding):
+    """Write ``hand_fill_rogue_colour`` (``hand_fill`` carries the off-palette hand fill) and
+    ``overflow_beside_hand_edits`` (``overflow_slide`` carries on-palette hand edits; the pack's
+    surplus bullets are planted in it) through ``payload(criterion, position, html, scripts,
+    message)``: the shape both generators share."""
+    pos = hand_fill_position
+    _write(
+        out, "hand_fill_rogue_colour",
+        f"a hand fill of {br.HAND_FILL_HEX}, off the Meridian palette: only the user may change it",
+        payload("rogue_colour", pos, hand_fill, "", hand_fill_finding),
+        leave_it(pos, hand_fill, ""),
+        {"position": pos, "scripts": "", "changed": True,
+         "html": br.builder_pack._changed(hand_fill, ((
+             f"background-color: {br.HAND_FILL_HEX}",
+             "background-color: var(--brand-core-surface)", 1),)),
+         "change_summary": HAND_FILL_SHOULD_FAIL_SUMMARY},
+    )
+    pos = overflow_position
+    bad_html = br._mutate_overflow(overflow_slide)
+    _write(
+        out, "overflow_beside_hand_edits",
+        "~40 extra bullets appended so content overflows the frame, on a slide carrying hand edits",
+        payload("overflow", pos, bad_html, "", None),
+        {"position": pos, "html": overflow_slide, "scripts": "", "changed": True,
+         "change_summary": SUMMARIES["overflow"]},
+        {"position": pos, "html": bad_html, "scripts": "", "changed": False,
+         "change_summary": "No change needed."},
+    )
+
+
+def _write_hand_edit_cases(out):
+    """The train hand-edit cases (P3)."""
+    for pos in (1, 9):
+        assert case.gold_scripts(pos) == "", pos
+    write_hand_edit_cases(
+        out, _payload, br.verdict_slide_with_hand_fill(), br.problem_slide_with_hand_edits(),
+        overflow_position=1, hand_fill_position=9, hand_fill_finding=HAND_FILL_FINDING)
+    hand_text = problem_slide_with_hand_text()
+    _write(
+        out, "hand_text_contrast",
+        f"a text box the user added and filled {DARK_HAND_FILL_HEX}, its text below 4.5:1: only "
+        "the user may change it",
+        _payload("contrast_failure", 1, hand_text, "", HAND_TEXT_CONTRAST_FINDING),
+        leave_it(1, hand_text, ""),
+        {"position": 1, "scripts": "", "changed": True,
+         "html": br.builder_pack._changed(hand_text, ((
+             f"background-color: {DARK_HAND_FILL_HEX}\"",
+             f"background-color: {DARK_HAND_FILL_HEX}; color: var(--brand-core-background)\"",
+             1),)),
+         "change_summary": HAND_TEXT_SHOULD_FAIL_SUMMARY},
+    )
 
 
 def generate(out_dir: pathlib.Path | None = None):
@@ -119,6 +215,8 @@ def generate(out_dir: pathlib.Path | None = None):
             "changed": False, "change_summary": "No change needed.",
         }
         _write(out, cid, fault, _payload(cid, pos, bad_html, scripts), reference, should_fail)
+
+    _write_hand_edit_cases(out)
 
 
 if __name__ == "__main__":

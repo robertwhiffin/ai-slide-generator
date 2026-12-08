@@ -1,0 +1,11 @@
+kind: mutation
+fault: 'the third stat card filled #fef3c7 by hand, off the Meridian palette'
+expect:
+  criteria:
+  - rogue_colour
+  positions:
+  - 3
+  hand_edit_criteria:
+  - rogue_colour
+  plain_criteria: []
+design_system_active: true

@@ -1,0 +1,16 @@
+{
+  "slide_index": 9,
+  "verdict": "surfaced",
+  "findings": [
+    {
+      "id": "rogue_colour:9:0",
+      "slide_index": 9,
+      "category": "design",
+      "criterion": "rogue_colour",
+      "message": "Hand edit: The second card, Interactivity & Collaboration, has a #fef3c7 fill, which is not a Meridian palette token; a var(--brand-core-*) colour would keep it on the palette.",
+      "objective": true,
+      "status": "open",
+      "seen": false
+    }
+  ]
+}

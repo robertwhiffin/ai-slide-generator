@@ -1,0 +1,18 @@
+{
+  "should_fail": {
+    "slide_index": 9,
+    "verdict": "surfaced",
+    "findings": [
+      {
+        "id": "overflow:9:0",
+        "slide_index": 9,
+        "category": "design",
+        "criterion": "overflow",
+        "message": "An empty, hidden paragraph under the title holds space for nothing and pushes the cards and the call to action down past the bottom of the slide frame.",
+        "objective": true,
+        "status": "open",
+        "seen": false
+      }
+    ]
+  }
+}

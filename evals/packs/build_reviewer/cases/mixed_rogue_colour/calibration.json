@@ -1,0 +1,7 @@
+{
+  "should_fail": {
+    "slide_index": 9,
+    "verdict": "clean",
+    "findings": []
+  }
+}
