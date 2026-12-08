@@ -1172,14 +1172,21 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
       return;
     }
 
+    // Past here the failed save's record is gone (rebuilt from the deck, or dropped by a refusal),
+    // and only its unit edits can be rebased. F6: an edit whose box changed is written nowhere, and
+    // a hand save's moves, fills and structural changes lived only in that record, so they cannot
+    // be put back either. Either way the viewer tells the user, once.
+    const tellUnapplied = (conflicts: readonly string[]) => {
+      if (failed.whole === true || conflicts.length > 0) onRetryConflictRef.current?.(failed.slideId);
+    };
+
     // S11: the failed save's record was rebuilt since, so its snapshot may predate later edits of
     // the slide. Rebase the failed unit edits onto the slide's latest html instead.
     if (cached !== null) {
       // The slide's record, on screen or not, holds the deck's html plus every box since. A unit
       // that a later save from it still carries has a newer edit there: leave it to that save.
       const rebased = applyUnitEdits(cached.annotatedHtml, chip.notInFlightFrom(failed, cached));
-      // F6: an edit whose box changed is written nowhere; the viewer tells the user.
-      if (rebased.conflicts.length > 0) onRetryConflictRef.current?.(failed.slideId);
+      tellUnapplied(rebased.conflicts);
       if (!rebased.changed) return; // already there (or nothing could be put back): nothing to send
       cached.annotatedHtml = rebased.html;
       for (const [key, edit] of rebased.applied) cached.unitEdits.set(key, edit);
@@ -1205,7 +1212,7 @@ export const SlideStage = forwardRef<SlideStageHandle, SlideStageProps>(function
     }
     // No record for the slide (a rejected save dropped it): rebase onto the deck's html.
     const rebased = applyUnitEdits(annotateEditableUnits(deckSlide.html).html, failed.unitEdits);
-    if (rebased.conflicts.length > 0) onRetryConflictRef.current?.(failed.slideId);
+    tellUnapplied(rebased.conflicts);
     if (!rebased.changed) return; // already stored (or nothing could be put back): nothing to send
     submit({
       slideId: failed.slideId,

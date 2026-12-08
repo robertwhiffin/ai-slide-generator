@@ -112,6 +112,8 @@ interface StageProps {
   onNotice?: (message: string) => void;
   /** Task 8 (U2): the stage's SlideStageHandle. Not a stage prop: the Harness passes it as `ref`. */
   stageRef?: Ref<SlideStageHandle>;
+  /** Retry could not put a failed edit back (the viewer's "couldn't be reapplied" toast). */
+  onRetryConflict?: (slideId: string) => void;
 }
 
 /** The stage, with a textarea outside it standing in for the chat box. */
@@ -4984,5 +4986,100 @@ describe('SlideStage selection bar: an undo that empties the set measures nothin
     expect(selectionBar()).toBeNull();
     // B13: the mark is spent with nothing to measure, on this frame or any other.
     expect(tracker.of('tellr:edit-measure')).toEqual([]);
+  });
+});
+
+// ── Retry after the failed hand save's record is gone ───────────────────────────────────────
+
+describe("SlideStage hand layout: Retry of a hand save whose record was rebuilt or dropped", () => {
+  const notSaved = () => screen.queryByTestId('stage-edit-status');
+  const retryButton = () => screen.queryByTestId('stage-edit-retry');
+
+  it("says the edit couldn't be reapplied and sends nothing once the AI rebuilt the slide", async () => {
+    const onRetryConflict = vi.fn<(slideId: string) => void>();
+    const { commits, update } = renderLayout({ onRetryConflict });
+    const win = frameWin();
+    await ready(win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, { status: 'failed' });
+    expect(notSaved()).toHaveTextContent('Not saved');
+
+    update({ slides: deck({ 'slide-0': AI_SLIDE }) });
+    await ready(frameWin());
+    fireEvent.click(retryButton()!);
+
+    expect(onRetryConflict).toHaveBeenCalledTimes(1);
+    expect(onRetryConflict).toHaveBeenCalledWith('slide-0');
+    expect(commits.fn).toHaveBeenCalledTimes(1);
+    expect(retryButton()).toBeNull();
+    expectSlide(shownSlide(), AI_SLIDE);
+  });
+
+  it("says so too when a refused save dropped the record while another slide was on screen", async () => {
+    useClock();
+    const onRetryConflict = vi.fn<(slideId: string) => void>();
+    const { commits } = renderLayout({ onRetryConflict });
+    const win = frameWin();
+    await ready(win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, { status: 'failed' });
+    // A nudge goes when the user pages away, and the server refuses it: the record is dropped.
+    await key('ArrowRight', win);
+    nextSlide();
+    expect(position()).toHaveTextContent('2 / 3');
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await commits.settle(1, { status: 'rejected' });
+    expect(notSaved()).toHaveTextContent('Not saved');
+
+    fireEvent.click(retryButton()!);
+    expect(onRetryConflict).toHaveBeenCalledTimes(1);
+    expect(onRetryConflict).toHaveBeenCalledWith('slide-0');
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    expect(retryButton()).toBeNull();
+  });
+
+  it('still rebases the text edit the failed hand save carried, with one message', async () => {
+    const onRetryConflict = vi.fn<(slideId: string) => void>();
+    const { commits, update } = renderLayout({ onRetryConflict });
+    const win = frameWin();
+    await ready(win);
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
+    await commits.settle(0, { status: 'failed' });
+    await commits.settle(1, { status: 'failed' });
+
+    // The AI reworks another part of the slide: the title box still holds what it held.
+    const AI_CARD = LAYOUT_0.replace('Up 4% on slide', 'Up 9% on slide');
+    update({ slides: deck({ 'slide-0': AI_CARD }) });
+    await ready(frameWin());
+    fireEvent.click(retryButton()!);
+
+    expect(onRetryConflict).toHaveBeenCalledTimes(1);
+    expect(commits.fn).toHaveBeenCalledTimes(3);
+    expectSlide(commits.html(2), withHand(AI_CARD, [{ sel: 'h1', style: null, hand: null, text: 'New title' }]));
+  });
+
+  it("gives one message when the failed hand save's text edit cannot be rebased either, and sends nothing", async () => {
+    const onRetryConflict = vi.fn<(slideId: string) => void>();
+    const { commits, update } = renderLayout({ onRetryConflict });
+    const win = frameWin();
+    await ready(win);
+    await start(TITLE, 'text', win);
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    await change([{ pointId: layoutIds().card, styles: { translate: '13px -3px' } }], win);
+    await commits.settle(0, { status: 'failed' });
+    await commits.settle(1, { status: 'failed' });
+
+    // The AI rewrote the title too.
+    update({ slides: deck({ 'slide-0': AI_SLIDE }) });
+    await ready(frameWin());
+    fireEvent.click(retryButton()!);
+
+    expect(onRetryConflict).toHaveBeenCalledTimes(1);
+    expect(commits.fn).toHaveBeenCalledTimes(2);
   });
 });
