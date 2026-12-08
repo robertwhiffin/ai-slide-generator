@@ -996,16 +996,23 @@ test.describe('hand layout on the stage', () => {
 
 test.describe('hand layout in a padded, positioned section (Review Focus 2)', () => {
   test('a duplicate inside the section and a new box land where the user sees them', async ({ page }) => {
+    // The fixture's section sits at the frame's origin, where an offset taken from the wrong
+    // origin (the frame, the slide root) equals the right one. A padded slide root moves the
+    // section off it, so a copy placed from anything but the section's padding box lands elsewhere.
     const state = await mockDeck(page, {
       slides: [{ html: POSITIONED_SECTION.html }, { html: SLIDE_2 }, { html: SLIDE_3 }],
-      css: POSITIONED_SECTION.css,
+      css: `${POSITIONED_SECTION.css}\n.slide{padding:48px 64px}`,
     });
     await openEditable(page, '.ps-title');
     const frame = stageFrame(page);
-    // Harness check: the note's containing block is the padded, positioned section.
+    // Harness check: the note's containing block is the padded, positioned section, away from the
+    // frame's origin.
     expect(
       await frame.locator('.ps-note').evaluate((el) => (el as HTMLElement).offsetParent?.localName ?? null),
     ).toBe('section');
+    const section = await rectOf(frame, 'section');
+    expect(section.x, 'the section sits right of the frame origin').toBeGreaterThan(32);
+    expect(section.y, 'the section sits below the frame origin').toBeGreaterThan(32);
 
     // ⌘/Ctrl-click: a layout selection of the note that opens no box.
     await frame.locator('.ps-note').click({ modifiers: ['ControlOrMeta'] });
