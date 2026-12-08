@@ -1,10 +1,10 @@
 kind: mutation
-fault: 'the second card filled #fef3c7 by hand, off the Meridian palette'
+fault: 'the callout filled #fef3c7 by hand, off the Meridian palette'
 expect:
   criteria:
   - rogue_colour
   positions:
-  - 9
+  - 1
   hand_edit_criteria:
   - rogue_colour
   plain_criteria: []

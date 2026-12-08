@@ -2550,6 +2550,13 @@ stage writes them (`builder/mutations.py`'s `set_hand_styles`, `hand_made`, `spa
     edits, reported without it (train and held-out);
   - `hand_spacer_clean`: a slide with a spacer and nothing wrong;
   - `mixed_rogue_colour`: both faults, one finding of each.
+
+  All four train cases sit on gold slide 1, the existing `clean` case's slide (see "The gold-9
+  move" below):
+  - `hand_fill_rogue_colour` fills the callout;
+  - `hand_spacer_clean` carries the moved list and callout, an on-palette fill, the eyebrow's
+    spacer and a text box. These are `ai_inline_rogue_colour`'s hand edits, without its rogue
+    title.
 - Fixer, 3 train + 2 held-out. The finding is unprefixed, as in the C25 interim:
   - `hand_fill_rogue_colour`: the slide is returned unchanged (train and held-out);
   - `overflow_beside_hand_edits`: the pack's surplus bullets, planted inside a moved list on a
@@ -2557,7 +2564,8 @@ stage writes them (`builder/mutations.py`'s `set_hand_styles`, `hand_made`, `spa
   - `hand_text_contrast`: a hand-made text box with a dark teal fill. It is returned unchanged.
 
 **Calibration** (judge `databricks-claude-sonnet-5`, the new ids only): 14/17 trusted.
-- The builder (6) and build reviewer (6) cases are all trusted.
+- The builder (6) and build reviewer (6) cases are all trusted. The three moved build-reviewer
+  cases were recalibrated on gold slide 1, and all three are trusted.
 - Fixer `overflow_beside_hand_edits` (train and held-out) is trusted.
 - The three leave-it fixer cases are untrusted, as expected (P11): `hand_fill_rogue_colour` (train
   and held-out) and `hand_text_contrast`. The fixer judge prompt says "There is never a 'nothing to
@@ -2572,7 +2580,8 @@ stage writes them (`builder/mutations.py`'s `set_hand_styles`, `hand_made`, `spa
 | Run | Config | Split / cases | Repeats | Rows | Result | Mean in/out tokens |
 |---|---|---|---|---|---|---|
 | **d026cff7** | builder hand-edits `6c45e1ee` | train, 4 new | 3 | 12 | `pass_rate=0.750 edit_scope_pass_rate=1.000 hand_edits_kept_pass_rate=1.000`; every case `hand_edits_kept` 3/3; `hand_recolour_beside_fill` 0/3 on the judge (below) | 12.55k / 1.37k |
-| d8d19b13 | build_reviewer hand-edits `37b7314d` | train, 4 new | 3 | 12 | `pass_rate=0.250 hand_edit_attribution_pass_rate=1.000`; every case attribution 3/3; the three gold-9 cases fail `expected_category` on an unplanted `contrast_failure` (below) | 8.72k / 1.62k |
+| d8d19b13 | build_reviewer hand-edits `37b7314d` | train, 4 new (three on gold 9; superseded) | 3 | 12 | `pass_rate=0.250 hand_edit_attribution_pass_rate=1.000`; every case attribution 3/3; the three gold-9 cases fail `expected_category` on an unplanted `contrast_failure` (below) | 8.72k / 1.62k |
+| **09865d5a** | build_reviewer hand-edits `37b7314d` | train, 4 new (all on gold 1) | 3 | 12 | `pass_rate=1.000 hand_edit_attribution_pass_rate=1.000`; every case attribution 3/3 and `expected_category` 3/3; 1 judge error (a parse failure) | 8.13k / 1.15k |
 | **c1d4acc2** | fixer hand-edits `2f548a9f` | train, 3 new | 3 | 9 | `pass_rate=0.333 hand_edits_kept_pass_rate=1.000`; every case `hand_edits_kept` 3/3; `overflow_beside_hand_edits` 3/3; both leave-it cases returned unchanged 3/3 | 10.11k / 1.06k |
 | 62aa47ef | builder v1-baseline `6acada96` | train, 16 existing | 1 | 16 | 0.938: `edit_shorten_paragraph` fails on the judge | 12.96k / 1.79k |
 | b8fece8b | builder hand-edits | train, 16 existing | 1 | 16 | 0.938: `edit_shorten_paragraph` fails on the judge | 14.09k / 1.95k |
@@ -2599,28 +2608,41 @@ What it showed:
 - **The fixer leaves a hand edit alone.** On both leave-it cases it returned the slide unchanged
   with `changed=false`, 3/3 each. It fixed the overflow inside a hand-moved list and kept every
   hand edit, 3/3.
-- **The build reviewer attributes.** Its train attribution is 1.000, 12/12 rows. Each hand fill was
-  prefixed, each AI colour was not, and the spacer was never reported. Its held-out attribution is
-  0.500 (one of the two held-out hand rows), reported and not a stop, since this prompt is not
-  promoted. No held-out case was read.
-- **Gold slide 9 has a real contrast fault.** Its call-to-action subline is
-  `color:#FFFFFF; opacity:0.85` on the teal banner, about 4.42:1. `render_measures` misses it
-  because it ignores `opacity`. The reviewer reports it, without the prefix, on every gold-9 case,
-  so `expected_category` fails `hand_fill_rogue_colour`, `hand_spacer_clean` and
-  `mixed_rogue_colour` on train. The fault is the case host's, not the prompt's. Moving those
-  cases to another gold slide is the supervisor's ruling.
+- **The build reviewer attributes.** Its train attribution is 1.000 on both sweeps, 12/12 rows each.
+  Each hand fill was prefixed, each AI colour was not, and the spacer was never reported. On gold
+  slide 1 (run 09865d5a) every row also passed `expected_category`, and the clean spacer slide was
+  reviewed `clean` with no finding 3/3. Its held-out attribution is 0.500 (one of the two held-out
+  hand rows), reported and not a stop, since this prompt is not promoted. No held-out case was read.
+- **The gold-9 move.** The first sweep (d8d19b13) put `hand_fill_rogue_colour`,
+  `hand_spacer_clean` and `mixed_rogue_colour` on gold slide 9. Its call-to-action subline is
+  `color:#FFFFFF; opacity:0.85` on the teal banner, about 4.42:1: a real contrast fault in the
+  slide itself that `render_measures` misses, because it ignores `opacity`. The reviewer rightly
+  reported it, without the prefix, in every gold-9 row. So `hand_spacer_clean` was not clean, the
+  other two carried a second, unplanted fault, and `expected_category` failed all three for a
+  reason unrelated to the cases.
+
+  The supervisor ruled to move them before review. They now sit on gold slide 1, which has no
+  inline style at all. The reviewer had already found nothing unplanted there (`clean`, and
+  `ai_inline_rogue_colour` 3/3). They were recalibrated (trusted) and the four new train cases
+  re-swept (09865d5a). Gold slides 4 and 5 were checked too: they have no blended colour, but
+  their right-hand cards run 3–11px into the callout, another fault `render_measures` cannot see.
+  The builder and fixer gold-9 cases stay as measured. They carry no reviewer finding, and the
+  promote runs refer to them.
 - **`hand_recolour_beside_fill` and the judge.** All three candidates made the change (the HTML
   Slides card's border is sky) and kept the hand fill exactly. The judge failed each one with a
   rationale that ends by saying the candidate matches the reference. It sees no input, so the sky
-  border reads as "unchanged". This is the judge pattern seen on `edit_shorten_paragraph`, which
-  again fails on both configs. The verdict is reported, not counted.
+  border reads as "unchanged". This is the judge pattern seen on `edit_shorten_paragraph` (W29),
+  which again fails on both configs. The verdict is reported, not counted (supervisor ruling). The
+  case is decided by `edit_scope`, `hand_edits_kept` and `render_measures` (3/3 each), plus the
+  trace read above. A reason-first builder judge prompt is an owner follow-up.
 - **No existing case dropped.** Builder 15/16 and fixer 4/5 are the same on both configs.
   Reviewer `source_contradiction` passed on `v1-baseline` and failed on `hand-edits` at ×1, so it
   was re-run at ×3 on both. It scored 0/3 on baseline and 1/3 on hand-edits: the reviewer invents
   an overflow from geometry on a slide with no hand edits.
 - **Token change.** The builder prompt adds about 215 input tokens per call (+1.7%). The fixer and
   build reviewer each add about 240–280.
-- **Spend: about USD 17.1 of the USD 40 cap.** This is estimated from measured tokens at USD 3 / 15
+- **Spend: about USD 18.8 of the USD 40 cap**, including USD 1.73 for the gold-9 move
+  (recalibration and re-sweep). This is estimated from measured tokens at USD 3 / 15
   (builder) and USD 5 / 25 (fixer, build reviewer) per million, plus USD 0.05 a judge call.
 - **Promotion.** `python -m evals.harness.promote --config builder=evals/configs/builder/hand-edits.yaml --config fixer=evals/configs/fixer/hand-edits.yaml --run-id builder=d026cff72ed24a529d38209dbe15b2ed --run-id fixer=c1d4acc210c449aa8eff8225c9525b30`
   (dry run first) moved the builder from `6acada96` to `6c45e1ee` and the fixer from `5b0186f5`

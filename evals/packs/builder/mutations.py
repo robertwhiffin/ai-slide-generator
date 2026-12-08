@@ -610,7 +610,7 @@ _VERDICT_SUBTITLE = '<p class="slide-subtitle">Five advantages, one clear conclu
 def verdict_slide_with_hand_edits() -> str:
     """Gold slide 9 as a user left it on the stage: its row of three cards moved up 24px
     together, the subtitle deleted (its spacer holds the place) and a text box added and moved
-    into the gap under the cards. Also the build_reviewer's clean spacer case."""
+    into the gap under the cards."""
     html = with_hand(case.gold_slide(9), VERDICT_CARD, {"translate": "0px -24px"}, count=3)
     html = deleted(html, _VERDICT_SUBTITLE, spacer("p", "slide-subtitle", 1104, 33))
     return appended(html, hand_made(
