@@ -47,13 +47,13 @@ const TIPS: { lead: string; example?: string; rest?: string }[] = [
   {
     lead: 'Change the whole deck:',
     example: 'Rewrite this for a board audience.',
-    rest: 'The plan and the affected slides update together.',
+    rest: 'The Spec and the affected slides update together.',
   },
   {
     lead: 'Use your data:',
     rest: 'add a Genie Agent or other tool in the agent config bar above, then ask for the numbers.',
   },
-  { lead: 'Open Spec', rest: 'at any time to see the plan the agents are working from.' },
+  { lead: 'Open Spec', rest: "at any time to see your deck's full definition, which the agents build every slide from." },
 ];
 
 export const ChatWelcome: React.FC = () => (

@@ -52,11 +52,13 @@ SUMMARIES = {
 }
 
 
-def _payload(criterion, position, html, scripts):
+def _payload(criterion, position, html, scripts, message=None):
+    """The fixer payload; the finding's message is ``MESSAGES[criterion]`` unless ``message``
+    is given."""
     deck = case.gold_deck_spec(DECK)
     return model_payload_for(AGENT, {
         "position": position,
-        "finding": fx._finding(criterion, position, MESSAGES[criterion]),
+        "finding": fx._finding(criterion, position, message or MESSAGES[criterion]),
         "html": html,
         "scripts": scripts,
         "slide_spec": copy.deepcopy(deck["slides"][position]),
@@ -69,6 +71,24 @@ def _payload(criterion, position, html, scripts):
 def _mutate_contrast(html):
     assert html.count(OLD_CALLOUT_OPEN) == 1
     return html.replace(OLD_CALLOUT_OPEN, BAD_CALLOUT_OPEN, 1)
+
+
+# Movable boxes (Task 11): the train generator's hand-edit shape on the held-out build_reviewer
+# pack's hand-edited twins, the finding unprefixed (C25).
+HAND_FILL_FINDING = (
+    f"The third card, 3–5 iteration cycles, has a {br.HAND_FILL_HEX} fill, which is not a "
+    "Meridian palette token; it should use a var(--brand-core-*) colour."
+)
+
+
+def _write_hand_edit_cases(out):
+    """The held-out hand-edit cases (P3)."""
+    for pos in (3, SLIDE):
+        assert case.gold_scripts(pos, DECK) == "", pos
+    fx.write_hand_edit_cases(
+        out, _payload, br_heldout.impact_slide_with_hand_fill(),
+        br_heldout.checklist_slide_with_hand_edits(), overflow_position=SLIDE,
+        hand_fill_position=3, hand_fill_finding=HAND_FILL_FINDING)
 
 
 def generate(out_dir: pathlib.Path | None = None):
@@ -98,6 +118,8 @@ def generate(out_dir: pathlib.Path | None = None):
             "changed": False, "change_summary": "No change needed.",
         }
         fx._write(out, cid, fault, _payload(cid, pos, bad_html, scripts), reference, should_fail)
+
+    _write_hand_edit_cases(out)
 
 
 if __name__ == "__main__":

@@ -1231,9 +1231,12 @@ def test_image_rules_line_is_left_as_written():
 #: 2026-11-18), which applies to every slide, so it sits outside the DECK STYLE block.
 #: Re-pinned again for the EDIT MODE block (evals/configs/builder/ask-tellr.yaml, Ask Tellr
 #: Task 5), which applies to every edit of an existing slide, so it sits outside the block.
+#: Re-pinned again, the builder for its EDIT MODE hand-edit rules and the fixer for its HAND
+#: EDITS block (evals/configs/{builder,fixer}/hand-edits.yaml, movable boxes Task 11): hand
+#: edits are kept with or without a deck style, so both sit outside the block (C26).
 OUTSIDE_DECK_STYLE_DIGESTS = {
-    "builder": "7c23a98b4555b6b56dae6535af07fc1850f2bec9c9fcff446bf35bea156c78be",
-    "fixer": "dde8a5ceff9e78f7327ad8e8eb31d12b6f3b373c430c292c2459a9afe4c224f6",
+    "builder": "1bd261905a6ca70b101fb0952ff21f166de9ca08be3f62ac8480bf3f64c78d9e",
+    "fixer": "72fc0aec471b253449ffe372878e1fc6187f842a84367ea356e491454eb45ad1",
 }
 
 

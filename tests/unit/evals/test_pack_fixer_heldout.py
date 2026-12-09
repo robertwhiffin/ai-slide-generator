@@ -14,6 +14,9 @@ from evals.harness import case, render
 AGENT = "fixer"
 DECK = "heldout"
 CASE_IDS = ["rogue_colour", "overflow", "contrast_failure", "source_contradiction", "brief_not_delivered"]
+# Movable boxes (Task 11, P3): two hand-edit cases on deck 2 beside them; their content is checked
+# in tests/unit/evals/test_pack_hand_edit_cases.py, so the per-case tests here stay on CASE_IDS.
+HAND_EDIT_CASES = ["hand_fill_rogue_colour", "overflow_beside_hand_edits"]
 SLIDE = 5  # the Action Plan slide; position 1's "30-50% MORE tokens" would invert resolved_data
 POSITION = {
     "rogue_colour": SLIDE,
@@ -105,16 +108,17 @@ def _assert_clean(m):
     assert m.console_errors == ()
 
 
-def test_exactly_the_five_cases():
+def test_exactly_the_cases():
     cases = case.load_cases(AGENT, root=CASES)
-    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS)
-    assert sorted(d.name for d in CASES.iterdir() if d.is_dir()) == sorted(CASE_IDS)
+    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS + HAND_EDIT_CASES)
+    assert sorted(d.name for d in CASES.iterdir() if d.is_dir()) == sorted(
+        CASE_IDS + HAND_EDIT_CASES)
 
 
 def test_committed_cases_load_via_heldout_split():
     cases = case.load_cases(AGENT, split=DECK)
-    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS)
-    for cid in CASE_IDS:
+    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS + HAND_EDIT_CASES)
+    for cid in CASE_IDS + HAND_EDIT_CASES:
         assert case.load_case(AGENT, cid, split=DECK).design_system_active is True
 
 

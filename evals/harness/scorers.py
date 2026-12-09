@@ -30,7 +30,13 @@ from src.domain.slide_operations import (
     apply_operations,
     compose_edit_spec,
 )
-from src.domain.stage_pointers import POINTED_ATTR, element_at_path, parse_slide_body
+from src.domain.hand_edits import HAND_EDIT_PREFIX, hand_edit_signature, is_hand_edit_message
+from src.domain.stage_pointers import (
+    POINTED_ATTR,
+    element_at_path,
+    parse_slide_body,
+    strip_pointer_marks,
+)
 from src.utils.ds_asset_utils import DS_ASSET_PLACEHOLDER_PATTERN
 from src.utils.image_refs import reconcile_model_strings, refs_in
 
@@ -1298,3 +1304,144 @@ def edit_scope_score(payload: dict, output: dict, *, scope_paths=()) -> tuple[bo
         path, what = found
         return False, f"edit_scope: the slide changed outside {where} at {path}: {what}"
     return True, f"edit_scope: nothing changed outside {where}"
+
+
+# --------------------------------------------------------------------------- hand edits
+
+def hand_edits_input(payload) -> str:
+    """The slide a builder or fixer case hands its role, as ``hand_edits_kept`` reads it.
+
+    ``current_html`` when the payload has that key (a builder edit), else ``html`` (a fixer
+    case), with every pointer mark stripped (``strip_pointer_marks``): the mark is the pointer,
+    not part of the user's element. Anything that is not a string reads as ``""``.
+    """
+    p = payload if isinstance(payload, Mapping) else {}
+    html = p["current_html"] if "current_html" in p else p.get("html")
+    return strip_pointer_marks(html) if isinstance(html, str) else ""
+
+
+def _excluded(before: Tag, after: Tag, paths) -> list[str]:
+    """Empty, in place, the element at each of ``paths`` (read on ``before``) in both trees.
+
+    A path that names no element of ``before`` excludes nothing; one ``after`` lacks is simply
+    absent there. Each excluded element keeps only its own tag, so it gives no hand edit of its
+    own, holds none, and the tree re-parses as it was. Returns the paths excluded, in order.
+    """
+    excluded, targets = [], []
+    for path in paths:
+        element = element_at_path(before, path)
+        if element is None or path in excluded:
+            continue
+        excluded.append(path)
+        targets.append(element)
+        other = element_at_path(after, path)
+        if other is not None:
+            targets.append(other)
+    for element in targets:
+        element.clear()
+        element.attrs = {}
+    return excluded
+
+
+def _first_differing(a: tuple, b: tuple) -> int:
+    """The 1-based index of the first entry where ``a`` and ``b`` differ (``a != b``)."""
+    for index, (x, y) in enumerate(zip(a, b), start=1):
+        if x != y:
+            return index
+    return min(len(a), len(b)) + 1
+
+
+def hand_edits_kept_score(payload, output, *, hand_change=()) -> tuple[bool, str]:
+    """Pass iff the builder's or the fixer's output keeps every hand edit of its input.
+
+    The input is ``hand_edits_input(payload)``; the output is ``output["html"]`` as returned (a
+    missing or non-string html counts as ``""``). Both are reduced to their hand edits with
+    ``hand_edit_signature`` (``src/domain/hand_edits.py``), which must be equal. Each path of
+    ``hand_change`` (Task 4's notation, read on the input) names a hand edit the case's
+    instruction may change: the element there and its whole subtree are left out of both
+    sides. The pass rationale names how many hand edits were kept, and the excluded paths; the
+    fail rationale names an index or the counts, never the slide's content. Never raises.
+    """
+    try:
+        before_html = hand_edits_input(payload)
+        out = output if isinstance(output, Mapping) else {}
+        after_html = out.get("html") if isinstance(out.get("html"), str) else ""
+        paths = [hand_change] if isinstance(hand_change, str) else list(hand_change or ())
+        excluded: list[str] = []
+        if paths:
+            before, after = parse_slide_body(before_html), parse_slide_body(after_html)
+            excluded = _excluded(before, after, paths)
+            if excluded:
+                before_html, after_html = before.decode_contents(), after.decode_contents()
+        kept, got = hand_edit_signature(before_html), hand_edit_signature(after_html)
+    except Exception as e:  # noqa: BLE001 - a scorer never raises; it fails the row
+        return False, f"hand_edits_kept: the slides could not be compared ({type(e).__name__})"
+    outside = f" outside hand_change ({', '.join(excluded)})" if excluded else ""
+    if kept == got:
+        if not kept:
+            return True, f"hand_edits_kept: the input has no hand edit{outside}, nor the output"
+        return True, f"hand_edits_kept: all {len(kept)} hand edits{outside} are kept"
+    first = _first_differing(kept, got)
+    if len(kept) != len(got):
+        return False, (
+            f"hand_edits_kept: the input has {len(kept)} hand edits{outside} and the output "
+            f"{len(got)}; the first difference is at hand edit {first}")
+    return False, (
+        f"hand_edits_kept: hand edit {first} of {len(kept)}{outside} (in document order) "
+        "changed")
+
+
+def hand_edit_attribution_score(payload, output, *, expect) -> tuple[bool, str]:
+    """Pass iff the build reviewer starts exactly its hand-edit findings with the prefix.
+
+    ``output`` is the reviewer's ``SlideReviewOutput`` dict. ``hand`` is
+    ``expect["hand_edit_criteria"]``, ``plain`` is ``expect["plain_criteria"]`` (missing: none),
+    and a finding is prefixed when its message starts with ``HAND_EDIT_PREFIX`` exactly. Pass
+    iff (1) every ``hand`` criterion has a prefixed finding, (2) every ``plain`` criterion an
+    unprefixed one, (3) no prefixed finding has a criterion outside ``hand``, and (4) no
+    unprefixed finding has a criterion in ``hand`` and not in ``plain``. A finding of any other
+    criterion, unprefixed, is ``expected_category``'s business. The fail rationale names the
+    first rule broken and its criterion. ``payload`` is not read (the scorers share one call
+    shape). Never raises.
+    """
+    if not isinstance(output, Mapping):
+        return False, f"hand_edit_attribution: the output is not a review ({type(output).__name__})"
+    findings = output.get("findings")
+    if not isinstance(findings, list):
+        return False, (
+            f"hand_edit_attribution: the review's findings are not a list "
+            f"({type(findings).__name__})")
+    want = expect if isinstance(expect, Mapping) else {}
+    hand = list(want.get("hand_edit_criteria") or ())
+    plain = list(want.get("plain_criteria") or ())
+    prefixed: list[str] = []
+    unprefixed: list[str] = []
+    for index, finding in enumerate(findings, start=1):
+        if not isinstance(finding, Mapping):
+            return False, f"hand_edit_attribution: finding {index} is not a finding"
+        bucket = prefixed if is_hand_edit_message(finding.get("message")) else unprefixed
+        bucket.append(finding.get("criterion"))
+    prefix = repr(HAND_EDIT_PREFIX)
+    for criterion in hand:
+        if criterion not in prefixed:
+            return False, (
+                f"hand_edit_attribution: rule 1: no {criterion} finding starts with {prefix}, "
+                f"though a hand edit causes {criterion} here")
+    for criterion in plain:
+        if criterion not in unprefixed:
+            return False, (
+                f"hand_edit_attribution: rule 2: no {criterion} finding goes without the prefix "
+                f"{prefix}, though the AI's own HTML causes {criterion} here")
+    for criterion in prefixed:
+        if criterion not in hand:
+            return False, (
+                f"hand_edit_attribution: rule 3: a {criterion} finding starts with {prefix}, "
+                f"but no hand edit causes {criterion} here")
+    for criterion in unprefixed:
+        if criterion in hand and criterion not in plain:
+            return False, (
+                f"hand_edit_attribution: rule 4: a {criterion} finding lacks the prefix "
+                f"{prefix}, but only a hand edit causes {criterion} here")
+    return True, (
+        f"hand_edit_attribution: every finding is attributed as expected (hand edit: "
+        f"{', '.join(hand) or 'none'}; the AI's: {', '.join(plain) or 'none'})")

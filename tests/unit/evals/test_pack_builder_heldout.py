@@ -25,6 +25,9 @@ CASE_IDS = [
     "cover_slide", "bullets_problem", "stat_cards", "too_much_content", "stat_no_data",
     "deck_style_code", "deck_style_table", "deck_style_icons", *EDIT_CASES,
 ]
+# Movable boxes (Task 11, P3): two hand-edit cases on deck 2 beside them; their content is checked
+# in tests/unit/evals/test_pack_hand_edit_cases.py, so the per-case tests here stay on CASE_IDS.
+HAND_EDIT_CASES = ["hand_reword_title", "hand_fill_pointed"]
 # Builder edit mode (Task 3): an edit case's payload adds these three keys, in this order.
 EDIT_KEYS = {"current_html", "current_scripts", "edit_instruction"}
 POSITIVES = {"cover_slide": 0, "bullets_problem": 1, "stat_cards": 3}
@@ -146,8 +149,9 @@ def _position(cid):
 
 def test_exactly_the_cases():
     cases = case.load_cases(AGENT, root=CASES)
-    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS)
-    assert sorted(d.name for d in CASES.iterdir() if d.is_dir()) == sorted(CASE_IDS)
+    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS + HAND_EDIT_CASES)
+    assert sorted(d.name for d in CASES.iterdir() if d.is_dir()) == sorted(
+        CASE_IDS + HAND_EDIT_CASES)
 
 
 @pytest.mark.parametrize("cid", CASE_IDS)

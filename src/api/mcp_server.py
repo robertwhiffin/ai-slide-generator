@@ -649,6 +649,7 @@ def _build_deck_reply(
     first, with ``preview.included`` false and ``_PREVIEW_UNAVAILABLE_NOTE``.
     """
     from src.api.services.chat_service import resolve_active_design_system_id
+    from src.utils.handle_memory import strip_deck_handle_memory
     from src.utils.slide_number_tokens import substitute_deck_slide_numbers
 
     deck_dict = deck_dict or {}
@@ -734,6 +735,8 @@ def _build_deck_reply(
 
     try:
         substitute_deck_slide_numbers(deck_dict)
+        # The handles a slide's saves dropped are the server's alone (handle_memory).
+        strip_deck_handle_memory(deck_dict)
         asset_ids = ds_asset_ids_in(deck_dict)
         svg_assets: dict[int, str] = {}
         if asset_ids:

@@ -1,0 +1,16 @@
+.slide{position:absolute;inset:0;padding:72px 88px;display:flex;flex-direction:column;background:#ffffff;color:#1b3139;font-family:Inter,"Helvetica Neue",Arial,sans-serif}
+.ad-eyebrow{font-size:14px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#15846e;margin:0 0 8px}
+.ad-title{font-size:40px;font-weight:700;line-height:1.1;color:#0b2026;margin:0 0 36px}
+.ad-row{display:flex;align-items:stretch;gap:12px}
+.ad-card{flex:1;border:1.5px solid #e8eeed;border-radius:12px;background:#ffffff;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
+.ad-card-title{font-size:18px;font-weight:700;color:#0b2026}
+.ad-cap{font-size:14px;color:#5a6f77;line-height:1.35}
+.ad-icon{width:40px;height:40px}
+.ad-chev{display:flex;align-items:center;justify-content:center;color:#b7c4c2;font-size:30px;font-weight:300;width:18px;flex:none}
+.ad-darrow{flex:1;height:0;border-top:2px dashed #b7c4c2;position:relative;align-self:center;min-width:18px}
+.ad-darrow::after{content:"";position:absolute;right:-1px;top:-5px;border-left:7px solid #b7c4c2;border-top:4px solid transparent;border-bottom:4px solid transparent}
+.ad-callout{margin-top:32px;background:#1b3139;color:#ffffff;border-radius:10px;padding:18px 22px;display:flex;align-items:center;gap:18px}
+.ad-callout-label{flex:none;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;background:#ff3621;border-radius:5px;padding:6px 10px}
+.ad-body{font-size:18px;line-height:1.4;color:#ffffff;margin:0}
+.ad-note{font-size:13px;color:#5a6f77;margin:16px 0 0}
+.footer{position:absolute;left:88px;right:88px;bottom:28px;display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#5a6f77;border-top:1px solid #e8eeed;padding-top:10px}

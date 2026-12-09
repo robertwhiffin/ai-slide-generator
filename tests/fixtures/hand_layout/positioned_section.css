@@ -1,0 +1,6 @@
+.slide{width:1280px;height:720px;box-sizing:border-box;display:flex;flex-direction:column;background:#f4f7f6;color:#1b3139;font-family:Inter,"Helvetica Neue",Arial,sans-serif}
+section{position:relative;padding:40px}
+.ps-eyebrow{font-size:14px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#15846e;margin:0 0 8px}
+.ps-title{font-size:40px;font-weight:700;line-height:1.1;color:#0b2026;margin:0 0 28px}
+.ps-list{font-size:22px;line-height:1.5;margin:0;padding-left:28px}
+.ps-note{font-size:14px;color:#5a6f77;margin:24px 0 0}

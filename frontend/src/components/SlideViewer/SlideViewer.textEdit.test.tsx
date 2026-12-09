@@ -24,6 +24,11 @@
  *
  * C21: today's stage document is built through the `reset` variable; this file never spells the
  * stage's own extraHeadStyle option literally (a Python parity scan counts that text).
+ *
+ * Movable boxes, Task 2 (PLAN-CORRECTIONS C4): a deck may carry a `version`. The fake server's
+ * `setVersion` moves the stored deck's version (the save that just landed, or another writer), so
+ * a refetch brings it; `sentCalls` reads all four updateSlide arguments, the fourth being the
+ * expected version. api.insertSlide is mocked too, only so a test can start a later deck edit.
  */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
@@ -38,7 +43,8 @@ import {
   stripEditAnnotations,
 } from '../../services/inlineEdit';
 import { buildSlideDocument, SLIDE_PREVIEW_RESET_STYLE } from '../../services/slideDocument';
-import type { Slide, SlideDeck } from '../../types/slide';
+import { POINT_ID_ATTR } from '../../services/pointing';
+import type { Slide, SlideDeck, StageElementRef } from '../../types/slide';
 import type { DrawerCallbacks } from '../../types/finding';
 
 vi.mock('../../services/api', async (importOriginal) => {
@@ -49,6 +55,7 @@ vi.mock('../../services/api', async (importOriginal) => {
       getSlides: vi.fn(),
       updateSlide: vi.fn(),
       verifySlide: vi.fn(),
+      insertSlide: vi.fn(),
     },
   };
 });
@@ -102,6 +109,9 @@ function deckOf(...specs: SlideSpec[]): SlideDeck {
 }
 
 const DECK = () => deckOf(['s1', H1], ['s2', H2], ['s3', H3]);
+
+/** A deck as the server versions it (SessionSlideDeck.version, the optimistic-lock counter). */
+const withVersion = (deck: SlideDeck, version: number): SlideDeck => ({ ...deck, version });
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -196,6 +206,12 @@ function fakeServer(decks: Record<string, SlideDeck>) {
     set(sessionId: string, deck: SlideDeck) {
       store.set(sessionId, clone(deck));
     },
+    /** The stored deck's version moves; its slides stay as they are. */
+    setVersion(sessionId: string, version: number) {
+      const deck = store.get(sessionId);
+      if (!deck) throw new Error(`no deck for ${sessionId}`);
+      deck.version = version;
+    },
     async resolve(i: number) {
       await act(async () => {
         call(i).resolve();
@@ -225,15 +241,21 @@ interface HostState {
   withSend: boolean;
   insertDisabled: boolean;
   imageGenerationAvailable: boolean;
+  /** Movable boxes Task 7: pass onAskTellr (off by default, so every older test's props are today's). */
+  withAsk?: boolean;
+  /** Movable boxes Task 7: pass handLayoutTools (off by default). */
+  handLayoutTools?: boolean;
 }
 
 type SendFn = (content: string, ctx?: { indices: number[]; slide_htmls: string[] }) => void;
+type AskTellrFn = (message: string, elements: StageElementRef[]) => void;
 
 interface Spies {
   onSlideChange: Mock<(deck: SlideDeck) => void>;
   onSendMessage: Mock<SendFn>;
   onVerificationComplete: Mock<() => void>;
   onStageActivity: Mock<() => void>;
+  onAskTellr: Mock<AskTellrFn>;
 }
 
 function mount(initial: Partial<HostState> = {}) {
@@ -242,6 +264,7 @@ function mount(initial: Partial<HostState> = {}) {
     onSendMessage: vi.fn<SendFn>(),
     onVerificationComplete: vi.fn<() => void>(),
     onStageActivity: vi.fn<() => void>(),
+    onAskTellr: vi.fn<AskTellrFn>(),
   };
   const first: HostState = {
     deck: DECK(),
@@ -283,6 +306,8 @@ function mount(initial: Partial<HostState> = {}) {
           insertDisabled={s.insertDisabled}
           imageGenerationAvailable={s.imageGenerationAvailable}
           onStageActivity={spies.onStageActivity}
+          {...(s.withAsk ? { onAskTellr: spies.onAskTellr } : {})}
+          {...(s.handLayoutTools ? { handLayoutTools: true } : {})}
         />
       </ToastProvider>
     );
@@ -343,6 +368,8 @@ const imageAction = () => screen.getByTestId('stage-generate-image');
 const dialog = () => screen.queryByRole('dialog');
 const position = () => screen.getByTestId('stage-position');
 const updateCalls = () => vi.mocked(api.updateSlide).mock.calls.map(([i, h, s]) => [i, h, s]);
+/** Every updateSlide call with all four arguments: index, html, session, expected version. */
+const sentCalls = () => vi.mocked(api.updateSlide).mock.calls.map(([i, h, s, v]) => [i, h, s, v]);
 
 function goToSlide(n: number) {
   fireEvent.click(screen.getByTestId(`ribbon-thumb-${n - 1}`));
@@ -362,6 +389,7 @@ beforeEach(() => {
   vi.mocked(api.updateSlide).mockReset();
   vi.mocked(api.getSlides).mockReset();
   vi.mocked(api.verifySlide).mockReset();
+  vi.mocked(api.insertSlide).mockReset();
   // The refusal and failure paths log; keep the run readable.
   vi.spyOn(console, 'error').mockImplementation(noop);
   vi.spyOn(console, 'warn').mockImplementation(noop);
@@ -864,11 +892,17 @@ describe('S1: text saves are serialised (T4-A1)', () => {
         await flush();
       });
 
-      // A refused or failed first save does not block the second, which goes in commit order.
-      expect(updateCalls()).toEqual([
-        [0, first, 'sess-1'],
-        [2, both, 'sess-1'],
-      ]);
+      // A saved or failed first save does not block the second, which goes in commit order. A
+      // refused one drops it: the second was built from the same slide the refusal showed to be
+      // stale (spec §8), so it never sends.
+      expect(updateCalls()).toEqual(
+        outcome === 'refuse'
+          ? [[0, first, 'sess-1']]
+          : [
+              [0, first, 'sess-1'],
+              [2, both, 'sess-1'],
+            ],
+      );
     },
   );
 
@@ -1197,5 +1231,445 @@ describe('S5: a session switch remounts the stage (T4-A8)', () => {
     expect(
       updateCalls().some(([, html, sessionId]) => sessionId === 'sess-B' && String(html).includes('A failed title')),
     ).toBe(false);
+  });
+});
+
+// ── Movable boxes Task 2: text saves send the deck version (C4) ─────────────────
+//
+// Each save carries the version of the latest deck the viewer knows: the deck prop, or the deck
+// the previous save's refetch returned. The next link of the save chain runs as soon as the save
+// before it settles, which is before React renders the refetched deck (onSlideChange only queues
+// the host's update), so the rendered deck's version is still the old one when it goes. The
+// stored versions below jump (7 → 12 → 30): other writes elsewhere in the deck land between a
+// save and its refetch, so no arithmetic on the last version sent stands in for the refetched one.
+describe('Movable boxes Task 2: text saves send the deck version (C4)', () => {
+  it('sends the deck version with a text save', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    mount({ deck: withVersion(DECK(), 7) });
+    await editBox(TITLE, 'New title', frameWin());
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'New title'), 'sess-1', 7]]);
+
+    await server.resolve(0);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('a deck at version 0 sends 0 (a real version), not no version', async () => {
+    fakeServer({ 'sess-1': withVersion(DECK(), 0) });
+    mount({ deck: withVersion(DECK(), 0) });
+    await editBox(TITLE, 'New title', frameWin());
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'New title'), 'sess-1', 0]]);
+  });
+
+  it('the next save in a chain carries the refetched version', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    // Three boxes, all committed while the first save is in flight: each later link runs straight
+    // after the save before it settles.
+    await editBox(TITLE, 'T-a', win);
+    await editBox(BODY, 'B-a', win);
+    await editBox(TITLE, 'T-b', win);
+    const first = withTitle(H1, 1, 'T-a');
+    const second = withBody(first, 1, 'B-a');
+    const third = withBody(withTitle(H1, 1, 'T-b'), 1, 'B-a');
+    expect(sentCalls()).toEqual([[0, first, 'sess-1', 7]]);
+
+    // The first save lands, and another write elsewhere in the deck lands before its refetch.
+    server.setVersion('sess-1', 12);
+    await server.resolve(0);
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    expect(v.spies.onSlideChange.mock.calls[0][0].version).toBe(12);
+    expect(sentCalls()).toEqual([
+      [0, first, 'sess-1', 7],
+      [0, second, 'sess-1', 12],
+    ]);
+
+    server.setVersion('sess-1', 30);
+    await server.resolve(1);
+    expect(sentCalls()).toEqual([
+      [0, first, 'sess-1', 7],
+      [0, second, 'sess-1', 12],
+      [0, third, 'sess-1', 30],
+    ]);
+
+    await server.resolve(2);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+    expect(toasts()).toHaveLength(0);
+  });
+
+  it('the next save carries the refetched version even when a later deck edit superseded that refetch', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    // New slide is still in flight when the text save's refetch answers.
+    vi.mocked(api.insertSlide).mockImplementation(() => new Promise<never>(() => undefined));
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    await editBox(TITLE, 'T-a', win); // in flight
+    await editBox(BODY, 'B-a', win); // queued behind it
+    const first = withTitle(H1, 1, 'T-a');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('stage-insert-slide'));
+      await flush();
+    });
+    expect(api.insertSlide).toHaveBeenCalledTimes(1);
+
+    server.setVersion('sess-1', 12);
+    await server.resolve(0);
+    // The refetch answered, but the insert superseded it, so its deck is not handed up ...
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+    // ... and the version it brought is still the one the next save sends.
+    expect(sentCalls()).toEqual([
+      [0, first, 'sess-1', 7],
+      [0, withBody(first, 1, 'B-a'), 'sess-1', 12],
+    ]);
+  });
+
+  it('that refetched version outlasts a re-render with the older deck prop', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    let failInsert: (error: unknown) => void = noop;
+    vi.mocked(api.insertSlide).mockImplementation(
+      () => new Promise<never>((_resolve, reject) => { failInsert = reject; }),
+    );
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    await editBox(TITLE, 'T-a', frameWin()); // in flight; nothing queued behind it
+    const first = withTitle(H1, 1, 'T-a');
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('stage-insert-slide'));
+      await flush();
+    });
+    server.setVersion('sess-1', 12);
+    await server.resolve(0);
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled(); // superseded: the prop stays at 7
+
+    // The insert fails: its toast and its button re-render the viewer, still with the deck at 7.
+    await act(async () => {
+      failInsert(new ApiError(500, 'Failed to insert slide'));
+      await flush();
+    });
+    expect(screen.getByText('Failed to insert slide')).toBeInTheDocument();
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+
+    // The server is at 12, as the refetch said: the next save sends 12, not the prop's 7.
+    await editBox(BODY, 'B-a', frameWin());
+    expect(sentCalls()).toEqual([
+      [0, first, 'sess-1', 7],
+      [0, withBody(first, 1, 'B-a'), 'sess-1', 12],
+    ]);
+  });
+
+  it('a deck that arrives as a prop gives the next save its version', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    await start(TITLE, win);
+    // While the box is open another user changes slide 2; the deck reaches the viewer as a prop.
+    const changed = withVersion(
+      deckOf(['s1', H1], ['s2', '<div class="slide"><h1>Their title</h1><p>Their body</p></div>'], ['s3', H3]),
+      9,
+    );
+    server.set('sess-1', changed);
+    v.set({ deck: changed });
+    await commit(TITLE, 'New title', win);
+    await end(TITLE, win);
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'New title'), 'sess-1', 9]]);
+  });
+
+  it('a 409 is still rejected', async () => {
+    // Another writer moved the stored deck to 12 (an AI turn in another tab changed slide 2). This
+    // viewer still holds 7, so its save is stale and the server refuses it.
+    const agent = '<div class="slide"><h1>Agent title</h1><p>Agent body</p></div>';
+    const server = fakeServer({
+      'sess-1': withVersion(deckOf(['s1', H1], ['s2', agent], ['s3', H3]), 12),
+    });
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    await editBox(TITLE, 'Stale title', frameWin());
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'Stale title'), 'sess-1', 7]]);
+
+    await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+    // rejected, as today: the busy toast and the refresh; no chip, no Retry, the refused text gone.
+    expect(screen.getByText(BUSY(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(api.getSlides).toHaveBeenCalledWith('sess-1');
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    const refreshed = v.spies.onSlideChange.mock.calls[0][0];
+    expect(refreshed.version).toBe(12);
+    expect(refreshed.slides[1].html).toBe(agent);
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+    expect(srcdoc()).not.toContain('Stale title');
+
+    // The next save, typed on the refreshed slide, sends the version the refusal's refresh brought,
+    // so it is not refused in turn.
+    await editBox(TITLE, 'Fresh title', frameWin());
+    expect(sentCalls()).toEqual([
+      [0, withTitle(H1, 1, 'Stale title'), 'sess-1', 7],
+      [0, withTitle(H1, 1, 'Fresh title'), 'sess-1', 12],
+    ]);
+    await server.resolve(1);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  it('a deck without a version still saves, and sends no version (not NaN, not 0)', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    mount();
+    const win = frameWin();
+    await editBox(TITLE, 'T-a', win); // in flight
+    await editBox(BODY, 'B-a', win); // queued: it goes after a refetch whose deck has no version
+    await server.resolve(0);
+    await server.resolve(1);
+    const first = withTitle(H1, 1, 'T-a');
+    expect(updateCalls()).toEqual([
+      [0, first, 'sess-1'],
+      [0, withBody(first, 1, 'B-a'), 'sess-1'],
+    ]);
+    for (const call of vi.mocked(api.updateSlide).mock.calls) expect(call[3]).toBeUndefined();
+    expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  it("a refetch that lands after a session switch never gives the new deck's saves the old deck's version", async () => {
+    // Deck B shares A's slide ids in another order, at its own version.
+    const deckA = withVersion(DECK(), 7);
+    const deckB = withVersion(deckOf(['s3', H3], ['s1', H1], ['s2', H2]), 3);
+    const server = fakeServer({ 'sess-A': deckA, 'sess-B': deckB });
+    const v = mount({ deck: deckA, deckKey: 'sess-A', sessionId: 'sess-A' });
+    await editBox(TITLE, 'Title in A', frameWin());
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'Title in A'), 'sess-A', 7]]);
+
+    v.set({ deckKey: 'sess-B', sessionId: 'sess-B', deck: deckB });
+    // A's save lands after the switch; its refetch brings deck A at 12.
+    server.setVersion('sess-A', 12);
+    await server.resolve(0);
+    expect(api.getSlides).toHaveBeenCalledWith('sess-A');
+    expect(v.spies.onSlideChange).not.toHaveBeenCalled();
+
+    // A save on deck B finds its slide in B and carries B's version.
+    await editBox(TITLE, 'Title in B', frameWin());
+    expect(sentCalls()).toEqual([
+      [0, withTitle(H1, 1, 'Title in A'), 'sess-A', 7],
+      [0, withTitle(H3, 3, 'Title in B'), 'sess-B', 3],
+    ]);
+  });
+});
+
+// ── Movable boxes Task 7: hand saves ride the viewer's save chain (G7, G14) ──────
+//
+// The host passes onAskTellr and handLayoutTools (withAsk / handLayoutTools), so the stage is in
+// layout mode. A plain point at the title (no box open) arms the slide (G8), and a forwarded arrow
+// nudges it 1 px; that save waits 600 ms of idle (G6), so it is still pending when the test acts.
+//   - G7: SlideStage is keyed by deckKey, so a session switch unmounts it, and its unmount flush
+//     sends the pending nudge. handleCommitText takes the session from its own render, so the save
+//     meets saveText's "you left the deck" guard instead of writing the old slide into the new
+//     session (a duplicated deck shares slide ids).
+//   - G14: an Ask Tellr send flushes the pending nudge before onAsk, so handleAskTellr's existing
+//     wait for text saves holds the ask until that save settles.
+
+describe('Movable boxes Task 7: hand saves on the viewer chain (G7, G14)', () => {
+  function pointIdOf(selector: string): string {
+    const doc = new DOMParser().parseFromString(srcdoc() ?? '', 'text/html');
+    const id = doc.querySelector(selector)?.getAttribute(POINT_ID_ATTR);
+    if (id == null) throw new Error(`no ${POINT_ID_ATTR} on ${selector} in the stage's frame document`);
+    return id;
+  }
+  const pointAtTitle = (source: Source) =>
+    post(
+      {
+        type: 'tellr:edit-point',
+        pointId: pointIdOf('h1'),
+        rect: { x: 100, y: 100, width: 400, height: 60 },
+        additive: false,
+      },
+      source,
+    );
+  const arrow = (k: string, source: Source) =>
+    post({ type: 'tellr:edit-key', key: k, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }, source);
+
+  /** Every node of a body-context parse, attributes sorted, so attribute order is not compared. */
+  function domDump(html: string): string[] {
+    const lines: string[] = [];
+    const walk = (node: Node, path: string) => {
+      Array.from(node.childNodes).forEach((child, i) => {
+        const at = `${path}/${i}`;
+        if (child.nodeType === Node.ELEMENT_NODE) {
+          const el = child as Element;
+          const attrs = Array.from(el.attributes).map((a) => `${a.name}=${JSON.stringify(a.value)}`).sort();
+          lines.push(`${at} <${el.localName}> ${attrs.join(' ')}`);
+          walk(el, at);
+        } else {
+          lines.push(`${at} #${child.nodeType} ${JSON.stringify(child.nodeValue)}`);
+        }
+      });
+    };
+    walk(new DOMParser().parseFromString('<!DOCTYPE html><body>' + html, 'text/html').body, '');
+    return lines;
+  }
+
+  /** `html` with its title carrying the hand translate, written by this test, not the stage. */
+  function withTitleTranslate(html: string, translate: string): string {
+    const body = new DOMParser().parseFromString('<!DOCTYPE html><body>' + html, 'text/html').body;
+    const h1 = body.querySelector('h1')!;
+    h1.setAttribute('style', `translate: ${translate}`);
+    h1.setAttribute('data-tellr-hand', 'translate');
+    return body.innerHTML;
+  }
+
+  it('G7: a nudge still pending when the session switches is never sent to the new session, and the user is told', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-07T12:00:00Z'));
+    // Deck B is a duplicate of A: the same slide ids, so A's slide 1 would land on B's slide 1.
+    fakeServer({ 'sess-A': DECK(), 'sess-B': DECK() });
+    const v = mount({ deckKey: 'sess-A', sessionId: 'sess-A', withAsk: true, handLayoutTools: true });
+    const win = frameWin();
+    await pointAtTitle(win);
+    await arrow('ArrowRight', win);
+    expect(position()).toHaveTextContent('1 / 3'); // nudged, not paged
+    expect(api.updateSlide).not.toHaveBeenCalled(); // still waiting for 600 ms of idle
+
+    v.set({ deckKey: 'sess-B', sessionId: 'sess-B', deck: DECK() });
+    await act(async () => {
+      await flush();
+    });
+    expect(updateCalls().filter(([, , sessionId]) => sessionId === 'sess-B')).toEqual([]);
+    expect(screen.getByText(LEFT(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    await act(async () => {
+      await flush();
+    });
+    expect(api.updateSlide).not.toHaveBeenCalled();
+
+    // Control: a nudge made on deck B is saved to deck B.
+    const winB = frameWin();
+    await pointAtTitle(winB);
+    await arrow('ArrowRight', winB);
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    await act(async () => {
+      await flush();
+    });
+    expect(updateCalls()).toHaveLength(1);
+    const [index, html, sessionId] = updateCalls()[0];
+    expect([index, sessionId]).toEqual([0, 'sess-B']);
+    expect(domDump(String(html))).toEqual(domDump(withTitleTranslate(H1, '1px 0px')));
+  });
+
+  it('G14: an Ask Tellr send with a nudge pending reaches onAskTellr only after that save settles', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount({ withAsk: true, handLayoutTools: true });
+    const win = frameWin();
+    await pointAtTitle(win);
+    await arrow('ArrowRight', win);
+    expect(position()).toHaveTextContent('1 / 3'); // nudged, not paged
+    expect(api.updateSlide).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('ask-tellr-button'));
+    const input = screen.getByTestId('ask-tellr-input');
+    fireEvent.change(input, { target: { value: 'Make it pop' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await act(async () => {
+      await flush();
+    });
+    // The pending nudge went first, on the chain, and the ask waits for it.
+    expect(updateCalls()).toHaveLength(1);
+    const [index, html, sessionId] = updateCalls()[0];
+    expect([index, sessionId]).toEqual([0, 'sess-1']);
+    expect(domDump(String(html))).toEqual(domDump(withTitleTranslate(H1, '1px 0px')));
+    expect(v.spies.onAskTellr).not.toHaveBeenCalled();
+
+    await server.resolve(0);
+    expect(v.spies.onAskTellr).toHaveBeenCalledTimes(1);
+    expect(v.spies.onAskTellr.mock.calls[0]).toStrictEqual([
+      'Make it pop',
+      [{ path: '0.0', tag: 'h1', label: 'Title', text: 'Title 1', name: 'Title 1' }],
+    ]);
+    expect(api.updateSlide).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── A save queued behind a refusal of its slide is dropped (spec §6.11, §8) ─────────────────
+//
+// A save is built from the stage's copy of the slide when it is queued. A refusal (409, 423, ...)
+// shows that copy to be stale: the stage drops the slide's record and the viewer refetches. A save
+// of that slide queued before the refusal was built from the stale copy too, so sending it with the
+// refetched version would land it over the newer slide (and the fold would write it into the
+// latest save point). It answers `rejected` unsent, with no second toast. Saves queued after the
+// refusal are built from the refreshed slide and carry the refreshed version.
+describe('SlideViewer: a save queued behind a refusal of its slide is never sent', () => {
+  const agent = '<div class="slide"><h1>Agent title</h1><p>Agent body</p></div>';
+
+  it('two saves of one slide queued: the first gets a 409, the second never PATCHes', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(deckOf(['s1', agent], ['s2', H2], ['s3', H3]), 12) });
+    const v = mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    await editBox(TITLE, 'Stale title', win); // in flight
+    await editBox(BODY, 'Stale body', win); // queued behind it, built from the same stale slide
+    expect(sentCalls()).toEqual([[0, withTitle(H1, 1, 'Stale title'), 'sess-1', 7]]);
+
+    await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+    expect(sentCalls()).toHaveLength(1);
+    expect(screen.getByText(BUSY(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+    expect(v.spies.onSlideChange).toHaveBeenCalledTimes(1);
+    expect(v.spies.onSlideChange.mock.calls[0][0].slides[0].html).toBe(agent);
+    expect(chip()).toBeNull();
+    expect(retry()).toBeNull();
+
+    // A save made after the refusal, on the refreshed slide, goes with the refreshed version.
+    await editBox(TITLE, 'Fresh title', frameWin());
+    expect(sentCalls()).toEqual([
+      [0, withTitle(H1, 1, 'Stale title'), 'sess-1', 7],
+      [0, agent.replace('Agent title', 'Fresh title'), 'sess-1', 12],
+    ]);
+    await server.resolve(1);
+    expect(chip()).toHaveTextContent(/^Saved$/);
+  });
+
+  it('a 423 drops the queued save of that slide too', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    mount({ deck: withVersion(DECK(), 7) });
+    const win = frameWin();
+    await editBox(TITLE, 'T-a', win);
+    await editBox(BODY, 'B-a', win);
+    await server.reject(0, new ApiError(423, 'Session is locked'));
+    expect(sentCalls()).toHaveLength(1);
+    expect(screen.getByText(LOCKED(1))).toBeInTheDocument();
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it('a refusal of another slide drops nothing', async () => {
+    const server = fakeServer({ 'sess-1': withVersion(DECK(), 7) });
+    mount({ deck: withVersion(DECK(), 7) });
+    await editBox(TITLE, 'Slide one title', frameWin()); // in flight
+    goToSlide(2);
+    await editBox(TITLE, 'Slide two title', frameWin()); // queued, another slide
+    server.setVersion('sess-1', 9);
+    await server.reject(0, new ApiError(409, 'Deck was modified by another user'));
+
+    expect(sentCalls()).toEqual([
+      [0, withTitle(H1, 1, 'Slide one title'), 'sess-1', 7],
+      [1, withTitle(H2, 2, 'Slide two title'), 'sess-1', 9],
+    ]);
+    expect(toasts()).toHaveLength(1);
+  });
+
+  it('a slide found gone tells the user once, and its other queued save is dropped silently', async () => {
+    const server = fakeServer({ 'sess-1': DECK() });
+    const v = mount();
+    goToSlide(2);
+    await editBox(TITLE, 'Slide two title', frameWin()); // in flight
+    goToSlide(1);
+    const win = frameWin();
+    await editBox(TITLE, 'Orphan title', win); // queued
+    await editBox(BODY, 'Orphan body', win); // queued
+    // Another editor deletes slide 1 before either queued save goes.
+    v.set({ deck: deckOf(['s2', H2], ['s3', H3]) });
+    await server.resolve(0);
+
+    expect(sentCalls()).toHaveLength(1);
+    expect(screen.getAllByText(GONE)).toHaveLength(1);
+    expect(toasts()).toHaveLength(1);
   });
 });

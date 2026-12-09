@@ -54,7 +54,10 @@ from tests.fixtures.deterministic_model_adapter import FAKE_OUTPUTS
 
 # Ask Tellr (Task 5): the builder also carries ``edit_scope`` (it skips a row with no
 # ``current_html``; tests/unit/evals/test_edit_scope_scorer.py).
-SCORER_NAMES = {"contract", "expected_category", "render_measures", "edit_scope", "judge"}
+# Movable boxes (Task 11, P8): the builder and the fixer carry ``hand_edits_kept`` and the build
+# reviewer ``hand_edit_attribution`` (tests/unit/evals/test_hand_edit_scorers.py).
+SCORER_NAMES = {"contract", "expected_category", "render_measures", "edit_scope",
+                "hand_edits_kept", "hand_edit_attribution", "judge"}
 OUTPUT_KEYS = {
     "structured", "raw", "render", "latency_ms",
     "input_tokens", "output_tokens", "status", "infra_error",
