@@ -1530,6 +1530,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                       // A conversation pinned to an older Graph Version runs prompts that
                       // predate edit mode, so a pointed request would rebuild the slide.
                       onAskTellr={isReadOnly || isLegacyDeck || isGraphVersionOlder ? undefined : handleAskTellr}
+                      // Hand layout shows exactly when Ask Tellr does (spec §6.1).
+                      handLayoutTools={!(isReadOnly || isLegacyDeck || isGraphVersionOlder)}
                       readOnly={isReadOnly}
                       lockedBy={!isLockHolder ? editingLockHolder : null}
                       onVerificationComplete={handleVerificationComplete}

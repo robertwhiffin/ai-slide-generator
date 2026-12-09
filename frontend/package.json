@@ -15,6 +15,7 @@
     "test:headed": "playwright test --headed",
     "test:debug": "playwright test --debug",
     "test:unit": "vitest run",
+    "capture:tips": "playwright test -c playwright.tips-capture.config.ts",
     "show-report": "playwright show-report --port 9324",
     "kill-report-ports": "for p in $(lsof -t -i :9323 -i :9324 -i :9325 2>/dev/null); do kill -9 $p; done"
   },

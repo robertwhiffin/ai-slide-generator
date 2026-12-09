@@ -19,10 +19,13 @@
  * resolves the same path on the stored slide with html5lib, a spec parser like DOMParser.
  *
  * An element is pointable unless it is a direct child of <body> or carries class `slide`, its
- * tag is inline (inlineEdit.ts's INLINE) or one of script style template noscript br, or it has
- * an <svg> ancestor (the <svg> itself is pointable). None of the annotations is ever saved:
- * stripEditAnnotations removes them.
+ * tag is inline (inlineEdit.ts's INLINE) or one of script style template noscript br, it has
+ * an <svg> ancestor (the <svg> itself is pointable), or it is a hand-made spacer
+ * (data-tellr-hand-made="spacer", handLayout.ts): the invisible stand-in a delete leaves so the
+ * neighbours keep their places, which has nothing to point at. Other hand-made elements are
+ * pointable. None of the annotations is ever saved: stripEditAnnotations removes them.
  */
+import { HAND_MADE_ATTR } from './handLayout';
 import { INLINE, POINT_ID_ATTR, isInlineOnly, removePointAnnotations } from './inlineEdit';
 
 export { POINT_ID_ATTR, POINTED_ON_ATTR } from './inlineEdit';
@@ -79,7 +82,8 @@ function isPointable(el: Element, body: HTMLElement): boolean {
     !el.classList.contains('slide') &&
     !INLINE.has(name) &&
     !NOT_POINTABLE.has(name) &&
-    !el.parentElement?.closest('svg')
+    !el.parentElement?.closest('svg') &&
+    el.getAttribute(HAND_MADE_ATTR) !== 'spacer'
   );
 }
 

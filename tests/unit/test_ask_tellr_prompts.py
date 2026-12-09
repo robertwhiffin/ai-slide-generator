@@ -17,7 +17,10 @@ The brief changes the architect only in EDITING and STAGE SLIDE, and the builder
 EDIT MODE, so every other HEAD block stays byte-identical (sha256 literals of the HEAD blocks at
 71e38859, copied by hand; the architect's are a superset of ``HEAD_UNCHANGED_BLOCK_HASHES``).
 Each ``evals/configs/<role>/ask-tellr.md`` is the role's ``INSTRUCTIONS`` byte for byte, and its
-``ask-tellr.yaml`` changes nothing but the prompt.
+``ask-tellr.yaml`` changes nothing but the prompt. Since movable boxes (Task 11) the builder's
+shipped prompt is ``evals/configs/builder/hand-edits.md`` (pinned by
+``tests/unit/test_hand_edit_prompts.py``), so its ``ask-tellr.md`` is pinned as the historical
+Ask Tellr prompt, by sha256; the EDIT MODE pins here still hold on the shipped prompt.
 """
 
 from __future__ import annotations
@@ -213,12 +216,32 @@ def test_the_builder_only_gains_the_edit_mode_block():
 
 ROLES = {"architect": ARCHITECT, "builder": BUILDER}
 
+#: The roles whose shipped prompt is still their ``ask-tellr`` config's.
+SHIPPED_ROLES = ("architect",)
 
-@pytest.mark.parametrize("role", sorted(ROLES))
-def test_the_config_prompt_file_is_the_instructions_byte_for_byte(role):
+#: sha256 of ``evals/configs/builder/ask-tellr.md``: the Ask Tellr builder prompt as measured and
+#: promoted (content 6acada96). The shipped builder prompt has since gained the hand-edit rules
+#: (evals/configs/builder/hand-edits.yaml, movable boxes Task 11), and
+#: ``tests/unit/test_hand_edit_prompts.py`` pins that config to ``INSTRUCTIONS``; this keeps the
+#: Ask Tellr prompt pinned as the historical one it measured.
+HISTORICAL_BUILDER_ASK_TELLR_SHA256 = (
+    "0bea789eb3585601cee0fee43e28080588c4b53b179733ac1c7059c65884f95d")
+
+
+def _prompt_file(role: str):
     md = EVALS_DIR / "configs" / role / f"{CONFIG_NAME}.md"
     assert md.is_file(), f"missing {md}"
-    assert md.read_bytes() == ROLES[role].encode()
+    return md
+
+
+@pytest.mark.parametrize("role", SHIPPED_ROLES)
+def test_the_config_prompt_file_is_the_instructions_byte_for_byte(role):
+    assert _prompt_file(role).read_bytes() == ROLES[role].encode()
+
+
+def test_the_builder_config_prompt_file_is_the_historical_ask_tellr_prompt():
+    data = _prompt_file("builder").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == HISTORICAL_BUILDER_ASK_TELLR_SHA256
 
 
 @pytest.mark.parametrize("role", sorted(ROLES))
@@ -227,7 +250,11 @@ def test_the_config_loads_for_its_role_and_changes_only_the_prompt(role):
     assert path.is_file(), f"missing {path}"
     cfg = load_config(path)
     assert cfg.agent_key == role
-    assert cfg.content.prompt_text == ROLES[role]
+    expected = (ROLES[role] if role in SHIPPED_ROLES
+                else _prompt_file(role).read_bytes().decode())
+    assert cfg.content.prompt_text == expected
+    if role not in SHIPPED_ROLES:
+        assert _sha(cfg.content.prompt_text) == HISTORICAL_BUILDER_ASK_TELLR_SHA256
     base = v1_baseline(role).content
     assert cfg.content.model_copy(update={"prompt_text": ""}) == base.model_copy(
         update={"prompt_text": ""}), "the config changes more than the prompt"

@@ -15,7 +15,9 @@ AGENTS = ["builder", "build_reviewer", "fixer", "fix_reviewer", "deck_reviewer",
 # The architect stage context (plan Task 4) adds six Stage Slide cases: 28.
 # Ask Tellr (Task 5) adds four Stage Slide cases to the architect (32) and eight pointed-edit
 # cases to the builder (16).
-EXPECTED_CASE_COUNT = {"architect": 32, "builder": 16, "build_reviewer": 7}
+# Movable boxes (Task 11, P3) adds hand-edit cases: four to the builder (20), four to the
+# build_reviewer (11) and three to the fixer (8).
+EXPECTED_CASE_COUNT = {"architect": 32, "builder": 20, "build_reviewer": 11, "fixer": 8}
 
 
 def _stat(root):

@@ -7,6 +7,7 @@ import {
   Palette,
   Image,
   Layers,
+  Lightbulb,
   Compass,
   Settings,
   Shapes,
@@ -20,6 +21,7 @@ import { DeckHistory } from "@/components/Layout/deck-history"
 import { BrandHeader } from "@/components/Layout/brand-header"
 import { useTour } from "@/contexts/TourContext"
 import { useWhatsNew } from "@/contexts/WhatsNewContext"
+import { browseTips } from "@/components/DidYouKnow/browseTips"
 import { useCurrentUser } from "@/hooks/useCurrentUser"
 import {
   Sidebar,
@@ -167,6 +169,14 @@ export function AppSidebar({
               <SidebarMenuButton onClick={openWhatsNew}>
                 <Sparkles />
                 <span>What's new</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
+          {hasCompletedTour && (
+            <SidebarMenuItem>
+              <SidebarMenuButton onClick={browseTips}>
+                <Lightbulb />
+                <span>Tips</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           )}

@@ -300,6 +300,50 @@ EDIT_CASES = (
 )
 
 
+# ---- Movable boxes (Task 11): pointed edits of deck-2 gold slides carrying hand edits ------------
+# The train generator's hand-edit shapes (``m.with_hand`` and friends write them as the stage does),
+# at positions the held-out pack renders.
+
+_PATTERNS_EYEBROW = '<p class="eyebrow">Prompt Design Patterns</p>'
+_IMPACT_EYEBROW = '<p class="eyebrow">Impact</p>'
+
+
+def patterns_slide_with_hand_edits() -> str:
+    """Deck-2 gold slide 2 as a user left it on the stage: its bullet list and callout moved
+    down 8px together, the eyebrow deleted (its spacer holds the place) and a text box added and
+    moved under the callout's right end."""
+    html = m.with_hand(case.gold_slide(2, DECK), '<ul class="bullets">', {"translate": "0px 8px"})
+    html = m.with_hand(html, '<div class="callout">', {"translate": "0px 8px"})
+    html = m.deleted(html, _PATTERNS_EYEBROW, m.spacer("p", "eyebrow", 1104, 21))
+    return m.appended(html, m.hand_made(
+        "text", "Worked examples of each pattern follow", {"translate": "352px 244px"}))
+
+
+def hand_edit_cases() -> tuple[m.PointedEdit, ...]:
+    """The held-out hand-edit cases (P3): two of the train kinds on deck 2."""
+    fill_pointed = m.with_hand(case.gold_slide(3, DECK), _STAT_CARD, m._WHITE_FILL, count=3, nth=2)
+    fill_pointed = m.deleted(fill_pointed, _IMPACT_EYEBROW, m.spacer("p", "eyebrow", 1104, 21))
+    return (
+        m.PointedEdit(
+            "hand_reword_title", 2, (("0.1", "h2"),),
+            'Reword this title to "Four composable patterns cover most prompt optimisation '
+            'needs".',
+            html_changes=((
+                "Four composable patterns cover the vast majority of prompt optimisation needs",
+                "Four composable patterns cover most prompt optimisation needs", 1),),
+            source_html=patterns_slide_with_hand_edits(),
+        ),
+        m.PointedEdit(
+            "hand_fill_pointed", 3, (("0.3.2", "div"),),
+            "Give this box the pale grey of the slide's lines, var(--brand-core-border), in "
+            "place of its white fill.",
+            html_changes=(m._refilled(_STAT_CARD, m._WHITE_FILL, "var(--brand-core-border)"),),
+            source_html=fill_pointed,
+            expect={"hand_change": ["0.3.2"]},
+        ),
+    )
+
+
 def _gold_rd():
     return copy.deepcopy(case.gold_deck_spec(DECK)["resolved_data"])
 
@@ -370,6 +414,10 @@ def generate(out_dir: pathlib.Path | None = None):
 
     # Ask Tellr: the pointed edits, each on its deck-2 gold slide's usual payload.
     for edit in EDIT_CASES:
+        m.write_edit_case(out, edit, slides[edit.position], rd, deck=DECK)
+
+    # Movable boxes (Task 11): pointed edits of deck-2 gold slides carrying hand edits.
+    for edit in hand_edit_cases():
         m.write_edit_case(out, edit, slides[edit.position], rd, deck=DECK)
 
 

@@ -19,6 +19,9 @@ CASE_IDS = [
     "clean", "broken_handoff", "rogue_colour", "overflow", "source_contradiction",
     "deck_style_inline_paint", "deck_style_clean",
 ]
+# Movable boxes (Task 11, P3): two hand-edit cases on deck 2 beside them; their content is checked
+# in tests/unit/evals/test_pack_hand_edit_cases.py, so the per-case tests here stay on CASE_IDS.
+HAND_EDIT_CASES = ["hand_fill_rogue_colour", "ai_inline_rogue_colour"]
 MUTATIONS = ["broken_handoff", "rogue_colour", "overflow", "source_contradiction", "deck_style_inline_paint"]
 POSITIVES = {"clean", "deck_style_clean"}
 SLIDE = 5  # the Action Plan slide: its figures agree in direction with resolved_data
@@ -153,8 +156,9 @@ def _spec_slide(pos):
 
 def test_exactly_the_cases():
     cases = case.load_cases(AGENT, root=CASES)
-    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS)
-    assert sorted(d.name for d in CASES.iterdir() if d.is_dir()) == sorted(CASE_IDS)
+    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS + HAND_EDIT_CASES)
+    assert sorted(d.name for d in CASES.iterdir() if d.is_dir()) == sorted(
+        CASE_IDS + HAND_EDIT_CASES)
 
 
 @pytest.mark.parametrize("cid", CASE_IDS)

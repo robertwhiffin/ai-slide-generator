@@ -1,5 +1,5 @@
 /**
- * SpecView — the architect's plan for the deck, rendered read-only.
+ * SpecView — the deck's full definition (its Deck Spec, written by the architect), rendered read-only.
  *
  * Reads `slideDeck.deck_spec` (ws4b's read-path key) — there is no spec endpoint
  * and no spec fetch here.  The deck the viewer already holds carries the spec.

@@ -229,7 +229,7 @@ export const TOUR_STEPS: Step[] = [
     target: '[data-testid="spec-view"]',
     title: 'The Deck Spec',
     placement: 'left',
-    content: 'The Spec shows the plan the agents work from: audience, purpose, argument, narrative arc and a brief for every slide. To change it, ask in the chat, for example "make this for a board audience". The agents then update the spec and the slides it affects.',
+    content: 'The Spec is the full definition of your presentation: audience, purpose, argument, narrative arc, design and a brief for every slide. Hand it to another agent and you would get a similar deck. To change it, ask in the chat, for example "make this for a board audience". The agents then update the spec and the slides it affects.',
     skipBeacon: true,
     before: () => showView('spec'),
   },

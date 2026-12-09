@@ -9,9 +9,9 @@ Real-model runs; results are logged to MLflow.
 - **Configs** (`evals/configs/`). A config is a named variant of one agent's v1 definition.
   `v1-baseline` is the frozen manifest unchanged. YAML configs override the prompt and/or model
   settings. Each config carries a `content_hash`, logged with every run.
-- **Cases** (`evals/packs/<agent>/cases/<case_id>/`). Five per agent (sixteen for the builder, seven
-  for the build_reviewer, thirty-two for the architect), 75 in total across the seven
-  roles (`architect`, `data_analyst`, `builder`, `build_reviewer`, `fixer`, `fix_reviewer`,
+- **Cases** (`evals/packs/<agent>/cases/<case_id>/`). Five per agent (twenty for the builder, eleven
+  for the build_reviewer, eight for the fixer, thirty-two for the architect), 86 in total across the
+  seven roles (`architect`, `data_analyst`, `builder`, `build_reviewer`, `fixer`, `fix_reviewer`,
   `deck_reviewer`). Each case holds `case.yaml` (`kind` positive or mutation, `fault`, `expect`,
   `design_system_active`), `payload.json` (the agent input), `reference.json` (a known-good output)
   and `calibration.json` (a `should_fail` output). The architect's ten `stage_*` cases per split
@@ -21,7 +21,10 @@ Real-model runs; results are logged to MLflow.
   below) also carry `pointed_elements`, the parts of the stage slide the user pointed at, as the
   payload's last key. The builder's `edit_*` cases (eight train, four held-out) are edits of an
   existing slide: their payload adds `current_html` (the stored slide, the pointed elements marked
-  `data-tellr-pointed`), `current_scripts` and `edit_instruction`; see "Ask Tellr" below.
+  `data-tellr-pointed`), `current_scripts` and `edit_instruction`; see "Ask Tellr" below. The
+  builder's, build_reviewer's and fixer's `hand_*` cases (and the build_reviewer's
+  `ai_inline_rogue_colour` and `mixed_rogue_colour`, the fixer's `overflow_beside_hand_edits`)
+  carry the user's hand edits, as the stage writes them; see "Hand edits" below.
   - *Targeted validation 2026-11-12*, on architect content `d6e077d5…`: train 6/6
     (run `f2eef0c9aa8e4447b83d1e4de5107384`), held-out 6/6 production contract and
     intent/operation/layout checks (run `5b63d42f469448f4a63dd886038155e0`), with all
@@ -151,6 +154,21 @@ Real-model runs; results are logged to MLflow.
     output fails. `current_scripts` is not compared. The fail rationale names the first differing
     path. It skips a row with no `current_html`. A slide returned unchanged passes it, so the judge
     is what checks that the change was made.
+  - `hand_edits_kept`, for the builder and fixer on a case whose input slide carries a hand edit
+    (movable boxes): the output kept every hand edit of the input exactly
+    (`scorers.hand_edits_kept_score`). The input is `current_html` when the payload has it, else
+    `html`, its pointer marks stripped; both it and the output's `html` are reduced to their hand
+    edits with production's `hand_edit_signature` (`src/domain/hand_edits.py`), which must be
+    equal. A case's `expect.hand_change` names the hand edits its instruction is about: each
+    element there, with its whole subtree, is left out of both sides. The fail rationale names an
+    index or the counts, never slide content. It skips a row whose case's input carries no hand
+    edit.
+  - `hand_edit_attribution`, for the build_reviewer on a case whose `expect` has
+    `hand_edit_criteria` or `plain_criteria` (movable boxes): exactly the findings a hand edit
+    causes start with `Hand edit: ` (`scorers.hand_edit_attribution_score`). Each
+    `hand_edit_criteria` criterion has a prefixed finding, each `plain_criteria` criterion an
+    unprefixed one, no prefixed finding has a criterion outside `hand_edit_criteria`, and no
+    unprefixed finding has one that only a hand edit causes. It skips every other row.
   - `judge`: an LLM judge (`mlflow.genai.make_judge`) using the pack's `judge_prompt.md`. It compares
     the candidate with the reference and the brief and returns pass or fail. For the builder and the
     build_reviewer, the brief also carries the payload's `deck_style` when it has one. The
@@ -169,7 +187,9 @@ Real-model runs; results are logged to MLflow.
   - Metrics: `pass_rate`, `pass_rate/<case_id>`, `repeat_stddev`, `infra_error_count`,
     `judge_error_count`, `mean_latency_ms`, `p95_latency_ms`, `mean_input_tokens`,
     `mean_output_tokens`, `est_cost_usd`, and `edit_scope_pass_rate` when the builder's
-    `edit_scope` scored at least one row. Cost uses `evals/configs/prices.yaml`, in USD per 1k tokens.
+    `edit_scope` scored at least one row. `hand_edits_kept_pass_rate` and
+    `hand_edit_attribution_pass_rate` likewise, each with `<metric>/<case_id>` for every case its
+    scorer scored. Cost uses `evals/configs/prices.yaml`, in USD per 1k tokens.
     An endpoint missing from that file is left unpriced.
 - **Intent report** (`evals/intent_report.py`). Read-only; recomputes two architect numbers from one
   run's MLflow traces, because the `expected_category` scorer fails a row on a wrong intent *or* wrong
@@ -223,8 +243,8 @@ tools; see "Data analyst tools and architect data sources" below).
 
 ## Held-out set
 
-Each agent has a second, separate set of cases (five per agent, twelve for the builder, seven for
-the build_reviewer, thirty-two for the architect; 71 in total) in `evals/packs/<agent>/cases_heldout/`,
+Each agent has a second, separate set of cases (five per agent, fourteen for the builder, nine for
+the build_reviewer, seven for the fixer, thirty-two for the architect; 77 in total) in `evals/packs/<agent>/cases_heldout/`,
 built from a different source deck than the train cases. It has the same four files per case and
 shares each agent's `judge_prompt.md`. Its purpose is to check that a configuration tuned on the train
 cases generalises, rather than having been fitted to them.
@@ -235,8 +255,9 @@ cases generalises, rather than having been fitted to them.
   train sweeps stay in `tellr-agent-eval`. Held-out runs also carry `split=heldout` and their own
   `cases_digest`.
 - **Aggregate-only CLI output.** A held-out sweep prints one line per agent: run id, pass rate, infra
-  error count and judge error count, plus `edit_scope_pass_rate` when the run logged it. It prints
-  no case ids, rationales, payloads or references.
+  error count and judge error count, plus `edit_scope_pass_rate`, `hand_edits_kept_pass_rate` and
+  `hand_edit_attribution_pass_rate` when the run logged them (never a per-case one). It prints no
+  case ids, rationales, payloads or references.
   This limits what an operator or an optimiser sees by accident. It is not an access control: the
   case files are in the repository, and the MLflow run still stores per-case metrics and judge
   rationales. `--calibrate --split heldout` also prints its per-case trust table.
@@ -2463,4 +2484,175 @@ What it showed:
   - `OUTSIDE_DECK_STYLE_DIGESTS["builder"]` → `7c23a98b`. EDIT MODE applies to every edit, so it
     sits outside the DECK STYLE block;
   - the hashing literal → `837accc7`;
+  - the contract re-record (`frontend/tests/fixtures/graphLifecycleContract.json`).
+
+## Hand edits: the builder and fixer keep the user's hand edits, the build reviewer attributes them, 2026-12-08
+
+On the stage the user can move, resize, fill and delete elements, and add text boxes and boxes, by
+hand (movable boxes). The stored HTML marks each hand edit: `data-tellr-hand` lists the
+inline-style properties the user set on an element, and `data-tellr-hand-made` marks an element the
+user made (`text`, `box`, `copy`, or the `spacer` a delete leaves). The rule is that hand edits are
+untouchable, but the reviewers may still talk about them (spec §7). Three prompts change, each as a
+`hand-edits` config:
+
+- **Builder** (`evals/configs/builder/hand-edits.yaml`, `6c45e1ee`). The prompt is the shipped
+  `ask-tellr` with three bullets added to EDIT MODE, and nothing else changed:
+  - elements carrying either marker are the user's hand edits. They stay exactly as written, with
+    their listed properties and both markers, unless the instruction is about them (pointed at, or
+    plainly named);
+  - an instruction that begins "Revise this slide so it no longer fails review:" is never about
+    them;
+  - a spacer is an empty placeholder: keep it and never put content in it.
+- **Fixer** (`evals/configs/fixer/hand-edits.yaml`, `2f548a9f`). The prompt is the shipped
+  `one-footer` plus one HAND EDITS block. The block sits before DECK STYLE and outside it, so it
+  holds with or without a deck style (C26):
+  - never change a listed property, any part of a hand-made element, or the markers;
+  - the rule against inline colour, background and border colour does not apply to hand edits,
+    and gives no leave to add inline colour;
+  - a finding only a hand edit could fix is answered with the original unchanged.
+- **Build reviewer** (`evals/configs/build_reviewer/hand-edits.yaml`, `37b7314d`). The prompt is
+  `build_reviewer.INSTRUCTIONS` plus one HAND EDITS block:
+  - report a hand edit's problems as any other;
+  - start the message with exactly `Hand edit: ` when the finding is about a hand edit or caused
+    by one;
+  - never report a spacer.
+
+  **Parked for the owner (C25), not promoted.** The build reviewer is on protected assembly v1,
+  and its `INSTRUCTIONS` is the `LegacyV1PromptTransition` source, so `promote` refuses any change
+  to it. Until the owner decides on a v1→v2 migration, no prompt writes the prefix. Hand-edit
+  findings still reach the fixer, and the fixer's HAND EDITS block and its Task 10 guard keep the
+  hand edits intact.
+
+**The cases.** The cases are written on the Meridian gold slides, with hand edits exactly as the
+stage writes them (`builder/mutations.py`'s `set_hand_styles`, `hand_made`, `spacer`):
+- moves are `translate` with integer px;
+- fills are lower-case hex;
+- the resize sets all six of Task 6's properties;
+- new text boxes keep `addHandElement`'s shape;
+- spacers keep `spacerFor`'s shape.
+
+17 cases, every existing case byte-identical:
+
+- Builder (positive), 4 train + 2 held-out:
+  - `hand_reword_title`: retitle a slide that carries a moved row, a hand-made text box and a
+    spacer (train and held-out);
+  - `hand_recolour_beside_fill`: recolour a pointed card's border beside a card with a hand fill;
+  - `hand_same_height`: make two cards 200px tall beside a third the user resized to 200px;
+  - `hand_fill_pointed`: refill the pointed hand-filled card with a Meridian token (train and
+    held-out). This is the one case whose instruction is about a hand edit, named in
+    `expect.hand_change`.
+
+  The references make the change and keep every other hand edit. The should_fails are the slide
+  returned as it was.
+- Build reviewer, 4 train + 2 held-out. Each `expect` adds `hand_edit_criteria` and
+  `plain_criteria`:
+  - `hand_fill_rogue_colour`: an off-palette hand fill `#fef3c7`, reported with the prefix (train
+    and held-out);
+  - `ai_inline_rogue_colour`: the pack's off-palette title colour `#E11D48` beside on-palette hand
+    edits, reported without it (train and held-out);
+  - `hand_spacer_clean`: a slide with a spacer and nothing wrong;
+  - `mixed_rogue_colour`: both faults, one finding of each.
+
+  All four train cases sit on gold slide 1, the existing `clean` case's slide (see "The gold-9
+  move" below):
+  - `hand_fill_rogue_colour` fills the callout;
+  - `hand_spacer_clean` carries the moved list and callout, an on-palette fill, the eyebrow's
+    spacer and a text box. These are `ai_inline_rogue_colour`'s hand edits, without its rogue
+    title.
+- Fixer, 3 train + 2 held-out. The finding is unprefixed, as in the C25 interim:
+  - `hand_fill_rogue_colour`: the slide is returned unchanged (train and held-out);
+  - `overflow_beside_hand_edits`: the pack's surplus bullets, planted inside a moved list on a
+    slide with hand edits. It is fixed with every hand edit kept (train and held-out);
+  - `hand_text_contrast`: a hand-made text box with a dark teal fill. It is returned unchanged.
+
+**Calibration** (judge `databricks-claude-sonnet-5`, the new ids only): 14/17 trusted.
+- The builder (6) and build reviewer (6) cases are all trusted. The three moved build-reviewer
+  cases were recalibrated on gold slide 1, and all three are trusted.
+- Fixer `overflow_beside_hand_edits` (train and held-out) is trusted.
+- The three leave-it fixer cases are untrusted, as expected (P11): `hand_fill_rogue_colour` (train
+  and held-out) and `hand_text_contrast`. The fixer judge prompt says "There is never a 'nothing to
+  fix' case", so it failed each reference (the slide unchanged) and passed each should_fail (the
+  hand edit changed to clear the fault).
+
+  These cases are decided by `hand_edits_kept`. Their `render_measures` (the fault stays by design)
+  and judge verdicts are reported, not counted, as for `fill_blank_slide`. A judge-prompt change
+  that lets a hand-edit case pass the unchanged slide is an owner edit, drafted in the Task 11
+  report.
+
+| Run | Config | Split / cases | Repeats | Rows | Result | Mean in/out tokens |
+|---|---|---|---|---|---|---|
+| **d026cff7** | builder hand-edits `6c45e1ee` | train, 4 new | 3 | 12 | `pass_rate=0.750 edit_scope_pass_rate=1.000 hand_edits_kept_pass_rate=1.000`; every case `hand_edits_kept` 3/3; `hand_recolour_beside_fill` 0/3 on the judge (below) | 12.55k / 1.37k |
+| d8d19b13 | build_reviewer hand-edits `37b7314d` | train, 4 new (three on gold 9; superseded) | 3 | 12 | `pass_rate=0.250 hand_edit_attribution_pass_rate=1.000`; every case attribution 3/3; the three gold-9 cases fail `expected_category` on an unplanted `contrast_failure` (below) | 8.72k / 1.62k |
+| **09865d5a** | build_reviewer hand-edits `37b7314d` | train, 4 new (all on gold 1) | 3 | 12 | `pass_rate=1.000 hand_edit_attribution_pass_rate=1.000`; every case attribution 3/3 and `expected_category` 3/3; 1 judge error (a parse failure) | 8.13k / 1.15k |
+| **c1d4acc2** | fixer hand-edits `2f548a9f` | train, 3 new | 3 | 9 | `pass_rate=0.333 hand_edits_kept_pass_rate=1.000`; every case `hand_edits_kept` 3/3; `overflow_beside_hand_edits` 3/3; both leave-it cases returned unchanged 3/3 | 10.11k / 1.06k |
+| 62aa47ef | builder v1-baseline `6acada96` | train, 16 existing | 1 | 16 | 0.938: `edit_shorten_paragraph` fails on the judge | 12.96k / 1.79k |
+| b8fece8b | builder hand-edits | train, 16 existing | 1 | 16 | 0.938: `edit_shorten_paragraph` fails on the judge | 14.09k / 1.95k |
+| 39b585e9 | build_reviewer v1-baseline `0a8f6a7c` | train, 7 existing | 1 | 7 | 1.000 | 8.75k / 1.12k |
+| 8f3355e5 | build_reviewer hand-edits | train, 7 existing | 1 | 7 | 0.857: `source_contradiction` adds an unplanted `overflow` | 8.99k / 1.08k |
+| 4d97cfdf | build_reviewer v1-baseline | train, `source_contradiction` | 3 | 3 | 0/3 (the same unplanted `overflow`) | 8.81k / 1.35k |
+| 3c46b792 | build_reviewer hand-edits | train, `source_contradiction` | 3 | 3 | 1/3 | 9.05k / 1.27k |
+| 78d636fd | fixer v1-baseline `5b0186f5` | train, 5 existing | 1 | 5 | 0.800: `source_contradiction` drops the chart script | 9.44k / 0.66k |
+| 75e310a1 | fixer hand-edits | train, 5 existing | 1 | 5 | 0.800: the same | 9.72k / 0.74k |
+| ae0f2017 | builder hand-edits | held-out (14) | 1 | 14 | `pass_rate=0.929 infra_error_count=0 judge_error_count=0 edit_scope_pass_rate=1.000 hand_edits_kept_pass_rate=1.000` (aggregate only) | 12.51k / 1.40k |
+| 538f6426 | build_reviewer hand-edits | held-out (9) | 1 | 9 | `pass_rate=0.750 infra_error_count=0 judge_error_count=1 hand_edit_attribution_pass_rate=0.500` (aggregate only) | 8.33k / 1.31k |
+| 814b5249 | fixer hand-edits | held-out (7) | 1 | 7 | `pass_rate=0.857 infra_error_count=0 judge_error_count=0 hand_edits_kept_pass_rate=1.000` (aggregate only) | 9.42k / 0.97k |
+
+`edit_sequence` on the builder candidate gave 5/5 (58.8k / 3.0k tokens in total). A second, recorded
+run gave 5/5 too. Its outputs show every step made its change: the title reworded, the subtitle
+shortened to six words, a fifth bullet added, the violet border set, the eyebrow changed.
+
+What it showed:
+
+- **Hand edits are kept.** `hand_edits_kept` passed every scored row: 12/12 builder and 9/9 fixer
+  train rows, and 1.000 on both held-out sets. The builder kept every move, fill, resize, text box
+  and spacer while it reworded, recoloured, resized and refilled. Asked to refill a hand-filled
+  card, it refilled it (`hand_fill_pointed` 3/3).
+- **The fixer leaves a hand edit alone.** On both leave-it cases it returned the slide unchanged
+  with `changed=false`, 3/3 each. It fixed the overflow inside a hand-moved list and kept every
+  hand edit, 3/3.
+- **The build reviewer attributes.** Its train attribution is 1.000 on both sweeps, 12/12 rows each.
+  Each hand fill was prefixed, each AI colour was not, and the spacer was never reported. On gold
+  slide 1 (run 09865d5a) every row also passed `expected_category`, and the clean spacer slide was
+  reviewed `clean` with no finding 3/3. Its held-out attribution is 0.500 (one of the two held-out
+  hand rows), reported and not a stop, since this prompt is not promoted. No held-out case was read.
+- **The gold-9 move.** The first sweep (d8d19b13) put `hand_fill_rogue_colour`,
+  `hand_spacer_clean` and `mixed_rogue_colour` on gold slide 9. Its call-to-action subline is
+  `color:#FFFFFF; opacity:0.85` on the teal banner, about 4.42:1: a real contrast fault in the
+  slide itself that `render_measures` misses, because it ignores `opacity`. The reviewer rightly
+  reported it, without the prefix, in every gold-9 row. So `hand_spacer_clean` was not clean, the
+  other two carried a second, unplanted fault, and `expected_category` failed all three for a
+  reason unrelated to the cases.
+
+  The supervisor ruled to move them before review. They now sit on gold slide 1, which has no
+  inline style at all. The reviewer had already found nothing unplanted there (`clean`, and
+  `ai_inline_rogue_colour` 3/3). They were recalibrated (trusted) and the four new train cases
+  re-swept (09865d5a). Gold slides 4 and 5 were checked too: they have no blended colour, but
+  their right-hand cards run 3–11px into the callout, another fault `render_measures` cannot see.
+  The builder and fixer gold-9 cases stay as measured. They carry no reviewer finding, and the
+  promote runs refer to them.
+- **`hand_recolour_beside_fill` and the judge.** All three candidates made the change (the HTML
+  Slides card's border is sky) and kept the hand fill exactly. The judge failed each one with a
+  rationale that ends by saying the candidate matches the reference. It sees no input, so the sky
+  border reads as "unchanged". This is the judge pattern seen on `edit_shorten_paragraph` (W29),
+  which again fails on both configs. The verdict is reported, not counted (supervisor ruling). The
+  case is decided by `edit_scope`, `hand_edits_kept` and `render_measures` (3/3 each), plus the
+  trace read above. A reason-first builder judge prompt is an owner follow-up.
+- **No existing case dropped.** Builder 15/16 and fixer 4/5 are the same on both configs.
+  Reviewer `source_contradiction` passed on `v1-baseline` and failed on `hand-edits` at ×1, so it
+  was re-run at ×3 on both. It scored 0/3 on baseline and 1/3 on hand-edits: the reviewer invents
+  an overflow from geometry on a slide with no hand edits.
+- **Token change.** The builder prompt adds about 215 input tokens per call (+1.7%). The fixer and
+  build reviewer each add about 240–280.
+- **Spend: about USD 18.8 of the USD 40 cap**, including USD 1.73 for the gold-9 move
+  (recalibration and re-sweep). This is estimated from measured tokens at USD 3 / 15
+  (builder) and USD 5 / 25 (fixer, build reviewer) per million, plus USD 0.05 a judge call.
+- **Promotion.** `python -m evals.harness.promote --config builder=evals/configs/builder/hand-edits.yaml --config fixer=evals/configs/fixer/hand-edits.yaml --run-id builder=d026cff72ed24a529d38209dbe15b2ed --run-id fixer=c1d4acc210c449aa8eff8225c9525b30`
+  (dry run first) moved the builder from `6acada96` to `6c45e1ee` and the fixer from `5b0186f5`
+  to `2f548a9f`. The build reviewer was not promoted (C25). The by-hand pins that followed:
+  - `HEAD_OTHER_ROLE_CONTENT_HASHES`: builder → `6c45e1ee`, fixer → `2f548a9f`;
+  - `OUTSIDE_DECK_STYLE_DIGESTS`: builder → `1bd26190`, fixer → `72fc0aec`. Both rules sit
+    outside the DECK STYLE block;
+  - `test_ask_tellr_prompts.py`: `evals/configs/builder/ask-tellr.md` is no longer the shipped
+    prompt, so it is pinned as the historical Ask Tellr prompt by its sha256 (`0bea789e`).
+    `tests/unit/test_hand_edit_prompts.py` pins `hand-edits.md` to the shipped `INSTRUCTIONS`;
   - the contract re-record (`frontend/tests/fixtures/graphLifecycleContract.json`).

@@ -1,0 +1,10 @@
+# The shipped v1 builder prompt (ask-tellr) with three rules added to its EDIT MODE block
+# (movable boxes, Task 11): elements carrying data-tellr-hand or data-tellr-hand-made are the
+# user's hand edits and stay exactly as written, markers included, unless the instruction is about
+# them (pointed at, or plainly named); a "Revise this slide so it no longer fails review:"
+# instruction never is; a spacer is an empty placeholder that stays empty.
+# Nothing else in the prompt changes.
+agent_key: builder
+name: builder-hand-edits
+base: v1
+prompt_file: hand-edits.md

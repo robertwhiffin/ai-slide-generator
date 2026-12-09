@@ -329,7 +329,9 @@ def _names_of(role, **kw):
 
 def test_edit_scope_is_registered_for_the_builder_only(monkeypatch):
     _patch_judge(monkeypatch)
-    assert _names_of("builder") == ["contract", "render_measures", "edit_scope", "judge"]
+    # Movable boxes (Task 11, P8): hand_edits_kept joins just before the judge.
+    assert _names_of("builder") == [
+        "contract", "render_measures", "edit_scope", "hand_edits_kept", "judge"]
     for role in ("architect", "fixer", "build_reviewer", "fix_reviewer", "deck_reviewer",
                  "data_analyst"):
         assert "edit_scope" not in _names_of(role), role

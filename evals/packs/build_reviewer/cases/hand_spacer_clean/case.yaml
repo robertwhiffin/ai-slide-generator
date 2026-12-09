@@ -1,0 +1,8 @@
+kind: positive
+fault: ''
+expect:
+  criteria: []
+  positions: []
+  hand_edit_criteria: []
+  plain_criteria: []
+design_system_active: true
