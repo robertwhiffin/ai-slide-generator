@@ -9,12 +9,14 @@
  *   - With the block present, the html-it frame renders inside the never-unmounted `slide-viewer-pane` and
  *     SlideViewer does not (that is how the per-slide tools are hidden: Edit slide HTML, reorder, duplicate
  *     slide, delete, insert, the notes editor, verification all live in SlideViewer).
- *   - PageHeader gets onExportPPTX, onExportPDF, onExportHTML, onExportGoogleSlides all undefined, and
- *     `exportNote` = the two html-it Export lines. `onPresent` is set (`slideDeck || htmlit`).
+ *   - PageHeader gets html-it's own onExportPPTX, onExportPDF, onExportHTML and onExportGoogleSlides, never the
+ *     Tellr slides ones, even when the slides read also carries a deck, and no `exportNote` (Morgan, 2026-12-09:
+ *     one export, Tellr's; the detail of each is AppLayout.htmlitExport.test.tsx). `onPresent` is set
+ *     (`slideDeck || htmlit`).
  *   - Tellr's Present posts `{type:'htmlit:host-cmd', cmd:'state'}` to the frame's window, and opens the
  *     resolved presenter URL without noopener. If the deck never answers, it shows an error toast and never
  *     falls back to Tellr's slide presentation mode.
- *   - The Export menu (the real PageHeader) shows exactly those lines as plain, non-action items when
+ *   - The Export menu (the real PageHeader) shows exactly the given lines as plain, non-action items when
  *     `exportNote` is set, and no export action.
  *   - A slides deck (no `htmlit`) is unchanged: SlideViewer, its export callbacks, and Tellr's presentation
  *     mode on Present (the negative controls, green today).
@@ -27,7 +29,8 @@
  *   - ChatPanel drives the REAL GenerationContext (start/end a turn) and the router (switch session).
  *
  * SABOTAGE (for the reviewer):
- *   - keep `onExportPDF={slideDeck ? ...}` on an html-it deck            -> "no export callbacks" RED.
+ *   - keep `onExportPDF={slideDeck ? ...}` on an html-it deck            -> "also carries a deck" RED.
+ *   - give an html-it deck an exportNote again                          -> "no note" cases RED.
  *   - leave onPresent as `slideDeck ? ...`                               -> "Present" cases RED.
  *   - fall back to slideViewerRef.openPresentationMode on a rejection    -> "error toast" RED.
  *   - read htmlit only on session change, not when a turn ends           -> "turn ends" cases RED.
@@ -71,6 +74,10 @@ const h = vi.hoisted(() => ({
   slides: {} as Record<string, { deck: unknown; htmlit: unknown; htmlitFails?: boolean }>,
   headerProps: [] as Array<Record<string, unknown>>,
   openPresentationMode: null as unknown as import('vitest').Mock,
+  exportHtmlitPPTX: null as unknown as import('vitest').Mock,
+  exportPPTX: null as unknown as import('vitest').Mock,
+  exportPDF: null as unknown as import('vitest').Mock,
+  saveAsHTML: null as unknown as import('vitest').Mock,
 }));
 
 vi.mock('../../services/api', async (importOriginal) => {
@@ -103,6 +110,12 @@ vi.mock('../../services/api', async (importOriginal) => {
       verifySlide: fn(async () => ({})),
       syncVersionVerification: fn(async () => undefined),
       checkGoogleSlidesAuth: fn(async () => ({ authorized: true, has_credentials: true })),
+      exportHtmlitToGoogleSlides: fn(async () => ({
+        presentation_id: 'pres', presentation_url: '', alreadyOpened: false, totalSlides: 1, succeeded: 1, failures: [],
+      })),
+      exportToGoogleSlides: fn(async () => ({
+        presentation_id: 'pres', presentation_url: '', alreadyOpened: false, totalSlides: 1, succeeded: 1, failures: [],
+      })),
     },
   };
 });
@@ -202,7 +215,9 @@ vi.mock('../../hooks/useImageGenerationOptions', () => ({ useImageGenerationOpti
 vi.mock('../../hooks/useDeckExport', () => ({
   useDeckExport: () => ({
     isExportingPDF: false, isExportingPPTX: false,
-    handleExportPDF: async () => {}, handleExportPPTX: async () => {}, handleSaveAsHTML: () => {},
+    handleExportPDF: async () => h.exportPDF(), handleExportPPTX: async () => h.exportPPTX(),
+    handleSaveAsHTML: () => h.saveAsHTML(),
+    handleExportHtmlitPPTX: (title: string) => h.exportHtmlitPPTX(title),
   }),
 }));
 
@@ -210,7 +225,7 @@ import { AppLayout } from './AppLayout';
 import { SessionProvider } from '../../contexts/SessionContext';
 import { GenerationProvider } from '../../contexts/GenerationContext';
 import { ToastProvider } from '../../contexts/ToastContext';
-import { htmlitFileUrl } from '../../services/api';
+import { api, htmlitFileUrl } from '../../services/api';
 
 class MemoryStorage implements Storage {
   private store = new Map<string, string>();
@@ -272,6 +287,10 @@ beforeEach(() => {
   h.slides = {};
   h.headerProps = [];
   h.openPresentationMode = vi.fn();
+  h.exportHtmlitPPTX = vi.fn(async () => {});
+  h.exportPPTX = vi.fn(async () => {});
+  h.exportPDF = vi.fn(async () => {});
+  h.saveAsHTML = vi.fn();
 });
 afterEach(() => {
   cleanup();
@@ -332,27 +351,40 @@ describe('an html-it deck', () => {
     expect(screen.queryByTestId('viewer-stub')).toBeNull();
   });
 
-  it('renders the frame and no SlideViewer even when the slides read also carries a deck', async () => {
+  it('renders the frame and no SlideViewer, and offers no slides export, even when the slides read also carries a deck', async () => {
     h.slides['sess-a'] = { deck: DECK, htmlit: block(2) };
     await mountOn();
     expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=2`);
     expect(screen.queryByTestId('viewer-stub')).toBeNull();
+    // Every export the header offers runs html-it's own, and none reaches the Tellr slides deck the read carries.
     const props = lastHeader();
-    expect(props.onExportPPTX).toBeUndefined();
-    expect(props.onExportPDF).toBeUndefined();
-    expect(props.onExportHTML).toBeUndefined();
-    expect(props.onExportGoogleSlides).toBeUndefined();
-    expect(props.exportNote).toEqual(EXPORT_LINES);
+    expect(props.exportNote).toBeUndefined();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>deck</html>', { status: 200 })));
+    vi.stubGlobal('URL', Object.assign(Object.create(URL), { createObjectURL: () => 'blob:deck', revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const post = vi.spyOn(deckFrame()!.contentWindow!, 'postMessage');
+    for (const name of ['onExportPPTX', 'onExportPDF', 'onExportHTML', 'onExportGoogleSlides']) {
+      expect(typeof props[name]).toBe('function');
+      await act(async () => { await (props[name] as () => Promise<void>)(); });
+    }
+    expect(h.exportHtmlitPPTX).toHaveBeenCalledWith('Churn story');
+    expect(post).toHaveBeenCalledWith({ type: 'htmlit:host-cmd', cmd: 'pdf' }, '*');
+    expect(fetch).toHaveBeenCalledWith(htmlitFileUrl('sess-a', 'deck.html'));
+    expect(api.exportHtmlitToGoogleSlides).toHaveBeenCalledWith('sess-a');
+    expect(h.exportPPTX).not.toHaveBeenCalled();
+    expect(h.exportPDF).not.toHaveBeenCalled();
+    expect(h.saveAsHTML).not.toHaveBeenCalled();
+    expect(api.exportToGoogleSlides).not.toHaveBeenCalled();
   });
 
-  it('gives PageHeader no export callbacks, the two Export lines, and a Present action', async () => {
+  it("gives PageHeader html-it's four exports, no note, and a Present action", async () => {
     await mountOn();
     const props = lastHeader();
-    expect(props.onExportPPTX).toBeUndefined();
-    expect(props.onExportPDF).toBeUndefined();
-    expect(props.onExportHTML).toBeUndefined();
-    expect(props.onExportGoogleSlides).toBeUndefined();
-    expect(props.exportNote).toEqual(EXPORT_LINES);
+    expect(typeof props.onExportPPTX).toBe('function');
+    expect(typeof props.onExportPDF).toBe('function');
+    expect(typeof props.onExportHTML).toBe('function');
+    expect(typeof props.onExportGoogleSlides).toBe('function');
+    expect(props.exportNote).toBeUndefined();
     expect(typeof props.onPresent).toBe('function');
   });
 
@@ -452,7 +484,8 @@ describe('the first build', () => {
     await click('turn-end');
     expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1`);
     expect(screen.queryByTestId('viewer-stub')).toBeNull();
-    expect(lastHeader().exportNote).toEqual(EXPORT_LINES);
+    expect(lastHeader().exportNote).toBeUndefined();
+    expect(typeof lastHeader().onExportPPTX).toBe('function');
     expect(typeof lastHeader().onPresent).toBe('function');
   });
 });
