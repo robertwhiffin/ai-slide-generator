@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from typing import Any, Callable, Dict, Generator, List, Optional
+from typing import Any, Callable, Dict, Generator, List, Optional, Sequence
 
 from langchain_community.chat_message_histories import ChatMessageHistory
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -70,6 +70,14 @@ from src.utils.ds_asset_utils import (
     DS_ASSET_PLACEHOLDER_PATTERN,
     substitute_deck_dict_ds_assets,
     substitute_ds_asset_placeholders,
+)
+from src.utils.handle_memory import (
+    handles_in,
+    next_handle_memory,
+    split_handle_memory,
+    strip_deck_handle_memory,
+    strip_handle_memory,
+    with_handle_memory,
 )
 from src.utils.image_utils import (
     IMAGE_PLACEHOLDER_PATTERN,
@@ -133,22 +141,31 @@ def resolve_active_design_system_id(session_id: Optional[str]) -> Optional[int]:
     return resolve_agent_config(session.get("agent_config")).design_system_id
 
 
-def _restore_asset_handles(html: str, original_html: str, session_id: str) -> str:
+def _restore_asset_handles(
+    html: str,
+    original_html: str,
+    session_id: str,
+    *,
+    remembered: Sequence[str] = (),
+) -> str:
     """Turn the data URIs a slide's own image handles resolve to back into those handles.
 
     ``GET .../slides`` resolves each ``{{image:ID}}`` and ``{{ds-asset:ID}}`` handle to a
     ``data:<mime>;base64,<b64>`` URI, and a hand edit sends that html back. The stored form
     must keep the handles (base64 stays out of LLM prompts and save points). Only the handles
-    in ``original_html`` are restored, each resolved exactly as the GET resolves it (images
-    for the request's user, ds-assets scoped to the session's active design system), so a
-    data URI that no handle of this slide produced is stored as it is. A handle that did not
-    resolve reached the browser as the handle itself, so there is nothing to undo for it.
+    in ``original_html``, and the ``remembered`` handles an earlier save of this slide dropped
+    (``src.utils.handle_memory``: an undo of a hand delete sends their URIs back), are
+    restored, each resolved exactly as the GET resolves it (images for the request's user,
+    ds-assets scoped to the session's active design system), so a data URI that no handle of
+    this slide produced is stored as it is. A handle that did not resolve reached the browser
+    as the handle itself, so there is nothing to undo for it.
 
     Base64 has no character the browser's serialiser escapes, in an attribute or in text, so
     the URI comes back byte for byte and an exact replace finds it.
     """
-    image_tokens = sorted(set(IMAGE_PLACEHOLDER_PATTERN.findall(original_html or "")))
-    asset_ids = sorted({int(i) for i in DS_ASSET_PLACEHOLDER_PATTERN.findall(original_html or "")})
+    candidates = (original_html or "") + "".join(remembered)
+    image_tokens = sorted(set(IMAGE_PLACEHOLDER_PATTERN.findall(candidates)))
+    asset_ids = sorted({int(i) for i in DS_ASSET_PLACEHOLDER_PATTERN.findall(candidates)})
     if not (image_tokens or asset_ids) or "data:" not in html:
         return html
 
@@ -467,8 +484,11 @@ class ChatService:
 
         # Page tokens need no DB, so they sit outside the asset gate below. The
         # knitted raw_html / html_content stay unsubstituted (see slide_number_tokens).
+        # The handles a slide's saves dropped are the server's alone (handle_memory).
         if deck_dict:
             substitute_deck_slide_numbers(deck_dict)
+            strip_deck_handle_memory(deck_dict)
+        raw_html = strip_handle_memory(raw_html) if raw_html else raw_html
 
         needs_deck = deck_dict and any(
             "{{image:" in s.get("html", "") for s in deck_dict.get("slides", [])
@@ -3447,6 +3467,40 @@ class ChatService:
 
         return version_info
 
+    def fold_into_latest_save_point(
+        self,
+        session_id: str,
+        deck: SlideDeck,
+        *,
+        slide_number: int,
+    ) -> Dict[str, Any]:
+        """Fold a hand edit into the session's latest save point, in place.
+
+        Overwrites the latest save point's deck and verification map. When the
+        session has no save point yet, creates one described
+        ``Hand edits on slide {slide_number}`` (1-based). Never raises.
+
+        Returns:
+            Version info dictionary (empty if the fold failed).
+        """
+        try:
+            session_manager = get_session_manager()
+            version_number = session_manager.update_latest_version(
+                session_id=session_id,
+                deck_dict=deck.to_dict(),
+                verification_map=session_manager.get_verification_map(session_id),
+            )
+            if version_number is None:
+                return self.create_save_point(
+                    session_id=session_id,
+                    description=f"Hand edits on slide {slide_number}",
+                    deck=deck,
+                )
+            return {"version_number": version_number}
+        except Exception as e:
+            logger.warning(f"Failed to fold hand edit into save point: {e}")
+            return {}
+
     def _apply_slide_replacements(
         self,
         replacement_info: Dict[str, Any],
@@ -3943,6 +3997,8 @@ class ChatService:
         # substring match on otherwise-valid slides.
         if not has_slide_wrapper(html):
             raise ValueError("HTML must contain <div class='slide'> wrapper")
+        # Only the server writes a slide's handle memory: one the client sends is dropped.
+        html = strip_handle_memory(html)
         # Page-number markers a reader rendered go back to tokens before storing.
         html = retokenise_slide_numbers(html)
         # A talk track or notes the user typed into the HTML move out of it into
@@ -3953,8 +4009,12 @@ class ChatService:
         original_slide = current_deck.slides[index]
         original_scripts = original_slide.scripts
         # The browser edits the slide as GET served it, with every image handle resolved to
-        # base64; the stored form keeps the handles.
-        html = _restore_asset_handles(html, original_slide.html, session_id)
+        # base64; the stored form keeps the handles. The candidates are the handles the
+        # stored slide holds and those its earlier saves dropped (an undo of a hand delete
+        # sends their URIs back); the new memory is what this save leaves unheld.
+        original_html, remembered = split_handle_memory(original_slide.html)
+        html = _restore_asset_handles(html, original_html, session_id, remembered=remembered)
+        memory = next_handle_memory(handles_in(original_html), remembered, html)
 
         # Update slide with preserved scripts, original creation metadata AND ITS
         # OWN IDENTITY.  An edit is the same slide with new HTML, so it must keep its
@@ -3971,7 +4031,7 @@ class ChatService:
         #     across exactly this operation, so renaming the slide mid-edit also drops
         #     its "edited since last verified" flag.
         new_slide = Slide(
-            html=html,
+            html=with_handle_memory(html, memory),
             slide_id=original_slide.slide_id,
             scripts=original_scripts,
             created_by=original_slide.created_by,
@@ -4021,15 +4081,13 @@ class ChatService:
             raise
         self._record_deck_version(session_id, save_result)
 
-        # Create save point immediately after persisting
+        # Fold the hand edit into the latest save point (creates the first one if none)
         try:
-            self.create_save_point(
-                session_id=session_id,
-                description=f"Edited text on slide {index + 1}",
-                deck=current_deck,
+            self.fold_into_latest_save_point(
+                session_id, current_deck, slide_number=index + 1
             )
         except Exception as e:
-            logger.warning(f"Failed to create save point (update_slide): {e}")
+            logger.warning(f"Failed to fold hand edit into save point (update_slide): {e}")
 
         logger.info(
             "Updated slide",
@@ -4037,7 +4095,8 @@ class ChatService:
         )
 
         # The slide's REAL id, not its position: a caller handed a positional id will
-        # store it and send it back, reintroducing the impersonation from outside.
+        # store it and send it back, reintroducing the impersonation from outside. The
+        # html is the stored form without the handle memory, which never leaves the server.
         return {"index": index, "slide_id": new_slide.slide_id, "html": html}
 
     def update_slide_notes(
@@ -4322,6 +4381,8 @@ class ChatService:
         insert_notes: Optional[str] = None
         insert_talk: Optional[str] = None
         if html is not None:
+            # Only the server writes a slide's handle memory: one the client sends is dropped.
+            slide_html = strip_handle_memory(slide_html)
             slide_html = retokenise_slide_numbers(slide_html)
             slide_html, insert_notes, insert_talk = extract_presenter_text(slide_html)
         if not has_slide_wrapper(slide_html):

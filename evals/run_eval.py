@@ -77,9 +77,26 @@ def _print_trust_table(agent_key: str, rows: list[dict]) -> None:
               f"{str(r['trusted']):<9}{r.get('reason', '')}")
 
 
+#: The scorer pass rates a summary line prints when the run logged them, in this order: the
+#: builder's ``edit_scope``, then the hand-edit scorers (movable boxes).
+SCORER_RATE_METRICS = (
+    mlflow_run.EDIT_SCOPE_METRIC,
+    mlflow_run.HAND_EDITS_KEPT_METRIC,
+    mlflow_run.HAND_EDIT_ATTRIBUTION_METRIC,
+)
+
+
+def _scorer_rates(metrics: dict) -> str:
+    """`` <metric>=<rate>`` for each of ``SCORER_RATE_METRICS`` the run logged, in order (the
+    aggregate rates only: never a per-case one)."""
+    return "".join(f" {name}={metrics[name]:.3f}" for name in SCORER_RATE_METRICS
+                   if metrics.get(name) is not None)
+
+
 def _heldout_summary(agent_key: str, run_id: str) -> str:
     """One aggregate line read back from the MLflow run: no case ids, rationales, payloads or
-    references. The ``edit_scope`` pass rate is appended when the run logged it."""
+    references. Each scorer rate of ``SCORER_RATE_METRICS`` is appended when the run logged
+    it."""
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient(tracking_uri=mlflow_run.default_tracking_uri())
@@ -89,10 +106,7 @@ def _heldout_summary(agent_key: str, run_id: str) -> str:
     line = (f"{agent_key}: run_id={run_id} pass_rate={pr_s} "
             f"infra_error_count={int(metrics.get('infra_error_count', 0))} "
             f"judge_error_count={int(metrics.get('judge_error_count', 0))}")
-    edit_scope = metrics.get(mlflow_run.EDIT_SCOPE_METRIC)
-    if edit_scope is not None:
-        line += f" {mlflow_run.EDIT_SCOPE_METRIC}={edit_scope:.3f}"
-    return line
+    return line + _scorer_rates(metrics)
 
 
 def _logged_metrics(run_id: str) -> dict:
@@ -113,18 +127,17 @@ def _logged_metrics(run_id: str) -> dict:
 
 
 def _train_summary(agent_key: str, run_id: str) -> str:
-    """The train line: the run id, and for a builder run that logged the ``edit_scope`` pass rate
-    (it swept an edit case), its pass rate and that rate, read back from the MLflow run."""
+    """The train line: the run id, and for a run that logged a scorer rate of
+    ``SCORER_RATE_METRICS`` (the builder swept an edit case, or a role swept a hand-edit case),
+    its pass rate and each such rate, read back from the MLflow run."""
     line = f"{agent_key}: run_id={run_id}"
-    if agent_key != "builder":
-        return line
     metrics = _logged_metrics(run_id)
-    edit_scope = metrics.get(mlflow_run.EDIT_SCOPE_METRIC)
-    if edit_scope is None:
+    rates = _scorer_rates(metrics)
+    if not rates:
         return line
     pr = metrics.get("pass_rate")
     pr_s = f"{pr:.3f}" if pr is not None else "n/a"
-    return f"{line} pass_rate={pr_s} {mlflow_run.EDIT_SCOPE_METRIC}={edit_scope:.3f}"
+    return f"{line} pass_rate={pr_s}{rates}"
 
 
 def _image_tool_summary(agent_key: str, run_id: str) -> str:

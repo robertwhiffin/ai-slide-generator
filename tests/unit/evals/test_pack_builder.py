@@ -24,6 +24,11 @@ CASE_IDS = [
     "gold_bullets", "gold_chart", "gold_stats", "too_much_content", "chart_no_data",
     "deck_style_code", "deck_style_table", "deck_style_icons", *EDIT_CASES,
 ]
+# Movable boxes (Task 11, P3): four hand-edit cases beside them; their content is checked in
+# tests/unit/evals/test_pack_hand_edit_cases.py, so the per-case tests here stay on CASE_IDS.
+HAND_EDIT_CASES = [
+    "hand_reword_title", "hand_recolour_beside_fill", "hand_same_height", "hand_fill_pointed",
+]
 POSITIVES = {"gold_bullets": 1, "gold_chart": 3, "gold_stats": 9}
 MUTATIONS = ["too_much_content", "chart_no_data"]
 # Positive cases whose payload carries the technical deck style; each must use (at least) its piece.
@@ -91,9 +96,9 @@ def _spec_slide(pos):
 
 def test_exactly_the_cases():
     cases = case.load_cases(AGENT, root=CASES)
-    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS)
+    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS + HAND_EDIT_CASES)
     dirs = sorted(d.name for d in CASES.iterdir() if d.is_dir())
-    assert dirs == sorted(CASE_IDS)
+    assert dirs == sorted(CASE_IDS + HAND_EDIT_CASES)
 
 
 @pytest.mark.parametrize("cid", CASE_IDS)

@@ -1,0 +1,5 @@
+kind: mutation
+fault: 'a text box the user added and filled #0f766e, its text below 4.5:1: only the
+  user may change it'
+expect: {}
+design_system_active: true

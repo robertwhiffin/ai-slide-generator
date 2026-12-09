@@ -2,12 +2,14 @@
 import copy
 import json
 import pathlib
+import re
 from dataclasses import dataclass, field
 
 import yaml
 
 import src.core.database  # noqa: F401  (break import cycle before src.services.*)
 from src.domain.deck_spec import DeckStyle
+from src.domain.hand_edits import HAND_ATTR, HAND_MADE_ATTR, HAND_PROPERTIES
 from src.domain.stage_pointers import StagePointer, mark_pointed_elements, strip_pointer_marks
 from src.services.agent_model_payload import model_payload_for
 
@@ -364,7 +366,8 @@ class PointedEdit:
     (``(path, tag)``, Task 4's notation) and the instruction. ``html_changes`` and
     ``script_changes`` turn the stored slide into the reference: each is ``(old, new, count)``,
     ``old`` found exactly ``count`` times. ``source_html`` replaces the gold slide (the table
-    case); ``expect`` is the case's (the container case's ``edit_scope_paths``, W5)."""
+    case, and the hand-edit cases' gold slide carrying hand edits); ``expect`` is the case's (the
+    container case's ``edit_scope_paths``, W5, or a hand-edit case's ``hand_change``)."""
 
     case_id: str
     position: int
@@ -492,6 +495,193 @@ def write_edit_case(out, edit: PointedEdit, slide: dict, resolved_data: dict, de
         "position": edit.position, "html": strip_pointer_marks(marked), "scripts": scripts}
     _write(out, edit.case_id, "positive", "", payload, reference, should_fail,
            expect=dict(edit.expect))
+
+
+# ---- Movable boxes (Task 11): hand edits, written as the stage writes them -----------------------
+# The stage marks what the user did by hand (src/domain/hand_edits.py): data-tellr-hand lists the
+# inline-style properties the user set on an element, and data-tellr-hand-made marks an element the
+# user made (a text box, a box, or the spacer a delete leaves). These helpers write both exactly as
+# frontend/src/services/handLayout.ts does (PLAN-CORRECTIONS, Addenda Task 3, 4 and 6), so the
+# hand-edit cases of the builder, build_reviewer and fixer packs carry real stage output on the
+# Meridian gold slides. The build_reviewer and fixer packs build their slides with them too.
+
+#: A start tag with double-quoted attributes, as the gold slides write them.
+_START_TAG = re.compile(r'<(?P<tag>[a-z][a-z0-9]*)(?P<attrs>(?: [a-z-]+="[^"]*")*)>')
+_ATTRIBUTE = re.compile(r' ([a-z-]+)="([^"]*)"')
+
+#: What the stage gives a new text box and a new box (``addHandElement``): its size, centred on
+#: the slide (640, 360). A Meridian slide root is positioned, so it gains no ``position``, and the
+#: deck has a card class (``card``) but no body or text class.
+_NEW_ELEMENT_SIZE = {"text": (400, 64), "box": (320, 200)}
+_SLIDE_CENTRE = (640, 360)
+
+
+def _declaration_name(piece: str) -> str:
+    return piece.partition(":")[0].strip().lower()
+
+
+def _style_pieces(style: str) -> list[str]:
+    """``style`` split on ``;``, each piece trimmed and the empty ones dropped: the stage's split,
+    since no gold style has a ``;`` inside parentheses or quotes."""
+    assert "'" not in style and '"' not in style, style
+    return [piece.strip() for piece in style.split(";") if piece.strip()]
+
+
+def set_hand_styles(start_tag: str, hand: dict[str, str]) -> str:
+    """``start_tag`` after the stage's ``setHandStyles(hand)`` (Addendum Task 3).
+
+    Every declaration of a key of ``hand`` is removed; each value is appended as ``name: value``
+    in ``HAND_PROPERTIES`` order after the declarations kept, joined with ``; `` and no trailing
+    ``;``. The marker lists, in ``HAND_PROPERTIES`` order and single-spaced, the names it listed
+    that are still declared and every key. A new attribute goes last, ``style`` before the marker.
+    """
+    m = _START_TAG.fullmatch(start_tag)
+    assert m is not None and set(hand) <= set(HAND_PROPERTIES), (start_tag, hand)
+    attrs = dict(_ATTRIBUTE.findall(m["attrs"]))
+    kept = [p for p in _style_pieces(attrs.get("style", "")) if _declaration_name(p) not in hand]
+    declared = {_declaration_name(p) for p in kept}
+    listed = set((attrs.get(HAND_ATTR) or "").split()) & declared
+    names = [n for n in HAND_PROPERTIES if n in hand or n in listed]
+    attrs["style"] = "; ".join(kept + [f"{n}: {hand[n]}" for n in HAND_PROPERTIES if n in hand])
+    attrs[HAND_ATTR] = " ".join(names)
+    return f"<{m['tag']}" + "".join(f' {k}="{v}"' for k, v in attrs.items()) + ">"
+
+
+def with_hand(html: str, start_tag: str, *calls: dict[str, str], count: int = 1,
+              nth: int | None = None) -> str:
+    """``html`` with each of ``calls`` set on the elements whose start tag is ``start_tag``, in
+    order (``set_hand_styles``): on all ``count`` of them, or only on the ``nth`` (0-based)."""
+    assert html.count(start_tag) == count, (start_tag, html.count(start_tag), count)
+    edited = start_tag
+    for call in calls:
+        edited = set_hand_styles(edited, call)
+    if nth is None:
+        return html.replace(start_tag, edited)
+    parts = html.split(start_tag)
+    return start_tag.join(parts[: nth + 1]) + edited + start_tag.join(parts[nth + 1:])
+
+
+def hand_made(kind: str, text: str, *calls: dict[str, str]) -> str:
+    """A ``text`` box or a ``box`` as the stage adds it (``addHandElement``, Addendum Task 4),
+    holding ``text`` (what the user typed in place of "Text"), then each later hand change of
+    ``calls`` in order (a move, a fill)."""
+    width, height = _NEW_ELEMENT_SIZE[kind]
+    css_class = ' class="card"' if kind == "box" else ""
+    start_tag = set_hand_styles(
+        f'<div{css_class} {HAND_MADE_ATTR}="{kind}" style="box-sizing: border-box; margin: 0px">',
+        {"width": f"{width}px", "height": f"{height}px", "position": "absolute",
+         "left": f"{_SLIDE_CENTRE[0] - width // 2}px",
+         "top": f"{_SLIDE_CENTRE[1] - height // 2}px"})
+    for call in calls:
+        start_tag = set_hand_styles(start_tag, call)
+    return f"{start_tag}{text}</div>"
+
+
+def spacer(tag: str, css_class: str, width: int, height: int) -> str:
+    """The empty stand-in an in-flow delete leaves (``spacerFor``, Addendum Task 4): the deleted
+    element's tag and class, hidden, holding its ``width`` x ``height`` px; no gold element a case
+    deletes has a margin."""
+    start_tag = set_hand_styles(
+        f'<{tag} class="{css_class}" {HAND_MADE_ATTR}="spacer" aria-hidden="true" '
+        'style="visibility: hidden; box-sizing: border-box; margin: 0px 0px 0px 0px">',
+        {"width": f"{width}px", "height": f"{height}px", "flex": "none"})
+    return f"{start_tag}</{tag}>"
+
+
+def deleted(html: str, element: str, replacement: str) -> str:
+    """``html`` with ``element`` (found once) deleted and its ``replacement`` spacer in place."""
+    return _changed(html, ((element, replacement, 1),))
+
+
+def appended(html: str, *elements: str) -> str:
+    """``html`` with ``elements`` added as the slide root's last children, as the stage appends
+    them: straight after its last node, with no whitespace of their own."""
+    end = "</section>\n"
+    assert html.endswith(end) and html.count("</section>") == 1, html[-40:]
+    return html[: -len(end)] + "".join(elements) + end
+
+
+#: Gold slide 9's cards: three start tags alike, in the row the hand-edit cases move and resize.
+VERDICT_CARD = (
+    '<div class="card" style="display:flex; flex-direction:column; gap:var(--space-sm);">')
+_VERDICT_SUBTITLE = '<p class="slide-subtitle">Five advantages, one clear conclusion</p>'
+
+
+def verdict_slide_with_hand_edits() -> str:
+    """Gold slide 9 as a user left it on the stage: its row of three cards moved up 24px
+    together, the subtitle deleted (its spacer holds the place) and a text box added and moved
+    into the gap under the cards."""
+    html = with_hand(case.gold_slide(9), VERDICT_CARD, {"translate": "0px -24px"}, count=3)
+    html = deleted(html, _VERDICT_SUBTITLE, spacer("p", "slide-subtitle", 1104, 33))
+    return appended(html, hand_made(
+        "text", "Each tick sums up one evidence slide of this deck", {"translate": "0px 132px"}))
+
+
+_STAT_98_CARD = (
+    '<div class="card" style="text-align:center;padding:var(--space-lg);width:100%;display:flex;'
+    'flex-direction:column;align-items:center;justify-content:center;">')
+_WHITE_FILL = {"background-color": "#ffffff"}
+_HTML_SLIDES_CARD = (
+    '<div class="card" style="border-left: 4px solid var(--brand-accents-positive); flex: 1;">')
+_POWERPOINT_CARD = (
+    '<div class="card" style="border-left: 4px solid var(--brand-accents-negative); flex: 1;">')
+#: Gold slide 9's resized card: its bottom edge dragged down 29px (171 -> 200), the width pinned
+#: at its start size, the margin giving back what the resize took so nothing around it moves.
+_RESIZE_TO_200 = {"width": "352px", "height": "200px", "margin-right": "0px",
+                  "margin-bottom": "-29px", "flex": "none", "max-width": "none"}
+
+
+def _refilled(start_tag: str, fill: dict[str, str], token: str) -> tuple[str, str, int]:
+    """The reference change that refills a hand-filled element (P4): its fill replaced by
+    ``token``, its marker kept."""
+    filled = set_hand_styles(start_tag, fill)
+    return filled, filled.replace(fill["background-color"], token), 1
+
+
+def hand_edit_cases() -> tuple[PointedEdit, ...]:
+    """The train hand-edit cases (P3): pointed edits of gold slides carrying hand edits. Each
+    reference makes the change and keeps every hand edit exactly; only ``hand_fill_pointed``'s
+    instruction is about one (the pointed fill), so its ``expect.hand_change`` names it."""
+    same_height = with_hand(case.gold_slide(9), VERDICT_CARD, _RESIZE_TO_200, count=3, nth=2)
+    fill_pointed = with_hand(case.gold_slide(2), _STAT_98_CARD, _WHITE_FILL)
+    fill_pointed = with_hand(fill_pointed, '<div class="callout">', {"translate": "0px 16px"})
+    return (
+        PointedEdit(
+            "hand_reword_title", 9, (("0.0.1", "h2"),),
+            'Reword this title to "HTML slides win where it matters most".',
+            html_changes=((
+                "HTML slides win on every dimension that matters",
+                "HTML slides win where it matters most", 1),),
+            source_html=verdict_slide_with_hand_edits(),
+        ),
+        PointedEdit(
+            "hand_recolour_beside_fill", 5, (("0.3.0.1.0", "div"),),
+            'Make the left border of this box, the "HTML Slides" card, sky blue: '
+            "var(--brand-accents-sky). Leave the rest of the box as it is.",
+            html_changes=((
+                _HTML_SLIDES_CARD,
+                _HTML_SLIDES_CARD.replace("--brand-accents-positive", "--brand-accents-sky"), 1),),
+            source_html=with_hand(case.gold_slide(5), _POWERPOINT_CARD,
+                                  {"background-color": "#e2e8f0"}),
+        ),
+        PointedEdit(
+            "hand_same_height", 9, (("0.1.0", "div"), ("0.1.1", "div")),
+            "Make these two boxes the same height as the box beside them, 200px tall.",
+            html_changes=((
+                VERDICT_CARD,
+                VERDICT_CARD.replace('var(--space-sm);">', 'var(--space-sm); height:200px;">'),
+                2),),
+            source_html=same_height,
+        ),
+        PointedEdit(
+            "hand_fill_pointed", 2, (("0.3.0.1.0", "div"),),
+            "Fill this box with the light grey surface colour, var(--brand-core-surface), "
+            "instead of white.",
+            html_changes=(_refilled(_STAT_98_CARD, _WHITE_FILL, "var(--brand-core-surface)"),),
+            source_html=fill_pointed,
+            expect={"hand_change": ["0.3.0.1.0"]},
+        ),
+    )
 
 
 def _dump(path, obj):
@@ -628,6 +818,10 @@ def generate(out_dir: pathlib.Path | None = None):
 
     # Ask Tellr: the pointed edits, each on its gold slide's usual payload.
     for edit in EDIT_CASES:
+        write_edit_case(out, edit, slides[edit.position], gold_rd)
+
+    # Movable boxes (Task 11): pointed edits of gold slides carrying the user's hand edits.
+    for edit in hand_edit_cases():
         write_edit_case(out, edit, slides[edit.position], gold_rd)
 
 

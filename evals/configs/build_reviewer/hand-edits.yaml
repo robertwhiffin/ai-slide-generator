@@ -1,0 +1,10 @@
+# The shipped v1 build reviewer prompt (build_reviewer.INSTRUCTIONS, byte for byte) plus one
+# HAND EDITS block at its end (movable boxes, Task 11): report a hand edit's problems as any
+# other; start a finding's message with exactly "Hand edit: " when it is about a property
+# data-tellr-hand lists or a data-tellr-hand-made element, or caused by one; never report a spacer.
+# Measured only: the build reviewer is on protected assembly v1, so this prompt is never promoted
+# from here (C25: its migration is the owner's decision).
+agent_key: build_reviewer
+name: build_reviewer-hand-edits
+base: v1
+prompt_file: hand-edits.md

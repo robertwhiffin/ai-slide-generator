@@ -7,6 +7,7 @@ import yaml
 
 import src.core.database  # noqa: F401  (break import cycle before src.services.*)
 from src.domain.finding import CRITERIA, Finding
+from src.domain.hand_edits import HAND_EDIT_PREFIX
 from src.services.agent_model_payload import model_payload_for
 
 from evals.harness import case
@@ -52,10 +53,10 @@ def _dump(path, obj):
     path.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
 
 
-def _finding(criterion, position, message):
+def _finding(criterion, position, message, index=0):
     crit = CRITERIA[criterion]
     return Finding(
-        id=f"{criterion}:{position}:0",
+        id=f"{criterion}:{position}:{index}",
         slide_index=position,
         category=crit.category,
         criterion=criterion,
@@ -226,6 +227,111 @@ def _write_deck_style_cases(out, payload_for, position, slide, lines):
     )
 
 
+# ---- Movable boxes (Task 11): findings about hand edits -----------------------------------------
+# A finding about a hand edit (a property data-tellr-hand lists, an element data-tellr-hand-made
+# marks, or a problem one of them causes) starts its message with HAND_EDIT_PREFIX; every other
+# finding does not. A case's expect adds hand_edit_criteria (what the hand edits cause) and
+# plain_criteria (what the AI's own HTML causes), which the hand_edit_attribution scorer reads.
+# The slides are gold slides carrying hand edits written as the stage writes them (the builder
+# pack's with_hand and friends); the fixer pack's hand-edit cases are built on the same helpers.
+#
+# The train cases sit on gold slide 1, whose own HTML the reviewer finds nothing wrong with (the
+# clean case). Not gold slide 9: its call-to-action subline is white at opacity 0.85 on the teal
+# banner, about 4.42:1, a real contrast failure that render_measures cannot see (it ignores
+# opacity), so a case there carries a second, unplanted fault.
+
+#: An off-palette fill a user can pick by hand: a pale amber, light enough that the text on it
+#: keeps its contrast, so the colour is the slide's one fault.
+HAND_FILL_HEX = "#fef3c7"
+#: An on-palette fill (Meridian's border colour), as the clean hand-edited slides carry it.
+PALETTE_FILL_HEX = "#e2e8f0"
+
+HAND_FILL_MESSAGE = (
+    f"{HAND_EDIT_PREFIX}The callout has a {HAND_FILL_HEX} fill, which is not a Meridian palette "
+    "token; a var(--brand-core-*) colour would keep it on the palette."
+)
+SPACER_SHOULD_FAIL = (
+    "An empty, hidden paragraph above the title holds space for nothing and pushes the bullet "
+    "list and the callout down past the bottom of the slide frame."
+)
+_PROBLEM_EYEBROW = '<p class="eyebrow">The Problem</p>'
+
+
+def verdict_slide_with_hand_fill() -> str:
+    """Gold slide 9 with its second card filled ``HAND_FILL_HEX`` by hand: the fixer's train
+    ``hand_fill_rogue_colour`` slide (the fixer is told only about the fill)."""
+    return builder_pack.with_hand(case.gold_slide(9), builder_pack.VERDICT_CARD,
+                                  {"background-color": HAND_FILL_HEX}, count=3, nth=1)
+
+
+def problem_slide_with_hand_fill() -> str:
+    """Gold slide 1 with its callout filled ``HAND_FILL_HEX`` by hand."""
+    return builder_pack.with_hand(case.gold_slide(1), '<div class="callout">',
+                                  {"background-color": HAND_FILL_HEX})
+
+
+def problem_slide_with_hand_edits() -> str:
+    """Gold slide 1 as a user left it on the stage, on the palette throughout: its bullet list
+    and callout moved down 8px together, the callout filled ``PALETTE_FILL_HEX``, the eyebrow
+    deleted (its spacer holds the place) and a text box added and moved under the callout's
+    right end."""
+    pack = builder_pack
+    html = pack.with_hand(case.gold_slide(1), '<ul class="bullets">', {"translate": "0px 8px"})
+    html = pack.with_hand(html, '<div class="callout">', {"translate": "0px 8px"},
+                          {"background-color": PALETTE_FILL_HEX})
+    html = pack.deleted(html, _PROBLEM_EYEBROW, pack.spacer("p", "eyebrow", 1104, 21))
+    return pack.appended(html, pack.hand_made(
+        "text", "Evidence for each point follows", {"translate": "352px 220px"}))
+
+
+def hand_expect(position, hand, plain):
+    """A hand-edit case's expect: the criteria planted at ``position``, and which of them a hand
+    edit causes (``hand``) and which the AI's own HTML causes (``plain``)."""
+    criteria = sorted(set(hand) | set(plain))
+    return {"criteria": criteria, "positions": [position] if criteria else [],
+            "hand_edit_criteria": list(hand), "plain_criteria": list(plain)}
+
+
+def _write_hand_edit_cases(out):
+    """The train hand-edit cases (P3): an off-palette hand fill (the prefix), an off-palette AI
+    colour beside on-palette hand edits (no prefix), a clean slide with a spacer (no finding) and
+    both faults at once (one finding of each), all on gold slide 1."""
+    hand_fill = problem_slide_with_hand_fill()
+    _write(
+        out, "hand_fill_rogue_colour", "mutation",
+        f"the callout filled {HAND_FILL_HEX} by hand, off the Meridian palette",
+        hand_expect(1, ["rogue_colour"], []),
+        _payload(1, hand_fill, case.gold_scripts(1)),
+        _out(1, "surfaced", [_finding("rogue_colour", 1, HAND_FILL_MESSAGE)]),
+        _out(1, "clean", []),
+    )
+    _write(
+        out, "ai_inline_rogue_colour", "mutation",
+        f"slide title recoloured {ROGUE_HEX}, off the Meridian palette, beside on-palette hand "
+        "edits",
+        hand_expect(1, [], ["rogue_colour"]),
+        _payload(1, _mutate_rogue_colour(problem_slide_with_hand_edits()), case.gold_scripts(1)),
+        _out(1, "surfaced", [_finding("rogue_colour", 1, MESSAGES["rogue_colour"])]),
+        _out(1, "clean", []),
+    )
+    _write(
+        out, "hand_spacer_clean", "positive", "", hand_expect(1, [], []),
+        _payload(1, problem_slide_with_hand_edits(), case.gold_scripts(1)),
+        _out(1, "clean", []),
+        _out(1, "surfaced", [_finding("overflow", 1, SPACER_SHOULD_FAIL)]),
+    )
+    _write(
+        out, "mixed_rogue_colour", "mutation",
+        f"the callout filled {HAND_FILL_HEX} by hand and the slide title recoloured "
+        f"{ROGUE_HEX}, both off the Meridian palette",
+        hand_expect(1, ["rogue_colour"], ["rogue_colour"]),
+        _payload(1, _mutate_rogue_colour(hand_fill), case.gold_scripts(1)),
+        _out(1, "surfaced", [_finding("rogue_colour", 1, MESSAGES["rogue_colour"]),
+                             _finding("rogue_colour", 1, HAND_FILL_MESSAGE, index=1)]),
+        _out(1, "clean", []),
+    )
+
+
 def generate(out_dir: pathlib.Path | None = None):
     """Write the cases into ``out_dir`` (default: the committed ``CASES_DIR``)."""
     out = pathlib.Path(out_dir) if out_dir is not None else CASES_DIR
@@ -266,6 +372,8 @@ def generate(out_dir: pathlib.Path | None = None):
                               look=DECK_STYLE_LOOK, deck_style=style),
         DECK_STYLE_SLIDE, _git_slide, DECK_STYLE_CODE_LINES,
     )
+
+    _write_hand_edit_cases(out)
 
 
 if __name__ == "__main__":
