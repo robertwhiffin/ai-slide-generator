@@ -5,6 +5,7 @@ Reuses the train generator's helpers; only deck-2 content lives here.
 import pathlib
 
 import src.core.database  # noqa: F401  (break import cycle before src.services.*)
+from src.domain.hand_edits import HAND_EDIT_PREFIX
 
 from evals.harness import case
 from evals.packs.build_reviewer import mutations as m
@@ -106,6 +107,66 @@ def _mutate_source_contradiction(html):
     return html.replace(OLD_STAT, NEW_STAT)
 
 
+# ---- Movable boxes (Task 11): findings about hand edits (the train generator's shape, on deck 2) -
+
+#: Deck-2 gold slide 3's stat cards: three start tags alike.
+_IMPACT_CARD = (
+    '<div class="card" style="display:flex;flex-direction:column;justify-content:center;'
+    'align-items:center;text-align:center;padding:var(--space-lg) var(--space-md);">'
+)
+_CHECKLIST_EYEBROW = '<p class="eyebrow">Action Plan</p>'
+_CHECKLIST_LIST = '<ul class="bullets" style="font-size: var(--fs-body); line-height: 1.7;">'
+_CHECKLIST_CALLOUT = '<div class="callout" style="margin-top: auto;">'
+HAND_FILL_MESSAGE = (
+    f"{HAND_EDIT_PREFIX}The third card, 3–5 iteration cycles, has a {m.HAND_FILL_HEX} fill, "
+    "which is not a Meridian palette token; a var(--brand-core-*) colour would keep it on the "
+    "palette."
+)
+
+
+def impact_slide_with_hand_fill() -> str:
+    """Deck-2 gold slide 3 with its third stat card filled ``m.HAND_FILL_HEX`` by hand."""
+    return m.builder_pack.with_hand(case.gold_slide(3, DECK), _IMPACT_CARD,
+                                    {"background-color": m.HAND_FILL_HEX}, count=3, nth=2)
+
+
+def checklist_slide_with_hand_edits() -> str:
+    """Deck-2 gold slide 5 as a user left it on the stage, on the palette throughout: its
+    checklist and callout moved up 8px together, the callout filled ``m.PALETTE_FILL_HEX``, the
+    eyebrow deleted (its spacer holds the place) and a text box added and moved into the gap
+    under the checklist."""
+    pack = m.builder_pack
+    html = pack.with_hand(case.gold_slide(SLIDE, DECK), _CHECKLIST_LIST, {"translate": "0px -8px"})
+    html = pack.with_hand(html, _CHECKLIST_CALLOUT, {"translate": "0px -8px"},
+                          {"background-color": m.PALETTE_FILL_HEX})
+    html = pack.deleted(html, _CHECKLIST_EYEBROW, pack.spacer("p", "eyebrow", 1104, 21))
+    return pack.appended(html, pack.hand_made(
+        "text", "Owner: the platform team", {"translate": "352px 148px"}))
+
+
+def _write_hand_edit_cases(out):
+    """The held-out hand-edit cases (P3): an off-palette hand fill, and an off-palette AI colour
+    beside on-palette hand edits."""
+    m._write(
+        out, "hand_fill_rogue_colour", "mutation",
+        f"the third stat card filled {m.HAND_FILL_HEX} by hand, off the Meridian palette",
+        m.hand_expect(3, ["rogue_colour"], []),
+        _payload(3, impact_slide_with_hand_fill(), case.gold_scripts(3, DECK)),
+        m._out(3, "surfaced", [m._finding("rogue_colour", 3, HAND_FILL_MESSAGE)]),
+        m._out(3, "clean", []),
+    )
+    m._write(
+        out, "ai_inline_rogue_colour", "mutation",
+        f"slide title recoloured {m.ROGUE_HEX}, off the Meridian palette, beside on-palette hand "
+        "edits",
+        m.hand_expect(SLIDE, [], ["rogue_colour"]),
+        _payload(SLIDE, _mutate_rogue_colour(checklist_slide_with_hand_edits()),
+                 case.gold_scripts(SLIDE, DECK)),
+        m._out(SLIDE, "surfaced", [m._finding("rogue_colour", SLIDE, MESSAGES["rogue_colour"])]),
+        m._out(SLIDE, "clean", []),
+    )
+
+
 def generate(out_dir: pathlib.Path | None = None):
     """Write the cases into ``out_dir`` (default: the committed ``CASES_DIR``)."""
     out = pathlib.Path(out_dir) if out_dir is not None else CASES_DIR
@@ -143,6 +204,8 @@ def generate(out_dir: pathlib.Path | None = None):
                               look=DECK_STYLE_LOOK, deck_style=style),
         DECK_STYLE_SLIDE, _patterns_slide, DECK_STYLE_CODE_LINES,
     )
+
+    _write_hand_edit_cases(out)
 
 
 if __name__ == "__main__":

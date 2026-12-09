@@ -3,14 +3,20 @@
  *
  * Logic:
  * - After a successful generation, checks localStorage for cooldown (7 days)
+ * - The survey also waits until 3 days after the last "Did you know?" tip
  * - If eligible, starts a 30-second timer
  * - If another generation starts during the timer, resets it
  * - After 30s idle, triggers the survey
  * - Writes timestamp to localStorage immediately (dismiss or complete both count)
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  SURVEY_LAST_SHOWN_KEY,
+  TIP_LAST_SHOWN_KEY,
+  readTimestamp,
+  surveyBlockedByTip,
+} from '../tips/tipModel';
 
-const STORAGE_KEY = 'tellr_survey_last_shown';
 const COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const DELAY_MS = 30 * 1000; // 30 seconds
 
@@ -26,14 +32,18 @@ export const useSurveyTrigger = () => {
   }, []);
 
   const isEligible = useCallback((): boolean => {
-    const lastShown = localStorage.getItem(STORAGE_KEY);
-    if (!lastShown) return true;
-    const elapsed = Date.now() - parseInt(lastShown, 10);
-    return elapsed >= COOLDOWN_MS;
+    const now = Date.now();
+    const lastShown = localStorage.getItem(SURVEY_LAST_SHOWN_KEY);
+    const surveyClear = !lastShown || now - parseInt(lastShown, 10) >= COOLDOWN_MS;
+    const tipClear = !surveyBlockedByTip(
+      readTimestamp(localStorage.getItem(TIP_LAST_SHOWN_KEY), now),
+      now,
+    );
+    return surveyClear && tipClear;
   }, []);
 
   const markShown = useCallback(() => {
-    localStorage.setItem(STORAGE_KEY, Date.now().toString());
+    localStorage.setItem(SURVEY_LAST_SHOWN_KEY, Date.now().toString());
   }, []);
 
   const onGenerationComplete = useCallback(() => {

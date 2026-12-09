@@ -12,6 +12,7 @@
  * Every parse happens in body context (a `<body>` prefix), as the stage's own document
  * does. A bare fragment parse would hoist a leading <style> into <head> and lose it.
  */
+import { HAND_MADE_ATTR } from './handLayout';
 import { normaliseColor, normaliseFontSize } from './textStyle';
 
 export const EDIT_ID_ATTR = 'data-tellr-edit';
@@ -90,8 +91,18 @@ function isListUnit(el: Element): boolean {
   );
 }
 
+/**
+ * A text box or box the user added by hand. It opens for typing even while empty, and as a
+ * child of <body> on a slide with no .slide; an empty copy or a spacer does not.
+ */
+function isHandMadeUnit(el: Element): boolean {
+  const kind = el.getAttribute(HAND_MADE_ATTR);
+  return (kind === 'text' || kind === 'box') && !SKIP.has(tag(el)) && isInlineOnly(el);
+}
+
 function isTextUnit(el: Element, body: HTMLElement): boolean {
   const name = tag(el);
+  if (isHandMadeUnit(el)) return true;
   return (
     !INLINE.has(name) &&
     !SKIP.has(name) &&
@@ -327,10 +338,11 @@ function flushRun(st: ListState, ctx: Ctx): void {
   st.runHasContent = false;
 }
 
-function pushLi(st: ListState, ctx: Ctx, li: Element, children: Iterable<Node>): void {
+/** `keepEmpty` keeps an li with no text: a spacer, which holds the place of a deleted bullet. */
+function pushLi(st: ListState, ctx: Ctx, li: Element, children: Iterable<Node>, keepEmpty = false): void {
   flushRun(st, ctx);
   sanitiseInline(children, ctx).forEach((n) => li.appendChild(n));
-  if (hasText(li)) st.out.push(li);
+  if (keepEmpty || hasText(li)) st.out.push(li);
 }
 
 /** Whitespace and comments (inert) stay top-level unless they trail loose content. */
@@ -355,8 +367,11 @@ function listInto(nodes: Iterable<Node>, st: ListState, ctx: Ctx): void {
       const name = tag(el);
       if (SKIP.has(name)) continue;
       if (name === 'li') {
-        const li = ctx.known.has(signature(el)) ? cloneKept(el, ctx) : ctx.doc.createElement('li');
-        pushLi(st, ctx, li, el.childNodes);
+        // Only an li that matched an original keeps its marker, so a spacer can be kept but a
+        // text edit can never introduce one.
+        const matched = ctx.known.has(signature(el));
+        const li = matched ? cloneKept(el, ctx) : ctx.doc.createElement('li');
+        pushLi(st, ctx, li, el.childNodes, matched && el.getAttribute(HAND_MADE_ATTR) === 'spacer');
       } else if (isBlock(name)) {
         pushLi(st, ctx, ctx.doc.createElement('li'), el.childNodes);
       } else if (name === 'br') {

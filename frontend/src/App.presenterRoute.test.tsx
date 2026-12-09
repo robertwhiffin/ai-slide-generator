@@ -1,13 +1,13 @@
 /**
  * Presenter view, Task 6: the editor's onboarding overlays never mount over the presenter window.
  *
- * App renders the tour, the welcome modal and the "What's new" modal beside its routes. The presenter window
- * (/sessions/:sessionId/present) is a small private pop-up, so none of the three may appear there, while the
- * editor routes keep all three.
+ * App renders the tour, the welcome modal, the "What's new" modal and the "Did you know?" tip beside its routes.
+ * The presenter window (/sessions/:sessionId/present) is a small private pop-up, so none of the four may appear
+ * there, while the editor routes keep all four.
  *
  * Every heavy module is stubbed: the providers pass children through, and each page or overlay renders a marker.
  *
- * SABOTAGE target: render the three overlays on every route again -> "presenter route" RED.
+ * SABOTAGE target: render the four overlays on every route again -> "presenter route" RED.
  */
 import type { ReactNode } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -33,10 +33,11 @@ vi.mock('./contexts/WhatsNewContext', () => ({ WhatsNewProvider: passThrough }))
 vi.mock('./components/Tour/AppTour', () => ({ AppTour: () => <div>TOUR OVERLAY</div> }));
 vi.mock('./components/Tour/WelcomeModal', () => ({ WelcomeModal: () => <div>WELCOME OVERLAY</div> }));
 vi.mock('./components/WhatsNew/WhatsNewModal', () => ({ WhatsNewModal: () => <div>WHATS NEW OVERLAY</div> }));
+vi.mock('./components/DidYouKnow/DidYouKnow', () => ({ DidYouKnow: () => <div>TIP OVERLAY</div> }));
 
 import App from './App';
 
-const OVERLAYS = ['TOUR OVERLAY', 'WELCOME OVERLAY', 'WHATS NEW OVERLAY'];
+const OVERLAYS = ['TOUR OVERLAY', 'WELCOME OVERLAY', 'WHATS NEW OVERLAY', 'TIP OVERLAY'];
 
 beforeEach(() => {
   // The setup check: the app is configured.
@@ -66,7 +67,7 @@ describe('App overlays and the presenter window', () => {
     for (const overlay of OVERLAYS) expect(screen.queryByText(overlay)).toBeNull();
   });
 
-  it('the editor routes keep all three overlays', async () => {
+  it('the editor routes keep all four overlays', async () => {
     for (const path of ['/sessions/s1/edit', '/sessions/s1/view', '/']) {
       const view = renderAt(path);
       await waitFor(() => expect(screen.getByText('EDITOR PAGE')).toBeInTheDocument());

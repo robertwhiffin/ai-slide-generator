@@ -31,6 +31,7 @@ from evals.harness.case import (
 from evals.harness.config import IMAGE_TOOL_ROLES, AgentEvalConfig, prices
 from evals.harness.render import RenderMeasures, render_slide
 from evals.harness.runner import Runner
+from src.domain.hand_edits import hand_edit_signature
 
 HTML_ROLES = ("builder", "fixer")
 DETERMINISTIC_CATEGORY_ROLES = (
@@ -47,6 +48,19 @@ DATA_TOOL_METRIC = "data_tool_pass_rate"
 #: The run metric that isolates the builder's ``edit_scope`` scorer's pass rate (Ask Tellr): the
 #: rows of the cases that edit an existing slide; every other row skips it.
 EDIT_SCOPE_METRIC = "edit_scope_pass_rate"
+
+#: The run metrics that isolate the hand-edit scorers' pass rates (movable boxes): the builder's
+#: and the fixer's ``hand_edits_kept`` (the rows of a case whose input carries a hand edit) and
+#: the build reviewer's ``hand_edit_attribution`` (the rows of a case whose expect attributes its
+#: findings). Each is also logged per scored case, as ``<metric>/<case_id>``.
+HAND_EDITS_KEPT_METRIC = "hand_edits_kept_pass_rate"
+HAND_EDIT_ATTRIBUTION_METRIC = "hand_edit_attribution_pass_rate"
+
+#: Each hand-edit scorer's name, and the run metric that isolates its pass rate.
+HAND_EDIT_SCORER_METRICS = {
+    "hand_edits_kept": HAND_EDITS_KEPT_METRIC,
+    "hand_edit_attribution": HAND_EDIT_ATTRIBUTION_METRIC,
+}
 
 
 class NoCasesError(ValueError):
@@ -232,7 +246,9 @@ def build_scorers(agent_key: str, *, judge_endpoint: str, image_tool: bool = Fal
     """The row scorers for ``agent_key``. ``image_tool`` adds the architect's ``image_tool``
     scorer (``run_sweep`` asks for it when the config binds the tool or a swept case expects it);
     every other list is unchanged. The builder's list carries ``edit_scope``, which scores only
-    the rows of a case that edits a stored slide."""
+    the rows of a case that edits a stored slide. The builder's and the fixer's lists carry
+    ``hand_edits_kept`` and the build reviewer's ``hand_edit_attribution``, each just before the
+    judge; each scores only the rows of a case it applies to and skips every other row."""
     judge_obj = judge_mod.build_judge(agent_key, model=judge_endpoint)
 
     @scorer(name="contract")
@@ -302,6 +318,39 @@ def build_scorers(agent_key: str, *, judge_endpoint: str, image_tool: bool = Fal
         scope_paths = (case.expect or {}).get("edit_scope_paths") or ()
         return _fb(*det.edit_scope_score(payload, structured, scope_paths=scope_paths))
 
+    @scorer(name="hand_edits_kept")
+    def hand_edits_kept(inputs, outputs, expectations):
+        # Movable boxes: a builder or fixer case whose input slide carries a hand edit must keep
+        # every hand edit, except those its expect names in hand_change (the instruction is
+        # about them). A case whose input carries none skips, decided on the input before any
+        # exclusion. The payload and its expect are the row's own case's (split included).
+        if outputs.get("infra_error"):
+            return _skip("infra error")
+        case = _row_case(inputs)
+        payload = case.payload or {}
+        if not hand_edit_signature(det.hand_edits_input(payload)):
+            return _skip("no hand edit in the case's input slide")
+        structured = outputs.get("structured")
+        if not isinstance(structured, dict):
+            return _fb(False, "hand_edits_kept: no candidate output")
+        hand_change = (case.expect or {}).get("hand_change") or ()
+        return _fb(*det.hand_edits_kept_score(payload, structured, hand_change=hand_change))
+
+    @scorer(name="hand_edit_attribution")
+    def hand_edit_attribution(inputs, outputs, expectations):
+        # Movable boxes: a build-reviewer case whose expect says which criteria a hand edit
+        # causes (hand_edit_criteria) and which the AI's own HTML causes (plain_criteria) checks
+        # that exactly the former's findings start with "Hand edit: ". One key is enough; a case
+        # with neither skips. The expect is the row's own case's (split included).
+        if outputs.get("infra_error"):
+            return _skip("infra error")
+        case = _row_case(inputs)
+        expect = case.expect or {}
+        if "hand_edit_criteria" not in expect and "plain_criteria" not in expect:
+            return _skip("no hand_edit_criteria or plain_criteria expectation")
+        return _fb(*det.hand_edit_attribution_score(
+            case.payload or {}, outputs.get("structured"), expect=expect))
+
     @scorer(name="judge")
     def judge(inputs, outputs, expectations):
         if outputs.get("infra_error"):
@@ -349,6 +398,10 @@ def build_scorers(agent_key: str, *, judge_endpoint: str, image_tool: bool = Fal
         out.append(image_tool_scorer)
     if agent_key == "data_analyst":
         out.append(data_tool_scorer)
+    if agent_key in HTML_ROLES:
+        out.append(hand_edits_kept)
+    if agent_key == "build_reviewer":
+        out.append(hand_edit_attribution)
     out.append(judge)
     return out
 
@@ -379,7 +432,9 @@ def run_sweep(
     instead of the train cases; it has no held-out split. The ``image_tool`` scorer is added
     when the config binds the image tool or a swept case expects it; only then is
     ``IMAGE_TOOL_METRIC`` logged, and the ``image_tool`` / ``case_set`` tags only when set.
-    ``EDIT_SCOPE_METRIC`` is logged only when the builder's ``edit_scope`` scored a row.
+    ``EDIT_SCOPE_METRIC`` is logged only when the builder's ``edit_scope`` scored a row, and each
+    of ``HAND_EDIT_SCORER_METRICS`` only when its scorer scored a row, with one
+    ``<metric>/<case_id>`` for each case it scored.
     """
     if case_set is not None and split != "train":
         raise ValueError(f"case set {case_set!r} has no {split!r} split; sweep it as train")
@@ -434,6 +489,9 @@ def run_sweep(
         image_tool_values: list[str] = []
         data_tool_values: list[str] = []
         edit_scope_values: list[str] = []
+        # Per hand-edit scorer: its row values, and its row values per case.
+        hand_values: dict[str, list[str]] = defaultdict(list)
+        hand_per_case: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
         latencies, in_toks, out_toks = [], [], []
         infra = judge_err = non_infra = 0
         cost = 0.0
@@ -450,6 +508,10 @@ def run_sweep(
                 data_tool_values.append(vals["data_tool"])
             if "edit_scope" in vals:
                 edit_scope_values.append(vals["edit_scope"])
+            for hand_scorer in HAND_EDIT_SCORER_METRICS:
+                if hand_scorer in vals:
+                    hand_values[hand_scorer].append(vals[hand_scorer])
+                    hand_per_case[hand_scorer][req["case_id"]].append(vals[hand_scorer])
             per_case[req["case_id"]].append(o)
             if resp.get("infra_error"):
                 infra += 1
@@ -478,6 +540,15 @@ def run_sweep(
         edit_scope_rate = pass_rate(edit_scope_values)
         if edit_scope_rate is not None:
             mlflow.log_metric(EDIT_SCOPE_METRIC, edit_scope_rate)
+        for hand_scorer, metric in HAND_EDIT_SCORER_METRICS.items():
+            hand_rate = pass_rate(hand_values[hand_scorer])
+            if hand_rate is None:
+                continue
+            mlflow.log_metric(metric, hand_rate)
+            for cid, case_values in hand_per_case[hand_scorer].items():
+                case_rate = pass_rate(case_values)
+                if case_rate is not None:
+                    mlflow.log_metric(f"{metric}/{cid}", case_rate)
         stds = []
         for cid, outs in per_case.items():
             pr = pass_rate(outs)

@@ -28,6 +28,7 @@ from src.api.schemas.agent_config import GenieOneTool, normalize_style_source_ex
 from src.api.schemas.requests import ChatRequest
 from src.api.schemas.responses import CancelChatResponse
 from src.api.schemas.streaming import StreamEvent, StreamEventType
+from src.utils.handle_memory import strip_handle_memory
 from src.utils.slide_number_tokens import substitute_slide_numbers
 from src.api.services.chat_service import (
     get_chat_service,
@@ -1342,11 +1343,13 @@ async def poll_chat(
     # ws4d D3 — incremental slides on the polling transport.  Projected into an
     # explicit response shape rather than returned as-is: the row query knows
     # about columns this endpoint has no business shipping, and the four keys
-    # below are the contract ws4e consumes.
+    # below are the contract ws4e consumes.  An edit turn releases every committed
+    # row, the slides it never touched too, so each html drops the handle memory
+    # its saves left (handle_memory), which never leaves the server.
     released_slides = [
         {
             "position": row["position"],
-            "html": row["html"],
+            "html": strip_handle_memory(row["html"]),
             "scripts": row["scripts"],
             "agent": row["agent"],
         }
@@ -1358,7 +1361,7 @@ async def poll_chat(
     slide_revisions = [
         {
             "position": row["position"],
-            "html": row["html"],
+            "html": strip_handle_memory(row["html"]),
             "scripts": row["scripts"],
             "agent": row["agent"],
         }

@@ -1,0 +1,12 @@
+.slide{position:absolute;inset:0;padding:72px 88px;display:flex;flex-direction:column;background:#ffffff;color:#1b3139;font-family:Inter,"Helvetica Neue",Arial,sans-serif}
+.gt-eyebrow{font-size:14px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#15846e;margin:0 0 8px}
+.gt-title{font-size:40px;font-weight:700;line-height:1.1;color:#0b2026;margin:0 0 36px}
+.gantt{display:flex;flex-direction:column}
+.gantt-head{display:grid;grid-template-columns:200px 1fr}
+.gantt-cols{display:grid;grid-template-columns:repeat(4,1fr)}
+.gantt-cols span{font-size:14px;font-weight:700;color:#5a6f77;letter-spacing:.06em;padding:0 0 10px 12px;border-left:1px solid #d5dedc}
+.gantt-row{display:grid;grid-template-columns:200px 1fr;align-items:center;height:52px}
+.g-lab{font-size:16px;font-weight:600;color:#1b3139}
+.gantt-track{position:relative;height:100%;border-left:1px solid #d5dedc}
+.gantt-bar{position:absolute;top:50%;transform:translateY(-50%);height:22px;border-radius:6px;display:flex;align-items:center;padding:0 12px;font-size:13px;font-weight:600;color:#ffffff;white-space:nowrap}
+.footer{position:absolute;left:88px;right:88px;bottom:28px;display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#5a6f77}

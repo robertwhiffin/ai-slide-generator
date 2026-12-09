@@ -223,6 +223,15 @@ INSTRUCTIONS: str = (
     "  - Keep every other element, attribute, class, inline style and handle exactly as "
     "written: the {{image:ID}}, {{ds-asset:ID}}, {{slide:number}} and {{slide:count}} handles "
     "stay, and nothing the instruction does not touch is re-laid out, reworded or tidied\n"
+    "  - Elements carrying data-tellr-hand or data-tellr-hand-made are the user's hand edits: "
+    "data-tellr-hand lists the inline style properties the user set by hand, and "
+    "data-tellr-hand-made marks an element the user made, contents and all. Keep them, their "
+    "listed style properties and both markers exactly as written, unless the user's instruction "
+    "is about them: they are pointed at, or the instruction plainly names them\n"
+    '  - An instruction that begins "Revise this slide so it no longer fails review:" is never '
+    "about them\n"
+    '  - A data-tellr-hand-made="spacer" element is an empty placeholder holding the place of '
+    "something the user deleted: keep it, and never put content in it\n"
     "  - When the instruction asks you to shorten text, keep every point it makes and cut "
     "words, not points: the shorter text still says what the original said\n"
     "  - When the instruction asks for a specific colour, size or font, you may set it as an "
