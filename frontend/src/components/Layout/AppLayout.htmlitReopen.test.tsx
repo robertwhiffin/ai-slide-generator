@@ -73,6 +73,10 @@ const h = vi.hoisted(() => ({
   readsById: {} as Record<string, number>,
   pending: [] as Array<{ id: string; release: (answer: { deck: unknown; htmlit: unknown }) => void }>,
   headerProps: [] as Array<Record<string, unknown>>,
+  exportHtmlitPPTX: null as unknown as import('vitest').Mock,
+  exportPPTX: null as unknown as import('vitest').Mock,
+  exportPDF: null as unknown as import('vitest').Mock,
+  saveAsHTML: null as unknown as import('vitest').Mock,
   barProps: [] as Array<Record<string, unknown>>,
   viewerProps: [] as Array<Record<string, unknown>>,
   refetchDeck: null as unknown,
@@ -119,6 +123,12 @@ vi.mock('../../services/api', async (importOriginal) => {
       verifySlide: fn(async () => ({})),
       syncVersionVerification: fn(async () => undefined),
       checkGoogleSlidesAuth: fn(async () => ({ authorized: true, has_credentials: true })),
+      exportHtmlitToGoogleSlides: fn(async () => ({
+        presentation_id: 'pres', presentation_url: '', alreadyOpened: false, totalSlides: 1, succeeded: 1, failures: [],
+      })),
+      exportToGoogleSlides: fn(async () => ({
+        presentation_id: 'pres', presentation_url: '', alreadyOpened: false, totalSlides: 1, succeeded: 1, failures: [],
+      })),
     },
   };
 });
@@ -203,7 +213,9 @@ vi.mock('../../hooks/useImageGenerationOptions', () => ({ useImageGenerationOpti
 vi.mock('../../hooks/useDeckExport', () => ({
   useDeckExport: () => ({
     isExportingPDF: false, isExportingPPTX: false,
-    handleExportPDF: async () => {}, handleExportPPTX: async () => {}, handleSaveAsHTML: () => {},
+    handleExportPDF: async () => h.exportPDF(), handleExportPPTX: async () => h.exportPPTX(),
+    handleSaveAsHTML: () => h.saveAsHTML(),
+    handleExportHtmlitPPTX: (title: string) => h.exportHtmlitPPTX(title),
   }),
 }));
 
@@ -211,7 +223,7 @@ import { AppLayout } from './AppLayout';
 import { SessionProvider } from '../../contexts/SessionContext';
 import { GenerationProvider } from '../../contexts/GenerationContext';
 import { ToastProvider } from '../../contexts/ToastContext';
-import { htmlitFileUrl } from '../../services/api';
+import { api, htmlitFileUrl } from '../../services/api';
 
 class MemoryStorage implements Storage {
   private store = new Map<string, string>();
@@ -314,6 +326,10 @@ beforeEach(() => {
   window.addEventListener('error', onWindowError);
   vi.spyOn(window, 'open').mockImplementation(() => null);
   h.apiSessionId = null;
+  h.exportHtmlitPPTX = vi.fn(async () => {});
+  h.exportPPTX = vi.fn(async () => {});
+  h.exportPDF = vi.fn(async () => {});
+  h.saveAsHTML = vi.fn();
   h.slides = {};
   h.holdLaterReads = new Set();
   h.readsById = {};
@@ -364,10 +380,24 @@ describe('reopening an html-it deck (slides-less deck row plus an htmlit block)'
   it('never offers the slide exports: the block lands in the same commit as the deck', async () => {
     await reopen();
     expectAlive();
-    // A render with the deck in state and `htmlit` still null would pass PageHeader a PPTX export.
-    const offered = h.headerProps.filter((p) => typeof p.onExportPPTX === 'function');
-    expect(offered).toHaveLength(0);
-    expect(h.headerProps[h.headerProps.length - 1].exportNote).toBeDefined();
+    // A render with the deck in state and `htmlit` still null would pass PageHeader the Tellr slides exports. An
+    // html-it deck offers all four exports too (one export, Tellr's), so press every export any render offered and
+    // check each ran html-it's, and none the slides deck's.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>deck</html>', { status: 200 })));
+    vi.stubGlobal('URL', Object.assign(Object.create(URL), { createObjectURL: () => 'blob:deck', revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const names = ['onExportPPTX', 'onExportPDF', 'onExportHTML', 'onExportGoogleSlides'];
+    const offered = new Set(h.headerProps.flatMap((p) => names.map((n) => p[n]).filter((f) => typeof f === 'function')));
+    expect(offered.size).toBeGreaterThanOrEqual(names.length);
+    for (const run of offered) await act(async () => { await (run as () => Promise<void>)(); });
+    expect(h.exportHtmlitPPTX).toHaveBeenCalledWith('Churn story');
+    expect(api.exportHtmlitToGoogleSlides).toHaveBeenCalledWith('sess-a');
+    expect(h.exportPPTX).not.toHaveBeenCalled();
+    expect(h.exportPDF).not.toHaveBeenCalled();
+    expect(h.saveAsHTML).not.toHaveBeenCalled();
+    expect(api.exportToGoogleSlides).not.toHaveBeenCalled();
+    expect(h.headerProps[h.headerProps.length - 1].exportNote).toBeUndefined();
+    expectAlive();
   });
 
   it("tells the Agent Config bar it is an html-it deck with no slides (the deckHasSlides read runs)", async () => {
