@@ -217,11 +217,11 @@ To get back to a previous session, click **My Sessions** in the navigation bar. 
 
 ## Reviewing the Deck Spec
 
-Click **Spec** above the slide viewer to see the plan the agents work from.
+Click **Spec** above the slide viewer to see your presentation's full definition: who it is for, what it argues, how it looks and a brief for every slide. The agents build every slide from it, and it is complete enough that another agent given the spec would build a similar presentation.
 
 It is read-only; click **Discuss** to change it in the chat.
 
-Click **Export spec** to download it as a Markdown file, for review or sharing outside Tellr. The file is named after the title the agents gave the plan, which can differ from the deck name in the header. It holds everything in the Spec view, plus that title, each slide's type and data references, and the data the agents resolved: a summary, each figure with its source, and any gaps they recorded.
+Click **Export spec** to download it as a Markdown file, for review or sharing outside Tellr. The file is named after the title the agents gave the spec, which can differ from the deck name in the header. It holds everything in the Spec view, plus that title, each slide's type and data references, and the data the agents resolved: a summary, each figure with its source, and any gaps they recorded.
 
 ## Tips
 
