@@ -161,6 +161,16 @@ Apply these rules to each PR (and direct commit):
      switches, rollback guarantees, and sub-features such as each Image Library button.
 8. **Nothing user-facing** is a valid outcome. Propose an empty list, and say that this release
    adds nothing to the popup.
+9. **Tips.** After drafting the bullets, propose a "Did you know?" tip for any feature in this
+   release that users are likely to miss once the popup is gone. Most releases propose none. If
+   the owner asks for a tip about any feature, old or new, accept it.
+   - Each proposal gives the id, title and body, and says whether it needs a screenshot and what
+     the screenshot shows (the control it outlines).
+   - The copy rules are those in `frontend/src/tips/README.md`: write for users, with no internal
+     terms and no PR numbers (rule 4). The body is one sentence of about 20 words, never over 25,
+     ending in a period, in the labels the app shows, about what an Agent deck offers.
+   - Titles start "You can …", like the starter set in `frontend/src/tips/tips.json`, with no
+     trailing period. The id is lowercase words joined by hyphens.
 
 **The target style** is the owner's own wording for 0.5.7:
 
@@ -227,7 +237,17 @@ If `<proposed version>.json` is in the listing, stop and tell the owner. Somethi
 `main` already, for example a throwaway preview branch merged by mistake, and the bump PR
 would overwrite it instead of adding it.
 
-Print these five things, in this order.
+If you propose tips (Step 3 rule 9), check that each id is new. Ids are never reused, even after
+a tip is deleted, so check the file on the main SHA and its history:
+
+```bash
+git show <main sha>:frontend/src/tips/tips.json                              # no proposed id in it
+git log --oneline -S '"<id>"' <main sha> -- frontend/src/tips/tips.json      # must print nothing; one run per id
+```
+
+If either command finds the id, pick another.
+
+Print these six things, in this order.
 
 **1. The facts:** the last tag, the main SHA in full, the release date, and the proposed version.
 
@@ -270,17 +290,33 @@ Included
 **5. After deploying** (for the bump PR only, not the popup): the Step 3 notes, each with its PR.
 If there are none, say "Nothing to do: no migrations, no new settings, nothing to Adopt".
 
-**If you are a subagent, stop here.** Don't ask. Hand your caller the five things above: the
-facts, the popup, both tables and the after-deploy notes. Also include anything from Step 1 that
-would have stopped you, such as pyprojects that don't match the last tag.
+**6. Tips**, exactly as users will read them in the "Did you know?" popup, one block per tip, in
+the order they will be appended. Put each tip's id on the line above its block, since an id can
+never be reused:
+
+```
+Did you know?
+**<title>**
+<body>
+[screenshot: <what it shows>]
+```
+
+Leave out the `[screenshot: …]` line for a tip without one. If there are none, print
+`(no new tips)`. If the owner's table-style edit has landed on `main` by then, put the tips in
+that table instead.
+
+**If you are a subagent, stop here.** Don't ask. Hand your caller the six things above: the
+facts, the popup, both tables, the after-deploy notes and the tips. Also include anything from
+Step 1 that would have stopped you, such as pyprojects that don't match the last tag.
 
 Otherwise, ask:
 
-> Approve this wording, and version <version>? On approval I write the notes file, bump both
-> versions, push `release/v<version>` and open the bump PR, with the "After deploying" notes
-> above in its body. Nothing merges, tags or publishes until you give a separate go-ahead.
+> Approve this wording, the tips, and version <version>? On approval I write the notes file, add
+> the tips and their screenshots, bump both versions, push `release/v<version>` and open the bump
+> PR, with the "After deploying" notes above in its body. Nothing merges, tags or publishes until
+> you give a separate go-ahead.
 
-Wait. If the owner edits anything, apply the edits and print all five things again. That includes
+Wait. If the owner edits anything, apply the edits and print all six things again. That includes
 a different version, which changes the popup header. Repeat until the owner explicitly approves.
 "Looks fine apart from X" is an edit, not an approval. Use the owner's wording as given. If their
 title ends with a period, drop the period and say so.
@@ -337,20 +373,73 @@ python3 scripts/check_release_notes.py <version>      # prints: What's new notes
 (cd frontend && npx vitest run src/whatsNew)
 ```
 
+**Tips.** With no approved tips, skip to the version bump: no capture, and `git status` stays at
+the three files.
+
+Otherwise append each approved tip to the end of `frontend/src/tips/tips.json`, in the approved
+order, with its approved id, title and body, and `"screenshot": false`. Don't reorder or edit the
+tips already there. For each tip that needs a screenshot, add a recipe to `RECIPES` in
+`frontend/tips-capture/capture-tips.spec.ts`, keyed by the tip's id ("Adding a recipe" in
+`frontend/src/tips/README.md` says how). A tip without a screenshot keeps `"screenshot": false`
+and needs no recipe and no capture.
+
+The capture runs here, not in Step 4, because Steps 1–4 may run from a worktree that isn't at the
+release commit, and they write nothing. This worktree is at the main SHA, so its pictures show
+the code that ships.
+
+If any tip needs a screenshot, check that nothing listens on port 3000, then capture. Playwright
+reuses a server it finds on that port, which may be another checkout's code:
+
+```bash
+lsof -nP -iTCP:3000 -sTCP:LISTEN               # must print nothing; if it does, wait, or ask the owner
+(cd frontend && npm run capture:tips)          # re-runs every recipe and rewrites every PNG
+git status --short frontend/src/tips/images/   # the new tips' PNGs, plus any existing picture that changed
+```
+
+Look at each new PNG yourself (the Read tool shows it): the outlined control is visible, the text
+is legible, and no popup or stray control is in the picture. If one is wrong, fix its recipe and
+capture again. Then set `"screenshot": true` by hand on exactly the tips it captured.
+
+On the machine and Chromium version that took the pictures, the capture is byte-repeatable, so an
+existing picture that `git status` lists as modified really changed. Look at it too. Keep it if
+the UI moved (the owner sees it in Step 6), or undo it with
+`git restore frontend/src/tips/images/<id>.png`. Another machine or Chromium version can render
+fonts slightly differently and mark every existing PNG modified with no UI change. If every
+existing PNG changed and none looks different, `git restore` them all.
+
+The capture stops at the first recipe that fails and skips the rest. If an existing tip's recipe
+fails because the UI moved, fix that recipe too. If you can't, stop and ask the owner.
+
+If a new tip's recipe can't be made to work, ship that tip with `"screenshot": false`, and delete
+its recipe and any PNG it wrote. That changes what the owner approved, so ask the owner again
+before the push.
+
+Then run the tips test, even when there was no capture. It validates `tips.json`, and it catches a
+PNG that breaks the size or width bounds, which the capture lets through:
+
+```bash
+(cd frontend && npx vitest run src/tips)
+```
+
 Bump `version = "<last>"` to `version = "<version>"` in both pyprojects (line 7 of each). Nothing
 else in the repo references the version.
 
 ```bash
 grep -n '^version' packages/databricks-tellr/pyproject.toml packages/databricks-tellr-app/pyproject.toml
-git status --short                             # exactly these three files
+git status --short                             # the three files, plus any tip files
 ```
 
-Commit the three files by name. End the message with any attribution trailer your session
-requires:
+Without tips, exactly these three files. With tips, also `frontend/src/tips/tips.json`; with a
+screenshot tip, also `frontend/tips-capture/capture-tips.spec.ts` and each new
+`frontend/src/tips/images/<id>.png` (shown as `??`); and any existing picture you kept.
+
+Commit these files by name. End the message with any attribution trailer your session requires:
 
 ```bash
 git add frontend/src/whatsNew/releases/<version>.json packages/databricks-tellr/pyproject.toml packages/databricks-tellr-app/pyproject.toml
+git add frontend/src/tips/tips.json frontend/tips-capture/capture-tips.spec.ts frontend/src/tips/images/<id>.png   # with tips: the paths git status lists
 git commit -m "chore(release): bump to <version>"
+git status --short                             # must print nothing; a tip file left over means a git add failed
 ```
 
 Write the PR body to a file outside the repo, e.g. `/tmp/tellr-release-v<version>-pr.md`. Keep
@@ -372,12 +461,21 @@ The approved wording for the in-app popup, from `frontend/src/whatsNew/releases/
 **After deploying:**
 - <the approved Step 4 "After deploying" notes, each with its PR number>, or
   "Nothing to do: no migrations, no new settings, nothing to Adopt."
+
+### Tips
+
+The approved "Did you know?" tips, appended to `frontend/src/tips/tips.json`, or "No new tips.":
+
+- **<title>** <body> (`<id>`; screenshot: <what it shows>, or none)
+
+Updated screenshots: <each existing picture the capture changed and you kept, and why>, or none.
 ```
 
 End the body with any attribution line your session requires.
 
 The Step 4 approval covers this push, because the question named it. If anything has changed
-since (main moved, or you edited the wording after a failed check), ask the owner again first.
+since (main moved, you edited the wording after a failed check, or a tip lost its screenshot),
+ask the owner again first.
 
 ```bash
 gh api user --jq .login                        # robertwhiffin
@@ -429,9 +527,22 @@ Ask:
 
 > CI is green on #<n>. Merge it, tag `v<version>` on the merge commit, and push the tag? The tag
 > push publishes <version> to PyPI at once, and it can't be undone.
+>
+> The new tip screenshots are at `<absolute paths>`, and the updated existing screenshots at
+> `<absolute paths>`; check them before saying yes.
+
+Give the release worktree's absolute paths. Leave out any part with no pictures, and the whole
+second paragraph when there are none.
 
 Wait for an explicit yes. If the owner approves only the merge, merge, then ask again before
 tagging.
+
+If the owner rejects a picture, nothing merges or tags. In the release worktree, do what the
+owner prefers: fix the recipe and recapture as in Step 5, or set that tip's `"screenshot": false`
+and delete its image and its recipe. For an updated existing picture,
+`git restore --source=<main sha> <its path>` puts the old one back. Run the tips test, commit the
+changed files by name, push, wait for CI to go green again, then run the checks above and ask
+again.
 
 Merge, typing the full head SHA from `headRefOid` literally:
 
@@ -453,13 +564,14 @@ git log -1 --format=%P <merge sha>             # must print: <main sha> <full he
 git show <merge sha>:packages/databricks-tellr/pyproject.toml | grep '^version'
 git show <merge sha>:packages/databricks-tellr-app/pyproject.toml | grep '^version'
 git show <merge sha>:frontend/src/whatsNew/releases/<version>.json
+git show <merge sha>:frontend/src/tips/tips.json   # with tips: the approved ones, at the end
 git ls-remote --tags origin v<version>         # must print nothing
 ```
 
-Both versions must be `<version>`, and the notes must be the approved ones. The merge's first
-parent must be the main SHA from Step 1. `main` has no up-to-date rule, so if a peer merged
-something after your last check, GitHub still merges, and the tag would ship PRs that are not in
-the notes. If anything is off, stop and tell the owner. Don't tag.
+Both versions must be `<version>`, and the notes and any tips must be the approved ones. The
+merge's first parent must be the main SHA from Step 1. `main` has no up-to-date rule, so if a peer
+merged something after your last check, GitHub still merges, and the tag would ship PRs that are
+not in the notes. If anything is off, stop and tell the owner. Don't tag.
 
 Tag and push:
 
@@ -516,3 +628,4 @@ you're done.
 | The bump PR now runs the frontend suites and E2E, which bump PRs used to skip. | Wait for green. The What's new E2E spec runs for real for the first time on it. |
 | Old tags include `ds-v1-checkpoint`. | Only `vX.Y.Z` tags are releases. Filter them as in Step 1. |
 | Notes files are only written by this skill, after approval. | Never write or edit one by hand, or outside Step 5. The publish guard refuses a tag without one. |
+| Tips are optional, and most releases add none. `publish.yml` doesn't check them. | The capture's first test, in Step 5, checks every `screenshot: true` tip has a recipe and every recipe a tip. The tips test validates `tips.json` and the PNGs: you run it in Step 5, and CI runs it again on the bump PR with the rest of the frontend unit tests. None of these checks what a picture shows; only the owner's look in Step 6 does. Don't skip the Step 5 runs or the Step 6 look when a release adds tips. |

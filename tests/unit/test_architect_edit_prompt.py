@@ -74,8 +74,10 @@ HEAD_ARCHITECT_HASH_WITHOUT_PROMPT = (
 # builder for main's SOURCE LINE block merged beside its DECK STYLE block
 # (evals/configs/builder/one-footer-source.yaml, Ruling RA19), then the builder for the
 # PRESENTER TEXT block (evals/configs/builder/presenter-text.yaml, 2026-11-18), then the
-# builder for its EDIT MODE block (evals/configs/builder/ask-tellr.yaml, Ask Tellr Task 5).
-# build_reviewer is unchanged (Ruling R10).
+# builder for its EDIT MODE block (evals/configs/builder/ask-tellr.yaml, Ask Tellr Task 5),
+# then the builder for its EDIT MODE hand-edit rules and the fixer for its HAND EDITS block
+# (evals/configs/{builder,fixer}/hand-edits.yaml, movable boxes Task 11).
+# build_reviewer is unchanged (Ruling R10; movable boxes C25).
 HEAD_OTHER_ROLE_CONTENT_HASHES = {
     # Re-pinned: the data analyst was upgraded to protected assembly v2 with a Genie One prompt,
     # then for its promoted multi-source, read-only prompt
@@ -83,10 +85,13 @@ HEAD_OTHER_ROLE_CONTENT_HASHES = {
     # worded as the spec words it (evals/configs/data_analyst/multi-source-b.yaml, final review).
     "data_analyst": "26ca3192ebf6da1ac6f9482d0579ec183a1e353e356cbf064e576f73f07a026e",
     # Re-pinned for the PRESENTER TEXT block (evals/configs/builder/presenter-text.yaml), then
-    # for the EDIT MODE block (evals/configs/builder/ask-tellr.yaml, Ask Tellr Task 5).
-    "builder": "6acada96d042925478daaad00d68690a2411caa07e177679c397b7c8f42547cc",
+    # for the EDIT MODE block (evals/configs/builder/ask-tellr.yaml, Ask Tellr Task 5), then
+    # for its hand-edit rules (evals/configs/builder/hand-edits.yaml, movable boxes Task 11).
+    "builder": "6c45e1ee265fa1be0493885a8ec187b38e7c2fede606209f550d24f07272dc47",
     "build_reviewer": "0a8f6a7c6ef13c1acd89960f44a0eaa57ea2e7b1074a1ec191654229d268461f",
-    "fixer": "5b0186f54e576b885efad0cd33aa67870ca90db300aae9a3314fa7f713610f8f",
+    # Re-pinned for the HAND EDITS block (evals/configs/fixer/hand-edits.yaml, movable boxes
+    # Task 11).
+    "fixer": "2f548a9fd22e8bdd4f5b31aeda47b2b0a6c72be5815c987da10a030dde408b11",
     "fix_reviewer": "1050287f9dfcba60e4b827d7d9c3f93f51e494108e5c0cff764f51f73e6381a2",
     "deck_reviewer": "7f015a2cb032f3d528ec9e5391e79ec21d7fe77514dcf33855734571c0bced1b",
 }

@@ -812,6 +812,7 @@ jobs:
               - edit-bridge
               - graph-release-admin-journey
               - graph-release-review
+              - hand-layout
               - inline-text-edit
               - presenter-view
               - slide-style-preview
@@ -837,6 +838,7 @@ jobs:
               - deck-prompts-integration
               - deck-prompts-ui
               - delete-message
+              - did-you-know
               - session-config-isolation
               - slide-surface-fidelity
               - template-preview-import-scan

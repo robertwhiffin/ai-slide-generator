@@ -694,10 +694,11 @@ def _slide(html):
 
 
 @pytest.mark.parametrize(("role", "want"), [
-    # Ask Tellr (Task 5) adds the builder's edit_scope (test_edit_scope_scorer.py); the brand
-    # rule still adds no scorer.
-    ("builder", ["contract", "render_measures", "edit_scope", "judge"]),
-    ("fixer", ["contract", "render_measures", "judge"]),
+    # Ask Tellr (Task 5) adds the builder's edit_scope (test_edit_scope_scorer.py), and movable
+    # boxes (Task 11, P8) the builder's and fixer's hand_edits_kept (test_hand_edit_scorers.py);
+    # the brand rule still adds no scorer.
+    ("builder", ["contract", "render_measures", "edit_scope", "hand_edits_kept", "judge"]),
+    ("fixer", ["contract", "render_measures", "hand_edits_kept", "judge"]),
 ])
 def test_the_html_roles_keep_their_three_scorers(monkeypatch, role, want):
     """A15's choice: the brand rule folds into render_measures; no scorer is added."""

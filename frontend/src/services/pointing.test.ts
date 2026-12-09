@@ -687,3 +687,71 @@ describe('annotatePointables discards stale marks and changes nothing else (X8)'
     },
   );
 });
+
+// ── Hand layout (movable boxes, Task 3): spacers ──────────────────────────────
+//
+// Deleting an element in flow leaves a spacer with its footprint, so its neighbours keep their
+// places (spec §6.8). C11: the spacer keeps the deleted element's own tag and class, carries
+// data-tellr-hand-made="spacer", aria-hidden="true" and a hidden inline style, and has no
+// children. It renders nothing and must not be selectable, so it is not pointable (R12). Every
+// other hand-made kind (text, box, copy) stays pointable. Sources: spec §6.8, PLAN-CORRECTIONS
+// C11, supervisor ruling R12.
+
+describe('hand-made spacers (Task 3: R12, C11)', () => {
+  const SPACER_STYLE = 'visibility:hidden;box-sizing:border-box;flex:none;width:212px;height:96px;margin:0px 0px 0px 0px';
+  const spacer = (tagName: string, cls: string) =>
+    `<${tagName} class="${cls}" data-tellr-hand-made="spacer" aria-hidden="true" style="${SPACER_STYLE}"></${tagName}>`;
+  const SLIDE =
+    '<div class="slide"><h2 class="title">Flow</h2>' +
+    `<div class="ad-row"><div class="ad-card">Ingest</div>${spacer('div', 'ad-card')}<div class="ad-card">Train</div></div>` +
+    `<ul class="dk-list"><li class="hi">One</li>${spacer('li', 'hi')}<li class="hi">Three</li></ul>` +
+    `<table><tbody><tr><td>a</td>${spacer('td', 'cell')}<td>c</td></tr></tbody></table>` +
+    '</div>';
+
+  it('a spacer is not pointable: no point id, the rest number "0".."n-1" in document order, pointIdAt at its path is null', () => {
+    const { html, pointCount } = annotate(SLIDE);
+    const doc = parse(html);
+    const spacers = Array.from(doc.querySelectorAll('[data-tellr-hand-made="spacer"]'));
+    expect(spacers.map((el) => el.localName)).toEqual(['div', 'li', 'td']);
+    for (const el of spacers) {
+      expect(el.hasAttribute('data-tellr-point'), el.localName).toBe(false);
+      expect(pointIdAt(html, elementPath(el), el.localName), el.localName).toBeNull();
+    }
+    const marked = pointables(html).map((el) => [el.getAttribute('data-tellr-point'), el.localName, el.textContent]);
+    expect(marked).toEqual([
+      ['0', 'h2', 'Flow'],
+      ['1', 'div', 'IngestTrain'],
+      ['2', 'div', 'Ingest'],
+      ['3', 'div', 'Train'],
+      ['4', 'ul', 'OneThree'],
+      ['5', 'li', 'One'],
+      ['6', 'li', 'Three'],
+      ['7', 'table', 'ac'],
+      ['8', 'tbody', 'ac'],
+      ['9', 'tr', 'ac'],
+      ['10', 'td', 'a'],
+      ['11', 'td', 'c'],
+    ]);
+    expect(pointCount).toBe(12);
+    // Its neighbours still point by path: the spacer keeps its slot in the element-child indices.
+    const train = doc.querySelectorAll('.ad-card')[2];
+    expect(pointIdAt(html, elementPath(train), 'div')).toBe('3');
+  });
+
+  it('a hand-made box, text box or copy is still pointable (R12)', () => {
+    const slide =
+      '<div class="slide"><h2>T</h2>' +
+      '<div data-tellr-hand-made="box" data-tellr-hand="position left top width height" style="position: absolute; left: 10px; top: 10px; width: 100px; height: 50px"></div>' +
+      '<div data-tellr-hand-made="text" style="position: absolute; left: 10px; top: 80px">Note</div>' +
+      '<div class="ad-card" data-tellr-hand-made="copy" style="position: absolute; left: 30px; top: 30px">Copy</div>' +
+      '</div>';
+    const { html, pointCount } = annotate(slide);
+    expect(pointCount).toBe(4);
+    const made = Array.from(parse(html).querySelectorAll('[data-tellr-hand-made]'));
+    expect(made.map((el) => [el.getAttribute('data-tellr-hand-made'), el.getAttribute('data-tellr-point')])).toEqual([
+      ['box', '1'],
+      ['text', '2'],
+      ['copy', '3'],
+    ]);
+  });
+});

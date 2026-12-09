@@ -1,0 +1,10 @@
+# The shipped v1 fixer prompt (one-footer) plus one HAND EDITS block, before DECK STYLE and outside
+# it, so it holds with or without a deck style (movable boxes, Task 11, C26): never change a
+# property data-tellr-hand lists, any part of a data-tellr-hand-made element, or the markers; the
+# rule against inline colour, background and border colour does not apply to them (and permits no
+# new inline paint); a finding only a hand edit could fix is answered with the original unchanged.
+# Every other block is byte-identical.
+agent_key: fixer
+name: fixer-hand-edits
+base: v1
+prompt_file: hand-edits.md

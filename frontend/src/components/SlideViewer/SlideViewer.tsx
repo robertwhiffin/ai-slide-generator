@@ -7,14 +7,15 @@ import {
   useRef,
   useState,
 } from 'react';
-import { LayoutGrid, Loader2, Plus, Trash2, WandSparkles } from 'lucide-react';
+import { LayoutGrid, Loader2, Plus, Square, Trash2, Type, WandSparkles } from 'lucide-react';
 import { Button } from '@/ui/button';
 import { Tooltip } from '../common/Tooltip';
 import type { SlideDeck, StageElementRef, StageSlideContext } from '../../types/slide';
 import type { VerificationResult } from '../../types/verification';
 import { DECK_LEVEL_CRITERIA, type DrawerCallbacks, type SlideFinding } from '../../types/finding';
 import { ViewerProvider, useViewer, type DrawerTab } from '../../contexts/ViewerContext';
-import { SlideStage, type TextCommitResult } from './SlideStage';
+import { SlideStage, type SlideStageHandle, type TextCommitResult } from './SlideStage';
+import { isTypingTarget } from './typingTarget';
 import { ThumbnailRibbon } from './ThumbnailRibbon';
 import { FeedbackDrawer } from './FeedbackDrawer';
 import { loadSeen, markSeen } from './seenState';
@@ -56,6 +57,11 @@ interface SlideViewerProps {
   onSendMessage?: (content: string, slideContext?: SlideContext) => void;
   /** Ask Tellr: a message about the elements pointed at on the stage. Offered only on an editable stage. */
   onAskTellr?: (message: string, elements: StageElementRef[]) => void;
+  /**
+   * Hand layout on the stage (move, resize, nudge). AppLayout gives it under the Ask Tellr gate (an
+   * Agent deck on the current graph); the stage also needs to be editable and offer Ask Tellr.
+   */
+  handLayoutTools?: boolean;
   readOnly?: boolean;
   lockedBy?: string | null;
   onVerificationComplete?: () => void;
@@ -77,47 +83,13 @@ export interface SlideViewerHandle {
   getStageSlide: () => StageSlideContext | undefined;
 }
 
-/**
- * True when focus is somewhere that consumes arrow keys, so paging must not fire.
- * Checked on the active element rather than relying on stopPropagation, so any
- * typing target in the parent document is covered automatically.
- *
- * Shadow roots: if a shadow host is focused, document.activeElement is the host
- * element, not the inner shadow element. For this app there are no shadow-DOM inputs
- * in the viewer, so this is a non-issue — a shadow host is not a typing target.
- *
- * Iframes: keydown inside the slide iframe fires in the iframe's own browsing
- * context and never reaches this parent window listener, and in the parent
- * document.activeElement is then the <iframe> element itself, so this check never
- * sees typing in the slide. The stage handles the frame itself (SlideStage.tsx, and
- * docs/technical/slide-viewer.md "In-place text editing"):
- *   - The read-only stage's iframe has pointer-events: none, and every stage iframe
- *     has tabIndex={-1}, so neither a click nor a Tab can put focus in a frame with
- *     no bridge. The ribbon's preview iframes do the same.
- *   - The editable stage's iframe takes pointer input, so a click can open a text
- *     box and focus moves into the frame. Its edit bridge forwards keys
- *     (tellr:edit-key) and wheel (tellr:edit-wheel) while no box is open, and the
- *     stage pages from them with this handler's key map; while a box is open nothing
- *     is forwarded, so typing never pages.
- *   - The stage root (tabIndex={-1}) takes focus after Escape closes a box and when
- *     editing is switched off while the frame holds focus, so this handler pages
- *     again at once.
- */
-function isTypingTarget(el: Element | null): boolean {
-  if (!el) return false;
-  const node = el as HTMLElement;
-  if (node.isContentEditable) return true;
-  const tag = node.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
-
 // Internal: renders the viewer body, always within a ViewerProvider.
 const ViewerBody = forwardRef<
   SlideViewerHandle,
   Omit<SlideViewerProps, 'slideDeck'> & { slideDeck: SlideDeck }
 >(({
   slideDeck, deckKey, findings, callbacks, onReorder,
-  onSlideChange, onSendMessage, onAskTellr, readOnly = false, lockedBy = null,
+  onSlideChange, onSendMessage, onAskTellr, handLayoutTools, readOnly = false, lockedBy = null,
   onVerificationComplete, sessionId, insertDisabled = false, imageGenerationAvailable = false,
   onStageActivity,
 }, ref) => {
@@ -145,6 +117,8 @@ const ViewerBody = forwardRef<
   const [seen, setSeen] = useState<Set<string>>(() => loadSeen(deckKey));
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const stageRef = useRef<HTMLDivElement | null>(null);
+  /** The stage's hand ops (movable boxes U4): the toolbar's Add text box and Add box call them. */
+  const stageHandleRef = useRef<SlideStageHandle | null>(null);
 
   // Stage CRUD state
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -182,6 +156,14 @@ const ViewerBody = forwardRef<
   const freshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slideDeckRef = useRef(slideDeck);
   slideDeckRef.current = slideDeck;
+  // The deck version a text save sends (the server's optimistic lock). It follows each new deck prop,
+  // and a save's refetch, which can land before React renders that deck.
+  const deckVersionRef = useRef(slideDeck.version);
+  const versionDeckRef = useRef(slideDeck);
+  if (versionDeckRef.current !== slideDeck) {
+    versionDeckRef.current = slideDeck;
+    deckVersionRef.current = slideDeck.version;
+  }
 
   // Latest props for the async text-save and wait paths, which outlive the render that made them.
   const latestRef = useRef({ sessionId, onSlideChange, onVerificationComplete, onSendMessage, onAskTellr, insertDisabled, deckKey, showToast });
@@ -194,6 +176,11 @@ const ViewerBody = forwardRef<
   // Inline text editing: the tail of the serialised save chain, whether a text box is open on the
   // stage, who is waiting for it to close, and the re-entry guards of the actions that wait.
   const pendingTextSaveRef = useRef<Promise<void> | null>(null);
+  // How many saves of each slide (by session and slide id) the chain answered `rejected`: refused by
+  // the server, or the slide found gone. A save queued before its slide's refusal was built from the
+  // copy the refusal showed to be stale, so it is dropped unsent (spec §8: a hand edit never
+  // overwrites an AI edit the stage had not loaded); saves queued after it carry the refetched deck.
+  const refusalsRef = useRef(new Map<string, number>());
   const boxOpenRef = useRef(false);
   // A format menu (size or colour) is holding the open box: no paging (see the key handler).
   const boxHeldRef = useRef(false);
@@ -296,6 +283,8 @@ const ViewerBody = forwardRef<
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // The stage handled it (an arrow that nudged the armed selection on its root, G11).
+      if (e.defaultPrevented) return;
       if (isTypingTarget(document.activeElement)) return;
       // Finding 4: suppress paging while the delete confirm dialog is open.
       if (showDeleteConfirm) return;
@@ -533,9 +522,19 @@ const ViewerBody = forwardRef<
     return `Your edit to slide ${n} wasn't saved because the server could not accept it. Showing the latest version.`;
   };
 
-  // One text save: look the slide up by id in the latest deck, PATCH it, refresh.
+  /** The key of a slide's count in refusalsRef: the session and the slide (duplicated decks share ids). */
+  const refusalKey = (saveSessionId: string, slideId: string) => JSON.stringify([saveSessionId, slideId]);
+  const refusalsOf = (saveSessionId: string, slideId: string) =>
+    refusalsRef.current.get(refusalKey(saveSessionId, slideId)) ?? 0;
+  const noteRefusal = (saveSessionId: string, slideId: string) => {
+    refusalsRef.current.set(refusalKey(saveSessionId, slideId), refusalsOf(saveSessionId, slideId) + 1);
+  };
+
+  // One text save: look the slide up by id in the latest deck, PATCH it, refresh. `refusalsSeen` is
+  // the slide's refusal count when the save was queued.
   const saveText = async (
     slideId: string, html: string, saveSessionId: string, saveDeckKey: string, typedAt: number,
+    refusalsSeen: number,
   ): Promise<TextCommitResult> => {
     const { showToast: toast } = latestRef.current;
     // A session switch while this save waited: do not send the old deck's text to the new session.
@@ -549,8 +548,12 @@ const ViewerBody = forwardRef<
       );
       return { status: 'failed' };
     }
+    // The slide was refused (or found gone) after this save was queued: it was built from the copy
+    // that refusal showed to be stale, and the user was told then. The stage drops it.
+    if (refusalsOf(saveSessionId, slideId) !== refusalsSeen) return { status: 'rejected' };
     const index = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
     if (index === -1) {
+      noteRefusal(saveSessionId, slideId);
       toast("Your edit wasn't saved because the slide was removed.", 'error');
       return { status: 'rejected' };
     }
@@ -562,16 +565,21 @@ const ViewerBody = forwardRef<
       if (!change) return;
       try {
         const result = await api.getSlides(saveSessionId);
+        // Only this session's deck versions the next save (a session switch leaves the old deck's version).
+        if (result.slide_deck && latestRef.current.deckKey === saveDeckKey && latestRef.current.sessionId === saveSessionId) {
+          deckVersionRef.current = result.slide_deck.version;
+        }
         if (result.slide_deck && deckEditCounterRef.current === editId) change(result.slide_deck);
       } catch (refetchError) {
         console.error(`Failed to refetch the deck after ${what}:`, refetchError);
       }
     };
     try {
-      await api.updateSlide(index, html, saveSessionId);
+      await api.updateSlide(index, html, saveSessionId, deckVersionRef.current);
     } catch (error) {
       const copy = refusalCopy(error instanceof ApiError ? error.status : undefined, index + 1);
       if (copy !== null) {
+        noteRefusal(saveSessionId, slideId);
         toast(copy, 'error');
         await refetch('a refused text save');
         return { status: 'rejected' };
@@ -588,13 +596,20 @@ const ViewerBody = forwardRef<
   // Saves run one at a time, in commit order: the server's session lock does not wait, so a second
   // PATCH in flight would 409. The ref holds the tail and is cleared only by that tail.
   const handleCommitText = (slideId: string, html: string): Promise<TextCommitResult> => {
-    const { sessionId: saveSessionId, deckKey: saveDeckKey } = latestRef.current;
+    // G7: the session of the render that made this callback, not the latest. The stage is keyed by
+    // deckKey, so in one stage instance the two are always equal; but a session switch unmounts the
+    // old stage after this viewer re-rendered with the new session, and that stage's unmount flush
+    // of a pending nudge must meet saveText's "you left the deck" guard, not write the old slide
+    // into the new session (a duplicated deck shares slide ids).
+    const saveSessionId = sessionId;
+    const saveDeckKey = deckKey;
     if (!saveSessionId) return Promise.resolve({ status: 'failed' });
     const typedAt = slideDeckRef.current.slides.findIndex((s) => s.slide_id === slideId);
+    const refusalsSeen = refusalsOf(saveSessionId, slideId);
     const previous = pendingTextSaveRef.current;
     const link = (async () => {
       if (previous) await previous.catch(() => undefined);
-      return saveText(slideId, html, saveSessionId, saveDeckKey, typedAt);
+      return saveText(slideId, html, saveSessionId, saveDeckKey, typedAt, refusalsSeen);
     })();
     const tail: Promise<void> = link
       .then(() => undefined, () => undefined)
@@ -923,6 +938,39 @@ const ViewerBody = forwardRef<
               )}
               {!readOnly && (
                 <>
+                  {onSlideChange && handLayoutTools && (
+                    <>
+                      {/* Movable boxes U4: hand-made elements, added in the middle of the slide on stage. */}
+                      <Tooltip text="Add a text box to this slide">
+                        <Button
+                          data-testid="stage-add-text"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => stageHandleRef.current?.add('text')}
+                          disabled={insertDisabled}
+                          className="h-7 gap-1 px-2 text-xs"
+                          aria-label="Add text box"
+                        >
+                          <Type className="size-3.5" />
+                          Add text box
+                        </Button>
+                      </Tooltip>
+                      <Tooltip text="Add a box to this slide">
+                        <Button
+                          data-testid="stage-add-box"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => stageHandleRef.current?.add('box')}
+                          disabled={insertDisabled}
+                          className="h-7 gap-1 px-2 text-xs"
+                          aria-label="Add box"
+                        >
+                          <Square className="size-3.5" />
+                          Add box
+                        </Button>
+                      </Tooltip>
+                    </>
+                  )}
                   {onSlideChange && (
                     <Tooltip text="New slide after this one">
                       <Button
@@ -964,11 +1012,13 @@ const ViewerBody = forwardRef<
         <div ref={stageRef} tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
           <SlideStage
             key={deckKey}
+            ref={stageHandleRef}
             slides={slideDeck.slides}
             css={slideDeck.css}
             externalScripts={slideDeck.external_scripts}
             editable={stageEditable}
             onAsk={stageEditable && onAskTellr ? handleAskTellr : undefined}
+            layoutTools={handLayoutTools}
             onCommitText={handleCommitText}
             onEditingChange={handleEditingChange}
             onHoldChange={(held) => {
@@ -976,6 +1026,7 @@ const ViewerBody = forwardRef<
             }}
             onActivity={onStageActivity}
             onRetryConflict={handleRetryConflict}
+            onNotice={(message) => showToast(message, 'info')}
           />
         </div>
         <FeedbackDrawer

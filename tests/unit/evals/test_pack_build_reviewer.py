@@ -18,6 +18,11 @@ CASE_IDS = [
     "clean", "broken_handoff", "rogue_colour", "overflow", "source_contradiction",
     "deck_style_inline_paint", "deck_style_clean",
 ]
+# Movable boxes (Task 11, P3): four hand-edit cases beside them; their content is checked in
+# tests/unit/evals/test_pack_hand_edit_cases.py, so the per-case tests here stay on CASE_IDS.
+HAND_EDIT_CASES = [
+    "hand_fill_rogue_colour", "ai_inline_rogue_colour", "hand_spacer_clean", "mixed_rogue_colour",
+]
 MUTATIONS = ["broken_handoff", "rogue_colour", "overflow", "source_contradiction", "deck_style_inline_paint"]
 POSITIVES = {"clean", "deck_style_clean"}
 # The deck-style cases carry the technical deck style. Slide 7 (slide source is plain text in Git)
@@ -133,9 +138,9 @@ def _pcts(text):
 
 def test_exactly_the_cases():
     cases = case.load_cases(AGENT, root=CASES)
-    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS)
+    assert sorted(c.case_id for c in cases) == sorted(CASE_IDS + HAND_EDIT_CASES)
     dirs = sorted(d.name for d in CASES.iterdir() if d.is_dir())
-    assert dirs == sorted(CASE_IDS)
+    assert dirs == sorted(CASE_IDS + HAND_EDIT_CASES)
 
 
 @pytest.mark.parametrize("cid", CASE_IDS)

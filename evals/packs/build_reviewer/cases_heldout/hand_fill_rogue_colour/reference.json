@@ -1,0 +1,16 @@
+{
+  "slide_index": 3,
+  "verdict": "surfaced",
+  "findings": [
+    {
+      "id": "rogue_colour:3:0",
+      "slide_index": 3,
+      "category": "design",
+      "criterion": "rogue_colour",
+      "message": "Hand edit: The third card, 3–5 iteration cycles, has a #fef3c7 fill, which is not a Meridian palette token; a var(--brand-core-*) colour would keep it on the palette.",
+      "objective": true,
+      "status": "open",
+      "seen": false
+    }
+  ]
+}

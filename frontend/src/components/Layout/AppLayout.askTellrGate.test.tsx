@@ -198,3 +198,52 @@ describe('AppLayout offers Ask Tellr only on a conversation on the active Graph 
     expect(viewer().onAskTellr).toBeUndefined();
   });
 });
+
+// Movable boxes, Task 7 (G15, spec §6.1): the hand tools follow the Ask Tellr gate exactly.
+// AppLayout passes `handLayoutTools={!(isReadOnly || isLegacyDeck || isGraphVersionOlder)}` beside
+// `onAskTellr`. Read-only here is AppLayout's own `viewOnly` prop (it makes `isReadOnly` true, as
+// a save-point preview or a lost editing lock do).
+describe('AppLayout passes handLayoutTools only for an editable Agent deck on the current graph (movable boxes Task 7)', () => {
+  it('an editable Agent deck on the current graph gets handLayoutTools true, beside onAskTellr', async () => {
+    await mount();
+    expect(viewer().onAskTellr, 'the Ask Tellr gate is open here (control)').toBeTypeOf('function');
+    expect(viewer().handLayoutTools).toBe(true);
+  });
+
+  it('a Legacy deck gets handLayoutTools false', async () => {
+    h.session.storedDeckMode = 'legacy';
+    h.session.selectedDeckMode = 'legacy';
+    await mount();
+    expect(viewer().onSlideChange, 'still editable (control)').toBeTypeOf('function');
+    expect(viewer().handLayoutTools).toBe(false);
+  });
+
+  it('a stored Legacy deck gets false even when the selector says Agent', async () => {
+    h.session.storedDeckMode = 'legacy';
+    h.session.selectedDeckMode = 'agent';
+    await mount();
+    expect(viewer().onAskTellr).toBeUndefined();
+    expect(viewer().handLayoutTools).toBe(false);
+  });
+
+  it('a read-only viewer gets handLayoutTools false', async () => {
+    render(
+      <MemoryRouter>
+        <AppLayout initialView="main" viewOnly />
+      </MemoryRouter>,
+    );
+    await settle();
+    expect(viewer().readOnly, 'read-only (control)').toBe(true);
+    expect(viewer().onSlideChange).toBeUndefined();
+    expect(viewer().handLayoutTools).toBe(false);
+  });
+
+  it('a conversation on an older Graph Version gets handLayoutTools false, and the viewer stays editable', async () => {
+    h.session.graphVersion = 1;
+    h.session.activeGraphVersion = 2;
+    h.session.isGraphVersionOlder = true;
+    await mount();
+    expect(viewer().onSlideChange, 'still editable (control)').toBeTypeOf('function');
+    expect(viewer().handLayoutTools).toBe(false);
+  });
+});

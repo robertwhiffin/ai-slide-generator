@@ -18,6 +18,8 @@ interface WhatsNewContextValue {
   /** Versions with items newer than the last one dismissed. */
   unseen: Set<string>;
   hasNotes: boolean;
+  /** Decided once at mount: the tour was completed and something is unseen. Never changes afterwards. */
+  autoOpensThisLoad: boolean;
   open: () => void;
   /** Records the newest release (empty ones included) as seen, then closes. */
   close: () => void;
@@ -38,10 +40,14 @@ export function WhatsNewProvider({
   const [isOpen, setIsOpen] = useState(false);
   const [lastSeen, setLastSeen] = useState<string | null>(() => localStorage.getItem(WHATS_NEW_STORAGE_KEY));
 
-  // Live tour values for the one-shot timer, and the mount-time values for the one-shot decision.
+  // Live tour values for the one-shot timer, and its mount-time delay.
   const tourRef = useRef({ isTourActive, showWelcome });
   tourRef.current = { isTourActive, showWelcome };
-  const mountRef = useRef({ hasCompletedTour, lastSeen, allReleases, autoOpenDelayMs });
+  const mountRef = useRef({ autoOpenDelayMs });
+  // The one place the auto-open rule is written: the effect below and Did you know? both read it.
+  const [autoOpensThisLoad] = useState(
+    () => hasCompletedTour && unseenVersions(allReleases, lastSeen).size > 0,
+  );
 
   // The pending auto-open timer, so a manual open() or a close() can cancel it.
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -63,18 +69,16 @@ export function WhatsNewProvider({
     localStorage.setItem(WHATS_NEW_STORAGE_KEY, target);
   }, []);
 
-  // Auto-open is decided once, at mount.
+  // Auto-open is decided once, at mount (autoOpensThisLoad never changes).
   useEffect(() => {
-    const m = mountRef.current;
-    if (!m.hasCompletedTour) return;
-    if (unseenVersions(m.allReleases, m.lastSeen).size === 0) return;
+    if (!autoOpensThisLoad) return;
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       const { isTourActive: active, showWelcome: welcome } = tourRef.current;
       if (!active && !welcome) setIsOpen(true);
-    }, m.autoOpenDelayMs);
+    }, mountRef.current.autoOpenDelayMs);
     return cancelAutoOpen;
-  }, [cancelAutoOpen]);
+  }, [autoOpensThisLoad, cancelAutoOpen]);
 
   // A brand-new user finishing the welcome guide or tour has seen everything; never open for it.
   const prevCompleted = useRef(hasCompletedTour);
@@ -103,7 +107,7 @@ export function WhatsNewProvider({
   }, [allReleases, record, cancelAutoOpen]);
 
   return (
-    <WhatsNewContext.Provider value={{ isOpen, releases, unseen, hasNotes: releases.length > 0, open, close }}>
+    <WhatsNewContext.Provider value={{ isOpen, releases, unseen, hasNotes: releases.length > 0, autoOpensThisLoad, open, close }}>
       {children}
     </WhatsNewContext.Provider>
   );
