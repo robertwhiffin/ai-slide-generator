@@ -34,5 +34,11 @@
     "title": "You can see your talk track while presenting",
     "body": "Press P while presenting to open a private window with your talk track and the next slide.",
     "screenshot": false
+  },
+  {
+    "id": "deck-spec",
+    "title": "You can see the plan behind your deck",
+    "body": "Click Spec above your slides to see the plan Tellr builds from, then ask in the chat to change it.",
+    "screenshot": true
   }
 ]

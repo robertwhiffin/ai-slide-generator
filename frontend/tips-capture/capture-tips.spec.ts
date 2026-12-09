@@ -16,8 +16,8 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { setupMocks } from '../tests/helpers/setup-mocks';
 import { bundledTips } from '../tests/helpers/did-you-know';
 import { IMAGES_LABEL } from '../tests/helpers/new-ui';
-import { apiPathMatching } from '../tests/helpers/api-route';
-import { mockSessionWithSlides, TEST_SESSION_ID } from '../tests/helpers/session-helpers';
+import { apiPath, apiPathMatching } from '../tests/helpers/api-route';
+import { mockSessionWithSlides, mockSlidesResponse, TEST_SESSION_ID } from '../tests/helpers/session-helpers';
 
 const VIEWPORT = { width: 1280, height: 800 };
 // A fixed locale and time zone keep the save-points dates, and so the PNG, the
@@ -95,6 +95,73 @@ async function openDeckWithSavePoints(page: Page) {
   await openEditor(page);
 }
 
+/**
+ * Fixture spec for the `deck-spec` recipe (mock data, not UI). It plans the mock
+ * session's deck ("Benefits of Cloud Computing", 3 slides), so the picture matches
+ * the slides next to it.
+ */
+const CLOUD_DECK_SPEC = {
+  title: 'Benefits of Cloud Computing',
+  audience: 'IT leaders deciding whether to move their next workload to the cloud.',
+  purpose: 'Show where the cloud saves money and time, so the next move is an easy yes.',
+  argument: 'The cloud turns fixed hardware costs into pay-as-you-go spend that scales with demand.',
+  call_to_action: 'Pick one workload to move this quarter.',
+  narrative_arc: [
+    'Open on the cost of hardware that sits idle most of the year.',
+    'Show how pay-as-you-go and scaling remove that waste.',
+    'Close on a first, low-risk workload to move.',
+  ],
+  design_contract: { design_system_id: 1, template_id: 1, slide_style_id: null },
+  resolved_data: { synthesis: '', figures: [], gaps: [] },
+  slides: [
+    {
+      position: 0,
+      purpose: 'Name the problem: hardware bought for the peak sits idle.',
+      content_brief: 'Title slide: what idle capacity costs a typical team.',
+      assumes: 'Nothing. This is the first slide.',
+      hands_off: 'The reader wants a cheaper way to handle peaks.',
+      data_references: [],
+      template_section_index: 0,
+    },
+    {
+      position: 1,
+      purpose: 'Show the benefits: pay for what you use and scale on demand.',
+      content_brief: 'Three benefits, each with one line on what it saves.',
+      assumes: 'The reader accepts that idle hardware is waste.',
+      hands_off: 'The reader sees the cloud as the cheaper option.',
+      data_references: [],
+      template_section_index: 1,
+    },
+    {
+      position: 2,
+      purpose: 'Land the ask while the benefits are fresh.',
+      content_brief: 'Closing slide: one workload to move this quarter.',
+      assumes: 'The reader agrees the cloud is cheaper for peaks.',
+      hands_off: 'The deck ends on a decision the reader can make now.',
+      data_references: [],
+      template_section_index: 2,
+    },
+  ],
+};
+
+async function openDeckWithSpec(page: Page) {
+  await mockSessionWithSlides(page);
+  // After mockSessionWithSlides, so this answer wins over its specless deck.
+  await page.route(apiPath(`/api/sessions/${TEST_SESSION_ID}/slides`), (route) => {
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ...mockSlidesResponse,
+        session_id: TEST_SESSION_ID,
+        slide_deck: { ...mockSlidesResponse.slide_deck, deck_spec: CLOUD_DECK_SPEC },
+      }),
+    });
+  });
+  await page.goto(`/sessions/${TEST_SESSION_ID}/edit`);
+  await expect(page.getByTestId('agent-config-bar')).toBeVisible();
+}
+
 export const RECIPES: Record<string, Recipe> = {
   'external-tools': async (page) => {
     await openEditor(page);
@@ -138,6 +205,18 @@ export const RECIPES: Record<string, Recipe> = {
     const menu = page.getByText(/^Save Points \(\d+\)$/);
     await expect(menu).toBeVisible();
     return { outline: [trigger], clip: [trigger, menu.locator('xpath=ancestor::div[contains(@class,"absolute")]')] };
+  },
+
+  'deck-spec': async (page) => {
+    // A narrower window narrows the Spec pane, so the picture is not much wider than
+    // the popup shows it and its text stays legible.
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await openDeckWithSpec(page);
+    const toggle = page.getByTestId('view-toggle-spec');
+    await toggle.click();
+    // The tip promises the plan; fail rather than capture the empty state.
+    await expect(page.getByTestId('spec-audience')).toHaveText(CLOUD_DECK_SPEC.audience);
+    return { outline: [toggle], clip: [page.getByTestId('view-toggle-slides'), toggle, page.getByTestId('spec-argument')] };
   },
 };
 
