@@ -30,7 +30,7 @@ import { ProfileProvider } from '../../contexts/ProfileContext';
 import { useVersionCheck } from '../../hooks/useVersionCheck';
 import { useToast } from '../../contexts/ToastContext';
 import { useGoogleOAuthPopup } from '../../hooks/useGoogleOAuthPopup';
-import { api, type HtmlitDeckInfo } from '../../services/api';
+import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HtmlitDeckFrame } from '../HtmlitDeck/HtmlitDeckFrame';
 import { openHtmlitPresenter } from '../HtmlitDeck/presentBridge';
 import { configApi } from '../../api/config';
@@ -939,6 +939,32 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     [handleExportHtmlitPPTX, htmlit?.title],
   );
 
+  // The html-it deck's PDF: the deck prints itself. Tellr's PDF export reads slide records, and an html-it deck has
+  // none, so Tellr's menu item asks the deck frame (its host listener presses the deck's own PDF).
+  const handleExportHtmlitPdf = useCallback(async () => {
+    htmlitFrameRef.current?.contentWindow?.postMessage({ type: 'htmlit:host-cmd', cmd: 'pdf' }, '*');
+  }, []);
+
+  // The html-it deck's HTML: the deck's own deck.html, the one file that runs it, named for the deck.
+  const handleExportHtmlitHtml = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      const response = await fetch(htmlitFileUrl(sessionId, 'deck.html'));
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const url = URL.createObjectURL(await response.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(htmlit?.title || 'deck').replace(/[^a-z0-9]+/gi, '_')}.html`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('[htmlit] HTML download failed:', err);
+      showToast('Could not download the deck as HTML. Please try again.', 'error');
+    }
+  }, [sessionId, htmlit?.title, showToast]);
+
   // One Google Slides export for both deck kinds: a Tellr slides deck from its records, an html-it deck from its topics.
   const runGoogleSlidesExport = useCallback(async (kind: 'slides' | 'htmlit') => {
     if (!sessionId || (kind === 'slides' && !slideDeck)) return;
@@ -1262,8 +1288,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                 duplicateTitle={duplicateTitle}
                 duplicateHint={duplicateHint}
                 onExportPPTX={htmlit ? handleExportHtmlitPptx : slideDeck ? handleExportPPTX : undefined}
-                onExportPDF={slideDeck && !htmlit ? handleExportPDF : undefined}
-                onExportHTML={slideDeck && !htmlit ? handleExportHTML : undefined}
+                onExportPDF={htmlit ? handleExportHtmlitPdf : slideDeck ? handleExportPDF : undefined}
+                onExportHTML={htmlit ? handleExportHtmlitHtml : slideDeck ? handleExportHTML : undefined}
                 onExportGoogleSlides={htmlit ? handleExportHtmlitGoogleSlides : slideDeck ? handleExportGoogleSlides : undefined}
                 onPresent={slideDeck || htmlit ? handlePresent : undefined}
                 isGenerating={isGenerating}
@@ -1481,8 +1507,6 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                         sessionId={sessionId}
                         info={htmlit}
                         onPresent={handlePresent}
-                        // The page header shows Present except to a viewer, so the deck's bar shows it only then.
-                        presentButton={viewOnly}
                         readOnly={isReadOnly}
                         onVersion={handleHtmlitLineVersion}
                       />

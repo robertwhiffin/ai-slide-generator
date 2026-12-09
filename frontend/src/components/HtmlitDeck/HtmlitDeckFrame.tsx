@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Layers, Maximize2, MonitorPlay, Printer, StickyNote, SunMoon } from 'lucide-react';
+import { Layers, Maximize2, StickyNote, SunMoon } from 'lucide-react';
 import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
 import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDrawer';
@@ -11,13 +11,16 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * none of that HTML. The page is served from `/api/sessions/{id}/htmlit/deck.html` with a CSP `sandbox`, and this
  * frame adds the same sandbox (no `allow-same-origin`), so the deck runs in an opaque origin and cannot reach Tellr.
  *
- * The deck's toolbar fades out after a few seconds, so the header carries the same buttons, in html-it's order:
- * Theme, Notes, Present, Fit, Print (PDF or PowerPoint) and Builds. Each sends the deck
- * `{type: 'htmlit:host-cmd', cmd}` and the deck presses its own button (Tellr's host_toolbar.py kit patch); the deck
- * reports `htmlit:host-state` back, which sets the pressed states. Edit is left out: Tellr does not take the deck's
- * edit requests. Present is Tellr's own Present (`onPresent`), the one the page header runs, and the deck's own Present
- * asks for it with `htmlit:present` (present_via_host.py), so every presenter has Tellr's window as its opener. Fit
- * puts the frame full screen from Tellr, because a click in Tellr does not let the frame go full screen itself.
+ * The deck's toolbar fades out after a few seconds, so the header carries its view controls, in html-it's order:
+ * Theme, Notes, Fit and Builds. Each sends the deck `{type: 'htmlit:host-cmd', cmd}` and the deck presses its own
+ * button (Tellr's host_toolbar.py kit patch); the deck reports `htmlit:host-state` back, which sets the pressed states.
+ * Edit is left out: Tellr does not take the deck's edit requests. Fit puts the frame full screen from Tellr, because a
+ * click in Tellr does not let the frame go full screen itself.
+ *
+ * Export and Present are Tellr's, not the bar's: one export and one Present (2026-12-09). Tellr's Export menu
+ * (AppLayout) carries PowerPoint, PDF, HTML and Google Slides, and its PDF posts `{cmd: 'pdf'}` to this frame. Tellr's
+ * page header carries Present (`onPresent`), and the deck's own Present, its P key, asks for it with `htmlit:present`
+ * (present_via_host.py), so every presenter has Tellr's window as its opener.
  *
  * Under the frame, the Read aloud and Notes drawer shows the line the deck has on screen (`htmlit:host-where`) and lets
  * an editor save it straight into the story, with no model call (`api.saveHtmlitLine`). The deck then sets the line in
@@ -27,33 +30,28 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
 interface HtmlitDeckFrameProps {
   sessionId: string;
   info: HtmlitDeckInfo;
-  /** Tellr's Present for this deck. Without it, the bar has no Present button. */
+  /** Tellr's Present for this deck, which the deck's own Present (its P key, `htmlit:present`) calls. */
   onPresent?: () => void;
-  /** Show Present in the deck's bar (default). Off where Tellr's page header already shows Present, so it appears
-   *  once; the deck's own Present (its P key) still calls onPresent. */
-  presentButton?: boolean;
   /** A viewer, a save-point preview, or someone else holds the deck: the drawer shows lines but cannot edit them. */
   readOnly?: boolean;
   /** A line save made the story's version `version`; the caller updates `info.version`. */
   onVersion?: (version: number) => void;
 }
 
-type HostCmd = 'theme' | 'notes' | 'pdf' | 'slides';
+type HostCmd = 'theme' | 'notes';
 
 interface DeckState {
   dark: boolean;
   notes: boolean;
-  present: boolean;
   builds: boolean;
 }
 
-const START: DeckState = { dark: false, notes: false, present: false, builds: true };
+const START: DeckState = { dark: false, notes: false, builds: true };
 
 function readState(prev: DeckState, data: Record<string, unknown>): DeckState {
   return {
     dark: data.theme === 'dark' ? true : data.theme === 'warm' ? false : prev.dark,
     notes: typeof data.notes === 'boolean' ? data.notes : prev.notes,
-    present: typeof data.present === 'boolean' ? data.present : prev.present,
     builds: typeof data.builds === 'boolean' ? data.builds : prev.builds,
   };
 }
@@ -87,54 +85,8 @@ function BarButton({ label, icon, pressed, title, onClick }: BarButtonProps) {
 
 const ICON = { className: 'h-3.5 w-3.5', 'aria-hidden': true } as const;
 
-function PrintMenu({ onPick }: { onPick: (cmd: 'pdf') => void }) {
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (event: MouseEvent) => {
-      if (wrap.current && !wrap.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
-  }, [open]);
-  const pick = (cmd: 'pdf') => {
-    setOpen(false);
-    onPick(cmd);
-  };
-  return (
-    <div ref={wrap} className="relative">
-      <button
-        type="button"
-        className={BAR_BUTTON}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="Save the deck as a PDF"
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Printer {...ICON} />
-        <span>Print</span>
-        <ChevronDown {...ICON} />
-      </button>
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 z-20 mt-1 flex min-w-44 flex-col rounded border bg-popover p-1 text-xs shadow-md"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') setOpen(false);
-          }}
-        >
-          <button type="button" role="menuitem" className="rounded px-2 py-1 text-left hover:bg-muted" onClick={() => pick('pdf')}>
-            PDF
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFrameProps>(
-  ({ sessionId, info, onPresent, presentButton = true, readOnly = false, onVersion }, ref) => {
+  ({ sessionId, info, onPresent, readOnly = false, onVersion }, ref) => {
     const frameRef = useRef<HTMLIFrameElement | null>(null);
     const setFrame = useCallback(
       (el: HTMLIFrameElement | null) => {
@@ -251,13 +203,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
               title="Switch the deck between light and dark" onClick={() => cmd('theme')} />
             <BarButton label="Notes" icon={<StickyNote {...ICON} />} pressed={deck.notes}
               title="Show the speaker notes under each slide" onClick={() => cmd('notes')} />
-            {onPresent && presentButton && (
-              <BarButton label="Present" icon={<MonitorPlay {...ICON} />} pressed={deck.present}
-                title="Open the presenter view: the script, this slide, and the next one" onClick={onPresent} />
-            )}
             <BarButton label="Fit" icon={<Maximize2 {...ICON} />} pressed={full}
               title="Show the deck full screen" onClick={fit} />
-            <PrintMenu onPick={cmd} />
             <BarButton
               label={deck.builds ? 'Builds on' : 'Builds off'}
               icon={<Layers {...ICON} />}
