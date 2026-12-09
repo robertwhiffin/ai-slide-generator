@@ -76,6 +76,7 @@ const tip = (page: Page) => page.getByRole('dialog', { name: 'Did you know?', ex
 const whatsNew = (page: Page) => page.getByRole('dialog', { name: "What's new in Tellr", exact: true });
 const welcome = (page: Page) => page.getByRole('dialog', { name: 'Welcome to Tellr', exact: true });
 const sidebarWhatsNew = (page: Page) => page.getByRole('button', { name: "What's new", exact: true });
+const sidebarTips = (page: Page) => page.getByRole('button', { name: 'Tips', exact: true });
 const gotIt = (dialog: ReturnType<typeof tip>) => dialog.getByRole('button', { name: 'Got it', exact: true });
 
 const read = (page: Page, key: string) => page.evaluate((k) => localStorage.getItem(k), key);
@@ -248,6 +249,49 @@ test.describe('Did you know?: not due yet', () => {
     expect(await read(page, LAST_SHOWN)).toBeNull();
     expect(await read(page, HISTORY)).toBeNull();
     expect(await read(page, CLOCK_START)).toBe(String(SIX_DAYS_AGO));
+  });
+});
+
+// ── browsing all tips ─────────────────────────────────────────────────────────
+
+test.describe('Did you know?: browsing all tips from the sidebar', () => {
+  // Not due (clock started 6 days ago), so the only way to see a tip is to ask for one.
+  test.use({ storageState: seeded([at(CLOCK_START, SIX_DAYS_AGO)]) });
+
+  test('Tips opens tip 1, Next pages through every tip to the last, each recorded as seen, clock untouched', async ({ page }) => {
+    await page.goto('/');
+    await expectNoTip(page);
+
+    await sidebarTips(page).click();
+    const dialog = tip(page);
+    await expect(dialog).toBeVisible();
+    const previous = dialog.getByRole('button', { name: 'Previous', exact: true });
+    const next = dialog.getByRole('button', { name: 'Next', exact: true });
+
+    for (const [i, t] of TIPS.entries()) {
+      await expect(dialog).toContainText(t.title);
+      await expect(dialog).toContainText(`${i + 1} of ${TIPS.length}`);
+      await expect(dialog.locator('img')).toHaveCount(t.screenshot ? 1 : 0);
+      if (i === 0) await expect(previous).toBeDisabled();
+      if (i < TIPS.length - 1) await next.click();
+    }
+    await expect(next).toBeDisabled();
+
+    await previous.click();
+    await expect(dialog).toContainText(TIPS[TIPS.length - 2].title);
+
+    // Every tip paged to counts as seen; the weekly clock was neither moved nor restarted.
+    const history = JSON.parse((await read(page, HISTORY)) ?? 'null') as Record<string, number>;
+    expect(Object.keys(history).sort()).toEqual(TIPS.map((t) => t.id).sort());
+    expect(await read(page, LAST_SHOWN)).toBeNull();
+    expect(await read(page, CLOCK_START)).toBe(String(SIX_DAYS_AGO));
+
+    await gotIt(dialog).click();
+    await expect(tip(page)).toHaveCount(0);
+
+    // Still not due: browsing did not use up the weekly slot or bring a tip back on reload.
+    await page.reload();
+    await expectNoTip(page);
   });
 });
 

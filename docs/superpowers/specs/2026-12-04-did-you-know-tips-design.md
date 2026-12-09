@@ -25,11 +25,15 @@ everyone sees every tip, and the list grows as features ship.
   approves the wording (and the screenshot) in the terminal, and the skill writes the files into
   the bump PR.
 - This build ships the framework plus a starter set of more than three tips (see "Starter tips").
+- Anyone who wants to can see every tip, whenever they like (added 2026-12-09, see "Browsing all
+  tips").
 
 ## Non-goals
 
 - No "don't show these again" setting, and no per-user or admin switch.
-- No way to browse tips, and no Help-menu entry to reopen the last one. Each tip is a one-off.
+- No list or search of tips. Browsing is one tip at a time, in the popup (see "Browsing all
+  tips"). This replaces the original non-goal "No way to browse tips", which the owner reversed
+  on 2026-12-09.
 - No "Take me there" button or link. The screenshot shows where the feature is.
 - No server-side tracking. Like the tour, What's new and the survey, tips are tracked in the
   browser. A new laptop or cleared browser data starts over, and that's fine.
@@ -104,6 +108,27 @@ a second tab or a closed window doesn't bring it back. The survey already works 
 - Each tip has a stable id, and the record of what's been shown is kept by id. Deleting a tip
   just drops its entry. Reordering or adding tips doesn't change anyone's history.
 
+### Browsing all tips
+
+Added 2026-12-09 at the owner's request ("I want people to be able to see all tips if they
+want"). The owner approved this description in chat.
+
+- **Tips** in the sidebar footer, with the lightbulb icon, sits after App Tour and What's new.
+  Like What's new, it shows once the welcome guide or tour is done. It opens the popup on the
+  first tip.
+- The popup, whether it opened on its own or from Tips, has **Previous** and **Next** buttons
+  and a counter such as "3 of 7". They step through every tip in file order. There's no
+  wrap-around: Previous is greyed out on the first tip and Next on the last. There are no arrow-key
+  shortcuts, so the popup can't fight the slide viewer's keys.
+- A tip someone pages to counts as seen (its id joins the history), so the weekly popup moves on
+  to tips they haven't read. Only the weekly tip moves the weekly clock: opening Tips or paging
+  never uses up the weekly slot, and never counts toward the survey gap.
+- Tips never opens over the welcome guide, the tour or What's new. If the weekly tip's timer
+  fires while someone is already browsing, the weekly tip neither replaces what they're reading
+  nor gets recorded.
+- If storage can't be written, browsing still works: the user asked for the tip, so it shows
+  unrecorded.
+
 ## The popup
 
 Approved in the mockup
@@ -118,7 +143,8 @@ gitignored; the layout was picked in `tip-layout.html`, option A):
 - **Body:** the tip's heading in bold on one line, then one sentence. An optional screenshot sits
   under the sentence, full width, with a thin border and rounded corners. A tip without a
   screenshot is just the text.
-- **Footer:** one "Got it" button, which gets focus when the popup opens.
+- **Footer:** Previous, the "N of M" counter and Next on the left (see "Browsing all tips"),
+  and a "Got it" button on the right, which gets focus when the popup opens.
 - **Closing:** "Got it", ✕, Esc and clicking outside all close it. Esc must be marked as handled
   (`preventDefault`) so `useEscapeToStop` doesn't also stop a running generation. What's new
   does the same.
@@ -239,7 +265,7 @@ my proposal, and the owner approves the wording when they approve this document.
 - Unseen tips go strictly in the order they were added. A new tip reaches someone still working
   through the starter set only once they've seen those.
 - Tips only appear on app load. A tab kept open for days gets no tip until it's reloaded.
-- Amber lightbulb icon. No "Take me there" button. Nothing to browse.
+- Amber lightbulb icon. No "Take me there" button.
 - Tips are not tied to Agent or Legacy mode.
 - Screenshots are cropped and outlined in red, the capture script stays out of CI, and the owner
   reviews the screenshots in the PR.

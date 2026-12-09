@@ -1,14 +1,31 @@
 import { useEffect, useRef } from 'react';
-import { Lightbulb, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lightbulb, X } from 'lucide-react';
 import type { Tip } from '@/tips/tipModel';
 
 interface DidYouKnowModalProps {
   tip: Tip;
   imageUrl: string | null;
+  /** Where this tip sits among all of them, counting from 1. */
+  position: number;
+  count: number;
+  onPrevious: () => void;
+  onNext: () => void;
   onClose: () => void;
 }
 
-export function DidYouKnowModal({ tip, imageUrl, onClose }: DidYouKnowModalProps) {
+const PAGE_BUTTON =
+  'flex items-center gap-1 px-2 py-1.5 text-sm font-medium text-gray-600 rounded-lg hover:bg-gray-100 ' +
+  'disabled:text-gray-300 disabled:hover:bg-transparent transition-colors';
+
+export function DidYouKnowModal({
+  tip,
+  imageUrl,
+  position,
+  count,
+  onPrevious,
+  onNext,
+  onClose,
+}: DidYouKnowModalProps) {
   const gotItRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -72,7 +89,20 @@ export function DidYouKnowModal({ tip, imageUrl, onClose }: DidYouKnowModalProps
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-end px-6 py-4 border-t border-gray-100 bg-gray-50/50">
+        <div className="flex shrink-0 items-center justify-between gap-3 px-6 py-4 border-t border-gray-100 bg-gray-50/50">
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={onPrevious} disabled={position <= 1} className={PAGE_BUTTON}>
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              Previous
+            </button>
+            <span aria-live="polite" className="px-1 text-sm text-gray-500 tabular-nums">
+              {position} of {count}
+            </span>
+            <button type="button" onClick={onNext} disabled={position >= count} className={PAGE_BUTTON}>
+              Next
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
           <button
             ref={gotItRef}
             type="button"

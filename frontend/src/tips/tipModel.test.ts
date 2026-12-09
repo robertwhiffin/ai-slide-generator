@@ -68,6 +68,7 @@ import {
   isTipDue,
   nextTip,
   recordTipShown,
+  recordTipSeen,
   startClockIfNeeded,
   surveyBlockedByTip,
   type Tip,
@@ -581,6 +582,39 @@ describe('recordTipShown', () => {
     const { storage, map } = fakeStorage({ [HISTORY]: '{"a":5,"x":"y","z":-1}' });
     recordTipShown(storage, 'b', NOW);
     expect(storedHistory(map)).toStrictEqual({ a: 5, b: NOW });
+  });
+});
+
+/**
+ * A tip read by paging through the popup counts as seen, so the weekly popup moves on to a tip
+ * the user has not read, but it is not the weekly tip: the weekly clock (tellr-tip-last-shown)
+ * and the clock start stay as they were. Sabotage: write LAST too, or replace the history.
+ */
+describe('recordTipSeen', () => {
+  it('adds the tip to the history and writes nothing else', () => {
+    const { storage, map } = fakeStorage({ [HISTORY]: JSON.stringify({ a: 100 }) });
+    recordTipSeen(storage, 'b', NOW);
+    expect(storedHistory(map)).toStrictEqual({ a: 100, b: NOW });
+    expect([...map.keys()]).toEqual([HISTORY]);
+  });
+
+  it('leaves the weekly clock, the clock start and the survey time alone', () => {
+    const { storage, map } = fakeStorage({
+      [LAST]: String(NOW - 2 * DAY),
+      [CLOCK]: String(NOW - 30 * DAY),
+      [SURVEY]: String(NOW - 10 * DAY),
+    });
+    recordTipSeen(storage, 'b', NOW);
+    expect(map.get(LAST)).toBe(String(NOW - 2 * DAY));
+    expect(map.get(CLOCK)).toBe(String(NOW - 30 * DAY));
+    expect(map.get(SURVEY)).toBe(String(NOW - 10 * DAY));
+    expect(storedHistory(map)).toStrictEqual({ b: NOW });
+  });
+
+  it("replaces the tip's own earlier entry", () => {
+    const { storage, map } = fakeStorage({ [HISTORY]: JSON.stringify({ a: 100, b: 200 }) });
+    recordTipSeen(storage, 'b', NOW);
+    expect(storedHistory(map)).toStrictEqual({ a: 100, b: NOW });
   });
 });
 

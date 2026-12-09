@@ -26,6 +26,13 @@
  *     records nothing, and a tab with a tip open holds it until the tip closes or the tab goes.
  *     Without navigator.locks (jsdom), or if the request fails, the storage re-check runs alone.
  *   - A storage error (blocked or full storage) means no tip this load; it never escapes the hook.
+ *   - Paging (owner, 2026-12-09): next() / previous() move one tip along the list and stop at
+ *     its ends. A tip paged to counts as seen (tellr-tips-shown) but never moves the weekly clock
+ *     (tellr-tip-last-shown). position counts from 1; count is the number of tips.
+ *   - browseTips() (the sidebar's Tips button) opens tip 1, recorded as seen, clock untouched.
+ *     Never over the tour, the welcome guide or What's new. A weekly timer firing while the user
+ *     is browsing neither replaces the tip nor records anything. A storage error still opens it:
+ *     the user asked. After unmount it does nothing.
  *
  * Harness: the REAL TourProvider (key 'tellr-app-tour-completed', welcome guide 800 ms after mount
  * when the tour is not completed) and the REAL WhatsNewProvider (releases passed in), a probe that
@@ -48,6 +55,7 @@ import type { ReleaseNotes } from '@/whatsNew/releaseNotes';
 import type { Tip } from '@/tips/tipModel';
 import { useDidYouKnow } from './useDidYouKnow';
 import { DidYouKnow } from './DidYouKnow';
+import { browseTips } from './browseTips';
 
 const { FIXTURE_TIPS } = vi.hoisted(() => ({
   FIXTURE_TIPS: [
@@ -96,12 +104,15 @@ type Opts = { tips?: Tip[]; delayMs?: number };
 const NO_TIP = '(none)';
 
 function Probe({ opts }: { opts?: Opts }) {
-  const { tip, close } = useDidYouKnow(opts);
+  const { tip, position, count, close, next, previous } = useDidYouKnow(opts);
   const w = useWhatsNew();
   const t = useTour();
   return (
     <>
       <output data-testid="tip">{tip ? tip.id : NO_TIP}</output>
+      <output data-testid="place">{tip ? `${position}/${count}` : NO_TIP}</output>
+      <button onClick={() => next()}>next tip</button>
+      <button onClick={() => previous()}>previous tip</button>
       <output data-testid="wn-open">{String(w.isOpen)}</output>
       <output data-testid="welcome">{String(t.showWelcome)}</output>
       <output data-testid="tour-active">{String(t.isTourActive)}</output>
@@ -117,6 +128,8 @@ function Probe({ opts }: { opts?: Opts }) {
 
 const text = (id: string) => screen.getByTestId(id).textContent;
 const tipId = () => text('tip');
+const place = () => text('place');
+const browse = () => act(() => { browseTips(); });
 const wnOpen = () => text('wn-open');
 const welcome = () => text('welcome');
 const tourActive = () => text('tour-active');
@@ -643,6 +656,174 @@ describe('useDidYouKnow: storage errors mean no tip, never a crash', () => {
   });
 });
 
+describe('useDidYouKnow: paging', () => {
+  /** The weekly tip is b (2 of 3): a was shown 8 days ago. */
+  const weeklyB = () => {
+    tourDone();
+    localStorage.setItem(LAST, String(NOW - 8 * DAY));
+    localStorage.setItem(HISTORY, JSON.stringify({ a: NOW - 8 * DAY }));
+  };
+
+  it('next() moves to the next tip and records it as seen; the weekly clock keeps the weekly tip time', () => {
+    weeklyB();
+    mount();
+    advance(800);
+    expect(tipId()).toBe('b');
+    expect(place()).toBe('2/3');
+
+    advance(1000);
+    click('next tip');
+    expect(tipId()).toBe('c');
+    expect(place()).toBe('3/3');
+    expect(history()).toEqual({ a: NOW - 8 * DAY, b: NOW + 800, c: NOW + 1800 });
+    expect(get(LAST)).toBe(String(NOW + 800));
+  });
+
+  it('previous() moves back and records that tip as seen again', () => {
+    weeklyB();
+    mount();
+    advance(800);
+    advance(1000);
+    click('previous tip');
+    expect(tipId()).toBe('a');
+    expect(place()).toBe('1/3');
+    expect(history()).toEqual({ a: NOW + 1800, b: NOW + 800 });
+    expect(get(LAST)).toBe(String(NOW + 800));
+  });
+
+  it('stops at the ends: next() on the last tip and previous() on the first change nothing', () => {
+    tourDone();
+    mount();
+    browse();
+    expect(place()).toBe('1/3');
+    const before = get(HISTORY);
+    advance(1000);
+    click('previous tip');
+    expect(place()).toBe('1/3');
+    expect(get(HISTORY)).toBe(before);
+
+    click('next tip');
+    click('next tip');
+    expect(place()).toBe('3/3');
+    const atEnd = get(HISTORY);
+    advance(1000);
+    click('next tip');
+    expect(tipId()).toBe('c');
+    expect(get(HISTORY)).toBe(atEnd);
+  });
+});
+
+describe('useDidYouKnow: browsing all tips (browseTips)', () => {
+  it('opens tip 1 of 3 when no weekly tip is due, recorded as seen; the weekly clock is untouched', () => {
+    tourDone();
+    localStorage.setItem(CLOCK, String(NOW - 2 * DAY));
+    mount();
+    advance(2000);
+    expect(tipId()).toBe(NO_TIP);
+
+    browse();
+    expect(tipId()).toBe('a');
+    expect(place()).toBe('1/3');
+    expect(history()).toEqual({ a: NOW + 2000 });
+    expect(get(LAST)).toBeNull();
+    expect(get(CLOCK)).toBe(String(NOW - 2 * DAY));
+  });
+
+  it('starts at tip 1 even when the user has seen it before', () => {
+    tourDone();
+    localStorage.setItem(LAST, String(NOW - 2 * DAY));
+    localStorage.setItem(HISTORY, JSON.stringify({ a: NOW - 9 * DAY, b: NOW - 2 * DAY }));
+    mount();
+    browse();
+    expect(tipId()).toBe('a');
+    expect(history()).toEqual({ a: NOW, b: NOW - 2 * DAY });
+    expect(get(LAST)).toBe(String(NOW - 2 * DAY));
+  });
+
+  it('a weekly timer that fires while the user is browsing neither replaces the tip nor records it', () => {
+    dueUser();
+    mount();
+    advance(300);
+    browse();
+    expect(tipId()).toBe('a');
+
+    advance(500); // the weekly timer fires; on its own it would pick b
+    expect(tipId()).toBe('a');
+    expect(place()).toBe('1/3');
+    expect(get(LAST)).toBeNull();
+    expect(history()).toEqual({ a: NOW + 300 });
+  });
+
+  it("never opens over What's new", () => {
+    tourDone();
+    mount();
+    click('open whats new');
+    expect(wnOpen()).toBe('true');
+    browse();
+    expect(tipId()).toBe(NO_TIP);
+    expectNothingRecorded();
+  });
+
+  it('never opens over the tour', () => {
+    tourDone();
+    mount();
+    click('startTour');
+    expect(tourActive()).toBe('true');
+    browse();
+    expect(tipId()).toBe(NO_TIP);
+    expectNothingRecorded();
+  });
+
+  it('never opens over the welcome guide', () => {
+    mount(); // a brand-new user: the welcome guide shows 800 ms after mount
+    advance(800);
+    expect(welcome()).toBe('true');
+    browse();
+    expect(tipId()).toBe(NO_TIP);
+    expectNothingRecorded();
+  });
+
+  it('close() after browsing hides it and records nothing more', () => {
+    tourDone();
+    mount();
+    browse();
+    const before = get(HISTORY);
+    advance(1000);
+    click('close tip');
+    expect(tipId()).toBe(NO_TIP);
+    expect(get(HISTORY)).toBe(before);
+    expect(get(LAST)).toBeNull();
+  });
+
+  it('still opens when storage cannot be written: the user asked for it', () => {
+    tourDone();
+    mount();
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    expect(() => browse()).not.toThrow();
+    expect(tipId()).toBe('a');
+    expect(() => click('next tip')).not.toThrow();
+    expect(tipId()).toBe('b');
+  });
+
+  it('with no tips it does nothing', () => {
+    tourDone();
+    mount({ tips: [] });
+    expect(() => browse()).not.toThrow();
+    expect(tipId()).toBe(NO_TIP);
+    expectNothingRecorded();
+  });
+
+  it('after unmount it records nothing', () => {
+    tourDone();
+    const { unmount } = mount();
+    unmount();
+    browse();
+    expectNothingRecorded();
+  });
+});
+
 describe('DidYouKnow wiring (bundled tips mocked)', () => {
   const dialog = () => screen.queryByRole('dialog', { name: 'Did you know?' });
 
@@ -706,6 +887,37 @@ describe('DidYouKnow wiring (bundled tips mocked)', () => {
     advance(2000);
     expect(dialog()).toBeNull();
     expectNothingRecorded();
+  });
+
+  it('browseTips() opens the first bundled tip, 1 of 2; Next shows the second with no image; Got it closes', () => {
+    tourDone();
+    localStorage.setItem(CLOCK, String(NOW - 2 * DAY));
+    mountDidYouKnow();
+    advance(2000);
+    expect(dialog()).toBeNull();
+
+    browse();
+    const d = dialog() as HTMLElement;
+    expect(d).not.toBeNull();
+    const panel = within(d);
+    expect(panel.getByText(FIXTURE_TIPS[0].title)).toBeInTheDocument();
+    expect(d).toHaveTextContent('1 of 2');
+    expect(d.querySelector('img')?.getAttribute('src')).toBe('/img/fixture-first.png');
+    expect(panel.getByRole('button', { name: 'Previous' })).toBeDisabled();
+
+    fireEvent.click(panel.getByRole('button', { name: 'Next' }));
+    expect(panel.getByText(FIXTURE_TIPS[1].title)).toBeInTheDocument();
+    expect(panel.getByText(FIXTURE_TIPS[1].body)).toBeInTheDocument();
+    expect(d).toHaveTextContent('2 of 2');
+    expect(d.querySelector('img')).toBeNull();
+    expect(panel.getByRole('button', { name: 'Next' })).toBeDisabled();
+
+    fireEvent.click(panel.getByRole('button', { name: 'Previous' }));
+    expect(panel.getByText(FIXTURE_TIPS[0].title)).toBeInTheDocument();
+
+    fireEvent.click(panel.getByRole('button', { name: 'Got it' }));
+    expect(dialog()).toBeNull();
+    expect(get(LAST)).toBeNull();
   });
 
   it('useDidYouKnow with no tips option uses the bundled TIPS', () => {

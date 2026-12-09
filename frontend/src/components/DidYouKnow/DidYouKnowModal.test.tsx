@@ -13,6 +13,10 @@
  *   - imageUrl set: one <img> with that src and non-empty alt. null: no <img>. If the image fails to
  *     load, the heading, sentence and "Got it" stay (Review Focus 5).
  *   - The icon tile is amber (bg-amber-500).
+ *   - Paging (owner, 2026-12-09: people can see all tips): a "<position> of <count>" counter,
+ *     and Previous / Next buttons that call onPrevious / onNext once. Previous is disabled on
+ *     the first tip and Next on the last; a disabled one calls nothing. Sabotage: drop a
+ *     disabled rule, swap the handlers, or show position - 1.
  *
  * Run: cd frontend && NODE_OPTIONS=--no-experimental-webstorage npx vitest run src/components/DidYouKnow/DidYouKnowModal.test.tsx
  */
@@ -35,18 +39,30 @@ const OTHER: Tip = {
   screenshot: false,
 };
 
-function setup(overrides: { tip?: Tip; imageUrl?: string | null } = {}) {
+function setup(
+  overrides: { tip?: Tip; imageUrl?: string | null; position?: number; count?: number } = {},
+) {
   const onClose = vi.fn();
+  const onPrevious = vi.fn();
+  const onNext = vi.fn();
   const utils = render(
     <DidYouKnowModal
       tip={overrides.tip ?? TIP}
       imageUrl={overrides.imageUrl ?? null}
+      // The middle of three by default, so both paging buttons are live.
+      position={overrides.position ?? 2}
+      count={overrides.count ?? 3}
+      onPrevious={onPrevious}
+      onNext={onNext}
       onClose={onClose}
     />,
   );
   const dialog = screen.getByRole('dialog', { name: 'Did you know?' });
-  return { onClose, dialog, ...utils };
+  return { onClose, onPrevious, onNext, dialog, ...utils };
 }
+
+const previousButton = () => screen.getByRole('button', { name: 'Previous' });
+const nextButton = () => screen.getByRole('button', { name: 'Next' });
 
 describe('DidYouKnowModal', () => {
   it('is a named modal dialog carrying the role attribute', () => {
@@ -165,5 +181,54 @@ describe('DidYouKnowModal', () => {
     expect(screen.getByText(TIP.title)).toBeVisible();
     expect(screen.getByText(TIP.body)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Got it' })).toBeVisible();
+  });
+});
+
+describe('DidYouKnowModal paging', () => {
+  it('shows where this tip sits among all of them', () => {
+    const { dialog } = setup({ position: 3, count: 7 });
+    expect(dialog).toHaveTextContent('3 of 7');
+  });
+
+  it('Previous calls onPrevious once and Next calls onNext once', () => {
+    const { onPrevious, onNext, onClose } = setup({ position: 2, count: 3 });
+    fireEvent.click(previousButton());
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+    expect(onNext).not.toHaveBeenCalled();
+    fireEvent.click(nextButton());
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('on the first tip, Previous is disabled and does nothing; Next still works', () => {
+    const { onPrevious, onNext } = setup({ position: 1, count: 3 });
+    expect(previousButton()).toBeDisabled();
+    fireEvent.click(previousButton());
+    expect(onPrevious).not.toHaveBeenCalled();
+    expect(nextButton()).toBeEnabled();
+    fireEvent.click(nextButton());
+    expect(onNext).toHaveBeenCalledTimes(1);
+  });
+
+  it('on the last tip, Next is disabled and does nothing; Previous still works', () => {
+    const { onPrevious, onNext } = setup({ position: 3, count: 3 });
+    expect(nextButton()).toBeDisabled();
+    fireEvent.click(nextButton());
+    expect(onNext).not.toHaveBeenCalled();
+    expect(previousButton()).toBeEnabled();
+    fireEvent.click(previousButton());
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+  });
+
+  it('in the middle, both are enabled', () => {
+    setup({ position: 2, count: 3 });
+    expect(previousButton()).toBeEnabled();
+    expect(nextButton()).toBeEnabled();
+  });
+
+  it('focus still starts on Got it', () => {
+    setup({ position: 1, count: 7 });
+    expect(screen.getByRole('button', { name: 'Got it' })).toHaveFocus();
   });
 });

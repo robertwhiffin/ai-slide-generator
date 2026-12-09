@@ -136,10 +136,16 @@ export function nextTip(tips: Tip[], history: TipHistory): Tip | null {
   return best;
 }
 
-export function recordTipShown(storage: TipStorage, id: string, now: number): void {
+/** Records a tip the user paged to: it joins the history, and the weekly clock is left alone. */
+export function recordTipSeen(storage: TipStorage, id: string, now: number): void {
   const history = parseHistory(storage.getItem(TIP_HISTORY_KEY));
   Object.defineProperty(history, id, { value: now, enumerable: true, writable: true, configurable: true });
   storage.setItem(TIP_HISTORY_KEY, JSON.stringify(history));
+}
+
+/** Records the weekly tip: it joins the history, and the weekly clock restarts from now. */
+export function recordTipShown(storage: TipStorage, id: string, now: number): void {
+  recordTipSeen(storage, id, now);
   storage.setItem(TIP_LAST_SHOWN_KEY, String(now));
 }
 

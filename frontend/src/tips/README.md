@@ -30,6 +30,8 @@ run that test before you push.
 ## Order and ids
 
 - Order means the order the tips were added. New tips are appended.
+- It is also the order people page through when they open **Tips** in the sidebar: tip 1 first,
+  then Previous and Next through the rest.
 - Ids are never reused, even after a tip is deleted.
 
 ## Adding, fixing and retiring tips
