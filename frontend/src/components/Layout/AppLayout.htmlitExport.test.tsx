@@ -2,8 +2,10 @@
  * The html-it deck's Export menu on AppLayout (AppLayout.tsx export props, useDeckExport.handleExportHtmlitPPTX,
  * api.exportHtmlitToGoogleSlides).
  *
- * Contract: on an html-it deck the Export menu offers PowerPoint and Google Slides, each through its own html-it
- * route, and no note. PDF stays in the deck's Print menu. A slides deck keeps its own handlers.
+ * Contract (Morgan, 2026-12-09: one export and one Present, Tellr's): on an html-it deck Tellr's Export menu offers
+ * PowerPoint, PDF, HTML and Google Slides, and no note. PowerPoint and Google Slides go through their html-it routes;
+ * PDF asks the deck to print itself (`{type:'htmlit:host-cmd', cmd:'pdf'}` to the deck frame); HTML downloads the
+ * deck's own deck.html. Present is the page header's only: the deck's bar has none, for an editor or a viewer.
  *
  * Arrange copied from AppLayout.htmlit.test.tsx (the same real AppLayout, api and leaf stubs). The useDeckExport
  * and api mocks gain the html-it handlers as spies.
@@ -12,6 +14,9 @@
  *   - send PowerPoint on an html-it deck to handleExportPPTX  -> "PowerPoint goes to the html-it route" RED.
  *   - send Google Slides to api.exportToGoogleSlides          -> "Google Slides goes to the html-it route" RED.
  *   - keep exportNote on an html-it deck                       -> "no note" RED.
+ *   - send PDF on an html-it deck to handleExportPDF            -> "PDF asks the deck" RED.
+ *   - download anything but deck.html for HTML                   -> "HTML downloads the deck's own file" RED.
+ *   - put a Present button back in the deck's bar                -> "Present is the header's only" RED.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,6 +57,8 @@ const h = vi.hoisted(() => ({
   headerProps: [] as Array<Record<string, unknown>>,
   openPresentationMode: null as unknown as import('vitest').Mock,
   exportHtmlitPPTX: null as unknown as import('vitest').Mock,
+  exportPDF: null as unknown as import('vitest').Mock,
+  saveAsHTML: null as unknown as import('vitest').Mock,
 }));
 
 vi.mock('../../services/api', async (importOriginal) => {
@@ -191,7 +198,8 @@ vi.mock('../../hooks/useImageGenerationOptions', () => ({ useImageGenerationOpti
 vi.mock('../../hooks/useDeckExport', () => ({
   useDeckExport: () => ({
     isExportingPDF: false, isExportingPPTX: false,
-    handleExportPDF: async () => {}, handleExportPPTX: async () => {}, handleSaveAsHTML: () => {},
+    handleExportPDF: async () => h.exportPDF(), handleExportPPTX: async () => {},
+    handleSaveAsHTML: () => h.saveAsHTML(),
     handleExportHtmlitPPTX: (title: string) => h.exportHtmlitPPTX(title),
   }),
 }));
@@ -264,6 +272,8 @@ beforeEach(() => {
   h.headerProps = [];
   h.openPresentationMode = vi.fn();
   h.exportHtmlitPPTX = vi.fn(async () => {});
+  h.exportPDF = vi.fn(async () => {});
+  h.saveAsHTML = vi.fn();
 });
 afterEach(() => {
   cleanup();
@@ -278,14 +288,39 @@ describe('the Export menu on an html-it deck', () => {
     h.slides['sess-a'] = { deck: null, htmlit: block(1) };
   });
 
-  it('offers PowerPoint and Google Slides, with no note and no PDF or HTML action', async () => {
+  it('offers PowerPoint, PDF, HTML and Google Slides, with no note', async () => {
     await mountOn();
     const props = lastHeader();
     expect(typeof props.onExportPPTX).toBe('function');
+    expect(typeof props.onExportPDF).toBe('function');
+    expect(typeof props.onExportHTML).toBe('function');
     expect(typeof props.onExportGoogleSlides).toBe('function');
-    expect(props.onExportPDF).toBeUndefined();
-    expect(props.onExportHTML).toBeUndefined();
     expect(props.exportNote).toBeUndefined();
+  });
+
+  it('PDF asks the deck to print itself, and not the Tellr deck PDF', async () => {
+    await mountOn();
+    const post = vi.spyOn(deckFrame()!.contentWindow!, 'postMessage');
+    await act(async () => { await (lastHeader().onExportPDF as () => Promise<void>)(); });
+    expect(post).toHaveBeenCalledWith({ type: 'htmlit:host-cmd', cmd: 'pdf' }, '*');
+    expect(h.exportPDF).not.toHaveBeenCalled();
+  });
+
+  it("HTML downloads the deck's own file, named for the deck", async () => {
+    await mountOn();
+    const fetchSpy = vi.fn(async () => new Response('<html>deck</html>', { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    const created = vi.fn(() => 'blob:deck');
+    vi.stubGlobal('URL', Object.assign(Object.create(URL), { createObjectURL: created, revokeObjectURL: vi.fn() }));
+    const clicks: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push(this.download);
+    });
+    await act(async () => { await (lastHeader().onExportHTML as () => Promise<void>)(); });
+    expect(fetchSpy).toHaveBeenCalledWith(htmlitFileUrl('sess-a', 'deck.html'));
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(clicks).toEqual(['Churn_story.html']);
+    expect(h.saveAsHTML).not.toHaveBeenCalled();
   });
 
   it('PowerPoint goes to the html-it route, named for the deck, and not to the Tellr deck export', async () => {
@@ -302,9 +337,9 @@ describe('the Export menu on an html-it deck', () => {
   });
 });
 
-// One Present on screen: Tellr's header carries it for an editor, so the deck's toolbar drops its own copy. A viewer's
-// header hides Present (PageHeader shows it only when not viewOnly), so there the deck's toolbar keeps it.
-describe('Present appears once', () => {
+// One Present, Tellr's: the page header carries it, and the deck's bar has none. A viewer's header hides Present
+// (PageHeader shows it only when not viewOnly), as it does on a Tellr slides deck.
+describe("Present is the header's only", () => {
   beforeEach(() => {
     h.slides['sess-a'] = { deck: null, htmlit: block(1) };
   });
@@ -319,9 +354,9 @@ describe('Present appears once', () => {
     expect(deckToolbarPresent()).toBeNull();
   });
 
-  it('a viewer, whose page header hides Present, keeps the deck toolbar Present', async () => {
+  it('a viewer gets no Present in the deck toolbar either, as on a Tellr slides deck', async () => {
     await mountOn('sess-a', { viewOnly: true });
     expect(lastHeader().viewOnly).toBe(true);
-    expect(deckToolbarPresent()).not.toBeNull();
+    expect(deckToolbarPresent()).toBeNull();
   });
 });

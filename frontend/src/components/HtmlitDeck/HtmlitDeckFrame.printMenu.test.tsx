@@ -1,28 +1,23 @@
 /**
- * The html-it deck header's Print menu is PDF only. PowerPoint on an html-it deck is Tellr's Export menu
- * (AppLayout), which reads the deck through its own route, so the frame's Print menu does not carry a second one.
+ * An html-it deck's header bar carries no export and no Present of its own (Morgan, 2026-12-09: one export and one
+ * Present, Tellr's). PowerPoint, PDF, HTML and Google Slides are Tellr's Export menu, and Present is Tellr's page header
+ * (AppLayout), so the deck's bar keeps only the deck's own view controls.
  *
- * Contract: Print opens a menu with one item, PDF, which posts `{type:'htmlit:host-cmd', cmd:'pdf'}` to the frame
- * and closes the menu. No menu item posts `slides`.
+ * Contract: the bar has no Print button, no menu, and no Present button, with or without `onPresent`. The deck's own
+ * Present (its P key, `htmlit:present`) still calls `onPresent` (HtmlitDeckFrame.toolbar.test.tsx).
  *
  * SABOTAGE (for the reviewer):
- *   - restore the PowerPoint item in PrintMenu -> "PDF only" RED.
+ *   - put <PrintMenu> back in the bar     -> "no Print" RED.
+ *   - put the Present BarButton back       -> "no Present" RED.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HtmlitDeckFrame } from './HtmlitDeckFrame';
 
 const INFO = { version: 3, title: 'Churn story', mode: 'demo', updated_at: '2026-12-07T10:00:00Z', kit_version: '0.5.3' };
 
-function mount() {
-  const view = render(<HtmlitDeckFrame sessionId="s1" info={INFO} onPresent={vi.fn()} />);
-  const frame = view.container.querySelector('iframe') as HTMLIFrameElement;
-  const post = vi.spyOn(frame.contentWindow!, 'postMessage');
-  return { ...view, post };
-}
-
-function printButton() {
-  return within(screen.getByRole('toolbar', { name: 'Deck toolbar' })).getByRole('button', { name: 'Print' });
+function bar() {
+  return within(screen.getByRole('toolbar', { name: 'Deck toolbar' }));
 }
 
 afterEach(() => {
@@ -30,20 +25,15 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('the Print menu on an html-it deck', () => {
-  it('offers one item, PDF, and no PowerPoint', () => {
-    mount();
-    fireEvent.click(printButton());
-    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
-    expect(items.map((i) => i.textContent)).toEqual(['PDF']);
+describe("an html-it deck's header bar", () => {
+  it('has no Print button and no menu: exports are Tellr\'s Export menu', () => {
+    render(<HtmlitDeckFrame sessionId="s1" info={INFO} onPresent={vi.fn()} />);
+    expect(bar().queryByRole('button', { name: /Print/ })).toBeNull();
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('PDF posts the pdf command to the frame, and closes the menu', () => {
-    const { post } = mount();
-    fireEvent.click(printButton());
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'PDF' }));
-    expect(post).toHaveBeenLastCalledWith({ type: 'htmlit:host-cmd', cmd: 'pdf' }, '*');
-    expect(screen.queryByRole('menu')).toBeNull();
-    expect(post.mock.calls.some(([msg]) => (msg as { cmd?: string }).cmd === 'slides')).toBe(false);
+  it("has no Present button, even with onPresent: Present is Tellr's page header", () => {
+    render(<HtmlitDeckFrame sessionId="s1" info={INFO} onPresent={vi.fn()} />);
+    expect(bar().queryByRole('button', { name: 'Present' })).toBeNull();
   });
 });
