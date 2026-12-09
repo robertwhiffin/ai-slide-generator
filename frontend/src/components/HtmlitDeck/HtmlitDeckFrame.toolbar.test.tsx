@@ -3,17 +3,17 @@
  * kit patches).
  *
  * Contract:
- *   - The header bar has, in html-it's toolbar order: Theme, Notes, Present, Fit, Print (a menu: PDF, PowerPoint
- *     (.pptx)) and Builds, then the Talk track link. No Edit: Tellr handles no htmlit:edit-request.
+ *   - The header bar has, in html-it's toolbar order: Theme, Notes, Fit and Builds, then the Talk track link. No
+ *     Edit: Tellr handles no htmlit:edit-request. No Print and no Present (Morgan, 2026-12-09: one export and one
+ *     Present, Tellr's): exports are Tellr's Export menu and Present is Tellr's page header
+ *     (HtmlitDeckFrame.printMenu.test.tsx, AppLayout.htmlitExport.test.tsx).
  *   - When the frame loads, Tellr asks the deck for its state: `{type:'htmlit:host-cmd', cmd:'state'}` to '*'.
- *   - Theme, Notes, Print's two items post `{type:'htmlit:host-cmd', cmd}` (cmd theme, notes, pdf, slides) to the
- *     frame's window with targetOrigin '*' (the frame's origin is opaque). Builds posts `{cmd:'builds', value}` with
- *     the opposite of the reported state. Nothing else rides along.
- *   - Present calls `onPresent` (AppLayout's Present, the same path as the page header's Present). No onPresent, no
- *     Present button.
+ *   - Theme and Notes post `{type:'htmlit:host-cmd', cmd}` (cmd theme, notes) to the frame's window with targetOrigin
+ *     '*' (the frame's origin is opaque). Builds posts `{cmd:'builds', value}` with the opposite of the reported
+ *     state. Nothing else rides along.
  *   - Fit puts the deck's frame full screen from Tellr (the frame cannot: a click in Tellr is not a click in the
  *     frame), and leaves full screen when the frame already is.
- *   - `htmlit:host-state` from the frame's window sets the pressed states: Theme (dark), Notes, Present, Builds (and
+ *   - `htmlit:host-state` from the frame's window sets the pressed states: Theme (dark), Notes, Builds (and
  *     its label: Builds on / Builds off). Fit is pressed while the frame is full screen. A host-state from any other
  *     window is ignored, and a field that is not a boolean is ignored.
  *   - `htmlit:present` from the frame's window (the deck's own Present) calls onPresent; from any other window it
@@ -62,7 +62,7 @@ describe('the deck toolbar in the header', () => {
     const names = within(bar())
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label') || b.textContent?.trim());
-    expect(names).toEqual(['Theme', 'Notes', 'Present', 'Fit', 'Print', 'Builds on']);
+    expect(names).toEqual(['Theme', 'Notes', 'Fit', 'Builds on']);
     expect(within(bar()).queryByRole('button', { name: /edit/i })).toBeNull();
     const header = screen.getByTestId('htmlit-deck').firstElementChild as HTMLElement;
     const order = [...header.querySelectorAll('button, a')].map((el) => el.textContent?.trim());
@@ -95,41 +95,14 @@ describe('the deck toolbar in the header', () => {
     expect(post).toHaveBeenLastCalledWith({ type: 'htmlit:host-cmd', cmd: 'builds', value: true }, '*');
   });
 
-  it('Print opens a menu of PDF and PowerPoint (.pptx); each item posts its command and closes the menu', () => {
-    const { post } = mount();
-    expect(screen.queryByRole('menu')).toBeNull();
-    fireEvent.click(button('Print'));
-    expect(button('Print').getAttribute('aria-expanded')).toBe('true');
-    const items = within(screen.getByRole('menu')).getAllByRole('menuitem');
-    expect(items.map((i) => i.textContent)).toEqual(['PDF', 'PowerPoint (.pptx)']);
-    fireEvent.click(items[0]);
-    expect(post).toHaveBeenLastCalledWith({ type: 'htmlit:host-cmd', cmd: 'pdf' }, '*');
-    expect(screen.queryByRole('menu')).toBeNull();
-
-    fireEvent.click(button('Print'));
-    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'PowerPoint (.pptx)' }));
-    expect(post).toHaveBeenLastCalledWith({ type: 'htmlit:host-cmd', cmd: 'slides' }, '*');
-    expect(post).toHaveBeenCalledTimes(2);
-  });
-
-  it('Print closes on Escape and on a click elsewhere', () => {
+  // Print's PDF moved to Tellr's Export menu, which posts the same pdf command to the frame
+  // (AppLayout.htmlitExport.test.tsx "PDF asks the deck"); the bar has no Print and no menu
+  // (HtmlitDeckFrame.printMenu.test.tsx). Present moved to Tellr's page header: the bar has none, with or without
+  // onPresent (below, and HtmlitDeckFrame.printMenu.test.tsx), and the deck's own Present still calls it (below).
+  it('has no Present button, with or without onPresent', () => {
     mount();
-    fireEvent.click(button('Print'));
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    expect(screen.queryByRole('menu')).toBeNull();
-    fireEvent.click(button('Print'));
-    fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
-  it("Present calls Tellr's Present and posts nothing to the deck", () => {
-    const { post, onPresent } = mount();
-    fireEvent.click(button('Present'));
-    expect(onPresent).toHaveBeenCalledTimes(1);
-    expect(post).not.toHaveBeenCalled();
-  });
-
-  it('has no Present button without onPresent', () => {
+    expect(within(bar()).queryByRole('button', { name: 'Present' })).toBeNull();
+    document.body.innerHTML = '';
     render(<HtmlitDeckFrame sessionId="s1" info={INFO} />);
     expect(within(bar()).queryByRole('button', { name: 'Present' })).toBeNull();
   });
@@ -160,24 +133,22 @@ describe('the deck toolbar in the header', () => {
 describe('the bar reflects the deck', () => {
   it('starts with nothing pressed and Builds on', () => {
     mount();
-    for (const name of ['Theme', 'Notes', 'Present', 'Fit']) {
+    for (const name of ['Theme', 'Notes', 'Fit']) {
       expect(button(name).getAttribute('aria-pressed')).toBe('false');
     }
     expect(button('Builds on').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it("shows the deck's reported state: dark theme, notes, presenter open, builds off", () => {
+  it("shows the deck's reported state: dark theme, notes, builds off", () => {
     const { frame } = mount();
     hostState(frame.contentWindow, { theme: 'dark', notes: true, present: true, builds: false, edit: true });
     expect(button('Theme').getAttribute('aria-pressed')).toBe('true');
     expect(button('Notes').getAttribute('aria-pressed')).toBe('true');
-    expect(button('Present').getAttribute('aria-pressed')).toBe('true');
     expect(button('Builds off').getAttribute('aria-pressed')).toBe('false');
 
     hostState(frame.contentWindow, { theme: 'warm', notes: false, present: false, builds: true });
     expect(button('Theme').getAttribute('aria-pressed')).toBe('false');
     expect(button('Notes').getAttribute('aria-pressed')).toBe('false');
-    expect(button('Present').getAttribute('aria-pressed')).toBe('false');
     expect(button('Builds on').getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -198,7 +169,6 @@ describe('the bar reflects the deck', () => {
     hostState(frame.contentWindow, { theme: 42, notes: 'yes', present: 1, builds: 'off' });
     expect(button('Theme').getAttribute('aria-pressed')).toBe('false');
     expect(button('Notes').getAttribute('aria-pressed')).toBe('false');
-    expect(button('Present').getAttribute('aria-pressed')).toBe('false');
     expect(button('Builds on').getAttribute('aria-pressed')).toBe('true');
   });
 
