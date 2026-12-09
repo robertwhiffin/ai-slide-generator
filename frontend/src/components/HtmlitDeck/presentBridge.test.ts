@@ -22,7 +22,6 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  HTMLIT_EXPORT_LINES,
   HTMLIT_FRAME_NAME,
   HTMLIT_FRAME_SANDBOX,
   openHtmlitPresenter,
@@ -79,13 +78,6 @@ describe('the frame constants', () => {
     );
     expect(HTMLIT_FRAME_SANDBOX).not.toContain('allow-same-origin');
     expect(HTMLIT_FRAME_SANDBOX).not.toContain('allow-forms');
-  });
-
-  it('carries the two Export menu lines', () => {
-    expect([...HTMLIT_EXPORT_LINES]).toEqual([
-      'Export this deck from its Print menu: PowerPoint or PDF.',
-      'For Google Slides, download the PowerPoint file, then open it in Google Slides.',
-    ]);
   });
 });
 
