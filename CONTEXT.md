@@ -94,6 +94,10 @@ _Avoid_: Blank slide
 A slide a person inserts by hand. Its HTML is the deck's own frame: the most common root-to-`.slide` wrapper chain among the deck's slides, with only `class`, `data-label` and `style` kept and no content (the bare `<div class="slide"></div>` when no slide offers a usable frame). Its spec entry has no purpose and no brief. The architect fills it when asked; no turn builds, re-reviews or re-describes it otherwise.
 _Avoid_: Pending Slide, empty slide
 
+**Deck Spec**:
+The definition of a presentation (`DeckSpec`), written by the architect: audience, purpose, argument, call to action, narrative arc, design contract, resolved data, deck style and one slide spec per slide. It is meant to be complete: another agent given only the spec should build a similar presentation. Every slide is built from it. People read it in the Spec view and change it only through the conversation. Legacy-mode and older decks have none.
+_Avoid_: Plan, outline
+
 **Deck style**:
 The architect-authored CSS and component catalogue that gives a deck its own look on top of the brand (`DeckSpec.deck_style`). Its classes all start `dk-`. It is sanitised before it is saved, sits after the template in `deck.css`, and is handed to builders, fixers and reviewers. It adds pieces (code block, badge, callout) and never restyles the brand's tokens, fonts or template classes. An older deck has none.
 _Avoid_: Theme, house style

@@ -37,8 +37,8 @@
   },
   {
     "id": "deck-spec",
-    "title": "You can see the plan behind your deck",
-    "body": "Click Spec above your slides to see the plan Tellr builds from, then ask in the chat to change it.",
+    "title": "You can see the full definition of your deck",
+    "body": "Click Spec to see your deck's full definition, enough for another agent to build a similar deck; ask in the chat to change it.",
     "screenshot": true
   }
 ]
