@@ -24,22 +24,24 @@ python3 -I scripts/html_it_kit_patches/<patch>.py src/vendor/html_it
 | `single_file_presenter.py` | `examples/demo-package/DEMO_DECK.html` | Adds `var TELLR_PRESENTER_B64` (a placeholder in the deck Tellr serves) and a head swap: opened at `#presenter&htmlit=<token>` (not as an `?embed=1` preview), the file replaces itself with the base64 presenter page, so a saved deck is one file with its presenter inside. Tellr's own deck never swaps. |
 | `single_file_present_open.py` | `examples/demo-package/DEMO_DECK.html` | With no `data-notes-url` and a base64 presenter, the deck's Present opens this same file at `#presenter&htmlit=<token>`; otherwise it opens the same address as before. |
 | `host_nav.py` | `examples/demo-package/DEMO_DECK.html` | Before html-it's `goBuild`, a self-contained block: the host's `{cmd:'page', value:1|-1}` moves one topic and `{cmd:'goto', id}` shows the topic with that `data-slide-id` (an unknown id changes nothing). A wheel over the deck is posted to the host as `{type:'htmlit:wheel', version:1, deltaY}` (not over the notes, the detail or edit panels, or text being typed or edited); Tellr pages one topic per gesture. Posts only after the host's `state`, only when framed on http(s), never from `?embed=1`. |
+| `builds_toggle.py` | `examples/demo-package/DEMO_DECK.html` | Before html-it's `followPresenter`, a self-contained block: the linked presenter's `{type:'htmlit:cmd', cmd:'builds', value:true|false, token}` calls html-it's `setBuilds` (only for a deck that has builds, checked with `originOk` and the presenter's link token, never in a `?embed=1` preview). Every presenter sync also carries `builds` and `hasBuilds`. On the host's `state` ask the deck posts `{type:'htmlit:host-builds', version:1, has}` once, so Tellr can hide its Builds button on a deck with no builds. |
+| `presenter_builds.py` | `template-present-notes.html` | After html-it's Topic notes listener, adds a `#buildsBtn` (`Builds on` or `Builds off`, `aria-pressed`), hidden until a sync says `hasBuilds === true`. It wraps `render`, so it follows only accepted syncs. A click posts html-it's own `htmlit:cmd` `builds` command, with the link token, to the deck. No key binding. |
 
 Why the toolbar patch: html-it's own toolbar fades out 4 seconds after load and comes back only on hover, so people
 miss it.
 
 Security: every deck command is heard only from `window.parent`, only from the deck's own web origin, and only for a
-known command name. The deck reads nothing from the message but that name, except `builds`, which keeps its true or
+known command name. The presenter's `builds` command is heard under html-it's own presenter rules (`originOk`, the link token, never a preview, a true or false value, and only for a deck with builds). The deck reads nothing from the message but that name, except `builds`, which keeps its true or
 false value, `line` (a string id and text), `page` (exactly 1 or -1) and `goto` (a string id, only compared). The deck
-posts its state, `htmlit:present` and `htmlit:wheel` only to the deck's own web origin, as 0.5.3 does. Tellr
+posts its state, `htmlit:present`, `htmlit:wheel` and `htmlit:host-builds` only to the deck's own web origin, as 0.5.3 does. Tellr
 checks the source of every message: the deck's frame for the state and `htmlit:present`, and the presenter window it
 opened for `htmlit:host-back`.
 
 Order: `host_toolbar.py`, then `present_via_host.py` (both patch the deck's host block, on separate lines), then
-`presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages). Then `single_file_presenter.py` and `single_file_present_open.py` (both patch the deck's head and Present handler, on separate passages). Then `host_nav.py` (before `goBuild`, on its own passage).
+`presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages). Then `single_file_presenter.py` and `single_file_present_open.py` (both patch the deck's head and Present handler, on separate passages). Then `host_nav.py` (before `goBuild`, on its own passage). Then `builds_toggle.py` (before `followPresenter`, on its own passage) and `presenter_builds.py` (after the presenter's Topic notes listener, on its own passage).
 
 Delete a patch and its line in `scripts/sync_html_it_kit.sh` once a synced html-it release carries the change.
 `host_toolbar.py` is html-it next-release tally item 53. `present_via_host.py` and `presenter_link.py` are item 52. The line editing in `host_toolbar.py` and `presenter_line_edit.py` comes out once html-it ships per-line ids and an override map (the notes-editing review's H1, H2 and H5).
 When all three are gone, delete this folder. Tests: `tests/unit/test_htmlit_kit_patches.py`,
-`tests/unit/test_htmlit_host_toolbar_browser.py`, `tests/unit/test_htmlit_host_nav_browser.py`,
+`tests/unit/test_htmlit_host_toolbar_browser.py`, `tests/unit/test_htmlit_host_nav_browser.py`, `tests/unit/test_htmlit_builds_toggle_browser.py`,
 `tests/unit/test_htmlit_lines_kit.py` and `tests/unit/test_htmlit_lines_browser.py`.

@@ -2497,6 +2497,30 @@ That next step is a one-day AI transformation workshop to map your highest-value
   // handler sets it only at the click, so a presenter that closed, or one a host page opened, would leave it wrong. The
   // check runs only while a presenter window exists, so a deck nobody presents runs no timer.
   var followTimer = null;
+  /* tellr:builds_toggle */
+  // Builds from the presenter, and whether the deck has them. Heard and posted as host_toolbar.py's commands are.
+  function deckHasBuilds(){ return !!btnBuilds && maxBuild.some(function(m){ return m >= 0; }); }
+  window.addEventListener('message', function(ev){
+    var d = ev.data;
+    if(!originOk(ev) || document.documentElement.classList.contains('embed') || !ev.source) return;
+    if(!d || typeof d !== 'object' || d.type !== 'htmlit:cmd' || d.cmd !== 'builds') return;
+    if(d.token !== LINK_TOKEN || typeof d.value !== 'boolean' || !deckHasBuilds()) return;
+    setBuilds(d.value);
+  });
+  var htmlitBuildsPayload = presenterPayload;
+  presenterPayload = function(){
+    var p = htmlitBuildsPayload();
+    var extra = {builds:!BUILDS_OFF, hasBuilds:deckHasBuilds()};
+    Object.keys(extra).forEach(function(k){ p[k] = extra[k]; });
+    return p;
+  };
+  window.addEventListener('message', function(ev){
+    var d = ev.data;
+    if(ev.source !== window.parent || ev.origin !== location.origin) return;
+    if(!d || typeof d !== 'object' || d.type !== 'htmlit:host-cmd' || d.cmd !== 'state') return;
+    if(window.parent === window || document.documentElement.classList.contains('embed') || !/^https?:$/.test(location.protocol)) return;
+    try{ window.parent.postMessage({type:'htmlit:host-builds', version:1, has:deckHasBuilds()}, location.origin); }catch(e){}
+  });
   function followPresenter(){
     var b = document.getElementById('btnPresent');
     if(!b || followTimer) return;
