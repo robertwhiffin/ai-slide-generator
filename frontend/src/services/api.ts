@@ -44,7 +44,7 @@ export interface HtmlitDeckInfo {
 /** A file of a session's html-it deck, served sandboxed by the backend. */
 export function htmlitFileUrl(
   sessionId: string,
-  file: 'deck.html' | 'deck_presenter.html' | 'runbook.html',
+  file: 'deck.html' | 'deck_presenter.html' | 'runbook.html' | 'deck_single_file.html',
 ): string {
   return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/${file}`;
 }

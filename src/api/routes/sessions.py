@@ -1174,10 +1174,11 @@ _FALLBACK_PAGE = (
 
 @router.get("/{session_id}/htmlit/{file_name}", response_class=HTMLResponse)
 async def get_htmlit_file(session_id: str, file_name: str):
-    """One built file of the session's html-it deck: the deck, its presenter, or its runbook.
+    """One built file of the session's html-it deck: the deck, its presenter, its runbook, or the single file.
 
-    The three share this folder path, so the deck opens its presenter by the
-    relative name html-it wrote into ``data-notes-url``. The response carries
+    The first three share this folder path, so the deck opens its presenter by the
+    relative name html-it wrote into ``data-notes-url``. The single file is the
+    deck with its presenter inside, which Save as HTML downloads. The response carries
     ``HTMLIT_DECK_MARKER``, and ``SecurityHeadersMiddleware`` swaps in the
     sandboxed html-it policy and drops the marker. An unknown name is refused
     before any permission check or story read. A failed story read answers 503
