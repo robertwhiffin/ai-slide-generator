@@ -295,6 +295,26 @@ def test_page_and_goto_are_heard_only_from_the_parent_with_their_own_typed_field
     assert _topic(deck) == (1, topics[1].id, topics[1].id)
 
 
+def test_a_same_origin_window_that_is_not_the_parent_is_not_heard(server, context, frame_query):
+    """The deck's own window posting to itself has an opaque origin, so the origin check alone refuses it. A sibling
+    frame on the host's origin passes the origin check: only the source check refuses its commands."""
+    topics = htmlit_deck.topics(STORY)
+    page, deck = _host(server, context)
+    assert _topic(deck)[0] == 0
+    page.evaluate(
+        "(id) => { var s = document.createElement('iframe'); s.id = 'mk-sibling'; document.body.appendChild(s);"
+        " var w = s.contentWindow; w.__goto = id; var sc = w.document.createElement('script');"
+        " sc.textContent = \"var d = parent.document.querySelector('iframe[name=" + FRAME_NAME + "]')"
+        ".contentWindow; d.postMessage({type: 'htmlit:host-cmd', cmd: 'page', value: 1}, '*');"
+        " d.postMessage({type: 'htmlit:host-cmd', cmd: 'goto', id: window.__goto}, '*'); window.__posted = true;\";"
+        " w.document.body.appendChild(sc); return w.__posted === true; }",
+        topics[2].id,
+    )
+    assert page.evaluate("document.getElementById('mk-sibling').contentWindow.__posted") is True
+    _round_trip(page)
+    assert _topic(deck) == (0, topics[0].id, topics[0].id)
+
+
 # --- the wheel ---------------------------------------------------------------------------
 
 
