@@ -365,7 +365,7 @@ describe('reopening an html-it deck (slides-less deck row plus an htmlit block)'
     // The discrimination is live: AppLayout's re-read of sess-a was made and is still unanswered.
     expect(h.pending.filter((p) => p.id === 'sess-a').length, "AppLayout's re-read of sess-a is pending").toBeGreaterThan(0);
     expect(frame, 'no html-it frame after the restore').not.toBeNull();
-    expect(frame!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1`);
+    expect(frame!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1&builds=off`);
     expect(screen.queryByTestId('viewer-stub')).toBeNull();
     expectAlive();
   });
@@ -411,7 +411,7 @@ describe('reopening an html-it deck (slides-less deck row plus an htmlit block)'
     await reopen();
     expect(deckFrame()).not.toBeNull();
     await releasePending({ deck: SLIDELESS_DECK, htmlit: block(1) });
-    expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1`);
+    expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1&builds=off`);
     expect(screen.queryByTestId('viewer-stub')).toBeNull();
     expectAlive();
   });
