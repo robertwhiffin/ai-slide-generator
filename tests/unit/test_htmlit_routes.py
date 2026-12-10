@@ -314,13 +314,15 @@ def test_every_file_keeps_nosniff_and_hsts_and_never_shows_the_marker(app_client
 
 
 def test_each_file_is_its_own_build_of_the_stored_story(app_client):
-    """The bodies are html-it's builds of the stored story, each file its own."""
+    """The bodies are html-it's builds of the stored story, each file its own. The fourth is the single file
+    Save as HTML downloads (Requirement 1, 2026-12-09)."""
     app_client.store(POV)
     bodies = {name: app_client.get_file(name).text for name in htmlit_deck.FILES}
     for name, body in bodies.items():
         assert body == htmlit_deck.render(POV, name), name
-    assert len(set(bodies.values())) == 3
+    assert len(set(bodies.values())) == 4
     assert POV["title"] in bodies["deck.html"]
+    assert bodies["deck_single_file.html"] == htmlit_deck.render(POV, htmlit_deck.SINGLE_FILE_NAME)
 
 
 def test_the_file_follows_the_latest_story(app_client):
