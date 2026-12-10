@@ -338,6 +338,16 @@ def _topic_document(deck_html: str, tid: str) -> str:
     return deck_html[:at] + "<head>" + head + deck_html[at + len("<head>"):]
 
 
+def topic_preview(story: dict, topic_id: str) -> str:
+    """The deck opened on one topic settled, chrome hidden at 1280x720: a ribbon thumbnail's page.
+
+    Raises ValueError for a topic the deck lacks, or for a story the kit rejects."""
+    deck_html = render(story, "deck.html")
+    if not _TOPIC_ID.match(topic_id) or topic_id not in {t.id for t in topics_from_deck(deck_html)}:
+        raise ValueError(f"the deck has no topic {topic_id[:80]!r}")
+    return _topic_document(deck_html, topic_id)
+
+
 def export_documents(story: Any) -> List[Dict[str, str]]:
     """One ``{"html", "notes"}`` per topic of a story, the shape ``build_pptx_huashu`` takes. Each ``html`` is the
     deck opened on that topic settled (:func:`_topic_document`); ``notes`` is what the presenter reads for it,
