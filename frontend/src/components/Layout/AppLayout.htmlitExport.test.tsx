@@ -5,7 +5,8 @@
  * Contract (Morgan, 2026-12-09: one export and one Present, Tellr's): on an html-it deck Tellr's Export menu offers
  * PowerPoint, PDF, HTML and Google Slides, and no note. PowerPoint and Google Slides go through their html-it routes;
  * PDF asks the deck to print itself (`{type:'htmlit:host-cmd', cmd:'pdf'}` to the deck frame); HTML downloads the
- * deck's own deck.html. Present is the page header's only: the deck's bar has none, for an editor or a viewer.
+ * deck's single file, deck_single_file.html, which carries its presenter inside (Requirement 1, 2026-12-09).
+ * Present is the page header's only: the deck's bar has none, for an editor or a viewer.
  *
  * Arrange copied from AppLayout.htmlit.test.tsx (the same real AppLayout, api and leaf stubs). The useDeckExport
  * and api mocks gain the html-it handlers as spies.
@@ -15,7 +16,7 @@
  *   - send Google Slides to api.exportToGoogleSlides          -> "Google Slides goes to the html-it route" RED.
  *   - keep exportNote on an html-it deck                       -> "no note" RED.
  *   - send PDF on an html-it deck to handleExportPDF            -> "PDF asks the deck" RED.
- *   - download anything but deck.html for HTML                   -> "HTML downloads the deck's own file" RED.
+ *   - download anything but deck_single_file.html for HTML       -> "HTML downloads the deck's own file" RED.
  *   - put a Present button back in the deck's bar                -> "Present is the header's only" RED.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -317,7 +318,9 @@ describe('the Export menu on an html-it deck', () => {
       clicks.push(this.download);
     });
     await act(async () => { await (lastHeader().onExportHTML as () => Promise<void>)(); });
-    expect(fetchSpy).toHaveBeenCalledWith(htmlitFileUrl('sess-a', 'deck.html'));
+    // The single file, with the presenter inside, so the download's Present works from file:// (Requirement 1).
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(htmlitFileUrl('sess-a', 'deck_single_file.html'));
     expect(created).toHaveBeenCalledTimes(1);
     expect(clicks).toEqual(['Churn_story.html']);
     expect(h.saveAsHTML).not.toHaveBeenCalled();
