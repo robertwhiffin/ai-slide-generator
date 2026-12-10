@@ -1295,3 +1295,85 @@ def test_a_story_that_fails_twice_fails_the_queued_turn_with_html_it_s_message(e
     assert "only https: and http: links" in result.request_row.error_message
     assert htmlit_deck.load(result.session_id) is None
     assert result.session_slide_rows == 0
+
+
+# ---------------------------------------------------------------------------
+# Task 5: a turn keeps every person edit (htmlit_deck.keep_person_edits)
+# ---------------------------------------------------------------------------
+
+_MY_LINES = {"title/settled": "Mine.", "close/notes": "Also mine."}
+_MY_TEXT = {"title/t0": "My own words."}
+
+
+def _with_deck(story: dict, **deck_keys) -> dict:
+    out = copy.deepcopy(story)
+    out.setdefault("deck", {}).update(copy.deepcopy(deck_keys))
+    return out
+
+
+def test_a_turn_keeps_a_stored_second_person_edit_over_the_model_s(writer_env, monkeypatch):
+    """With ``text`` as a person-edit key, a stored ``deck.text`` survives a revise turn whose model writes its
+    own: ``keep_lines`` alone would let the model's value through."""
+    monkeypatch.setattr(htmlit_deck, "PERSON_EDIT_KEYS", ("lines", "text"))
+    writer_env.store(_with_deck(POV, lines=_MY_LINES, text=_MY_TEXT))
+    revised = _with_deck(dict(copy.deepcopy(POV), title="MK-REVISED"), text={"title/t0": "The model's words."})
+    run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
+    stored = htmlit_deck.load(run.session_id)
+    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    expected["deck"]["text"] = _MY_TEXT
+    expected["deck"]["lines"] = _MY_LINES
+    assert stored["version"] == 2 and stored["story"] == expected
+
+
+def test_a_turn_puts_back_a_stored_second_person_edit_the_model_left_out(writer_env, monkeypatch):
+    monkeypatch.setattr(htmlit_deck, "PERSON_EDIT_KEYS", ("lines", "text"))
+    writer_env.store(_with_deck(POV, text=_MY_TEXT))
+    revised = dict(copy.deepcopy(POV), title="MK-REVISED")
+    run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    stored = htmlit_deck.load(run.session_id)
+    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    expected["deck"]["text"] = _MY_TEXT
+    assert stored["story"] == expected
+
+
+def test_a_turn_drops_a_second_person_edit_the_model_wrote_itself(writer_env, monkeypatch):
+    monkeypatch.setattr(htmlit_deck, "PERSON_EDIT_KEYS", ("lines", "text"))
+    writer_env.store(POV)
+    revised = _with_deck(dict(copy.deepcopy(POV), title="MK-REVISED"), text={"title/t0": "The model's words."})
+    run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    stored = htmlit_deck.load(run.session_id)
+    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    del expected["deck"]["text"]
+    assert stored["story"] == expected
+
+
+def test_a_pasted_story_keeps_its_own_second_person_edit_when_none_is_stored(writer_env, monkeypatch):
+    monkeypatch.setattr(htmlit_deck, "PERSON_EDIT_KEYS", ("lines", "text"))
+    pasted = _with_deck(POV, text={"title/t0": "Pasted words."})
+    run = writer_env.run(
+        answers=[],
+        intent="build",
+        user_request="```json\n" + json.dumps(pasted) + "\n```",
+        deck_spec=None,
+    )
+    assert run.model_calls == 0
+    assert htmlit_deck.load(run.session_id)["story"] == pasted
+
+
+def test_a_model_story_with_no_deck_keeps_the_stored_lines(writer_env):
+    """Correction 13: ``deck`` is optional in the schema, and a model story without one must not drop a person's
+    stored ``deck.lines``."""
+    writer_env.store(_with_deck(POV, lines=_MY_LINES))
+    no_deck = copy.deepcopy(POV)
+    no_deck.pop("deck")
+    no_deck["title"] = "MK-NO-DECK"
+    # The story without a deck has whole-slide gaps, so the node retries once; both answers are the same.
+    run = writer_env.run(
+        answers=[{"story": copy.deepcopy(no_deck)}, {"story": copy.deepcopy(no_deck)}], intent="edit"
+    )
+    assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
+    stored = htmlit_deck.load(run.session_id)
+    expected = htmlit_deck.with_product_docs(copy.deepcopy(no_deck))
+    expected["deck"] = {"lines": _MY_LINES}
+    assert stored["version"] == 2 and stored["story"] == expected
