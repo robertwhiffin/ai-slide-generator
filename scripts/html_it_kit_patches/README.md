@@ -1,6 +1,6 @@
 # Local patches to the vendored html-it kit
 
-Tellr vendors html-it 0.5.3 in `src/vendor/html_it/`. These four patches change two of its files so that Tellr's deck
+Tellr vendors html-it 0.5.3 in `src/vendor/html_it/`. These patches change two of its files so that Tellr's deck
 header runs the deck's toolbar, the presenter's "deck: linked" pill takes you back to Tellr, and a person's own Read
 aloud lines and notes show in the deck and can be edited from Tellr and from the presenter. Morgan
 approved them for the html-it default-deck pull request (2026-12-07). They are ported from Enrich's patches of the
@@ -23,6 +23,7 @@ python3 -I scripts/html_it_kit_patches/<patch>.py src/vendor/html_it
 | `presenter_line_edit.py` | `template-present-notes.html` | Opened by Tellr with `home=`, the presenter asks its opener `htmlit:line-edit-ask` on the `home=` page's origin; on Tellr's `htmlit:line-edit-ok` (only for someone who can edit) it shows an Edit control on Read aloud and on the background notes. Save posts `{type:'htmlit:line-edit', id, text}` to its opener on the `home=` page's origin, and takes Tellr's `htmlit:line-saved` answer only from that window and origin. |
 | `single_file_presenter.py` | `examples/demo-package/DEMO_DECK.html` | Adds `var TELLR_PRESENTER_B64` (a placeholder in the deck Tellr serves) and a head swap: opened at `#presenter&htmlit=<token>` (not as an `?embed=1` preview), the file replaces itself with the base64 presenter page, so a saved deck is one file with its presenter inside. Tellr's own deck never swaps. |
 | `single_file_present_open.py` | `examples/demo-package/DEMO_DECK.html` | With no `data-notes-url` and a base64 presenter, the deck's Present opens this same file at `#presenter&htmlit=<token>`; otherwise it opens the same address as before. |
+| `host_nav.py` | `examples/demo-package/DEMO_DECK.html` | Before html-it's `goBuild`, a self-contained block: the host's `{cmd:'page', value:1|-1}` moves one topic and `{cmd:'goto', id}` shows the topic with that `data-slide-id` (an unknown id changes nothing). A wheel over the deck is posted to the host as `{type:'htmlit:wheel', version:1, deltaY}` (not over the notes, the detail or edit panels, or text being typed or edited); Tellr pages one topic per gesture. Posts only after the host's `state`, only when framed on http(s), never from `?embed=1`. |
 
 Why the toolbar patch: html-it's own toolbar fades out 4 seconds after load and comes back only on hover, so people
 miss it.
@@ -34,7 +35,7 @@ checks the source of every message: the deck's frame for the state and `htmlit:p
 opened for `htmlit:host-back`.
 
 Order: `host_toolbar.py`, then `present_via_host.py` (both patch the deck's host block, on separate lines), then
-`presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages). Then `single_file_presenter.py` and `single_file_present_open.py` (both patch the deck's head and Present handler, on separate passages).
+`presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages). Then `single_file_presenter.py` and `single_file_present_open.py` (both patch the deck's head and Present handler, on separate passages). Then `host_nav.py` (before `goBuild`, on its own passage).
 
 Delete a patch and its line in `scripts/sync_html_it_kit.sh` once a synced html-it release carries the change.
 `host_toolbar.py` is html-it next-release tally item 53. `present_via_host.py` and `presenter_link.py` are item 52. The line editing in `host_toolbar.py` and `presenter_line_edit.py` comes out once html-it ships per-line ids and an override map (the notes-editing review's H1, H2 and H5).

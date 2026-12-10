@@ -2,7 +2,7 @@
 
 These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr
 (`src/services/htmlit_deck.py`). They are copied from html-it unchanged, except for Tellr's local
-patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py), which
+patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py), which
 change `examples/demo-package/DEMO_DECK.html` and `template-present-notes.html`. The checksums below are
 taken after the patches. Do not edit these files here: change html-it or a patch, then run
 `scripts/sync_html_it_kit.sh <html-it root>`.
@@ -27,6 +27,6 @@ taken after the patches. Do not edit these files here: change html-it or a patch
 | `DEMO_PACKAGE.md` | `18b11199a05e451ea2e9d4e67e4d7f34e47199c902b7216ea036e06974371861` |
 | `template-present-notes.html` | `3ff7c65f25d4b889bb680cc714424846a5c018049856df067f0f2265e319d597` |
 | `template-reading-doc.html` | `5641fafab774eb3e7c9619d5b8ac0f29ded78abfdb32ac690927420eab7fb389` |
-| `examples/demo-package/DEMO_DECK.html` | `c9680194d97f008c93e5451469704a7097f96221a4840639baaae8e6a4b50d6d` |
+| `examples/demo-package/DEMO_DECK.html` | `78d33c6892ee4dc32826e820f9b2dcf5e4b7d430b7a6ce7f6ad2be70542ff82e` |
 | `examples/demo-package/demo_story.json` | `236f248460cddc06d70b236f1b97feb5853ef849eb96256ffc90baf41227fdba` |
 | `examples/pov-package/pov_story.json` | `7d334f616b2741a3e9ba1a136956feb5d5368ce7265b3de04a6828fa06bb1c48` |
