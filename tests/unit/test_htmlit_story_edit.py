@@ -674,3 +674,29 @@ def test_put_a_story_that_is_not_an_object_is_a_422(app_client):
         r = _put(app, story, expected_version=v1)
         assert r.status_code == 422, (story, r.text)
     assert _everything(app) == before
+
+
+@pytest.mark.parametrize("raised, expected", [
+    # A list of reasons: at most eight, each cut to MAX_ERROR_CHARS.
+    (ValueError([f"reason {i}: " + "y" * 400 for i in range(10)]),
+     [(f"reason {i}: " + "y" * 400)[:300] for i in range(8)]),
+    # A refusal whose argument is not a list answers one reason, the error's text.
+    (ValueError("The deck could not be built with that story."), ["The deck could not be built with that story."]),
+], ids=["long-reasons", "plain-message"])
+def test_put_shapes_any_refusal_as_at_most_eight_capped_reasons(app_client, monkeypatch, raised, expected):
+    """Review addition: the route's own per-reason cap and its ``[str(e)]`` fallback, which ``check_story``'s
+    already-short errors never reach."""
+    app = app_client
+    v1 = app.store_via_save_story(DEMO)
+    assert htmlit_deck.MAX_ERROR_CHARS == 300
+
+    def _refuse(*args, **kwargs):
+        raise raised
+
+    monkeypatch.setattr(htmlit_deck, "save_story_edit", _refuse)
+    r = _put(app, copy.deepcopy(DEMO), expected_version=v1)
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"] == expected
+    manager = get_session_manager()
+    assert manager.acquire_session_lock(app.sid) is True, "the lock is released after a refusal"
+    manager.release_session_lock(app.sid)
