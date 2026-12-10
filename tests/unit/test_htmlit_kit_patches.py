@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -54,6 +55,8 @@ def _patch_module(name):
 # Save as HTML is one file with the presenter inside (plan Task 1): the head swap, and Present opening this same file.
 single_file_presenter = _patch_module("single_file_presenter")
 single_file_present_open = _patch_module("single_file_present_open")
+# The wheel pages the deck (plan Task 3, Robert point 1a): the host's page and goto commands, and htmlit:wheel.
+host_nav = _patch_module("host_nav")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -62,10 +65,11 @@ PATCHES = [
     pytest.param(presenter_line_edit, PRESENTER, id="presenter_line_edit"),
     pytest.param(single_file_presenter, DECK, id="single_file_presenter"),
     pytest.param(single_file_present_open, DECK, id="single_file_present_open"),
+    pytest.param(host_nav, DECK, id="host_nav"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
-         single_file_present_open)
+         single_file_present_open, host_nav)
 
 
 def _upstream(rel: str) -> str:
@@ -149,8 +153,9 @@ def test_the_two_deck_patches_touch_separate_passages(kit_copy):
     """Every deck patch anchors on html-it's own text, once, and their passages never overlap, so any one can be
     removed alone and any order gives the same file. (Named for the first two; it now covers every deck patch.)"""
     deck_patches = _deck_patches()
-    assert {host_toolbar, present_via_host} <= set(deck_patches)
-    assert len(deck_patches) >= 4
+    assert {host_toolbar, present_via_host, single_file_presenter, single_file_present_open, host_nav} <= set(
+        deck_patches)
+    assert len(deck_patches) >= 5
     upstream = (kit_copy / DECK).read_text(encoding="utf-8")
     vendored = (KIT / DECK).read_text(encoding="utf-8")
     spans = {}
@@ -243,6 +248,40 @@ def test_single_file_present_open_opens_this_file_only_with_no_presenter_file_an
     assert "linkUrl" in new, "with a presenter file, Present still opens linkUrl"
     # the host block's presenter link (Tellr's own Present, present_via_host) is not touched
     assert "function presenterLink" not in new and "function presenterLink" not in single_file_present_open.OLD
+
+
+GO_BUILD = "  function goBuild(index){\n"
+
+
+def test_host_nav_inserts_one_self_contained_block_before_html_it_s_go_build():
+    """host_nav.py anchors on html-it's own goBuild line and puts its block just before it, in the engine's scope
+    (where moveTopic and goTopic are). Its behaviour is in test_htmlit_host_nav_browser.py."""
+    assert host_nav.TARGET == DECK
+    assert GO_BUILD in host_nav.OLD
+    assert "(" in host_nav.OLD, "test_a_missing_anchor_fails_and_changes_nothing breaks the anchor at its first ("
+    new = host_nav.NEW
+    assert new.endswith(host_nav.OLD), "the block goes before goBuild, which stays as html-it wrote it"
+    assert new.count(host_nav.MARKER) == 1
+    upstream = _upstream(DECK)
+    assert upstream.count(host_nav.OLD) == 1
+    # the anchor sits after html-it's moveTopic and goTopic, so the block can call both
+    assert upstream.index("  function moveTopic(delta){\n") < upstream.index(host_nav.OLD)
+    assert upstream.index("  function goTopic(index){\n") < upstream.index(host_nav.OLD)
+    # what the block hears and posts (its behaviour is proved in the browser; these keep the source honest)
+    assert "htmlit:wheel" in new
+    assert re.search(r"addEventListener\(\s*'wheel'", new), "a wheel listener"
+    assert re.search(r"ev\.source\s*[!=]==\s*window\.parent", new), "commands only from the parent"
+    assert re.search(r"ev\.origin\s*[!=]==\s*location\.origin", new), "commands only from the deck's own origin"
+
+
+def test_the_patched_kit_builds_a_deck_carrying_host_nav_once(example_story):
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(example_story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert deck.count(host_nav.MARKER) == 1
+    assert deck.index(host_nav.MARKER) < deck.index(GO_BUILD)
 
 
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
@@ -350,7 +389,7 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
         assert copy_at < sync.index(name) < provenance_at, name
     assert sync.index("host_toolbar.py") < sync.index("present_via_host.py")
     assert (sync.index("presenter_line_edit.py") < sync.index("single_file_presenter.py")
-            < sync.index("single_file_present_open.py"))
+            < sync.index("single_file_present_open.py") < sync.index("host_nav.py"))
 
 
 def test_the_patches_readme_has_a_row_for_every_patch():
