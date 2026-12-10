@@ -117,7 +117,7 @@ describe('the Read aloud and Notes drawer', () => {
 
     rerender(<HtmlitDeckFrame sessionId="s1" info={{ ...INFO, version: 4 }} onPresent={vi.fn()} onVersion={onVersion} />);
     expect(frameOf(container)).toBe(frame);
-    expect(frame.getAttribute('src')).toMatch(/\?v=3$/);
+    expect(frame.getAttribute('src')).toMatch(/\?v=3&builds=off$/);
     expect(screen.getByText('Version 4')).toBeTruthy();
 
     // the next save sends the new version
@@ -135,7 +135,7 @@ describe('the Read aloud and Notes drawer', () => {
     const first = frameOf(container);
     rerender(<HtmlitDeckFrame sessionId="s1" info={{ ...INFO, version: 9 }} onPresent={vi.fn()} />);
     expect(frameOf(container)).not.toBe(first);
-    expect(frameOf(container).getAttribute('src')).toMatch(/\?v=9$/);
+    expect(frameOf(container).getAttribute('src')).toMatch(/\?v=9&builds=off$/);
   });
 
   it('keeps the editor open and shows why a save failed', async () => {
