@@ -39,6 +39,8 @@ export interface HtmlitDeckInfo {
   mode?: string;
   updated_at?: string | null;
   kit_version?: string;
+  /** The deck's topics in order, for the topic ribbon; empty when the kit cannot build the story. */
+  topics?: { id: string; label: string }[];
 }
 
 /** A file of a session's html-it deck, served sandboxed by the backend. */
@@ -47,6 +49,11 @@ export function htmlitFileUrl(
   file: 'deck.html' | 'deck_presenter.html' | 'runbook.html' | 'deck_single_file.html',
 ): string {
   return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/${file}`;
+}
+
+/** One topic of the deck, settled and without chrome: a topic ribbon thumbnail's page. */
+export function htmlitTopicUrl(sessionId: string, topicId: string): string {
+  return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/topics/${encodeURIComponent(topicId)}.html`;
 }
 
 export type RollbackOutcome = 'rolled_back' | 'kept_foreign_change' | 'restore_failed';

@@ -3,6 +3,7 @@ import { Maximize2, StickyNote, SunMoon } from 'lucide-react';
 import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
 import { createWheelPager } from '../../services/wheelPaging';
+import { HtmlitTopicRibbon } from './HtmlitTopicRibbon';
 import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDrawer';
 
 /**
@@ -217,7 +218,17 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     };
 
     return (
-      <div className="flex h-full min-h-0 flex-col" data-testid="htmlit-deck">
+      <div className="flex h-full min-h-0">
+        {info.topics && info.topics.length > 0 && (
+          <HtmlitTopicRibbon
+            sessionId={sessionId}
+            version={frameVersion}
+            topics={info.topics}
+            currentId={where?.slideId ?? null}
+            onSelect={(id) => send({ cmd: 'goto', id })}
+          />
+        )}
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-testid="htmlit-deck">
         <div className="flex items-center gap-3 border-b px-3 py-1.5 text-xs text-muted-foreground">
           <span className="font-medium text-foreground">{info.title || 'html-it deck'}</span>
           <span>Version {info.version}</span>
@@ -255,6 +266,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           className="min-h-0 w-full flex-1 border-0 bg-white"
         />
         <HtmlitLinesDrawer where={where} readOnly={readOnly} onSave={saveLine} />
+        </div>
       </div>
     );
   },
