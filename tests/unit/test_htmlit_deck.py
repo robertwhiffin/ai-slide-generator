@@ -109,7 +109,8 @@ def test_constants_have_their_exact_values():
     assert htmlit_deck.CREATED_BY == "system:htmlit"
     assert htmlit_deck.DECK_KIND == "htmlit"
     assert htmlit_deck.DECK_KIND_KEY == "x-tellr-deck-kind"
-    assert htmlit_deck.FILES == ("deck.html", "deck_presenter.html", "runbook.html")
+    # Save as HTML is one file with the presenter inside (Requirement 1, 2026-12-09): FILES gains the single file.
+    assert htmlit_deck.FILES == ("deck.html", "deck_presenter.html", "runbook.html", "deck_single_file.html")
     assert htmlit_deck.PRESENTER_NAME == "deck_presenter.html"
     assert htmlit_deck.STORY_KEY == "htmlit_story"
     assert htmlit_deck.MAX_FAIL_ERRORS == 8
