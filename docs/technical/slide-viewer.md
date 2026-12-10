@@ -48,6 +48,10 @@ AppLayout
 2. Wheel over the **thumbnail ribbon** scrolls the thumbnail list only and does **not** change the current slide. `ThumbnailRibbon` intentionally has no `onWheel` handler; adding one that calls `setCurrentIndex` would break this invariant.
 3. The current slide is **always revealed** in the ribbon — when the current index changes, the corresponding thumbnail scrolls into view via `scrollIntoView({ block: 'nearest' })`.
 
+The constants (`WHEEL_THRESHOLD`, `WHEEL_COOLDOWN_MS`) and `createWheelPager` live in `frontend/src/services/wheelPaging.ts`; `SlideStage` imports the constants.
+
+**html-it decks follow the same rule:** one topic per gesture, with the same threshold and cooldown. The deck runs in a sandboxed frame, so the wheel never reaches Tellr directly. The deck reports each wheel over it as `{type: 'htmlit:wheel', version: 1, deltaY}` (kit patch `host_nav.py`, only after Tellr's `state` ask, never over notes or text being edited), and `HtmlitDeckFrame` runs one `createWheelPager` per mount and answers with `{cmd: 'page', value: 1 | -1}`. The deck does no throttling of its own.
+
 ### Keyboard Model and Focus Guard
 
 Keyboard navigation is driven by a `window`-level `keydown` listener in `SlideViewer`:

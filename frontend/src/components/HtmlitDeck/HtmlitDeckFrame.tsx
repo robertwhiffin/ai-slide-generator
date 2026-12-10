@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Maximize2, StickyNote, SunMoon } from 'lucide-react';
 import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
+import { createWheelPager } from '../../services/wheelPaging';
 import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDrawer';
 
 /**
@@ -41,6 +42,15 @@ interface HtmlitDeckFrameProps {
 }
 
 type HostCmd = 'theme' | 'notes';
+
+/** One command to the deck. Later features reuse the fields they need: page, goto, text and styles. */
+type HostCommand = {
+  cmd: string;
+  value?: boolean | 1 | -1;
+  id?: string;
+  text?: string;
+  styles?: Record<string, string> | null;
+};
 
 interface DeckState {
   dark: boolean;
@@ -124,6 +134,15 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       toolbarHidden.current = false;
     }, [frameVersion]);
 
+    // The frame's origin is opaque, so only '*' reaches it; the message carries nothing but the command.
+    const send = useCallback((message: HostCommand) => {
+      frameRef.current?.contentWindow?.postMessage({ type: 'htmlit:host-cmd', ...message }, '*');
+    }, []);
+
+    // The deck reports each wheel over it (htmlit:wheel). One pager per frame mount turns a gesture into one topic.
+    const wheelPager = useRef<((deltaY: number) => void) | null>(null);
+    if (!wheelPager.current) wheelPager.current = createWheelPager((value) => send({ cmd: 'page', value }));
+
     useEffect(() => {
       function onMessage(event: MessageEvent) {
         const target = frameRef.current?.contentWindow;
@@ -144,7 +163,9 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           }
         }
         else if (data.type === 'htmlit:present') onPresentRef.current?.();
-        else if (data.type === 'htmlit:host-where') {
+        else if (data.type === 'htmlit:wheel') {
+          if (typeof data.deltaY === 'number') wheelPager.current?.(data.deltaY);
+        } else if (data.type === 'htmlit:host-where') {
           const next = readWhere(data);
           if (next) setWhere(next);
         }
@@ -159,10 +180,6 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       return () => document.removeEventListener('fullscreenchange', sync);
     }, []);
 
-    // The frame's origin is opaque, so only '*' reaches it; the message carries nothing but the command.
-    const send = useCallback((message: { cmd: string; value?: boolean }) => {
-      frameRef.current?.contentWindow?.postMessage({ type: 'htmlit:host-cmd', ...message }, '*');
-    }, []);
     const cmd = (name: HostCmd) => send({ cmd: name });
 
     // One line into the story, then into the deck in place. Rejects with a short message for the drawer or presenter.
