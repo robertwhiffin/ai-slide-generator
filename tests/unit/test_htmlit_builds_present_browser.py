@@ -1,9 +1,13 @@
-"""Builds only in Present (Robert point 7, Requirement 2, Task 2), in a real browser.
+"""Builds off in the editor, on in Present (Robert point 7, Task 2; revised by Task 2b, Morgan 2026-12-10), in a real
+browser.
 
-The editor's deck shows each slide finished: Tellr frames ``deck.html?v=N&builds=off``. Builds follow Present: on each
-``htmlit:host-state`` from the frame, when ``builds`` is a boolean and differs from ``present === true``, Tellr sends
-``{cmd:'builds', value: present}``. So a linked presenter turns builds on in the framed deck (the presenter drives it
-through ``htmlit:cmd``), and closing it turns them off again.
+The editor's deck shows each slide finished: Tellr frames ``deck.html?v=N&builds=off``. Task 2b's rule (it replaces
+Task 2's "builds = present"): on each ``htmlit:host-state`` from the frame with a boolean ``builds``, Present opening
+(``present === true`` after a report that was not presenting) sends ``{cmd:'builds', value:true}`` once when builds are
+off; while presenting nothing is enforced (the presenter's own Builds toggle wins); Present closing sends the person's
+own choice (``wantBuilds``, off unless they turned Builds on in the editor before Present) when the deck differs. So a
+linked presenter turns builds on in the framed deck, and closing it turns them off again for someone who never turned
+them on. The presenter's toggle is in test_htmlit_builds_toggle_browser.py.
 
 Same rules as test_htmlit_host_toolbar_browser.py: the module skips unless ``SHARED_BROWSER_CDP`` (attach to the shared
 headless browser, one new context per test, closed after it) or ``CI`` is set. The html-it files come from Tellr's own
@@ -12,7 +16,7 @@ Tellr. Every CSP violation in a test's context fails that test.
 
 The host page does what Tellr does. Its frame's query is read from ``HtmlitDeckFrame.tsx`` itself (the ``src``
 template, with ``frameVersion`` 1), so the page frames whatever Tellr frames, and its message handler mirrors Tellr's
-builds-follow-Present rule. test_tellr_s_frame_loads_builds_off_and_follows_present keeps that mirror in step with the
+Present rule (Task 2b). test_tellr_s_frame_loads_builds_off_and_follows_present keeps that mirror in step with the
 frontend source.
 """
 from __future__ import annotations
@@ -73,6 +77,8 @@ def _host_page(query: str) -> str:
 (function () {{
   var frame = document.querySelector('iframe[name="{FRAME_NAME}"]');
   window.__state = null; window.__states = []; window.__sent = []; window.__presenter = null;
+  // Tellr's two refs (HtmlitDeckFrame.tsx): the person's own Builds choice outside Present, and the last present.
+  var wantBuilds = {{current: false}}, wasPresent = {{current: false}};
   function cmd(message) {{
     var full = Object.assign({{type: 'htmlit:host-cmd'}}, message);
     window.__sent.push(full);
@@ -103,9 +109,16 @@ def _host_page(query: str) -> str:
     if (!data || typeof data !== 'object') return;
     if (event.source !== frame.contentWindow || data.type !== 'htmlit:host-state') return;
     window.__state = data; window.__states.push(data);
-    // Tellr's rule (HtmlitDeckFrame.tsx): builds follow Present.
+    // Tellr's rule (HtmlitDeckFrame.tsx, Task 2b): Present opening turns builds on once; while presenting nothing is
+    // enforced; Present closing puts back the person's own choice.
     var present = data.present === true;
-    if (typeof data.builds === 'boolean' && data.builds !== present) cmd({{cmd: 'builds', value: present}});
+    if (typeof data.builds === 'boolean') {{
+      if (present && !wasPresent.current) {{ if (!data.builds) cmd({{cmd: 'builds', value: true}}); }}
+      else if (!present && wasPresent.current) {{
+        if (data.builds !== wantBuilds.current) cmd({{cmd: 'builds', value: wantBuilds.current}});
+      }}
+      wasPresent.current = present;
+    }}
   }});
 }})();
 </script></body></html>"""
@@ -311,14 +324,28 @@ def test_present_turns_builds_on_and_the_presenter_builds_from_the_next_topic(se
     assert (state["topic"], state["settled"]) == (1, True), "with builds off again, the topic shows finished"
 
 
+# The texts of Task 2b's Present rule, which the frame and the host page above both carry (Task 2's
+# "cmd: 'builds', value: present" is gone from both).
+RULE_TEXTS = (
+    "data.present === true",
+    "typeof data.builds === 'boolean'",
+    "present && !wasPresent.current",
+    "!present && wasPresent.current",
+    "cmd: 'builds', value: true",
+    "data.builds !== wantBuilds.current",
+    "cmd: 'builds', value: wantBuilds.current",
+    "wasPresent.current = present",
+)
+
+
 def test_tellr_s_frame_loads_builds_off_and_follows_present():
-    """The host page above mirrors HtmlitDeckFrame.tsx: its frame query and its builds rule."""
+    """The host page above mirrors HtmlitDeckFrame.tsx: its frame query and its Present rule (Task 2b)."""
     frame = FRAME_SOURCE.read_text(encoding="utf-8")
     assert _tellr_query_template() == WANT_QUERY_TEMPLATE
-    assert "data.present === true" in frame
-    assert "typeof data.builds === 'boolean'" in frame
-    assert "cmd: 'builds', value: present" in frame
     page = _host_page("?v=1&builds=off")
-    assert "data.present === true" in page
-    assert "typeof data.builds === 'boolean'" in page
-    assert "cmd: 'builds', value: present" in page
+    for text in RULE_TEXTS:
+        assert text in frame, f"HtmlitDeckFrame.tsx lacks {text!r}"
+        assert text in page, f"the host page lacks {text!r}"
+    # Task 2's rule (builds = present on every mismatched report) is gone from both
+    assert "value: present" not in frame
+    assert "value: present" not in page
