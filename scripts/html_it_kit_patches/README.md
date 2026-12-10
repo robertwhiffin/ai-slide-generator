@@ -30,7 +30,8 @@ miss it.
 
 Security: every deck command is heard only from `window.parent`, only from the deck's own web origin, and only for a
 known command name. The deck reads nothing from the message but that name, except `builds`, which keeps its true or
-false value. The deck posts its state and `htmlit:present` only to the deck's own web origin, as 0.5.3 does. Tellr
+false value, `line` (a string id and text), `page` (exactly 1 or -1) and `goto` (a string id, only compared). The deck
+posts its state, `htmlit:present` and `htmlit:wheel` only to the deck's own web origin, as 0.5.3 does. Tellr
 checks the source of every message: the deck's frame for the state and `htmlit:present`, and the presenter window it
 opened for `htmlit:host-back`.
 
@@ -40,5 +41,5 @@ Order: `host_toolbar.py`, then `present_via_host.py` (both patch the deck's host
 Delete a patch and its line in `scripts/sync_html_it_kit.sh` once a synced html-it release carries the change.
 `host_toolbar.py` is html-it next-release tally item 53. `present_via_host.py` and `presenter_link.py` are item 52. The line editing in `host_toolbar.py` and `presenter_line_edit.py` comes out once html-it ships per-line ids and an override map (the notes-editing review's H1, H2 and H5).
 When all three are gone, delete this folder. Tests: `tests/unit/test_htmlit_kit_patches.py`,
-`tests/unit/test_htmlit_host_toolbar_browser.py`, `tests/unit/test_htmlit_lines_kit.py` and
-`tests/unit/test_htmlit_lines_browser.py`.
+`tests/unit/test_htmlit_host_toolbar_browser.py`, `tests/unit/test_htmlit_host_nav_browser.py`,
+`tests/unit/test_htmlit_lines_kit.py` and `tests/unit/test_htmlit_lines_browser.py`.

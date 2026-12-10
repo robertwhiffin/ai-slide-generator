@@ -12,9 +12,9 @@ block before html-it's goBuild, in the engine's scope, so it can call html-it's 
   typing there never pages the deck.
 
 Security, as host_toolbar.py's: a command is heard only from window.parent, only from the deck's own web origin, only
-when it is page or goto, and only with the typed field it names (value exactly 1 or -1; id a string). The deck posts
-only to window.parent, to its own web origin, only after the host's {cmd:'state'}, only when framed on http(s), and
-never from a ?embed=1 preview.
+as html-it's own {type:'htmlit:host-cmd'}, only when it is state, page or goto, and only with the typed field it names
+(value exactly 1 or -1; id a string). The deck posts only to window.parent, to its own web origin, only after the
+host's {cmd:'state'}, only when framed on http(s), and never from a ?embed=1 preview.
 
 Delete this patch, and its call in scripts/sync_html_it_kit.sh, once a synced html-it release carries these commands.
 
@@ -38,7 +38,7 @@ NEW = "  " + MARKER + """
     window.addEventListener('message', function(ev){
       if(ev.source !== window.parent || ev.origin !== location.origin) return;
       var d = ev.data;
-      if(!d || typeof d !== 'object') return;
+      if(!d || typeof d !== 'object' || d.type !== 'htmlit:host-cmd') return;
       if(d.cmd === 'state') asked = true;
       else if(d.cmd === 'page' && (d.value === 1 || d.value === -1)) moveTopic(d.value);
       else if(d.cmd === 'goto' && typeof d.id === 'string'){

@@ -315,6 +315,28 @@ def test_a_same_origin_window_that_is_not_the_parent_is_not_heard(server, contex
     assert _topic(deck) == (0, topics[0].id, topics[0].id)
 
 
+def test_a_parent_message_that_is_not_a_host_command_is_not_heard(server, context, frame_query):
+    """Like html-it's own host listener, the deck hears only {type:'htmlit:host-cmd'}: another type naming page, goto
+    or state moves nothing and does not open the wheel report."""
+    topics = htmlit_deck.topics(STORY)
+    page, deck = _host(server, context, "?ask=0", answered=False)
+    page.evaluate("window.__cmd({type: 'mk-other', cmd: 'state'})")
+    page.evaluate("window.__cmd({type: 'mk-other', cmd: 'page', value: 1})")
+    page.evaluate("(id) => window.__cmd({type: 'mk-other', cmd: 'goto', id: id})", topics[2].id)
+    page.wait_for_timeout(300)
+    slide = deck.locator("section.slide.active")
+    _wheel_over(page, slide, 120, seen_in=deck)
+    page.wait_for_timeout(400)
+    assert _wheels(page) == [], "a state of another type does not let the deck report the wheel"
+    assert _topic(deck) == (0, topics[0].id, topics[0].id)
+
+    # control: the real host command is heard
+    page.evaluate("window.__cmd({cmd: 'state'})")
+    page.wait_for_function("() => window.__states.length > 0")
+    page.evaluate("window.__cmd({cmd: 'page', value: 1})")
+    _wait_topic(deck, 1)
+
+
 # --- the wheel ---------------------------------------------------------------------------
 
 
