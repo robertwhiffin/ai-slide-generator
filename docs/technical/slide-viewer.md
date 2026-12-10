@@ -52,6 +52,8 @@ The constants (`WHEEL_THRESHOLD`, `WHEEL_COOLDOWN_MS`) and `createWheelPager` li
 
 **html-it decks follow the same rule:** one topic per gesture, with the same threshold and cooldown. The deck runs in a sandboxed frame, so the wheel never reaches Tellr directly. The deck reports each wheel over it as `{type: 'htmlit:wheel', version: 1, deltaY}` (kit patch `host_nav.py`, only after Tellr's `state` ask, never over notes or text being edited), and `HtmlitDeckFrame` runs one `createWheelPager` per mount and answers with `{cmd: 'page', value: 1 | -1}`. The deck does no throttling of its own.
 
+The html-it topic ribbon (`HtmlitTopicRibbon`) follows rules 2 and 3: it has no `onWheel`, and the current topic's thumbnail scrolls into view when it changes.
+
 ### Keyboard Model and Focus Guard
 
 Keyboard navigation is driven by a `window`-level `keydown` listener in `SlideViewer`:
