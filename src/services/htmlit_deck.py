@@ -41,6 +41,7 @@ and building again, as html-it's guide requires.
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import html as _html
@@ -63,8 +64,13 @@ logger = logging.getLogger(__name__)
 KIT = pathlib.Path(__file__).resolve().parent.parent / "vendor" / "html_it"
 DECK_KIND_KEY = "x-tellr-deck-kind"
 DECK_KIND = "htmlit"
-FILES = ("deck.html", "deck_presenter.html", "runbook.html")
+FILES = ("deck.html", "deck_presenter.html", "runbook.html", "deck_single_file.html")
 PRESENTER_NAME = "deck_presenter.html"
+# Save as HTML: the deck with its presenter inside, one file that opens from file://. Built on first request (see render).
+SINGLE_FILE_NAME = "deck_single_file.html"
+# What single_file_presenter.py's patch writes in the deck: the base64 presenter goes in its place in the single file.
+PRESENTER_B64_PLACEHOLDER = "__TELLR_PRESENTER_B64__"
+_NOTES_URL_ATTR = ' data-notes-url="deck_presenter.html"'
 STORY_KEY = "htmlit_story"  # where a save point's deck_json carries the story
 CREATED_BY = "system:htmlit"
 # The one-time seed of the built-in html-it design system (database._seed_htmlit_design_system).
@@ -207,6 +213,15 @@ def render(story: dict, which: str) -> str:
     html-it's builders reject the story or ``which`` is unknown."""
     if which == PRESENTER_NAME:
         return (KIT / "template-present-notes.html").read_text(encoding="utf-8")
+    if which == SINGLE_FILE_NAME:
+        # Built outside _build_all: single_file_html renders the deck and the presenter, so building it inside the
+        # build would call back into the cache before its entry exists. It is stored in the same dict afterwards.
+        files = _built(story)
+        if SINGLE_FILE_NAME not in files:
+            built = single_file_html(story)
+            with _cache_lock:
+                files[SINGLE_FILE_NAME] = built
+        return files[SINGLE_FILE_NAME]
     if which not in ("deck.html", "runbook.html"):
         raise ValueError(f"unknown file {which!r}")
     return _built(story)[which]
@@ -709,6 +724,83 @@ def _with_lines_block(deck_html: str, found: Dict[str, str]) -> str:
     if at < 0:
         raise ValueError("the built deck has no </head>")
     return deck_html[:at] + block + deck_html[at:]
+
+
+def _set_attr(tag: str, name: str, value: str) -> str:
+    """``tag`` (an opening tag) with attribute ``name`` set to ``value``, escaped for a double-quoted attribute."""
+    esc = _html.escape(value, quote=True)
+    pattern = re.compile(rf'(\s{re.escape(name)}=)"[^"]*"')
+    if pattern.search(tag):
+        return pattern.sub(lambda m: f'{m.group(1)}"{esc}"', tag, count=1)
+    end = -2 if tag.endswith("/>") else -1
+    return f'{tag[:end]} {name}="{esc}"{tag[end:]}'
+
+
+def _bake_notes(body: str, value: str) -> str:
+    """``body`` with the topic's ``aside.notes`` paragraphs replaced by the value's paragraphs, as applyLine does."""
+    aside = _NOTES_ASIDE.search(body)
+    if not aside:
+        return body
+    inner = re.sub(r"<p\b[^>]*>.*?</p>", "", aside.group(1), flags=re.S)
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", value) if p.strip()]
+    inner += "".join(f"<p>{_html.escape(p, quote=True)}</p>" for p in paragraphs)
+    return body[:aside.start(1)] + inner + body[aside.end(1):]
+
+
+def _bake_build(body: str, n: int, value: str) -> str:
+    """``body`` with the say line of build ``n`` set: the first step of that build already holding a ``data-say``,
+    else the first step of that build. A build the topic does not have changes nothing."""
+    steps = [m for m in _STEP_TAG.finditer(body) if int(m.group(1)) == n and _STEP_CLASS.search(m.group(0))]
+    if not steps:
+        return body
+    said = [m for m in steps if _ATTR("data-say").search(m.group(0))]
+    chosen = (said or steps)[0]
+    return body[:chosen.start()] + _set_attr(chosen.group(0), "data-say", value) + body[chosen.end():]
+
+
+def bake_lines(deck_html: str, found: Dict[str, str]) -> str:
+    """The built deck with a person's lines written into its markup, as the kit's ``applyLine`` would at boot.
+
+    A deck opened from ``file://`` has no host to apply the ``tellr-lines`` block, so the saved file carries the
+    lines in the markup itself. Every value is escaped, so no markup survives. A blank value, an id the deck
+    lacks, and a build above the topic's last are skipped."""
+    if not found:
+        return deck_html
+    out, last = [], 0
+    for m in _SECTION.finditer(deck_html):
+        attrs, body = m.group(1), m.group(2)
+        sid = _ATTR("data-slide-id").search(attrs)
+        if not sid:
+            continue
+        topic = sid.group(1)
+        for line_id, value in found.items():
+            parsed = _LINE_ID.match(line_id) if isinstance(line_id, str) else None
+            if not parsed or parsed.group(1) != topic or not isinstance(value, str) or not value.strip():
+                continue
+            part = parsed.group(2)
+            if part in ("settled", "whole"):
+                attrs = _set_attr(f"<section{attrs}>", f"data-{part}-say", value)[len("<section"):-1]
+            elif part == "notes":
+                body = _bake_notes(body, value)
+            else:
+                body = _bake_build(body, int(part), value)
+        out.append(deck_html[last:m.start()])
+        out.append(f"<section{attrs}>{body}</section>")
+        last = m.end()
+    out.append(deck_html[last:])
+    return "".join(out)
+
+
+def single_file_html(story: dict) -> str:
+    """The deck as one file: the person's lines in the markup, no link to a presenter file, and the presenter page
+    inside as base64 (the patch single_file_presenter.py reads it). Opens from ``file://`` and presents from itself.
+    Raises ValueError when the deck lacks the one placeholder or the one presenter link the patches write."""
+    deck = bake_lines(render(story, "deck.html"), lines(story))
+    quoted = f"'{PRESENTER_B64_PLACEHOLDER}'"
+    if deck.count(_NOTES_URL_ATTR) != 1 or deck.count(quoted) != 1:
+        raise ValueError("the built deck does not carry its presenter link and placeholder exactly once")
+    presenter = base64.b64encode(render(story, PRESENTER_NAME).encode("utf-8")).decode("ascii")
+    return deck.replace(_NOTES_URL_ATTR, "").replace(quoted, f"'{presenter}'")
 
 
 def line_ids(deck_html: str) -> set:

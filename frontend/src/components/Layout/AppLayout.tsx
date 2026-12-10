@@ -945,11 +945,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     htmlitFrameRef.current?.contentWindow?.postMessage({ type: 'htmlit:host-cmd', cmd: 'pdf' }, '*');
   }, []);
 
-  // The html-it deck's HTML: the deck's own deck.html, the one file that runs it, named for the deck.
+  // The html-it deck's HTML: one file with its presenter inside, so it opens and presents from file://, named for the deck.
   const handleExportHtmlitHtml = useCallback(async () => {
     if (!sessionId) return;
     try {
-      const response = await fetch(htmlitFileUrl(sessionId, 'deck.html'));
+      const response = await fetch(htmlitFileUrl(sessionId, 'deck_single_file.html'));
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const url = URL.createObjectURL(await response.blob());
       const a = document.createElement('a');
