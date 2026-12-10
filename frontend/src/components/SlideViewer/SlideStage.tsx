@@ -149,17 +149,6 @@ const SLIDE_HEIGHT = 720;
 /** Never enlarge past 1:1 — upscaling a 720p slide just blurs it. */
 const MAX_SCALE = 1;
 
-/**
- * One discrete slide change per gesture (spec §4.1).
- *
- * The threshold exists to stop a single trackpad flick — which fires a burst of
- * events over ~100-300ms — from skipping several slides. It must NOT be used to
- * filter out small deltas: a mouse wheel reports deltaY of roughly 3-5 per notch,
- * so a threshold of 40 silently ignored every mouse user (measured: notches of
- * 3, 4, 5, 10 and 39 all did nothing). The cooldown is what enforces one slide
- * per gesture; the threshold only needs to reject sub-pixel noise.
- */
-
 /** How long the "Saved" chip stays up. */
 const SAVED_CHIP_MS = 1500;
 /** C5: after editing is switched off mid-edit, how long to wait for the open box to end. */
