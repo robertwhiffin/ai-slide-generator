@@ -316,6 +316,24 @@ body.stale-deck .now-pv .pvbox iframe{pointer-events:none}
   document.getElementById('prevTopic').addEventListener('click', function(){ cmd('prevTopic'); });
   document.getElementById('nextTopic').addEventListener('click', function(){ cmd('nextTopic'); });
   document.getElementById('notesBtn').addEventListener('click', toggleNotes);
+  /* tellr:presenter_builds */
+  // Builds on/off. Hidden until a sync says the deck has builds; follows only syncs html-it's render accepted.
+  var buildsOn = false;
+  var buildsBtn = document.createElement('button');
+  buildsBtn.type = 'button'; buildsBtn.id = 'buildsBtn'; buildsBtn.hidden = true;
+  buildsBtn.setAttribute('aria-pressed', 'false'); buildsBtn.textContent = 'Builds off';
+  document.getElementById('notesBtn').insertAdjacentElement('afterend', buildsBtn);
+  var htmlitRender = render;
+  render = function(d){
+    htmlitRender(d);
+    buildsOn = d.builds === true;
+    buildsBtn.hidden = !(d.hasBuilds === true);
+    buildsBtn.textContent = buildsOn ? 'Builds on' : 'Builds off';
+    buildsBtn.setAttribute('aria-pressed', buildsOn ? 'true' : 'false');
+  };
+  buildsBtn.addEventListener('click', function(){
+    if(opener && !opener.closed){ try{ opener.postMessage({type:'htmlit:cmd', cmd:'builds', value:!buildsOn, token:LINK_TOKEN}, TARGET); }catch(e){} }
+  });
   // the link pill goes back to the deck: bring its window forward, or open the deck when that window is gone
   // Chrome ignores focus() from a pop-up on the window that opened it, so also open '' in the deck's named window: it
   // comes forward and does not reload. If that name matched no window, a blank one opened; close only such a window
