@@ -228,12 +228,12 @@ describe('restoring a save point on an html-it deck', () => {
   it('refreshes the frame to the restored story version', async () => {
     await mountOn();
     const deckUrl = htmlitFileUrl('sess-a', 'deck.html');
-    expect(frameSrc()).toBe(`${deckUrl}?v=2`);
+    expect(frameSrc()).toBe(`${deckUrl}?v=2&builds=off`);
 
     await revertToV1();
 
     expect(h.restoreVersion).toHaveBeenCalledWith('sess-a', 1);
-    expect(frameSrc()).toBe(`${deckUrl}?v=3`);
+    expect(frameSrc()).toBe(`${deckUrl}?v=3&builds=off`);
     expect(screen.getByText('Version 3')).toBeInTheDocument();
   });
 
@@ -249,7 +249,7 @@ describe('restoring a save point on an html-it deck', () => {
     await revertToV1();
 
     expect(vi.mocked(api.getSlides).mock.calls.length).toBeGreaterThan(reads);
-    expect(frameSrc()).toBe(`${deckUrl}?v=2`);
+    expect(frameSrc()).toBe(`${deckUrl}?v=2&builds=off`);
     expect(screen.queryByText('Failed to revert to version')).toBeNull();
   });
 });
