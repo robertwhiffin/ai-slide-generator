@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize2, StickyNote, SunMoon } from 'lucide-react';
+import { Layers, Maximize2, StickyNote, SunMoon } from 'lucide-react';
 import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
 import { createWheelPager } from '../../services/wheelPaging';
@@ -16,8 +16,13 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * The deck's toolbar fades out after a few seconds, so the header carries its view controls: Theme, Notes, Fit. Each
  * sends the deck `{type: 'htmlit:host-cmd', cmd}` and the deck presses its own button (Tellr's host_toolbar.py kit
  * patch); the deck reports `htmlit:host-state` back, which sets the pressed states.
- * Builds have no button. The frame loads with `builds=off`, so every slide shows whole, and builds follow Present: they
- * turn on while a presenter is linked and off again when it closes. Edit is left out: Tellr does not take the deck's
+ * Builds is the fourth button, shown only when the deck says it has builds (`htmlit:host-builds`, builds_toggle.py), and
+ * it starts off. The frame loads with `builds=off`, so every slide shows whole, and a reload (a new version) opens with
+ * builds off again: the person's choice (`wantBuilds`) is not kept. Opening Present turns builds on once; while presenting
+ * nothing is enforced, because the presenter has its own Builds toggle; closing Present puts back the person's own choice
+ * (`wasPresent` is the last reported Present). A click on Builds while presenting acts on the presented deck but does not
+ * change what closing restores. Viewers get the button too: it changes only their own view and saves nothing. With builds
+ * on, the drawer shows and saves that build's own line (`<slide id>/<n>`). Edit is left out: Tellr does not take the deck's
  * edit requests. Fit puts the frame full screen from Tellr, because a click in Tellr does not let the frame go full
  * screen itself.
  *
@@ -57,15 +62,19 @@ interface DeckState {
   dark: boolean;
   notes: boolean;
   builds: boolean;
+  present: boolean;
+  hasBuilds: boolean;
 }
 
-const START: DeckState = { dark: false, notes: false, builds: false };
+const START: DeckState = { dark: false, notes: false, builds: false, present: false, hasBuilds: false };
 
 function readState(prev: DeckState, data: Record<string, unknown>): DeckState {
   return {
     dark: data.theme === 'dark' ? true : data.theme === 'warm' ? false : prev.dark,
     notes: typeof data.notes === 'boolean' ? data.notes : prev.notes,
     builds: typeof data.builds === 'boolean' ? data.builds : prev.builds,
+    present: typeof data.present === 'boolean' ? data.present : prev.present,
+    hasBuilds: prev.hasBuilds,
   };
 }
 
@@ -129,10 +138,15 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
 
     // A new frame: its deck starts over, its own toolbar is hidden again, and where it is comes in again.
     const toolbarHidden = useRef(false);
+    // wantBuilds is the person's own Builds choice outside Present; wasPresent is the last reported Present.
+    const wantBuilds = useRef(false);
+    const wasPresent = useRef(false);
     useEffect(() => {
       setDeck(START);
       setWhere(null);
       toolbarHidden.current = false;
+      wantBuilds.current = false;
+      wasPresent.current = false;
     }, [frameVersion]);
 
     // The frame's origin is opaque, so only '*' reaches it; the message carries nothing but the command.
@@ -157,13 +171,24 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             toolbarHidden.current = true;
             target.postMessage({ type: 'htmlit:host-cmd', cmd: 'toolbar', value: false }, '*');
           }
-          // Builds follow Present: a linked presenter turns them on, and closing it turns them off again.
+          // Present opening turns builds on once; closing puts back the person's own choice. Nothing else is enforced.
           const present = data.present === true;
-          if (typeof data.builds === 'boolean' && data.builds !== present) {
-            target.postMessage({ type: 'htmlit:host-cmd', cmd: 'builds', value: present }, '*');
+          if (typeof data.builds === 'boolean') {
+            if (present && !wasPresent.current) {
+              if (!data.builds) target.postMessage({ type: 'htmlit:host-cmd', cmd: 'builds', value: true }, '*');
+            } else if (!present && wasPresent.current) {
+              if (data.builds !== wantBuilds.current) {
+                target.postMessage({ type: 'htmlit:host-cmd', cmd: 'builds', value: wantBuilds.current }, '*');
+              }
+            }
+            wasPresent.current = present;
           }
-        }
-        else if (data.type === 'htmlit:present') onPresentRef.current?.();
+        } else if (data.type === 'htmlit:host-builds') {
+          if (data.version === 1 && typeof data.has === 'boolean') {
+            const has = data.has;
+            setDeck((prev) => ({ ...prev, hasBuilds: has }));
+          }
+        } else if (data.type === 'htmlit:present') onPresentRef.current?.();
         else if (data.type === 'htmlit:wheel') {
           if (typeof data.deltaY === 'number') wheelPager.current?.(data.deltaY);
         } else if (data.type === 'htmlit:host-where') {
@@ -182,6 +207,13 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     }, []);
 
     const cmd = (name: HostCmd) => send({ cmd: name });
+
+    // A click acts on the deck now; outside Present it is also what closing Present puts back.
+    const toggleBuilds = () => {
+      const value = !deck.builds;
+      send({ cmd: 'builds', value });
+      if (!wasPresent.current) wantBuilds.current = value;
+    };
 
     // One line into the story, then into the deck in place. Rejects with a short message for the drawer or presenter.
     const saveLine = useCallback(
@@ -240,6 +272,10 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
               title="Show the speaker notes under each slide" onClick={() => cmd('notes')} />
             <BarButton label="Fit" icon={<Maximize2 {...ICON} />} pressed={full}
               title="Show the deck full screen" onClick={fit} />
+            {deck.hasBuilds && (
+              <BarButton label={deck.builds ? 'Builds on' : 'Builds off'} icon={<Layers {...ICON} />} pressed={deck.builds}
+                title="Reveal each slide one part at a time, or show every slide whole" onClick={toggleBuilds} />
+            )}
           </div>
           <a
             className="underline"
