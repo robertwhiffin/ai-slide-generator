@@ -347,14 +347,14 @@ describe('an html-it deck', () => {
     await mountOn();
     const frame = deckFrame();
     expect(frame).not.toBeNull();
-    expect(frame!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1`);
+    expect(frame!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1&builds=off`);
     expect(screen.queryByTestId('viewer-stub')).toBeNull();
   });
 
   it('renders the frame and no SlideViewer, and offers no slides export, even when the slides read also carries a deck', async () => {
     h.slides['sess-a'] = { deck: DECK, htmlit: block(2) };
     await mountOn();
-    expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=2`);
+    expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=2&builds=off`);
     expect(screen.queryByTestId('viewer-stub')).toBeNull();
     // Every export the header offers runs html-it's own, and none reaches the Tellr slides deck the read carries.
     const props = lastHeader();
@@ -434,18 +434,18 @@ describe('an html-it deck', () => {
   it('a turn ending re-reads the block, and a new version reloads the frame', async () => {
     await mountOn();
     const first = deckFrame()!;
-    expect(first.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1`);
+    expect(first.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1&builds=off`);
 
     await click('turn-start');
     // The turn builds version 2 on the server.
     h.slides['sess-a'] = { deck: null, htmlit: block(2) };
     await settle();
     // Nothing re-reads mid-turn: the frame still shows version 1.
-    expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1`);
+    expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1&builds=off`);
 
     await click('turn-end');
     const second = deckFrame()!;
-    expect(second.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=2`);
+    expect(second.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=2&builds=off`);
     expect(second).not.toBe(first);
   });
 
@@ -482,7 +482,7 @@ describe('the first build', () => {
     await click('turn-start');
     h.slides['sess-a'] = { deck: null, htmlit: block(1) };
     await click('turn-end');
-    expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1`);
+    expect(deckFrame()!.getAttribute('src')).toBe(`${htmlitFileUrl('sess-a', 'deck.html')}?v=1&builds=off`);
     expect(screen.queryByTestId('viewer-stub')).toBeNull();
     expect(lastHeader().exportNote).toBeUndefined();
     expect(typeof lastHeader().onExportPPTX).toBe('function');
