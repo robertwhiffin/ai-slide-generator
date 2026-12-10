@@ -75,6 +75,7 @@ import {
   type UnitPlace,
 } from './stageLayout';
 import { isTypingTarget } from './typingTarget';
+import { WHEEL_COOLDOWN_MS, WHEEL_THRESHOLD } from '../../services/wheelPaging';
 
 /**
  * The viewer's answer to one text commit (`onCommitText`).
@@ -158,8 +159,6 @@ const MAX_SCALE = 1;
  * 3, 4, 5, 10 and 39 all did nothing). The cooldown is what enforces one slide
  * per gesture; the threshold only needs to reject sub-pixel noise.
  */
-const WHEEL_THRESHOLD = 2;
-const WHEEL_COOLDOWN_MS = 350;
 
 /** How long the "Saved" chip stays up. */
 const SAVED_CHIP_MS = 1500;
