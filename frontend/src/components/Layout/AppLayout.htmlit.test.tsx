@@ -369,7 +369,7 @@ describe('an html-it deck', () => {
     }
     expect(h.exportHtmlitPPTX).toHaveBeenCalledWith('Churn story');
     expect(post).toHaveBeenCalledWith({ type: 'htmlit:host-cmd', cmd: 'pdf' }, '*');
-    expect(fetch).toHaveBeenCalledWith(htmlitFileUrl('sess-a', 'deck.html'));
+    expect(fetch).toHaveBeenCalledWith(htmlitFileUrl('sess-a', 'deck_single_file.html'));
     expect(api.exportHtmlitToGoogleSlides).toHaveBeenCalledWith('sess-a');
     expect(h.exportPPTX).not.toHaveBeenCalled();
     expect(h.exportPDF).not.toHaveBeenCalled();
