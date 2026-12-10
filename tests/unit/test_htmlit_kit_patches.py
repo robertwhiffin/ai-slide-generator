@@ -12,6 +12,7 @@ The browser behaviour is in test_htmlit_host_toolbar_browser.py.
 """
 from __future__ import annotations
 
+import importlib
 import pathlib
 import shutil
 import subprocess
@@ -26,20 +27,53 @@ KIT = htmlit_deck.KIT
 DECK = "examples/demo-package/DEMO_DECK.html"
 PRESENTER = "template-present-notes.html"
 
+
+class _NotWritten:
+    """Stands in for a patch module that is not written yet, so every test that needs it fails by its name and the
+    tests that do not need it still run. Once the module exists, the real one is used."""
+
+    def __init__(self, name):
+        self.__name__ = f"scripts.html_it_kit_patches.{name}"
+        self._name = name
+
+    def __getattr__(self, attr):
+        if attr.startswith("__"):  # pytest's collection probes dunders; only a patch's own names fail
+            raise AttributeError(attr)
+        pytest.fail(f"scripts/html_it_kit_patches/{self._name}.py is not written yet (needed: {attr})")
+
+
+def _patch_module(name):
+    try:
+        return importlib.import_module(f"scripts.html_it_kit_patches.{name}")
+    except ModuleNotFoundError as exc:
+        if exc.name != f"scripts.html_it_kit_patches.{name}":
+            raise
+        return _NotWritten(name)
+
+
+# Save as HTML is one file with the presenter inside (plan Task 1): the head swap, and Present opening this same file.
+single_file_presenter = _patch_module("single_file_presenter")
+single_file_present_open = _patch_module("single_file_present_open")
+
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
     pytest.param(present_via_host, DECK, id="present_via_host"),
     pytest.param(presenter_link, PRESENTER, id="presenter_link"),
     pytest.param(presenter_line_edit, PRESENTER, id="presenter_line_edit"),
+    pytest.param(single_file_presenter, DECK, id="single_file_presenter"),
+    pytest.param(single_file_present_open, DECK, id="single_file_present_open"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
-ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit)
+ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
+         single_file_present_open)
 
 
 def _upstream(rel: str) -> str:
     """html-it 0.5.3's own text for a vendored file: every patch on it swapped back, last first."""
     text = (KIT / rel).read_text(encoding="utf-8")
     for mod in reversed(ORDER):
+        if isinstance(mod, _NotWritten):  # not written, so not applied: the tests that need it fail by name
+            continue
         if mod.TARGET == rel:
             assert text.count(mod.NEW) == 1, f"{mod.__name__} is not applied to the vendored {rel}"
             text = text.replace(mod.NEW, mod.OLD)
@@ -107,10 +141,39 @@ def test_a_doubled_anchor_fails_and_changes_nothing(mod, rel, kit_copy):
     assert path.read_text(encoding="utf-8") == doubled
 
 
+def _deck_patches():
+    return [mod for mod in ORDER if mod.TARGET == DECK]
+
+
 def test_the_two_deck_patches_touch_separate_passages(kit_copy):
-    """Both anchor inside html-it's host block, on different lines, so either order gives the same file."""
+    """Every deck patch anchors on html-it's own text, once, and their passages never overlap, so any one can be
+    removed alone and any order gives the same file. (Named for the first two; it now covers every deck patch.)"""
+    deck_patches = _deck_patches()
+    assert {host_toolbar, present_via_host} <= set(deck_patches)
+    assert len(deck_patches) >= 4
+    upstream = (kit_copy / DECK).read_text(encoding="utf-8")
+    vendored = (KIT / DECK).read_text(encoding="utf-8")
+    spans = {}
+    for mod in deck_patches:
+        name = mod.__name__.rsplit(".", 1)[-1]
+        assert upstream.count(mod.OLD) == 1, f"{name} must anchor on html-it's own text, once"
+        assert vendored.count(mod.NEW) == 1, name
+        at = vendored.index(mod.NEW)
+        spans[name] = (at, at + len(mod.NEW))
+    for a, (a0, a1) in spans.items():
+        for b, (b0, b1) in spans.items():
+            if a < b:
+                assert a1 <= b0 or b1 <= a0, f"{a} and {b} change overlapping passages"
+    for a in deck_patches:
+        for b in deck_patches:
+            if a is not b:
+                assert a.NEW not in b.OLD and a.MARKER not in b.OLD, "a patch anchors on another patch's text"
+    # The original pair in the reverse order, and then every deck patch in the reverse order.
     assert present_via_host.patch(kit_copy) == [(str(kit_copy / DECK), "patched")]
     assert host_toolbar.patch(kit_copy) == [(str(kit_copy / DECK), "patched")]
+    for mod in reversed(deck_patches):
+        if mod not in (host_toolbar, present_via_host):
+            assert mod.patch(kit_copy) == [(str(kit_copy / DECK), "patched")], mod.__name__
     assert (kit_copy / DECK).read_bytes() == (KIT / DECK).read_bytes()
 
 
@@ -152,6 +215,34 @@ def test_host_toolbar_acts_only_on_the_parent_on_its_own_origin_and_known_comman
     assert "typeof d.value === 'boolean' && btnBuilds) setBuilds(d.value);" in new
 
 
+def test_single_file_presenter_writes_the_placeholder_once_and_swaps_only_its_own_link():
+    new = single_file_presenter.NEW
+    deck = (KIT / DECK).read_text(encoding="utf-8")
+    assert "document.documentElement.classList.add('js');\n" in single_file_presenter.OLD
+    assert new.endswith(single_file_presenter.OLD), "the swap goes before html-it's first head line"
+    # PLAN-CORRECTIONS 2: the placeholder literal appears exactly once across both patches, comments included
+    assert new.count("__TELLR_PRESENTER_B64__") == 1
+    assert "var TELLR_PRESENTER_B64 = '__TELLR_PRESENTER_B64__';" in new
+    assert "__PRESENTER_B64__" not in new, "GMR's placeholder text is not copied"
+    for guard in ("#presenter&htmlit=", "embed", "DOMParser", "atob(", "TextDecoder"):
+        assert guard in new, guard
+    # the swap sits in the head, before the deck boots
+    assert deck.index(new) < deck.index("</head>")
+
+
+def test_single_file_present_open_opens_this_file_only_with_no_presenter_file_and_a_base64_presenter():
+    new = single_file_present_open.NEW
+    assert "presenterWin = window.open(linkUrl,'htmlit-presenter','width='+pw+',height='+ph);" in \
+        single_file_present_open.OLD
+    assert "__TELLR_PRESENTER_B64__" not in new and "__PRESENTER_B64__" not in new
+    assert "!deck.getAttribute('data-notes-url')" in new
+    assert "TELLR_PRESENTER_B64" in new
+    assert "location.href.split('#')[0] + '#presenter&htmlit=' + encodeURIComponent(LINK_TOKEN)" in new
+    assert "linkUrl" in new, "with a presenter file, Present still opens linkUrl"
+    # the host block's presenter link (Tellr's own Present, present_via_host) is not touched
+    assert "function presenterLink" not in new and "function presenterLink" not in single_file_present_open.OLD
+
+
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
     new = present_via_host.NEW
     assert "!asked || !ev.isTrusted" in new
@@ -179,6 +270,16 @@ def example_story():
     return json.loads((KIT / "examples/demo-package/demo_story.json").read_text(encoding="utf-8"))
 
 
+def test_the_patched_kit_builds_a_deck_carrying_the_single_file_patches_once(example_story):
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(example_story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert deck.count(single_file_presenter.MARKER) == 1
+    assert deck.count(single_file_present_open.MARKER) == 1
+
+
 def test_the_patched_kit_builds_a_deck_and_presenter_carrying_the_patches(example_story):
     htmlit_deck.clear_build_cache()
     try:
@@ -192,22 +293,43 @@ def test_the_patched_kit_builds_a_deck_and_presenter_carrying_the_patches(exampl
 
 
 def _inline_scripts(page: str) -> list[str]:
+    """Each inline script that runs as JavaScript. JSON data blocks (``tellr-lines``, ``type="application/json"``)
+    are data, not code, so they are left out (PLAN-CORRECTIONS 4)."""
     import re
 
-    return [m.group(1) for m in re.finditer(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", page, re.S)]
+    return [m.group(1) for m in re.finditer(
+        r"<script(?![^>]*\bsrc=)(?![^>]*\btype=\"application/json\")[^>]*>(.*?)</script>", page, re.S)]
 
 
-@pytest.mark.parametrize("which", ["deck.html", htmlit_deck.PRESENTER_NAME])
-def test_every_inline_script_of_the_patched_build_parses(which, example_story, tmp_path):
-    """A patch that breaks the JavaScript would silently kill the deck's engine: node parses each script."""
+def _with_a_line(story: dict) -> dict:
+    import copy
+
+    out = copy.deepcopy(story)
+    ids = sorted(htmlit_deck.line_ids(htmlit_deck.render(story, "deck.html")))
+    out.setdefault("deck", {})["lines"] = {i: "MK-LINE </script> & 'q'" for i in ids[:3]}
+    return out
+
+
+@pytest.mark.parametrize("which, lined", [
+    ("deck.html", False),
+    (htmlit_deck.PRESENTER_NAME, False),
+    ("deck_single_file.html", False),
+    ("deck_single_file.html", True),
+], ids=["deck", "presenter", "single-file", "single-file-with-lines"])
+def test_every_inline_script_of_the_patched_build_parses(which, lined, example_story, tmp_path):
+    """A patch that breaks the JavaScript would silently kill the deck's engine: node parses each script.
+    The single file is checked too, with and without a person's lines (which add a JSON block)."""
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed here")
     htmlit_deck.clear_build_cache()
     try:
-        page = htmlit_deck.render(example_story, which)
+        story = _with_a_line(example_story) if lined else example_story
+        page = htmlit_deck.render(story, which)
     finally:
         htmlit_deck.clear_build_cache()
+    if lined:
+        assert 'id="tellr-lines"' in page, "the JSON filter is exercised: the lines block is in the file"
     scripts = [s for s in _inline_scripts(page) if s.strip()]
     assert scripts
     for i, body in enumerate(scripts):
@@ -225,6 +347,15 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
         name = mod.__name__.rsplit(".", 1)[-1] + ".py"
         assert copy_at < sync.index(name) < provenance_at, name
     assert sync.index("host_toolbar.py") < sync.index("present_via_host.py")
+    assert (sync.index("presenter_line_edit.py") < sync.index("single_file_presenter.py")
+            < sync.index("single_file_present_open.py"))
+
+
+def test_the_patches_readme_has_a_row_for_every_patch():
+    readme = (REPO / "scripts/html_it_kit_patches/README.md").read_text(encoding="utf-8")
+    for mod in ORDER:
+        name = mod.__name__.rsplit(".", 1)[-1] + ".py"
+        assert f"| `{name}` |" in readme, name
 
 
 def test_provenance_names_the_patches():
