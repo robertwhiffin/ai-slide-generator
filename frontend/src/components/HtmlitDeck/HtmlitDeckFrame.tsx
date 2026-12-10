@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Layers, Maximize2, StickyNote, SunMoon } from 'lucide-react';
+import { Maximize2, StickyNote, SunMoon } from 'lucide-react';
 import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
 import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDrawer';
@@ -11,11 +11,13 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * none of that HTML. The page is served from `/api/sessions/{id}/htmlit/deck.html` with a CSP `sandbox`, and this
  * frame adds the same sandbox (no `allow-same-origin`), so the deck runs in an opaque origin and cannot reach Tellr.
  *
- * The deck's toolbar fades out after a few seconds, so the header carries its view controls, in html-it's order:
- * Theme, Notes, Fit and Builds. Each sends the deck `{type: 'htmlit:host-cmd', cmd}` and the deck presses its own
- * button (Tellr's host_toolbar.py kit patch); the deck reports `htmlit:host-state` back, which sets the pressed states.
- * Edit is left out: Tellr does not take the deck's edit requests. Fit puts the frame full screen from Tellr, because a
- * click in Tellr does not let the frame go full screen itself.
+ * The deck's toolbar fades out after a few seconds, so the header carries its view controls: Theme, Notes, Fit. Each
+ * sends the deck `{type: 'htmlit:host-cmd', cmd}` and the deck presses its own button (Tellr's host_toolbar.py kit
+ * patch); the deck reports `htmlit:host-state` back, which sets the pressed states.
+ * Builds have no button. The frame loads with `builds=off`, so every slide shows whole, and builds follow Present: they
+ * turn on while a presenter is linked and off again when it closes. Edit is left out: Tellr does not take the deck's
+ * edit requests. Fit puts the frame full screen from Tellr, because a click in Tellr does not let the frame go full
+ * screen itself.
  *
  * Export and Present are Tellr's, not the bar's: one export and one Present (2026-12-09). Tellr's Export menu
  * (AppLayout) carries PowerPoint, PDF, HTML and Google Slides, and its PDF posts `{cmd: 'pdf'}` to this frame. Tellr's
@@ -46,7 +48,7 @@ interface DeckState {
   builds: boolean;
 }
 
-const START: DeckState = { dark: false, notes: false, builds: true };
+const START: DeckState = { dark: false, notes: false, builds: false };
 
 function readState(prev: DeckState, data: Record<string, unknown>): DeckState {
   return {
@@ -135,6 +137,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             toolbarHidden.current = true;
             target.postMessage({ type: 'htmlit:host-cmd', cmd: 'toolbar', value: false }, '*');
           }
+          // Builds follow Present: a linked presenter turns them on, and closing it turns them off again.
+          const present = data.present === true;
+          if (typeof data.builds === 'boolean' && data.builds !== present) {
+            target.postMessage({ type: 'htmlit:host-cmd', cmd: 'builds', value: present }, '*');
+          }
         }
         else if (data.type === 'htmlit:present') onPresentRef.current?.();
         else if (data.type === 'htmlit:host-where') {
@@ -205,15 +212,6 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
               title="Show the speaker notes under each slide" onClick={() => cmd('notes')} />
             <BarButton label="Fit" icon={<Maximize2 {...ICON} />} pressed={full}
               title="Show the deck full screen" onClick={fit} />
-            <BarButton
-              label={deck.builds ? 'Builds on' : 'Builds off'}
-              icon={<Layers {...ICON} />}
-              pressed={deck.builds}
-              title={deck.builds
-                ? 'On: each click reveals the next part of a slide. Turn off to show every slide whole.'
-                : 'Every slide shows whole, and a click moves to the next slide. Turn on to reveal one part per click.'}
-              onClick={() => send({ cmd: 'builds', value: !deck.builds })}
-            />
           </div>
           <a
             className="underline"
@@ -232,7 +230,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           name={HTMLIT_FRAME_NAME}
           data-testid="htmlit-deck-frame"
           title={info.title || 'html-it deck'}
-          src={`${htmlitFileUrl(sessionId, 'deck.html')}?v=${frameVersion}`}
+          src={`${htmlitFileUrl(sessionId, 'deck.html')}?v=${frameVersion}&builds=off`}
           sandbox={HTMLIT_FRAME_SANDBOX}
           allow="fullscreen; clipboard-write"
           // The deck reports its toolbar's state only once Tellr asks.
