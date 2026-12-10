@@ -43,7 +43,7 @@ done
 
 # Tellr's local patches, in order, before PROVENANCE.md so it records the patched checksums.
 # Each fails loudly when html-it's passage changed; delete a patch once html-it ships it.
-PATCHES=(host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py)
+PATCHES=(host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py)
 for p in "${PATCHES[@]}"; do
   python3 -I "$REPO_ROOT/scripts/html_it_kit_patches/$p" "$DEST"
 done

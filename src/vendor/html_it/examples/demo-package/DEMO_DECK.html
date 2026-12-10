@@ -1817,6 +1817,32 @@ That next step is a one-day AI transformation workshop to map your highest-value
     index = Math.max(0,Math.min(slides.length-1,index));
     if(index!==state.topic){ state.interaction=null; state.topic=index; render(); }
   }
+  /* tellr:host_nav */
+  // The host page (Tellr) can page and jump the deck, and hears the wheel. Heard and posted as host_toolbar.py's
+  // commands are: window.parent only, this deck's origin only, and only after the host's {cmd:'state'}.
+  (function(){
+    var root = document.documentElement, framed = window.parent !== window && !root.classList.contains('embed');
+    if(!framed || !/^https?:$/.test(location.protocol)) return;
+    var asked = false;
+    window.addEventListener('message', function(ev){
+      if(ev.source !== window.parent || ev.origin !== location.origin) return;
+      var d = ev.data;
+      if(!d || typeof d !== 'object') return;
+      if(d.cmd === 'state') asked = true;
+      else if(d.cmd === 'page' && (d.value === 1 || d.value === -1)) moveTopic(d.value);
+      else if(d.cmd === 'goto' && typeof d.id === 'string'){
+        for(var i = 0; i < slides.length; i++){ if(slides[i].dataset.slideId === d.id){ goTopic(i); break; } }
+      }
+    });
+    var NO_WHEEL = '.notes, .detail-panel, .edit-panel, textarea, input, select, [contenteditable]';
+    window.addEventListener('wheel', function(ev){
+      if(!asked || !ev.isTrusted || typeof ev.deltaY !== 'number' || !isFinite(ev.deltaY)) return;
+      var t = ev.target, f = document.activeElement;
+      if(t && t.closest && t.closest(NO_WHEEL)) return;
+      if(f && f.isContentEditable) return;
+      try{ window.parent.postMessage({type:'htmlit:wheel', version:1, deltaY:ev.deltaY}, location.origin); }catch(e){}
+    }, {capture:true, passive:true});
+  })();
   function goBuild(index){
     var maxIndex = maxBuild[state.topic] + 1; // maxBuild+1 == the settled view
     index = Math.max(0,Math.min(maxIndex,index));
