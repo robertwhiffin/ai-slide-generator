@@ -227,3 +227,30 @@ def test_only_a_top_level_presenter_address_swaps_and_a_tellr_deck_never_does(tm
     assert shows(url + "?embed=1#presenter&htmlit=MK-TOKEN") == {"slides": n, "presenter": False}
     # the deck Tellr serves never swaps
     assert shows(tellr.resolve().as_uri() + "#presenter&htmlit=MK-TOKEN") == {"slides": n, "presenter": False}
+
+
+def test_a_deck_without_a_base64_presenter_opens_its_companion_presenter(tmp_path, browsing):
+    """Present opens this same file only when the file holds a base64 presenter. A deck with no ``data-notes-url``
+    whose TELLR_PRESENTER_B64 is still the placeholder opens html-it's companion presenter beside it, as before
+    (the base64 test in single_file_present_open.py)."""
+    story = _story()
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    notes_url = ' data-notes-url="deck_presenter.html"'
+    assert deck.count(notes_url) == 1 and deck.count(f"'{htmlit_deck.PRESENTER_B64_PLACEHOLDER}'") == 1
+    folder = tmp_path / "kit"
+    folder.mkdir()
+    path = folder / "deck.html"
+    path.write_text(deck.replace(notes_url, ""), encoding="utf-8")
+    companion = folder / "template-present-notes.html"
+    companion.write_text("<!doctype html><title>MK-COMPANION</title><p id='mk-companion'>companion</p>",
+                         encoding="utf-8")
+    traffic, page = _open_file(browsing, path.resolve().as_uri())
+    presenter = _present(browsing, page)
+    assert presenter.url.startswith(companion.resolve().as_uri() + "?htmlit="), presenter.url
+    assert "#presenter&htmlit=" not in presenter.url, presenter.url
+    presenter.wait_for_selector("#mk-companion", state="attached")
+    assert not traffic.errors, traffic.errors

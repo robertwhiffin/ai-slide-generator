@@ -237,6 +237,8 @@ def test_single_file_present_open_opens_this_file_only_with_no_presenter_file_an
     assert "__TELLR_PRESENTER_B64__" not in new and "__PRESENTER_B64__" not in new
     assert "!deck.getAttribute('data-notes-url')" in new
     assert "TELLR_PRESENTER_B64" in new
+    # only a base64 presenter (never the placeholder, whose underscores fail the test) turns Present to this file
+    assert "/^[A-Za-z0-9+\\/=]+$/.test(TELLR_PRESENTER_B64)" in new
     assert "location.href.split('#')[0] + '#presenter&htmlit=' + encodeURIComponent(LINK_TOKEN)" in new
     assert "linkUrl" in new, "with a presenter file, Present still opens linkUrl"
     # the host block's presenter link (Tellr's own Present, present_via_host) is not touched
