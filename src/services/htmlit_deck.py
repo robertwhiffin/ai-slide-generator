@@ -877,6 +877,90 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
     return out
 
 
+# Keys under the story's ``deck`` object that hold a person's own edits. A model turn never writes, drops or
+# changes them, and the Story view never shows or writes them.
+PERSON_EDIT_KEYS: tuple = ("lines",)
+
+# The most JSON a saved story edit may carry (bytes).
+STORY_EDIT_MAX_BYTES = 262144
+
+
+def keep_person_edits(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
+    """*story* with every stored person edit put back: ``keep_lines`` first, then each other ``PERSON_EDIT_KEYS`` key.
+
+    A stored value replaces whatever the new story has. A key the stored story lacks is removed from a written story,
+    and a pasted story keeps its own value for it. Neither argument is changed."""
+    stored_deck = current.get("deck") if isinstance(current, dict) else None
+    stored_deck = stored_deck if isinstance(stored_deck, dict) else {}
+    base = copy.deepcopy(story)
+    if any(k in stored_deck for k in PERSON_EDIT_KEYS) and not isinstance(base.get("deck"), dict):
+        base["deck"] = {}
+    out = keep_lines(base, current, pasted=pasted)
+    deck = out.get("deck")
+    if not isinstance(deck, dict):
+        return out
+    for key in PERSON_EDIT_KEYS:
+        if key == "lines":
+            continue
+        if key in stored_deck:
+            deck[key] = copy.deepcopy(stored_deck[key])
+        elif not pasted:
+            deck.pop(key, None)
+    return out
+
+
+def story_for_editing(story: dict) -> dict:
+    """A copy of *story* without any person edit under ``deck``: what the Story view shows and saves."""
+    out = copy.deepcopy(story)
+    deck = out.get("deck") if isinstance(out, dict) else None
+    if isinstance(deck, dict):
+        for key in PERSON_EDIT_KEYS:
+            deck.pop(key, None)
+    return out
+
+
+def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[int]) -> dict:
+    """Save an edited story on the deck owner, outside any turn, with no model call and no save point.
+
+    Mirrors :func:`save_line`: the owner hop, a stale ``expected_version`` is ``VersionConflictError``, and
+    ``HtmlitStoryNotBuiltError`` when there is no story. The edit is checked as sent (``ValueError`` carrying the
+    check's errors), then the stored person edits are put back over it. Returns ``{"version": int}``."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError(checked.errors)
+        merged = keep_person_edits(story, json.loads(row.story_json), pasted=False)
+        version = _write(db, owner.id, merged)
+        deck = owner.slide_deck
+        deck.title = story.get("title") or deck.title
+        deck.slide_count = topic_count(merged)
+        deck.deck_json = None
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=deck,
+            actor=MutationActor(session.session_id, session.graph_release_id),
+            operation="save_deck",
+            object_type="deck",
+            object_id=None,
+        )
+        return {"version": version}
+
+
 def save_line(session_id: str, line_id: str, text: str, *, expected_version: Optional[int]) -> dict:
     """Save one of a person's lines on the deck owner's story, outside any turn, with no model call.
 

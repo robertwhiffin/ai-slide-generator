@@ -34,6 +34,7 @@ is already correct for the HTML it carries).
 """
 
 import asyncio
+import json
 import logging
 from typing import List, Optional
 
@@ -461,6 +462,64 @@ async def save_htmlit_line(request: HtmlitLineRequest):
         raise HTTPException(status_code=409, detail="; ".join(e.errors))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        await asyncio.to_thread(session_manager.release_session_lock, session_id)
+
+
+class HtmlitStoryRequest(BaseModel):
+    """Body of ``PUT /htmlit/story``: the whole edited story."""
+
+    session_id: str
+    story: dict
+    expected_version: Optional[int] = None
+
+
+@router.get("/htmlit/story")
+async def get_htmlit_story(session_id: str = Query(...)):
+    """The html-it deck's story without a person's own edits, and its version (CAN_VIEW)."""
+    await asyncio.to_thread(_check_deck_permission_for_session, session_id, PermissionLevel.CAN_VIEW)
+    if await asyncio.to_thread(htmlit_deck.session_kind, session_id) != htmlit_deck.DECK_KIND:
+        raise HTTPException(status_code=409, detail="This is not an html-it deck.")
+    loaded = await asyncio.to_thread(htmlit_deck.load, session_id)
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="This deck has no html-it story yet.")
+    return {"story": htmlit_deck.story_for_editing(loaded["story"]), "version": loaded["version"]}
+
+
+@router.put("/htmlit/story")
+async def save_htmlit_story(request: HtmlitStoryRequest):
+    """Save an edited story outside any chat turn, with no model call, mirroring ``save_htmlit_line``.
+
+    CAN_EDIT (403), not an html-it deck (409), too large (413), the editing lock (423), the session lock (409 while
+    busy), a stale ``expected_version`` (409), a story that fails its checks (400, a list of reasons). No save point.
+    Answers ``{version}``."""
+    session_id = request.session_id
+    await asyncio.to_thread(_check_deck_permission_for_session, session_id, PermissionLevel.CAN_EDIT)
+    if await asyncio.to_thread(htmlit_deck.session_kind, session_id) != htmlit_deck.DECK_KIND:
+        raise HTTPException(status_code=409, detail="This is not an html-it deck.")
+    if len(json.dumps(request.story).encode("utf-8")) > htmlit_deck.STORY_EDIT_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="That story is too large to save.")
+    session_manager = get_session_manager()
+    try:
+        await run_in_thread_with_context(session_manager.require_editing_lock, session_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=423, detail=str(e))
+    if not await asyncio.to_thread(session_manager.acquire_session_lock, session_id):
+        raise HTTPException(status_code=409, detail="Session is currently processing another request. Please wait.")
+    try:
+        return await run_in_thread_with_context(
+            htmlit_deck.save_story_edit, session_id, request.story, expected_version=request.expected_version
+        )
+    except VersionConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except htmlit_deck.HtmlitStoryNotBuiltError as e:
+        raise HTTPException(status_code=409, detail="; ".join(e.errors))
+    except ValueError as e:
+        found = e.args[0] if e.args and isinstance(e.args[0], list) else [str(e)]
+        raise HTTPException(
+            status_code=400,
+            detail=[str(x)[: htmlit_deck.MAX_ERROR_CHARS] for x in found][: htmlit_deck.MAX_FAIL_ERRORS],
+        )
     finally:
         await asyncio.to_thread(session_manager.release_session_lock, session_id)
 
