@@ -57,6 +57,10 @@ single_file_presenter = _patch_module("single_file_presenter")
 single_file_present_open = _patch_module("single_file_present_open")
 # The wheel pages the deck (plan Task 3, Robert point 1a): the host's page and goto commands, and htmlit:wheel.
 host_nav = _patch_module("host_nav")
+# A Builds toggle in the editor (off by default) and in Present (Task 2b, Morgan 2026-12-10): the deck hears the
+# presenter's builds command and reports whether it has builds; the presenter gets a Builds on/off button.
+builds_toggle = _patch_module("builds_toggle")
+presenter_builds = _patch_module("presenter_builds")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -66,10 +70,12 @@ PATCHES = [
     pytest.param(single_file_presenter, DECK, id="single_file_presenter"),
     pytest.param(single_file_present_open, DECK, id="single_file_present_open"),
     pytest.param(host_nav, DECK, id="host_nav"),
+    pytest.param(builds_toggle, DECK, id="builds_toggle"),
+    pytest.param(presenter_builds, PRESENTER, id="presenter_builds"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
-         single_file_present_open, host_nav)
+         single_file_present_open, host_nav, builds_toggle, presenter_builds)
 
 
 def _upstream(rel: str) -> str:
@@ -153,9 +159,9 @@ def test_the_two_deck_patches_touch_separate_passages(kit_copy):
     """Every deck patch anchors on html-it's own text, once, and their passages never overlap, so any one can be
     removed alone and any order gives the same file. (Named for the first two; it now covers every deck patch.)"""
     deck_patches = _deck_patches()
-    assert {host_toolbar, present_via_host, single_file_presenter, single_file_present_open, host_nav} <= set(
-        deck_patches)
-    assert len(deck_patches) >= 5
+    assert {host_toolbar, present_via_host, single_file_presenter, single_file_present_open, host_nav,
+            builds_toggle} <= set(deck_patches)
+    assert len(deck_patches) >= 6
     upstream = (kit_copy / DECK).read_text(encoding="utf-8")
     vendored = (KIT / DECK).read_text(encoding="utf-8")
     spans = {}
@@ -284,6 +290,152 @@ def test_the_patched_kit_builds_a_deck_carrying_host_nav_once(example_story):
     assert deck.index(host_nav.MARKER) < deck.index(GO_BUILD)
 
 
+def _presenter_patches():
+    return [mod for mod in ORDER if mod.TARGET == PRESENTER]
+
+
+def test_the_presenter_patches_touch_separate_passages(kit_copy):
+    """Every presenter patch anchors on html-it's own text, once, and their passages never overlap, so any one can be
+    removed alone and any order gives the same file (Task 2b adds presenter_builds to presenter_link and
+    presenter_line_edit)."""
+    presenter_patches = _presenter_patches()
+    assert presenter_patches == [presenter_link, presenter_line_edit, presenter_builds]
+    upstream = (kit_copy / PRESENTER).read_text(encoding="utf-8")
+    vendored = (KIT / PRESENTER).read_text(encoding="utf-8")
+    spans = {}
+    for mod in presenter_patches:
+        name = mod.__name__.rsplit(".", 1)[-1]
+        assert upstream.count(mod.OLD) == 1, f"{name} must anchor on html-it's own text, once"
+        assert vendored.count(mod.NEW) == 1, name
+        at = vendored.index(mod.NEW)
+        spans[name] = (at, at + len(mod.NEW))
+    for a, (a0, a1) in spans.items():
+        for b, (b0, b1) in spans.items():
+            if a < b:
+                assert a1 <= b0 or b1 <= a0, f"{a} and {b} change overlapping passages"
+    for a in presenter_patches:
+        for b in presenter_patches:
+            if a is not b:
+                assert a.NEW not in b.OLD and a.MARKER not in b.OLD, "a patch anchors on another patch's text"
+    for mod in reversed(presenter_patches):
+        assert mod.patch(kit_copy) == [(str(kit_copy / PRESENTER), "patched")], mod.__name__
+    assert (kit_copy / PRESENTER).read_bytes() == (KIT / PRESENTER).read_bytes()
+
+
+# --- builds_toggle.py (Task 2b): the deck's half of the Builds toggle ----------------------------------------------
+
+FOLLOW_PRESENTER = "  function followPresenter(){\n"
+HOST_BLOCK = "  (function(){\n    var root = document.documentElement, framed = window.parent !== window"
+
+
+def test_builds_toggle_inserts_one_block_in_the_engine_s_scope_before_the_host_block():
+    """builds_toggle.py is one marked block on html-it's own text, in the engine's scope: after the presenter channel's
+    LINK_TOKEN, originOk and presenterPayload, after setBuilds, and before the host IIFE (so it is not inside it).
+    The supervisor's anchor is html-it's followPresenter line. Its behaviour is in test_htmlit_builds_toggle_browser.py."""
+    assert builds_toggle.TARGET == DECK
+    assert builds_toggle.MARKER == "/* tellr:builds_toggle */"
+    assert "(" in builds_toggle.OLD, "test_a_missing_anchor_fails_and_changes_nothing breaks the anchor at its first ("
+    new = builds_toggle.NEW
+    assert new.count(builds_toggle.MARKER) == 1
+    assert new.endswith(builds_toggle.OLD) or new.startswith(builds_toggle.OLD), "the anchor stays as html-it wrote it"
+    upstream = _upstream(DECK)
+    assert upstream.count(builds_toggle.OLD) == 1
+    at = upstream.index(builds_toggle.OLD)
+    for earlier in ("  function setBuilds(on){\n", "  function presenterPayload(){\n", "  function originOk(ev){",
+                    "  var LINK_TOKEN = "):
+        assert upstream.index(earlier) < at, f"the block must sit after html-it's {earlier.strip()!r}"
+    assert upstream.count(HOST_BLOCK) == 1
+    assert at < upstream.index(HOST_BLOCK), "the block sits before the host IIFE, in the engine's own scope"
+    if builds_toggle.OLD == FOLLOW_PRESENTER:
+        assert upstream.index(FOLLOW_PRESENTER) < upstream.index(HOST_BLOCK)
+
+
+def test_builds_toggle_hears_only_the_linked_presenter_s_builds_command_and_reports_only_after_state():
+    """The source keeps its guards (the browser file proves the behaviour; these keep the source honest)."""
+    new = builds_toggle.NEW
+    # has = the kit's own rule for hiding its Builds button
+    assert "btnBuilds" in new and "maxBuild.some(function(m){ return m >= 0; })" in new
+    # the presenter command: html-it's own origin check and link token, never from a preview, typed value only
+    assert "originOk(ev)" in new
+    assert re.search(r"d\.token\s*[!=]==\s*LINK_TOKEN", new), "the presenter's link token"
+    assert "'htmlit:cmd'" in new and "'builds'" in new
+    assert "classList.contains('embed')" in new, "a ?embed=1 preview takes no builds command"
+    assert re.search(r"typeof d\.value\s*[!=]==\s*'boolean'", new)
+    assert "setBuilds(d.value)" in new
+    # every presenter sync carries the builds state and whether the deck has builds
+    assert "presenterPayload" in new
+    assert re.search(r"builds\s*:\s*!BUILDS_OFF", new)
+    assert re.search(r"hasBuilds\s*:", new)
+    # the host report: on the parent's state ask, from the parent on the deck's own origin, framed on http(s)
+    assert "'htmlit:host-builds'" in new
+    assert re.search(r"version\s*:\s*1", new)
+    assert re.search(r"ev\.source\s*[!=]==\s*window\.parent", new), "the state ask only from the parent"
+    assert re.search(r"ev\.origin\s*[!=]==\s*location\.origin", new), "the state ask only from the deck's own origin"
+    assert "'htmlit:host-cmd'" in new and "'state'" in new
+    assert "/^https?:$/" in new, "reports only when framed on http(s)"
+    assert re.search(r"window\.parent\.postMessage\(\{[^}]*'htmlit:host-builds'[^}]*\},\s*location\.origin\)", new), \
+        "the report goes to window.parent with target location.origin, with no other field than its own"
+    assert "postMessage(" in new and new.count("postMessage(") == 1, "the block posts one message: the host report"
+
+
+def test_the_patched_kit_builds_a_deck_carrying_builds_toggle_once(example_story):
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(example_story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert deck.count(builds_toggle.MARKER) == 1
+    assert deck.count(builds_toggle.NEW) == 1
+    # html-it's own host IIFE is the one holding host_toolbar's block. host_nav.py's block opens with the same two
+    # lines and sits earlier (before goBuild), so the first HOST_BLOCK in the patched deck is host_nav's, not html-it's.
+    host_iife = deck.rindex(HOST_BLOCK, 0, deck.index(host_toolbar.MARKER))
+    assert deck.index(host_nav.MARKER) < deck.index(HOST_BLOCK) < host_iife
+    assert deck.index(builds_toggle.MARKER) < host_iife
+
+
+# --- presenter_builds.py (Task 2b): the presenter's Builds on/off button ---------------------------------------------
+
+NOTES_BTN_LISTENER = "  document.getElementById('notesBtn').addEventListener('click', toggleNotes);\n"
+
+
+def test_presenter_builds_inserts_its_block_after_html_it_s_notes_button_listener():
+    assert presenter_builds.TARGET == PRESENTER
+    assert presenter_builds.MARKER == "/* tellr:presenter_builds */"
+    assert presenter_builds.OLD == NOTES_BTN_LISTENER
+    new = presenter_builds.NEW
+    assert new.startswith(presenter_builds.OLD), "the block goes after html-it's notesBtn listener, which stays"
+    assert new.count(presenter_builds.MARKER) == 1
+    assert _upstream(PRESENTER).count(NOTES_BTN_LISTENER) == 1
+
+
+def test_presenter_builds_follows_the_deck_s_sync_and_sends_the_linked_builds_command():
+    new = presenter_builds.NEW
+    assert "buildsBtn" in new and "notesBtn" in new, "the button goes right after #notesBtn"
+    assert "hasBuilds === true" in new, "shown only on a sync that says the deck has builds"
+    assert "Builds on" in new and "Builds off" in new
+    assert "aria-pressed" in new
+    # it wraps html-it's render, so it updates only from a sync html-it accepted (source and token checked there)
+    assert re.search(r"\brender\s*=\s*function", new), "render is wrapped"
+    # the click: html-it's own command shape, token and target, to the opener, with cmd()'s guard
+    assert "'htmlit:cmd'" in new
+    assert re.search(r"cmd\s*:\s*'builds'", new)
+    assert re.search(r"token\s*:\s*LINK_TOKEN", new)
+    assert "TARGET" in new
+    assert "opener && !opener.closed" in new
+    # no new key binding
+    assert "keydown" not in new and "keyup" not in new and "handleKey" not in new
+
+
+def test_the_patched_kit_builds_a_presenter_carrying_presenter_builds_once(example_story):
+    htmlit_deck.clear_build_cache()
+    try:
+        presenter = htmlit_deck.render(example_story, htmlit_deck.PRESENTER_NAME)
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert presenter.count(presenter_builds.MARKER) == 1
+    assert presenter.count(presenter_builds.NEW) == 1
+
+
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
     new = present_via_host.NEW
     assert "!asked || !ev.isTrusted" in new
@@ -389,7 +541,8 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
         assert copy_at < sync.index(name) < provenance_at, name
     assert sync.index("host_toolbar.py") < sync.index("present_via_host.py")
     assert (sync.index("presenter_line_edit.py") < sync.index("single_file_presenter.py")
-            < sync.index("single_file_present_open.py") < sync.index("host_nav.py"))
+            < sync.index("single_file_present_open.py") < sync.index("host_nav.py")
+            < sync.index("builds_toggle.py") < sync.index("presenter_builds.py"))
 
 
 def test_the_patches_readme_has_a_row_for_every_patch():
