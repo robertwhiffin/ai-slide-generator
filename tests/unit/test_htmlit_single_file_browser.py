@@ -254,3 +254,44 @@ def test_a_deck_without_a_base64_presenter_opens_its_companion_presenter(tmp_pat
     assert "#presenter&htmlit=" not in presenter.url, presenter.url
     presenter.wait_for_selector("#mk-companion", state="attached")
     assert not traffic.errors, traffic.errors
+
+
+def test_the_single_file_s_presenter_toggles_builds_on_file_and_a_preview_ignores_the_command(tmp_path, browsing):
+    """Task 2b (brief item 7): the single file's presenter has the Builds toggle, and it works on ``file://`` under
+    html-it's own presenter rules (``originOk`` and the link token, builds_toggle.py). A preview (``?embed=1``) of the
+    same file never takes the command, even from the presenter with the right token."""
+    path, url, story = _single_file(tmp_path)
+    traffic, page = _open_file(browsing, url)
+    deck_off = "document.body.classList.contains('builds-off')"
+    assert page.evaluate(deck_off) is False, "the downloaded file opens with builds on"
+    presenter = _present(browsing, page)
+    base._wait_linked(presenter)
+    button = ("() => { var b = document.getElementById('buildsBtn'); return b && !b.hidden ?"
+              " [b.textContent.trim(), b.getAttribute('aria-pressed')] : null; }")
+    presenter.wait_for_function(f"({button})() !== null && ({button})()[0] === 'Builds on'")
+    assert presenter.evaluate(button) == ["Builds on", "true"]
+
+    # the toggle turns the deck's builds off, and the button follows the deck's next sync
+    presenter.click("#buildsBtn")
+    page.wait_for_function(deck_off)
+    presenter.wait_for_function(f"({button})()[0] === 'Builds off'")
+    assert presenter.evaluate(button) == ["Builds off", "false"]
+
+    # a preview of this same file takes no builds command, even with the presenter's own link token
+    preview = _preview(presenter, "nextFrame")
+    assert preview.evaluate("document.documentElement.classList.contains('embed')") is True
+    preview_off = preview.evaluate(deck_off)
+    presenter.evaluate(
+        "(v) => { var t = decodeURIComponent(/[?#&]htmlit=([^&]+)/.exec(location.search + location.hash)[1]);"
+        " document.getElementById('nextFrame').contentWindow.postMessage("
+        "{type: 'htmlit:cmd', cmd: 'builds', value: v, token: t}, '*'); }",
+        preview_off)
+    presenter.wait_for_timeout(400)
+    assert preview.evaluate(deck_off) is preview_off, "a preview took the presenter's builds command"
+
+    # and the toggle turns the deck's builds on again
+    presenter.click("#buildsBtn")
+    page.wait_for_function(f"!({deck_off})")
+    presenter.wait_for_function(f"({button})()[0] === 'Builds on'")
+    assert not traffic.errors, traffic.errors
+    assert not browsing.violations, browsing.violations
