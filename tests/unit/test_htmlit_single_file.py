@@ -637,3 +637,31 @@ def test_a_story_the_kit_rejects_gets_the_fallback_page_as_the_single_file(app_c
     assert r.headers["Content-Security-Policy"] == PAGE_CSP
     assert r.headers["Cache-Control"] == "no-store"
     _assert_no_marker(r)
+
+
+# ---------------------------------------------------------------------------
+# Task 2b (Morgan, 2026-12-10): the presenter inside the single file has the Builds on/off toggle
+# ---------------------------------------------------------------------------
+def _task_2b_patch(name):
+    from tests.unit.test_htmlit_kit_patches import _patch_module
+
+    return _patch_module(name)
+
+
+@pytest.mark.parametrize("story", STORIES)
+def test_the_single_file_s_presenter_has_the_builds_toggle_and_its_deck_keeps_the_kit_s_own(story):
+    """Save as HTML is unchanged (brief item 7): the file keeps the kit's own Builds button, and its embedded presenter
+    is the patched template, so it carries presenter_builds' block (the #buildsBtn toggle); the deck half
+    (builds_toggle) is in the file too, since the single file starts from deck.html."""
+    presenter_builds = _task_2b_patch("presenter_builds")
+    builds_toggle = _task_2b_patch("builds_toggle")
+    single = htmlit_deck.single_file_html(story)
+    runs = [m.group(1) for m in B64_RUN.finditer(single)]
+    assert len(runs) == 1
+    embedded = base64.b64decode(runs[0], validate=True).decode("utf-8")
+    assert embedded.count(presenter_builds.MARKER) == 1
+    assert embedded.count(presenter_builds.NEW) == 1
+    assert "buildsBtn" in presenter_builds.NEW
+    # the deck half, once, and the kit's own Builds button, unchanged
+    assert single.count(builds_toggle.MARKER) == 1
+    assert [e for e in _events(single) if e[0] == "start" and e[2].get("id") == "btnBuilds"], "the kit's own Builds"
