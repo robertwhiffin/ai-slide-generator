@@ -8,6 +8,24 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script>
+/* tellr:single_file_presenter */
+// The presenter view can ship inside this file, base64 encoded. Present then opens this same file with
+// #presenter&htmlit=<token>, and this script swaps the presenter page in for this document before the deck boots.
+// Preview frames carry ?embed=1 and no hash, so they never swap. A blob: presenter has an opaque origin and cannot
+// frame a file:// deck, so its previews painted blank; the same file avoids that.
+// document.open() does not work here: Chrome appends to the parsing document, so the deck markup showed through.
+// Instead the presenter's markup replaces the root, and its inline scripts are re-created so they run. The deck markup
+// that follows parses into the detached old root, and its scripts do not run. window.stop() froze the popup, so it
+// is not used.
+var TELLR_PRESENTER_B64 = '__TELLR_PRESENTER_B64__';
+(function(){
+  if(/^#presenter&htmlit=/.test(location.hash) && new URLSearchParams(location.search).get('embed')!=='1' && /^[A-Za-z0-9+\/=]+$/.test(TELLR_PRESENTER_B64)){
+    var bytes = Uint8Array.from(atob(TELLR_PRESENTER_B64), function(c){ return c.charCodeAt(0); });
+    var parsed = new DOMParser().parseFromString(new TextDecoder('utf-8').decode(bytes), 'text/html');
+    document.replaceChild(document.importNode(parsed.documentElement, true), document.documentElement);
+    document.querySelectorAll('script').forEach(function(old){ var s = document.createElement('script'); s.textContent = old.textContent; old.parentNode.replaceChild(s, old); });
+  }
+})();
 document.documentElement.classList.add('js');
 if(new URLSearchParams(location.search).get('theme')==='dark') document.documentElement.dataset.theme='dark';
 // ?embed=1: a preview inside the presenter view, driven by postMessage. ?embed=1&live=1 is the presenter's
@@ -1964,6 +1982,8 @@ That next step is a one-day AI transformation workshop to map your highest-value
       var pw = Math.min(1600, screen.availWidth || 1280), ph = Math.min(1000, screen.availHeight || 800);
       // hand the presenter the link token in its URL, so it can prove itself to this deck even after a reload
       var base = url.split('#'), linkUrl = base[0] + (base[0].indexOf('?')>=0 ? '&' : '?') + 'htmlit=' + encodeURIComponent(LINK_TOKEN) + (base[1] ? '#'+base[1] : '');
+      /* tellr:single_file_present_open */
+      if(!deck.getAttribute('data-notes-url') && /^[A-Za-z0-9+\/=]+$/.test(TELLR_PRESENTER_B64)) linkUrl = location.href.split('#')[0] + '#presenter&htmlit=' + encodeURIComponent(LINK_TOKEN);
       presenterWin = window.open(linkUrl,'htmlit-presenter','width='+pw+',height='+ph);
     }
     this.setAttribute('aria-pressed', (presenterWin && !presenterWin.closed) ? 'true' : 'false');

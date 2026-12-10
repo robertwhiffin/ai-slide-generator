@@ -21,6 +21,8 @@ python3 -I scripts/html_it_kit_patches/<patch>.py src/vendor/html_it
 | `present_via_host.py` | `examples/demo-package/DEMO_DECK.html` | Once the host has asked for the deck's state, a real click on the deck's own Present posts `{type:'htmlit:present'}` to the host, which opens the presenter itself. Both Present buttons then give the presenter Tellr's window as its opener. |
 | `presenter_link.py` | `template-present-notes.html` | For a framed deck, "deck: linked" posts `{type:'htmlit:host-back'}` to the host page, then opens `''` in the window named `htmlit-deck-<token>`. Tellr names its window that way before it opens the presenter, so Tellr's tab comes forward and shows the presented deck. 0.5.3 called only `focus()`, which Chrome ignores from a pop-up. |
 | `presenter_line_edit.py` | `template-present-notes.html` | Opened by Tellr with `home=`, the presenter asks its opener `htmlit:line-edit-ask` on the `home=` page's origin; on Tellr's `htmlit:line-edit-ok` (only for someone who can edit) it shows an Edit control on Read aloud and on the background notes. Save posts `{type:'htmlit:line-edit', id, text}` to its opener on the `home=` page's origin, and takes Tellr's `htmlit:line-saved` answer only from that window and origin. |
+| `single_file_presenter.py` | `examples/demo-package/DEMO_DECK.html` | Adds `var TELLR_PRESENTER_B64` (a placeholder in the deck Tellr serves) and a head swap: opened at `#presenter&htmlit=<token>` (not as an `?embed=1` preview), the file replaces itself with the base64 presenter page, so a saved deck is one file with its presenter inside. Tellr's own deck never swaps. |
+| `single_file_present_open.py` | `examples/demo-package/DEMO_DECK.html` | With no `data-notes-url` and a base64 presenter, the deck's Present opens this same file at `#presenter&htmlit=<token>`; otherwise it opens the same address as before. |
 
 Why the toolbar patch: html-it's own toolbar fades out 4 seconds after load and comes back only on hover, so people
 miss it.
@@ -32,7 +34,7 @@ checks the source of every message: the deck's frame for the state and `htmlit:p
 opened for `htmlit:host-back`.
 
 Order: `host_toolbar.py`, then `present_via_host.py` (both patch the deck's host block, on separate lines), then
-`presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages).
+`presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages). Then `single_file_presenter.py` and `single_file_present_open.py` (both patch the deck's head and Present handler, on separate passages).
 
 Delete a patch and its line in `scripts/sync_html_it_kit.sh` once a synced html-it release carries the change.
 `host_toolbar.py` is html-it next-release tally item 53. `present_via_host.py` and `presenter_link.py` are item 52. The line editing in `host_toolbar.py` and `presenter_line_edit.py` comes out once html-it ships per-line ids and an override map (the notes-editing review's H1, H2 and H5).
