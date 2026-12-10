@@ -1134,6 +1134,14 @@ async def get_session_slides(session_id: str):
         ) from e
 
 
+def _htmlit_topics(story: dict) -> list:
+    """The deck's topics in order for the ribbon; a story the kit rejects has none."""
+    try:
+        return [{"id": t.id, "label": t.label} for t in htmlit_deck.topics(story)]
+    except ValueError:
+        return []
+
+
 def _htmlit_block(session_id: str) -> Optional[dict]:
     """The slides read's ``htmlit`` block: the deck owner's stored story, or None.
 
@@ -1150,6 +1158,7 @@ def _htmlit_block(session_id: str) -> Optional[dict]:
             "mode": story.get("mode") or "demo",
             "updated_at": loaded["updated_at"],
             "kit_version": htmlit_deck.kit_version(),
+            "topics": _htmlit_topics(story),
         }
     except Exception:  # the kit version or a misshapen stored story
         logger.warning(
@@ -1170,6 +1179,43 @@ _FALLBACK_PAGE = (
     "<body><p>This deck was made with an earlier html-it. "
     "Send any message in the chat to rebuild it.</p></body></html>\n"
 )
+
+
+@router.get("/{session_id}/htmlit/topics/{topic_id}.html", response_class=HTMLResponse)
+async def get_htmlit_topic_preview(session_id: str, topic_id: str):
+    """One topic of the session's html-it deck, settled and without chrome: a topic ribbon thumbnail's page.
+
+    Served under the ``page`` policy (the deck's sandbox policy still allows ``frame-ancestors 'self'``, so the
+    ribbon's frame works). An id that is not a plain topic id is refused before any permission check or story
+    read; an unknown topic is a 404; a story the kit no longer builds gets ``_FALLBACK_PAGE``.
+    """
+    if not htmlit_deck._TOPIC_ID.match(topic_id):
+        raise HTTPException(status_code=404)
+    await asyncio.to_thread(
+        _check_deck_permission_for_session, session_id, PermissionLevel.CAN_VIEW
+    )
+    try:
+        loaded = await asyncio.to_thread(htmlit_deck.load, session_id)
+    except Exception as exc:  # fail closed: the app's handler answers 503
+        raise htmlit_deck.HtmlitKindUnavailableError(str(exc)) from exc
+    if loaded is None:
+        raise HTTPException(status_code=404)
+    story = loaded["story"]
+    try:
+        deck_html = await asyncio.to_thread(htmlit_deck.render, story, "deck.html")
+    except ValueError:
+        logger.warning(
+            "html-it could not build the stored story; serving the fallback page",
+            exc_info=True,
+            extra={"session_id": session_id},
+        )
+        return HTMLResponse(
+            _FALLBACK_PAGE, headers={HTMLIT_DECK_MARKER: "page", "Cache-Control": "no-store"}
+        )
+    if topic_id not in {t.id for t in htmlit_deck.topics_from_deck(deck_html)}:
+        raise HTTPException(status_code=404)
+    body = await asyncio.to_thread(htmlit_deck.topic_preview, story, topic_id)
+    return HTMLResponse(body, headers={HTMLIT_DECK_MARKER: "page", "Cache-Control": "no-store"})
 
 
 @router.get("/{session_id}/htmlit/{file_name}", response_class=HTMLResponse)
