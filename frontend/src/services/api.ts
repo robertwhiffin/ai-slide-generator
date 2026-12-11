@@ -1000,6 +1000,36 @@ export const api = {
     return response.json();
   },
 
+  /**
+   * Save a person's moved or resized box on an html-it slide (`id` is `<topic id>/<child-index path>`), with no model
+   * call. `styles` holds its `translate`, `width` and `height` in whole canvas px, or is `null` to put the box back
+   * where html-it put it. Answers the saved `{id, styles, version}`.
+   */
+  async saveHtmlitLayout(
+    sessionId: string,
+    id: string,
+    styles: Record<string, string> | null,
+    expectedVersion?: number
+  ): Promise<{ id: string; styles: Record<string, string> | null; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/layout`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, id, styles, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      const message =
+        response.status === 409
+          ? 'The deck changed. Reload it and try again.'
+          : response.status === 423
+            ? 'Someone else is editing this deck.'
+            : 'Could not save the layout.';
+      throw new ApiError(response.status, message);
+    }
+
+    return response.json();
+  },
+
   /** Read an html-it deck's story (without a person's own edits) and the deck version it belongs to. */
   async getHtmlitStory(sessionId: string): Promise<{ story: Record<string, unknown>; version: number }> {
     const response = await fetch(
