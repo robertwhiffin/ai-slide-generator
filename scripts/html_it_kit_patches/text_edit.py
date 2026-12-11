@@ -15,8 +15,11 @@ block (src/services/htmlit_deck.py). This patch adds one self-contained block be
   has no element children and still holds, once collapsed, the text it was typed over (``old``). Otherwise html-it's
   own text stays, so a turn that rewrote the topic never puts the text on another element. Collapsed means
   ``s.replace(/\\s+/g, ' ').trim()``, the one whitespace rule on both sides.
-- Framed in Tellr, the host's ``{cmd:'text-edit', value:true|false}`` turns typing on or off (refused while builds are
-  on; builds turning on turns it off). With it on, each text element of the topic on screen gets an outline on hover.
+- Framed in Tellr, the host's ``{cmd:'edit', value:true|false}`` (the Edit button's one switch, which box_layout.py
+  hears too) or its own ``{cmd:'text-edit', value:true|false}`` turns typing on or off (refused while builds are
+  on; builds turning on turns it off). Off is the state at boot and after every reload: with it off the patch acts on
+  no click, key or wheel. Turning it on or off also keeps ``<body>``'s ``tellr-edit-on`` class true while this patch
+  or box_layout.py is on, which edit_state.py reports to the host. With it on, each text element of the topic on screen gets an outline on hover.
   A click types in it in place (the click never reaches the deck), Enter or a click away saves, and Escape puts the
   text back. A save posts ``{type:'htmlit:text-edit', version:1, id, old, before, text}`` (``old`` is html-it's own
   text, ``before`` the text when typing began, ``text`` the new text cut at 2000, all collapsed; an empty ``text`` puts
@@ -28,7 +31,7 @@ the detail and edit panels; a page number (html-it rewrites it); an element with
 that mixes plain text and a styled run is typed in its styled run only).
 
 Security, as host_nav.py's: a command is heard only from window.parent, only from the deck's own web origin, only as
-html-it's own {type:'htmlit:host-cmd'}, only when it is state, text-edit or text, and only with the typed fields it
+html-it's own {type:'htmlit:host-cmd'}, only when it is state, edit, text-edit or text, and only with the typed fields it
 names (value a boolean; id and text strings). The deck posts only to window.parent, to its own web origin, only after
 the host's {cmd:'state'}, only when framed on http(s), and never from a ?embed=1 preview. Every text is set as plain
 text (textContent), never as HTML.
@@ -168,10 +171,10 @@ NEW = "  " + MARKER + r"""
     function setOn(value){
       if(value){
         if(!asked || !buildsOff()) return;   // typing changes the whole slide, so it waits for builds off
-        on = true; addLook(); root.classList.add('tellr-text-on'); mark();
+        on = true; addLook(); root.classList.add('tellr-text-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); mark();
       } else {
         commit();
-        on = false; root.classList.remove('tellr-text-on'); unmark();
+        on = false; root.classList.remove('tellr-text-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); unmark();
       }
     }
     function setText(id, text){
@@ -185,6 +188,7 @@ NEW = "  " + MARKER + r"""
       if(!d || typeof d !== 'object' || d.type !== 'htmlit:host-cmd') return;
       if(d.cmd === 'state') asked = true;
       else if(d.cmd === 'text-edit' && typeof d.value === 'boolean') setOn(d.value);
+      else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'text' && typeof d.id === 'string' && typeof d.text === 'string' && d.text.length <= TEXT_MAX) setText(d.id, d.text);
     });
     // Every render: builds turning on ends typing; a new topic commits what was typed and moves the marks.

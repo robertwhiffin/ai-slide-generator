@@ -2549,7 +2549,8 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(!asked) return;   // the deck posts nothing to its parent until the host asks
       try{ window.parent.postMessage({type:'htmlit:host-state', version:1, theme:root.dataset.theme === 'dark' ? 'dark' : 'warm',
         notes:document.body.classList.contains('show-notes'), edit:pressed('btnEdit'), present:pressed('btnPresent'),
-        builds:!BUILDS_OFF, frame:window.name, presenter:presenterLink()}, HOST_TARGET); }catch(e){}
+        builds:!BUILDS_OFF, frame:window.name, presenter:presenterLink(), /* tellr:edit_state */
+        tellrEdit:document.body.classList.contains('tellr-edit-on')}, HOST_TARGET); }catch(e){}
     }
     // The host asks once, with {type:'htmlit:host-cmd', cmd:'state'}, usually when the deck's frame loads. The deck
     // answers, and reports every later change. The one other command is {cmd:'builds', value:true or false}, which runs
@@ -2938,10 +2939,10 @@ That next step is a one-day AI transformation workshop to map your highest-value
     function setOn(value){
       if(value){
         if(!asked || !buildsOff()) return;   // a hand layout is for the whole slide, so it waits for builds off
-        on = true; addLook(); root.classList.add('tellr-layout-on'); mark();
+        on = true; addLook(); root.classList.add('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); mark();
       } else {
         cancel(); deselect();
-        on = false; root.classList.remove('tellr-layout-on'); unmark();
+        on = false; root.classList.remove('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); unmark();
       }
     }
     function setLayout(id, styles){
@@ -2957,6 +2958,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(!d || typeof d !== 'object' || d.type !== 'htmlit:host-cmd') return;
       if(d.cmd === 'state') asked = true;
       else if(d.cmd === 'layout-edit' && typeof d.value === 'boolean') setOn(d.value);
+      else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'layout' && typeof d.id === 'string'
               && (d.styles === null || (typeof d.styles === 'object' && !Array.isArray(d.styles)))) setLayout(d.id, d.styles);
     });
@@ -3167,10 +3169,10 @@ That next step is a one-day AI transformation workshop to map your highest-value
     function setOn(value){
       if(value){
         if(!asked || !buildsOff()) return;   // typing changes the whole slide, so it waits for builds off
-        on = true; addLook(); root.classList.add('tellr-text-on'); mark();
+        on = true; addLook(); root.classList.add('tellr-text-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); mark();
       } else {
         commit();
-        on = false; root.classList.remove('tellr-text-on'); unmark();
+        on = false; root.classList.remove('tellr-text-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); unmark();
       }
     }
     function setText(id, text){
@@ -3184,6 +3186,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(!d || typeof d !== 'object' || d.type !== 'htmlit:host-cmd') return;
       if(d.cmd === 'state') asked = true;
       else if(d.cmd === 'text-edit' && typeof d.value === 'boolean') setOn(d.value);
+      else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'text' && typeof d.id === 'string' && typeof d.text === 'string' && d.text.length <= TEXT_MAX) setText(d.id, d.text);
     });
     // Every render: builds turning on ends typing; a new topic commits what was typed and moves the marks.

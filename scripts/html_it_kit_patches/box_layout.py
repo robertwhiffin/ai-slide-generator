@@ -20,7 +20,11 @@ model call. Tellr stores each box's layout in the story's ``deck.layout`` and wr
   another element.
 - A size on a flex item: html-it's cards grow with their row (``flex:1 1 0``), so while the size on the parent's main
   axis is set the patch also sets ``flex: none`` (derived, never stored or posted) and removes it when that size goes.
-- Framed in Tellr, the host's ``{cmd:'layout-edit', value:true|false}`` turns layout editing on or off (refused while
+- Framed in Tellr, the host's ``{cmd:'edit', value:true|false}`` (the Edit button's one switch, which text_edit.py
+  hears too) or its own ``{cmd:'layout-edit', value:true|false}`` turns layout editing on or off. Off is the state at
+  boot and after every reload: with it off the patch acts on no click, key or wheel. Turning it on or off also keeps
+  ``<body>``'s ``tellr-edit-on`` class true while this patch or text_edit.py is on, which edit_state.py reports to the
+  host. (Refused while
   builds are on; builds turning on turns it off). With it on, a box under the pointer shows a move cursor and an
   outline. A press selects the box and shows a handle at its bottom-right (outside every section). A drag past 4
   screen px moves the box by the pointer's offset over the deck's ``--fit``, clamped inside the 1360x765 canvas; a drag
@@ -30,7 +34,7 @@ model call. Tellr stores each box's layout in the story's ``deck.layout`` and wr
   still starts typing. ``{cmd:'layout', id, styles}`` sets a box's layout in place (``null`` clears it).
 
 Security, as host_nav.py's: a command is heard only from window.parent, only from the deck's own web origin, only as
-html-it's own host command type, only when it is state, layout-edit or layout, and only with the typed fields it names
+html-it's own host command type, only when it is state, edit, layout-edit or layout, and only with the typed fields it names
 (value a boolean; id a string, only looked up; styles null or a plain object, of which only the three properties with
 valid values are ever set). The deck posts only to window.parent, to its own web origin, only after the host's
 state ask, only when framed on http(s), and never from a ?embed=1 preview.
@@ -283,10 +287,10 @@ NEW = "  " + MARKER + r"""
     function setOn(value){
       if(value){
         if(!asked || !buildsOff()) return;   // a hand layout is for the whole slide, so it waits for builds off
-        on = true; addLook(); root.classList.add('tellr-layout-on'); mark();
+        on = true; addLook(); root.classList.add('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); mark();
       } else {
         cancel(); deselect();
-        on = false; root.classList.remove('tellr-layout-on'); unmark();
+        on = false; root.classList.remove('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); unmark();
       }
     }
     function setLayout(id, styles){
@@ -302,6 +306,7 @@ NEW = "  " + MARKER + r"""
       if(!d || typeof d !== 'object' || d.type !== 'htmlit:host-cmd') return;
       if(d.cmd === 'state') asked = true;
       else if(d.cmd === 'layout-edit' && typeof d.value === 'boolean') setOn(d.value);
+      else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'layout' && typeof d.id === 'string'
               && (d.styles === null || (typeof d.styles === 'object' && !Array.isArray(d.styles)))) setLayout(d.id, d.styles);
     });
