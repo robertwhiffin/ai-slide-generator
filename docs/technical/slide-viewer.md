@@ -54,6 +54,8 @@ The constants (`WHEEL_THRESHOLD`, `WHEEL_COOLDOWN_MS`) and `createWheelPager` li
 
 The html-it topic ribbon (`HtmlitTopicRibbon`) follows rules 2 and 3: it has no `onWheel`, and the current topic's thumbnail scrolls into view when it changes.
 
+While someone types on an html-it slide (kit patch `text_edit.py`, `HtmlitDeckFrame`'s `textEditable`), the deck reports no wheel and no key reaches its paging, because the element being typed in has focus and is `contenteditable`. Typing is on only for an editor, not during a turn, and only with builds off. See `scripts/html_it_kit_patches/README.md`.
+
 ### Keyboard Model and Focus Guard
 
 Keyboard navigation is driven by a `window`-level `keydown` listener in `SlideViewer`:

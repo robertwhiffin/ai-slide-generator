@@ -2706,6 +2706,197 @@ That next step is a one-day AI transformation workshop to map your highest-value
 
   // an embedded preview renders the fixed 1360x765 canvas, the same frame the audience sees
   if(document.documentElement.classList.contains('embed')){ document.body.classList.add('full'); }
+  /* tellr:text_edit */
+  // A person's typed slide text (Tellr's tellr-text block), applied at boot in every context, and, framed in Tellr,
+  // typed in place. Ids are <topic id>/<child-index path>, taken here once, on the sections as built, before the first
+  // render(). Heard and posted as host_nav.py's commands are: window.parent only, this deck's origin only, and only
+  // after the host's {cmd:'state'}.
+  (function(){
+    var root = document.documentElement;
+    var TEXT_ID = /^([A-Za-z0-9][A-Za-z0-9_-]{0,79})\/(\d{1,3}(?:\.\d{1,3}){0,15})$/, TEXT_MAX = 2000;
+    var NOT_TEXT = '.notes, svg, a, button, .toolbar, .rail, .dots, .hint, .captionbar, .detail-panel, .edit-panel';
+    var idOf = new Map(), byId = new Map(), own = new Map(), ownRaw = new Map(), topics = new Set();
+    function collapse(s){ return String(s).replace(/\s+/g, ' ').trim(); }
+    function leaf(el){ return el.children.length === 0; }
+    function take(node, topic, path){
+      for(var i = 0; i < node.children.length; i++){
+        var el = node.children[i], p = path === '' ? String(i) : path + '.' + i, id = topic + '/' + p;
+        if(!TEXT_ID.test(id)) continue;   // too deep or too wide: no id here, nor below
+        if(leaf(el)){ idOf.set(el, id); byId.set(id, el); own.set(id, collapse(el.textContent)); ownRaw.set(id, el.textContent); }
+        else take(el, topic, p);
+      }
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('section.slide[data-slide-id]'), function(sec){
+      var topic = sec.dataset.slideId;
+      if(topics.has(topic)) return;   // a repeated topic id: the first section keeps it
+      topics.add(topic);
+      take(sec, topic, '');
+    });
+    // Boot apply: a stored text shows only where its element still holds the text it was typed over.
+    (function(){
+      var block = document.getElementById('tellr-text'), found = null;
+      try{ found = block ? JSON.parse(block.textContent) : null; }catch(e){ found = null; }
+      if(!found || typeof found !== 'object' || Array.isArray(found)) return;
+      Object.keys(found).forEach(function(id){
+        var v = found[id], el = byId.get(id);
+        if(!v || typeof v !== 'object' || typeof v.old !== 'string' || typeof v.text !== 'string' || !collapse(v.text)) return;
+        if(el && leaf(el) && collapse(el.textContent) === v.old) el.textContent = v.text;
+      });
+    })();
+
+    var framed = window.parent !== window && !root.classList.contains('embed');
+    if(!framed || !/^https?:$/.test(location.protocol)) return;
+    var asked = false, on = false, marked = [], typing = null, began = '', beganRaw = '', swallow = false;
+    function buildsOff(){ return document.body.classList.contains('builds-off'); }
+    function post(m){
+      if(!asked) return;
+      try{ window.parent.postMessage(m, location.origin); }catch(e){}
+    }
+    function eligible(el){
+      return leaf(el) && collapse(el.textContent) !== '' && !el.closest(NOT_TEXT) && !el.matches('.pnum');
+    }
+    function unmark(){ marked.forEach(function(el){ el.removeAttribute('data-tellr-text'); }); marked = []; }
+    function mark(){
+      unmark();
+      var sec = on ? slides[state.topic] : null;
+      if(!sec) return;
+      Array.prototype.forEach.call(sec.querySelectorAll('*'), function(el){
+        var id = idOf.get(el);
+        if(id && (el === typing || eligible(el))){ el.setAttribute('data-tellr-text', id); marked.push(el); }
+      });
+    }
+    var look = null;
+    function addLook(){
+      if(look) return;
+      // An outline, never a box edge, so the layout never moves.
+      look = document.createElement('style');
+      look.textContent = 'html.tellr-text-on [data-tellr-text]{cursor:text}' +
+        'html.tellr-text-on [data-tellr-text]:hover,html.tellr-text-on [data-tellr-text][contenteditable]' +
+        '{outline:2px dashed var(--accent, #FF3621); outline-offset:3px}' +
+        'html.tellr-text-on [data-tellr-text][contenteditable]{outline-style:solid; -webkit-user-select:text; user-select:text}';
+      document.head.appendChild(look);
+    }
+    function caretAt(el, x, y){
+      var r = null;
+      try{
+        if(document.caretPositionFromPoint){
+          var at = document.caretPositionFromPoint(x, y);
+          if(at && el.contains(at.offsetNode)){ r = document.createRange(); r.setStart(at.offsetNode, at.offset); r.collapse(true); }
+        } else if(document.caretRangeFromPoint){
+          r = document.caretRangeFromPoint(x, y);
+          if(r && !el.contains(r.startContainer)) r = null;
+        }
+      }catch(e){ r = null; }
+      if(!r){ r = document.createRange(); r.selectNodeContents(el); r.collapse(false); }
+      var s = window.getSelection ? window.getSelection() : null;
+      if(s){ s.removeAllRanges(); s.addRange(r); }
+    }
+    function begin(el, x, y){
+      typing = el; beganRaw = el.textContent; began = collapse(beganRaw);
+      el.setAttribute('contenteditable', 'plaintext-only');
+      try{ el.focus({preventScroll:true}); }catch(e){ el.focus(); }
+      caretAt(el, x, y);
+      post({type:'htmlit:typing', version:1, on:true});
+    }
+    function finish(el, edit){
+      el.removeAttribute('contenteditable');
+      if(document.activeElement === el) el.blur();
+      if(edit) post(edit);
+      post({type:'htmlit:typing', version:1, on:false});
+    }
+    // One commit per typing session: typing is cleared first, so the blur that follows commits nothing.
+    function commit(){
+      var el = typing;
+      if(!el) return;
+      typing = null;
+      var id = idOf.get(el), n = collapse(el.textContent).slice(0, TEXT_MAX), edit = null;
+      if(n === began) el.textContent = beganRaw;
+      else {
+        el.textContent = n === '' ? ownRaw.get(id) : n;
+        edit = {type:'htmlit:text-edit', version:1, id:id, old:own.get(id), before:began, text:n};
+      }
+      finish(el, edit);
+    }
+    function revert(){
+      var el = typing;
+      if(!el) return;
+      typing = null;
+      el.textContent = beganRaw;
+      finish(el, null);
+    }
+    function setOn(value){
+      if(value){
+        if(!asked || !buildsOff()) return;   // typing changes the whole slide, so it waits for builds off
+        on = true; addLook(); root.classList.add('tellr-text-on'); mark();
+      } else {
+        commit();
+        on = false; root.classList.remove('tellr-text-on'); unmark();
+      }
+    }
+    function setText(id, text){
+      var el = byId.get(id);
+      if(!el || !leaf(el)) return;
+      el.textContent = text === '' ? ownRaw.get(id) : text;
+    }
+    window.addEventListener('message', function(ev){
+      if(ev.source !== window.parent || ev.origin !== location.origin) return;
+      var d = ev.data;
+      if(!d || typeof d !== 'object' || d.type !== 'htmlit:host-cmd') return;
+      if(d.cmd === 'state') asked = true;
+      else if(d.cmd === 'text-edit' && typeof d.value === 'boolean') setOn(d.value);
+      else if(d.cmd === 'text' && typeof d.id === 'string' && typeof d.text === 'string' && d.text.length <= TEXT_MAX) setText(d.id, d.text);
+    });
+    // Every render: builds turning on ends typing; a new topic commits what was typed and moves the marks.
+    document.addEventListener('htmlit:statechange', function(){
+      if(!on) return;
+      if(!buildsOff()){ setOn(false); return; }
+      if(typing && !slides[state.topic].contains(typing)) commit();
+      mark();
+    });
+    // A press away from the element being typed in saves it; its click is swallowed unless it starts typing elsewhere.
+    window.addEventListener('mousedown', function(ev){
+      swallow = false;
+      if(!typing || !ev.isTrusted) return;
+      var t = ev.target;
+      if(t && typing.contains(t)) return;   // the caret moves
+      swallow = !(on && t && t.closest && t.closest('[data-tellr-text]'));
+      commit();
+    }, true);
+    window.addEventListener('click', function(ev){
+      if(!ev.isTrusted) return;
+      var t = ev.target;
+      if(swallow){
+        swallow = false;
+        if(ev.detail > 0){ ev.stopImmediatePropagation(); ev.preventDefault(); return; }
+      }
+      if(typing){
+        if(t && typing.contains(t)){ ev.stopPropagation(); return; }   // the caret moves; the deck never sees it
+        commit();
+        if(!(t && t.closest && t.closest('[data-tellr-text]'))){ ev.stopImmediatePropagation(); ev.preventDefault(); return; }
+      }
+      var el = on && t && t.closest ? t.closest('[data-tellr-text]') : null;
+      if(!el) return;
+      ev.stopImmediatePropagation(); ev.preventDefault();
+      begin(el, ev.clientX, ev.clientY);
+    }, true);
+    // While typing, every key reaches only the element: Enter saves, Escape puts the text back.
+    ['keydown', 'keypress', 'keyup'].forEach(function(kind){
+      window.addEventListener(kind, function(ev){
+        if(!typing) return;
+        ev.stopImmediatePropagation();
+        if(kind !== 'keydown' || ev.isComposing) return;
+        if(ev.key === 'Enter'){ ev.preventDefault(); commit(); }
+        else if(ev.key === 'Escape'){ ev.preventDefault(); revert(); }
+      }, true);
+    });
+    window.addEventListener('paste', function(ev){
+      if(!typing || !typing.contains(ev.target)) return;
+      ev.preventDefault();
+      var text = ev.clipboardData ? ev.clipboardData.getData('text/plain') : '';
+      if(text) document.execCommand('insertText', false, text);
+    }, true);
+    window.addEventListener('focusout', function(ev){ if(typing && ev.target === typing) commit(); }, true);
+  })();
   fitScale();
   readHash();
   render();
