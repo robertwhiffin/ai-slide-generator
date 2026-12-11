@@ -954,14 +954,14 @@ def test_a_story_view_put_keeps_the_stored_text_and_never_writes_its_own(app_cli
     edit = dict(got["story"], title="MK-STORY-EDIT")
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": edit, "expected_version": got["version"]})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == _with(edit, lines=MY_LINES, text=MY_TEXT)
+    assert htmlit_deck.load(app.sid)["story"] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, text=MY_TEXT)
 
     # An edit that carries its own deck.text: the stored text wins.
     version = htmlit_deck.load(app.sid)["version"]
     own = _with(edit, text={f"{_first()}/0": {"old": "x", "text": "Written through the Story view."}})
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": version})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == _with(edit, lines=MY_LINES, text=MY_TEXT)
+    assert htmlit_deck.load(app.sid)["story"] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, text=MY_TEXT)
 
 
 def test_a_story_view_put_cannot_add_text_when_none_is_stored(app_client):
@@ -970,4 +970,4 @@ def test_a_story_view_put_cannot_add_text_when_none_is_stored(app_client):
     own = _with(DEMO, text={f"{_first()}/0": {"old": "x", "text": "Written through the Story view."}})
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == DEMO
+    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(DEMO, keep_from=own)
