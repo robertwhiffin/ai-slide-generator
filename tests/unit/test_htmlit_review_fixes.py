@@ -157,3 +157,35 @@ def test_a_story_view_put_cannot_add_lines_when_none_are_stored(app_client):
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": v1})
     assert r.status_code == 200, r.text
     assert htmlit_deck.load(app.sid)["story"] == DEMO
+
+
+# --- M7: a turn keeps the edits stored when it writes ---------------------------------------------------------
+
+
+def test_an_edit_saved_during_the_turn_survives_it(writer_env, monkeypatch):
+    first = htmlit_deck.topics(POV)[0].id
+    at_start = {f"{first}/0": {"old": "The slide's words.", "text": "Typed before the turn."}}
+    during = {f"{first}/0": {"old": "The slide's words.", "text": "Typed while the model was thinking."},
+              f"{first}/1": {"old": "More words.", "text": "A second typed text."}}
+    writer_env.store(_with(POV, lines=MY_LINES, text=at_start))
+
+    adapter = writer_env.base.rt.adapter
+    real_invoke = adapter.invoke
+
+    def invoke_after_a_save(**kw):
+        # The person saves while the model call runs: the stored story now carries newer edits.
+        stored = htmlit_deck.load(writer_env.session_id)["story"]
+        write_story_row(writer_env.session_id, _with(stored, text=during, look={"design_system_id": 77}))
+        return real_invoke(**kw)
+
+    monkeypatch.setattr(adapter, "invoke", invoke_after_a_save)
+    revised = dict(copy.deepcopy(POV), title="MK-REVISED")
+    run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
+
+    stored = htmlit_deck.load(run.session_id)
+    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    expected["deck"]["lines"] = MY_LINES
+    expected["deck"]["text"] = during
+    expected["deck"]["look"] = {"design_system_id": 77}
+    assert stored["version"] == 3 and stored["story"] == expected
