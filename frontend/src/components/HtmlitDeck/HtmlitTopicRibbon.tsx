@@ -7,6 +7,9 @@ import { htmlitTopicUrl } from '../../services/api';
  * No drag reorder and no insert gaps: topic order comes from the story, not from this list. No `onWheel` either:
  * a wheel over the ribbon scrolls the list only and never changes the current topic (slide-viewer.md, Scroll
  * Semantics rule 2). The current thumb scrolls into view when it changes (rule 3).
+ *
+ * Each thumbnail frames its topic at `version`, or at `topicVersions[id]` once the person's own save has changed that
+ * topic, so a typed text, a moved box or a saved line shows in its thumbnail while the deck frame keeps its page.
  */
 const PREVIEW_SCALE = 134 / 1280;
 
@@ -18,6 +21,8 @@ interface Topic {
 interface HtmlitTopicRibbonProps {
   sessionId: string;
   version: number;
+  /** A topic's own version after the person's save into it; a topic not listed shows `version`. */
+  topicVersions?: Record<string, number>;
   topics: Topic[];
   currentId: string | null;
   onSelect: (id: string) => void;
@@ -80,7 +85,14 @@ function Thumb({ sessionId, version, topic, index, isCurrent, onSelect }: ThumbP
   );
 }
 
-export function HtmlitTopicRibbon({ sessionId, version, topics, currentId, onSelect }: HtmlitTopicRibbonProps) {
+export function HtmlitTopicRibbon({
+  sessionId,
+  version,
+  topicVersions,
+  topics,
+  currentId,
+  onSelect,
+}: HtmlitTopicRibbonProps) {
   if (topics.length === 0) return null;
   return (
     <div
@@ -91,7 +103,7 @@ export function HtmlitTopicRibbon({ sessionId, version, topics, currentId, onSel
         <Thumb
           key={topic.id}
           sessionId={sessionId}
-          version={version}
+          version={topicVersions?.[topic.id] ?? version}
           topic={topic}
           index={i}
           isCurrent={topic.id === currentId}
