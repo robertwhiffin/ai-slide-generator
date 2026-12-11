@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import dataclasses
 import hashlib
 import html as _html
 import importlib.util
@@ -341,12 +342,13 @@ def _topic_document(deck_html: str, tid: str) -> str:
     return deck_html[:at] + "<head>" + head + deck_html[at + len("<head>"):]
 
 
-def branded(story: dict, html: str, *, db=None) -> str:
+def branded(story: dict, html: str, *, db=None, fonts: bool = True) -> str:
     """*html* with the look the story names (``deck.look``), or unchanged.
 
     A story with no look touches no database. A design system that is gone, inactive or the html-it row, or a
     database error, leaves html-it's own look: a deck keeps serving rather than failing. The build cache never holds
-    the branded copy."""
+    the branded copy. With ``fonts=False`` the look's ``@font-face`` rules are left out (its colours, font family
+    and logo stay): a topic thumbnail needs no web font."""
     ds_id = look_id(story)
     if ds_id is None:
         return html
@@ -360,6 +362,8 @@ def branded(story: dict, html: str, *, db=None) -> str:
 
             with get_db_session() as s:
                 brand = htmlit_brand.brand_from_design_system(s, ds_id)
+        if brand is not None and not fonts:
+            brand = dataclasses.replace(brand, font_faces=())
         return htmlit_brand.apply_brand(html, brand)
     except Exception:
         logger.warning("html-it look could not be read; serving html-it's own look", exc_info=True)
@@ -369,11 +373,12 @@ def branded(story: dict, html: str, *, db=None) -> str:
 def topic_preview(story: dict, topic_id: str) -> str:
     """The deck opened on one topic settled, chrome hidden at 1280x720: a ribbon thumbnail's page.
 
-    Raises ValueError for a topic the deck lacks, or for a story the kit rejects."""
+    It carries the look's colours and logo but not its web fonts: every thumbnail is the whole deck, and a 134 px
+    thumbnail needs no ``@font-face``. Raises ValueError for a topic the deck lacks, or for a story the kit rejects."""
     deck_html = render(story, "deck.html")
     if not _TOPIC_ID.match(topic_id) or topic_id not in {t.id for t in topics_from_deck(deck_html)}:
         raise ValueError(f"the deck has no topic {topic_id[:80]!r}")
-    return _topic_document(branded(story, deck_html), topic_id)
+    return _topic_document(branded(story, deck_html, fonts=False), topic_id)
 
 
 def export_documents(story: Any) -> List[Dict[str, str]]:

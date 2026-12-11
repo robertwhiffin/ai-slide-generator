@@ -90,6 +90,52 @@ def _first(story=DEMO) -> str:
     return htmlit_deck.topics(story)[0].id
 
 
+# --- M5: no web fonts in a topic preview ---------------------------------------------------------------------
+
+
+def _fonted_look(env) -> int:
+    fonts = {"families": [_fam("Acme Sans", ["font-sans"], [_variant("400", "normal", "fonts/acme-sans.woff2")])]}
+    return _make_ds(env, tokens=BRIEF_TOKENS, fonts=fonts, assets=[
+        _asset("font", "acme-sans.woff2", "font/woff2", REG),
+        _asset("logo", "logo.png", "image/png", png_bytes()),
+    ])
+
+
+def test_a_topic_preview_has_no_font_face_but_keeps_the_look_s_colours_and_logo(env):
+    ds_id = _fonted_look(env)
+    story = _with(DEMO, look={"design_system_id": ds_id})
+    brand = _brand_of(env, ds_id)
+    assert len(brand.font_faces) == 1, "positive control: the look has a web font"
+    deck_css = _brand_css(_brand_module().apply_brand(htmlit_deck.render(story, "deck.html"), brand))
+    assert len(_faces(deck_css)) == 1
+
+    for tid in (_first(story), htmlit_deck.topics(story)[-1].id):
+        preview = htmlit_deck.topic_preview(story, tid)
+        assert "@font-face" not in preview
+        assert "font/woff2" not in preview
+        assert preview.count('id="tellr-brand"') == 1
+        css = _brand_css(preview)
+        assert _faces(css) == []
+        assert _light(css) == _light(deck_css) and _light(css)["--accent"] == "#0055AA"
+        assert '<img class="lockup"' in preview
+
+
+def test_the_deck_and_the_export_keep_the_look_s_web_font(app_client):
+    app = app_client
+    ds_id = _fonted_look(app.env)
+    story = _with(DEMO, look={"design_system_id": ds_id})
+    app.store(story)
+    r = app.get_file("deck.html")
+    assert r.status_code == 200
+    assert len(_faces(_brand_css(r.text))) == 1
+    for doc in htmlit_deck.export_documents(story):
+        assert len(_faces(_brand_css(doc["html"]))) == 1
+    tid = _first(story)
+    r = app.client.get(f"/api/sessions/{app.sid}/htmlit/topics/{tid}.html")
+    assert r.status_code == 200, r.text
+    assert "@font-face" not in r.text and r.text.count('id="tellr-brand"') == 1
+
+
 # --- M6: a Story view PUT cannot add a look or lines ---------------------------------------------------------
 
 
