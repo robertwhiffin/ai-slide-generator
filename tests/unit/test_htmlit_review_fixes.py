@@ -146,7 +146,7 @@ def test_a_story_view_put_cannot_add_a_look_when_none_is_stored(app_client):
     own = _with(DEMO, look={"design_system_id": ds_id})
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == DEMO
+    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(DEMO, keep_from=own)
 
 
 def test_a_story_view_put_cannot_add_lines_when_none_are_stored(app_client):
@@ -156,7 +156,7 @@ def test_a_story_view_put_cannot_add_lines_when_none_are_stored(app_client):
     assert htmlit_deck.lines(own) == MY_LINES, "positive control: every line id is one the deck has"
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == DEMO
+    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(DEMO, keep_from=own)
 
 
 # --- M7: a turn keeps the edits stored when it writes ---------------------------------------------------------
