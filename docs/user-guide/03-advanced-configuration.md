@@ -143,7 +143,7 @@ For a full reference on what CSS is safe to include, fixed constraints, and how 
 
 ## Step 15: Configuration Overview
 
-All configuration pages are accessible from the main navigation.
+All configuration pages are accessible from the main navigation. They are listed under **Configure** at the bottom of the sidebar. Click **Configure** to open or fold the list. It starts folded, and Tellr remembers your choice in this browser. While it is folded, **Configure** is highlighted when you are on one of its pages.
 
 ![Configuration navigation](images/03-advanced-configuration/16-configuration-navigation.png)
 
