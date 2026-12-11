@@ -27,6 +27,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 KIT = htmlit_deck.KIT
 DECK = "examples/demo-package/DEMO_DECK.html"
 PRESENTER = "template-present-notes.html"
+READING_DOC = "template-reading-doc.html"
 
 
 class _NotWritten:
@@ -71,6 +72,9 @@ box_layout = _patch_module("box_layout")
 # The Edit toggle in the editor (Task 12b, Morgan 2026-12-11): html-it's host-state report also carries Tellr's own
 # edit state, tellrEdit, from the body class text_edit.py and box_layout.py set.
 edit_state = _patch_module("edit_state")
+# The talk track prints readable in dark theme (Task 14, Morgan 2026-12-11): html-it's reading doc flips to its light
+# theme on beforeprint, puts the reader's theme back on afterprint, and prints html and body white.
+reading_doc_print = _patch_module("reading_doc_print")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -85,10 +89,12 @@ PATCHES = [
     pytest.param(text_edit, DECK, id="text_edit"),
     pytest.param(box_layout, DECK, id="box_layout"),
     pytest.param(edit_state, DECK, id="edit_state"),
+    pytest.param(reading_doc_print, READING_DOC, id="reading_doc_print"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
-         single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout, edit_state)
+         single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout, edit_state,
+         reading_doc_print)
 
 
 def _upstream(rel: str) -> str:
@@ -105,8 +111,8 @@ def _upstream(rel: str) -> str:
 
 @pytest.fixture
 def kit_copy(tmp_path):
-    """A kit folder holding html-it 0.5.3's own deck and presenter."""
-    for rel in (DECK, PRESENTER):
+    """A kit folder holding html-it 0.5.3's own deck, presenter and reading doc."""
+    for rel in (DECK, PRESENTER, READING_DOC):
         dest = tmp_path / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(_upstream(rel), encoding="utf-8")
@@ -114,7 +120,7 @@ def kit_copy(tmp_path):
 
 
 def test_upstream_text_differs_from_the_vendored_text_only_by_the_patches():
-    for rel in (DECK, PRESENTER):
+    for rel in (DECK, PRESENTER, READING_DOC):
         upstream = _upstream(rel)
         vendored = (KIT / rel).read_text(encoding="utf-8")
         assert upstream != vendored
@@ -126,7 +132,7 @@ def test_upstream_text_differs_from_the_vendored_text_only_by_the_patches():
 def test_applying_every_patch_in_order_rebuilds_the_vendored_files(kit_copy):
     for mod in ORDER:
         assert all(status == "patched" for _, status in mod.patch(kit_copy))
-    for rel in (DECK, PRESENTER):
+    for rel in (DECK, PRESENTER, READING_DOC):
         assert (kit_copy / rel).read_bytes() == (KIT / rel).read_bytes()
 
 
@@ -779,13 +785,202 @@ def test_no_built_file_carries_the_editing_classes_in_its_markup(which, example_
         assert not re.search(r"""class\s*=\s*["'][^"']*\b""" + cls, page), f"{which} carries {cls} in its markup"
 
 
-def test_the_sync_runs_exactly_the_patches_in_order_with_edit_state_last():
+# --- reading_doc_print.py (Task 14): the talk track prints on the light theme ----------------------------------------
+
+READER_START = "<!-- html-it reader: start"
+READER_END = "<!-- html-it reader: end -->"
+READER_PRINT_RULE = "  @media print { .keyhint, .rail, .toolbar { display: none !important; }"
+THEME_BLOCK_END = "    syncTheme();\n  }\n"
+NO_SECTIONS = "  if (!secs.length) return;\n"
+# The brief's added text, verbatim: the JavaScript block (each line, indentation aside) and the print-rule addition.
+PRINT_JS = [
+    "// Print is always on the light theme, whatever is on screen; afterprint puts the reader's theme back.",
+    "var printTheme = null;",
+    'window.addEventListener("beforeprint", function () { if (printTheme === null) { printTheme = root.dataset.theme;'
+    ' root.dataset.theme = "warm"; } });',
+    'window.addEventListener("afterprint", function () { if (printTheme === null) return; if (printTheme === undefined)'
+    ' delete root.dataset.theme; else root.dataset.theme = printTheme; printTheme = null; });',
+]
+PRINT_CSS = "html, body { background: #fff !important; }"
+SETS_THEME = re.compile(r"dataset\.theme\s*=(?!=)|setAttribute\(\s*['\"]data-theme['\"]|delete\s+[\w.]*dataset\.theme")
+# An upstream fix in other words: a reader-module beforeprint listener that sets data-theme, the anchor left intact.
+OTHER_WORDING_FLIP = ("<script>window.addEventListener('beforeprint', () => { "
+                      "document.documentElement.setAttribute('data-theme','warm'); })</script>\n")
+TITLE_ONLY_LISTENER = "<script>window.addEventListener('beforeprint', function () { document.title = 'x'; });</script>\n"
+POV_FIXTURE = pathlib.Path(__file__).parent / "fixtures/htmlit_stories/pov_example.json"
+
+
+def _listeners(source: str, event: str) -> list:
+    """Each ``addEventListener("<event>", ...)`` call in *source*: its position and its text (parentheses matched)."""
+    out = []
+    for m in re.finditer(r"addEventListener\(\s*(['\"])" + event + r"\1", source):
+        depth, i = 0, m.start() + len("addEventListener")
+        while i < len(source):
+            depth += {"(": 1, ")": -1}.get(source[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        out.append((m.start(), source[m.start():i + 1]))
+    return out
+
+
+def _print_block(source: str, needle: str) -> str:
+    """The ``@media print { ... }`` block of *source* that holds *needle* (braces matched)."""
+    at = source.index(needle)
+    start = source.rindex("@media print", 0, at)
+    depth, i = 0, source.index("{", start)
+    while True:
+        depth += {"{": 1, "}": -1}.get(source[i], 0)
+        if depth == 0:
+            return source[start:i + 1]
+        i += 1
+
+
+def _reader_span(page: str) -> tuple:
+    assert page.count(READER_START) == 1 and page.count(READER_END) == 1, "one html-it reader module"
+    return page.index(READER_START), page.index(READER_END)
+
+
+@pytest.fixture
+def pov_story():
+    import json
+
+    return json.loads(POV_FIXTURE.read_text(encoding="utf-8"))
+
+
+def _runbook(story: dict) -> str:
+    htmlit_deck.clear_build_cache()
+    try:
+        return htmlit_deck.render(story, "runbook.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+
+
+def test_reading_doc_print_is_one_pair_over_the_reader_s_print_rule_and_theme_block():
+    """One OLD/NEW pair (the harness swaps NEW back to OLD): one contiguous passage of html-it's reader module, from
+    its print rule to ``if (!secs.length) return;``. NEW adds the brief's text verbatim and changes nothing else. Its
+    behaviour is in test_htmlit_print_theme_browser.py."""
+    assert reading_doc_print.TARGET == READING_DOC
+    assert reading_doc_print.MARKER == "/* tellr:reading_doc_print */"
+    old, new, marker = reading_doc_print.OLD, reading_doc_print.NEW, reading_doc_print.MARKER
+    assert isinstance(old, str) and isinstance(new, str), "one OLD/NEW pair"
+    assert "(" in old, "test_a_missing_anchor_fails_and_changes_nothing breaks the anchor at its first ("
+    for passage in (READER_PRINT_RULE, THEME_BLOCK_END, NO_SECTIONS):
+        assert old.count(passage) == 1, f"OLD spans html-it's {passage.strip()!r}"
+    upstream = _upstream(READING_DOC)
+    assert upstream.count(old) == 1
+    start, end = _reader_span(upstream)
+    at = upstream.index(old)
+    assert start < at and at + len(old) < end, "inside the reader module, so upgrade_reading_doc.py carries it"
+    assert new.count(marker) == 1
+    # the JavaScript block, verbatim, as consecutive lines (the marker may share a line; indentation is the file's)
+    lines = [ln.replace(marker, "").strip() for ln in new.splitlines()]
+    lines = [ln for ln in lines if ln]
+    assert any(lines[i:i + len(PRINT_JS)] == PRINT_JS for i in range(len(lines))), "the brief's JavaScript, verbatim"
+    # the reader module's own print rule gains html, body, and nothing else changes in it
+    new_rule, old_rule = _print_block(new, ".keyhint, .rail, .toolbar"), _print_block(old, ".keyhint, .rail, .toolbar")
+    assert new_rule.count(PRINT_CSS) == 1, "html, body print white in the reader module's print rule"
+
+    def norm(s):
+        return " ".join(s.replace(PRINT_CSS, "").replace(marker, "").split())
+
+    assert norm(new_rule) == norm(old_rule), "the print rule keeps html-it's own declarations"
+    # every other line of html-it's passage stays in NEW, verbatim and in order
+    rest = old.replace(old_rule, "").splitlines()
+    new_lines, i = new.replace(new_rule, "").splitlines(), 0
+    for ln in rest:
+        while i < len(new_lines) and new_lines[i] != ln:
+            i += 1
+        assert i < len(new_lines), f"html-it's line {ln!r} is kept, in order"
+        i += 1
+
+
+def test_html_it_053_s_own_print_listeners_sit_outside_the_reader_module_and_never_set_the_theme(kit_copy):
+    """So the guard does not fire on today's template: its only beforeprint and afterprint listeners set the PDF's
+    title, after the reader module."""
+    upstream = _upstream(READING_DOC)
+    start, end = _reader_span(upstream)
+    listeners = _listeners(upstream, "beforeprint") + _listeners(upstream, "afterprint")
+    assert len(listeners) == 2, "html-it 0.5.3's PDF-title pair"
+    for at, call in listeners:
+        assert at > end, "after the reader module"
+        assert not SETS_THEME.search(call), call
+    assert reading_doc_print.patch(kit_copy) == [(str(kit_copy / READING_DOC), "patched")]
+
+
+def test_reading_doc_print_refuses_a_reader_module_that_already_flips_the_theme_and_changes_nothing(kit_copy):
+    """An upstream fix in other words leaves the anchor intact; the patch must not add a second listener."""
+    path = kit_copy / READING_DOC
+    flipped = path.read_text(encoding="utf-8").replace(READER_END, OTHER_WORDING_FLIP + READER_END)
+    assert flipped.count(reading_doc_print.OLD) == 1, "the anchor is intact"
+    path.write_text(flipped, encoding="utf-8")
+    with pytest.raises(ValueError, match=r"(?i)delete this patch"):
+        reading_doc_print.patch(kit_copy)
+    assert path.read_text(encoding="utf-8") == flipped
+    script = REPO / "scripts" / "html_it_kit_patches" / "reading_doc_print.py"
+    out = subprocess.run(["python3", "-I", str(script), str(kit_copy)], capture_output=True, text=True)
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "reading_doc_print" in out.stderr and "delete this patch" in out.stderr.lower(), out.stderr
+    assert path.read_text(encoding="utf-8") == flipped
+
+
+def test_reading_doc_print_still_applies_beside_a_reader_module_print_listener_that_leaves_the_theme(kit_copy):
+    """The guard is about a theme flip: a reader-module beforeprint listener that only sets the title does not stop
+    the patch."""
+    path = kit_copy / READING_DOC
+    path.write_text(path.read_text(encoding="utf-8").replace(READER_END, TITLE_ONLY_LISTENER + READER_END),
+                    encoding="utf-8")
+    assert reading_doc_print.patch(kit_copy) == [(str(path), "patched")]
+    assert path.read_text(encoding="utf-8").count(reading_doc_print.NEW) == 1
+
+
+@pytest.mark.parametrize("which_story", ["demo", "pov"])
+def test_the_built_runbook_carries_reading_doc_print_once(which_story, example_story, pov_story):
+    page = _runbook(example_story if which_story == "demo" else pov_story)
+    assert page.count(reading_doc_print.MARKER) == 1
+    assert page.count(reading_doc_print.NEW) == 1
+
+
+@pytest.mark.parametrize("which_story", ["demo", "pov"])
+def test_the_built_runbook_has_one_beforeprint_theme_flip_in_the_reader_module_before_its_sections(
+        which_story, example_story, pov_story):
+    """The source test: exactly one beforeprint listener that sets data-theme, inside the reader module, after the
+    theme block and before ``if (!secs.length) return;`` (so a doc with no sections, or no Theme button, gets it).
+    Its afterprint partner is there too."""
+    page = _runbook(example_story if which_story == "demo" else pov_story)
+    start, end = _reader_span(page)
+    after_theme = page.index(THEME_BLOCK_END, start)
+    no_sections = page.index(NO_SECTIONS, start)
+    assert after_theme < no_sections < end
+    for event in ("beforeprint", "afterprint"):
+        flips = [at for at, call in _listeners(page, event) if SETS_THEME.search(call)]
+        assert len(flips) == 1, f"exactly one {event} listener sets data-theme: {len(flips)}"
+        assert after_theme < flips[0] < no_sections, f"the {event} listener sits after the theme block, before sections"
+
+
+@pytest.mark.parametrize("which_story", ["demo", "pov"])
+def test_every_inline_script_of_the_patched_runbook_parses(which_story, example_story, pov_story, tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed here")
+    page = _runbook(example_story if which_story == "demo" else pov_story)
+    assert page.count(reading_doc_print.MARKER) == 1, "the patch is in the runbook being parsed"
+    scripts = [s for s in _inline_scripts(page) if s.strip()]
+    assert scripts
+    for i, body in enumerate(scripts):
+        f = tmp_path / f"script{i}.js"
+        f.write_text(body, encoding="utf-8")
+        out = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+        assert out.returncode == 0, f"runbook script {i}: {out.stderr}"
+
+
+def test_the_sync_runs_exactly_the_patches_in_order_with_reading_doc_print_last():
     sync = (REPO / "scripts/sync_html_it_kit.sh").read_text(encoding="utf-8")
     m = re.search(r"^PATCHES=\(([^)]*)\)$", sync, re.M)
     assert m, "one PATCHES=(...) line"
     listed = m.group(1).split()
     assert listed == [mod.__name__.rsplit(".", 1)[-1] + ".py" for mod in ORDER]
-    assert listed[-1] == "edit_state.py" and len(listed) == 12
+    assert listed[-1] == "reading_doc_print.py" and len(listed) == 13
 
 
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
@@ -895,7 +1090,7 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
     assert (sync.index("presenter_line_edit.py") < sync.index("single_file_presenter.py")
             < sync.index("single_file_present_open.py") < sync.index("host_nav.py")
             < sync.index("builds_toggle.py") < sync.index("presenter_builds.py") < sync.index("text_edit.py")
-            < sync.index("box_layout.py") < sync.index("edit_state.py"))
+            < sync.index("box_layout.py") < sync.index("edit_state.py") < sync.index("reading_doc_print.py"))
 
 
 def test_the_patches_readme_has_a_row_for_every_patch():
@@ -926,5 +1121,5 @@ def test_the_sync_reproduces_the_vendored_kit_from_html_it_053(tmp_path):
     shutil.copytree(REPO / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
     out = subprocess.run(["bash", str(root / "scripts/sync_html_it_kit.sh"), str(src)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
-    for rel in (DECK, PRESENTER):
+    for rel in (DECK, PRESENTER, READING_DOC):
         assert (root / "src/vendor/html_it" / rel).read_bytes() == (KIT / rel).read_bytes(), rel
