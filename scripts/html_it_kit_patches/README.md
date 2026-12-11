@@ -51,7 +51,7 @@ host command but its name, except these fields:
 - `line`: a string id and text;
 - `page`: exactly 1 or -1;
 - `goto`: a string id, only compared;
-- `text-edit` and `layout-edit`: true or false;
+- `edit`, `text-edit` and `layout-edit`: true or false;
 - `text`: a string id, only looked up, and a string set as plain text;
 - `layout`: a string id, only looked up, and `null` or an object of which only `translate`, `width` and `height`
   with valid values are set.
