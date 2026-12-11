@@ -182,7 +182,8 @@ def _build_all(story: dict) -> dict:
     k = kit()
     try:
         deck_html = _with_lines_block(k["deck"].build(story, PRESENTER_NAME), lines(story))
-        return {"deck.html": _with_text_block(deck_html, texts(story)),
+        deck_html = _with_text_block(deck_html, texts(story))
+        return {"deck.html": _with_layout_block(deck_html, layouts(story)),
                 "runbook.html": k["runbook"].render(story, "deck.html")}
     except SystemExit as exc:  # the builders report a bad story this way
         raise ValueError(str(exc)) from None
@@ -946,7 +947,7 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
 
 # Keys under the story's ``deck`` object that hold a person's own edits. A model turn never writes, drops or
 # changes them, and the Story view never shows or writes them.
-PERSON_EDIT_KEYS: tuple = ("lines", "text")
+PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout")
 
 # The most JSON a saved story edit may carry (bytes).
 STORY_EDIT_MAX_BYTES = 262144
@@ -1104,6 +1105,136 @@ def save_text(session_id: str, text_id: str, old: str, text: str, *, expected_ve
             object_id=text_id.split("/", 1)[0],
         )
         return {"id": text_id, "text": texts(story).get(text_id, {}).get("text", ""), "version": version}
+
+
+# ---------------------------------------------------------------------------
+# A person's own moved and resized boxes (deck.layout)
+# ---------------------------------------------------------------------------
+LAYOUT_BLOCK_ID = "tellr-layout"
+#: The properties a layout entry may hold, each a whole number of canvas px (the 1360x765 canvas).
+LAYOUT_PROPERTIES = ("translate", "width", "height")
+# The deck's own value rules (box_layout.py): canonical whole numbers, no "+", no leading zero, never "-0".
+_LAYOUT_TRANSLATE = re.compile(r"^(0|-?[1-9][0-9]{0,3})px (0|-?[1-9][0-9]{0,3})px$")
+_LAYOUT_SIZE = re.compile(r"^([1-9][0-9]{0,3})px$")
+
+
+def _layout_value_ok(prop: Any, value: Any) -> bool:
+    """Whether *value* is a valid layout value for *prop*: a translate within +-1360 by +-765 canvas px, a width of 8
+    to 1360 px or a height of 8 to 765 px."""
+    if not isinstance(value, str):
+        return False
+    if prop == "translate":
+        m = _LAYOUT_TRANSLATE.fullmatch(value)
+        return bool(m) and abs(int(m.group(1))) <= 1360 and abs(int(m.group(2))) <= 765
+    if prop in ("width", "height"):
+        m = _LAYOUT_SIZE.fullmatch(value)
+        return bool(m) and 8 <= int(m.group(1)) <= (1360 if prop == "width" else 765)
+    return False
+
+
+def layouts(story: Any) -> Dict[str, Dict[str, str]]:
+    """The story's ``deck.layout``: ``{id: {prop: value}}``, keeping only string ids with object values, and in each
+    only ``translate``, ``width`` and ``height`` holding a valid value. An entry left empty is dropped; ``{}`` when
+    none. The entries are fresh dicts."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    found = deck.get("layout") if isinstance(deck, dict) else None
+    if not isinstance(found, dict):
+        return {}
+    out: Dict[str, Dict[str, str]] = {}
+    for k, v in found.items():
+        if not isinstance(k, str) or not isinstance(v, dict):
+            continue
+        entry = {p: v[p] for p in LAYOUT_PROPERTIES if p in v and _layout_value_ok(p, v[p])}
+        if entry:
+            out[k] = entry
+    return out
+
+
+def _with_layout_block(deck_html: str, found: Dict[str, Dict[str, str]]) -> str:
+    """The built deck with its layout as a JSON block in ``<head>``, escaped as the lines block is."""
+    if not found:
+        return deck_html
+    return _with_json_block(deck_html, LAYOUT_BLOCK_ID, found)
+
+
+def with_layout(story: dict, layout_id: Any, styles: Optional[dict]) -> dict:
+    """A copy of *story* with one box's layout set in ``deck.layout``: a dict replaces the whole entry, ``None``
+    deletes it (and the last delete removes the map), so the box shows where html-it put it.
+
+    Raises ValueError, in this order, for an id of the wrong shape, ``styles`` neither ``None`` nor a dict, an empty
+    dict, a property other than ``translate``, ``width`` and ``height``, a value that is not a valid whole-px string in
+    range, and only then (building the deck) a topic the deck lacks."""
+    match = _TEXT_ID.fullmatch(layout_id) if isinstance(layout_id, str) else None
+    if match is None:
+        raise ValueError("That is not a box of this deck.")
+    if styles is not None and not isinstance(styles, dict):
+        raise ValueError("A box's layout is a set of properties, or none.")
+    if styles is not None:
+        if not styles:
+            raise ValueError("A box's layout names at least one of translate, width and height.")
+        if any(k not in LAYOUT_PROPERTIES for k in styles):
+            raise ValueError("A box's layout holds only translate, width and height.")
+        for prop, value in styles.items():
+            if not _layout_value_ok(prop, value):
+                raise ValueError(
+                    "A box moves by whole px within the 1360 by 765 canvas, and its width is 8 to 1360 px and its "
+                    "height 8 to 765 px.")
+    if match.group(1) not in {t.id for t in topics(story)}:
+        raise ValueError("That is not a box of this deck.")
+    out = copy.deepcopy(story)
+    found = layouts(out)
+    if styles is None:
+        if layout_id not in found:
+            return out
+        found.pop(layout_id)
+    else:
+        found[layout_id] = {p: styles[p] for p in LAYOUT_PROPERTIES if p in styles}
+    deck = out.setdefault("deck", {})
+    if found:
+        deck["layout"] = found
+    else:
+        deck.pop("layout", None)
+    return out
+
+
+def save_layout(session_id: str, layout_id: str, styles: Optional[dict], *,
+                expected_version: Optional[int]) -> dict:
+    """Save one of a person's moved or resized boxes on the deck owner's story, outside any turn, with no model call.
+
+    Mirrors ``save_text``: a stale ``expected_version`` is ``VersionConflictError``, the version goes up, one
+    ``update_slide`` mutation event is recorded against the topic, and no save point is made. Raises
+    ``HtmlitStoryNotBuiltError`` when the session has no html-it story, and ValueError for a value ``with_layout``
+    refuses or a story that no longer passes its checks. ``styles`` in the answer is the stored entry, or ``None``."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        story = with_layout(json.loads(row.story_json), layout_id, styles)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError("The deck could not be built with that layout.")
+        version = _write(db, owner.id, story)
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=owner.slide_deck,
+            actor=MutationActor(session.session_id, session.graph_release_id),
+            operation="update_slide",
+            object_type="deck",
+            object_id=layout_id.split("/", 1)[0],
+        )
+        return {"id": layout_id, "styles": layouts(story).get(layout_id), "version": version}
 
 
 # ---------------------------------------------------------------------------
