@@ -135,6 +135,28 @@ def _revised(story) -> str:
     )
 
 
+# Task 13: what a revise of the stored (un-normalised) POV fixture adds on its platform topic, slide 6.
+POV_LINKS_ADDED = (
+    "Changed: slide 6, One platform, built up in layers. "
+    "Links added: Lakeflow pipelines, Unity Catalog, AI/BI dashboard, Genie Agent."
+)
+# Every topic of the demo fixture, when the old deck cannot be built: each id is new.
+DEMO_ALL_NEW = [
+    "Changed: slide 1, From a readmission spike to a plan.",
+    "Changed: slide 2, One system, one rising rate.",
+    "Changed: slide 3, Today's session, from signal to plan.",
+    "Changed: slide 4, One hospital, one morning.",
+    "Changed: slide 5, What you will see.",
+    "Changed: slide 6, Four reasons for confidence.",
+    "Changed: slide 7, One platform, built up in layers. Links added: Delta tables in open formats, "
+    "Lakeflow pipeline, Unity Catalog, Genie Ontology, AI/BI dashboard, Genie Agent, Knowledge Assistant, "
+    "Supervisor agent, Databricks Apps.",
+    "Changed: slide 8, Pick a phase, see where it leads.",
+    "Changed: slide 9, Start with one use case.",
+    "Changed: slide 10, Databricks.",
+]
+
+
 @pytest.fixture(autouse=True)
 def _no_turn_state_leaks():
     """Every test starts and ends with no request id, emitter or progress tracker bound."""
@@ -612,7 +634,9 @@ def test_revise_says_revised(writer_env):
     run = writer_env.run(answers=[{"story": revised}], intent="edit")
     assert run.payloads[0]["current_story"] == POV
     [reply] = run.replies
-    assert reply.text == _revised(revised)
+    # Task 13: the reply says what changed. The title shows on no slide; the stored story had no docs links, so
+    # the saved one adds its products' links on the platform topic.
+    assert reply.text == _revised(revised) + "\n" + POV_LINKS_ADDED
     stored = htmlit_deck.load(run.session_id)
     assert stored["version"] == 2 and stored["story"] == htmlit_deck.with_product_docs(revised)
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
@@ -762,7 +786,7 @@ def test_a_pasted_story_makes_no_model_call_and_a_bad_one_saves_nothing(writer_e
     )
     assert run.model_calls == 0
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == POV
+    assert stored["version"] == 1 and stored["story"] == htmlit_deck.with_product_docs(POV, keep_from=POV)
     assert run.replies[0].text == _wrote(POV)
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
 
@@ -1005,7 +1029,7 @@ def test_a_contributor_turn_revises_the_owners_story_and_is_attributed_to_the_co
     run = contrib.run(answers=[{"story": theirs}], intent="edit")
     # The story read resolves to the owner, so this is a revision.
     assert run.payloads[0]["current_story"] == POV
-    assert run.replies[0].text == _revised(theirs)
+    assert run.replies[0].text == _revised(theirs) + "\n" + POV_LINKS_ADDED
     # The save lands on the owner, once.
     owner_pk = _pk(factory, writer_env.session_id)
     rows = _story_rows(factory)
@@ -1099,7 +1123,8 @@ def test_an_edit_on_a_stored_story_the_kit_rejects_revises_it(
     assert stored["story"] == htmlit_deck.with_product_docs(DEMO) and stored["version"] == 2
     # The architect's own say sits earlier on this session; this turn's reply is the writer's.
     [reply] = [r for r in run.replies if r.request_id == run.request_id]
-    assert reply.text == _revised(DEMO)
+    # Task 13: the stored story does not build, so the old deck counts as empty and every topic is new.
+    assert reply.text == _revised(DEMO) + "\n" + "\n".join(DEMO_ALL_NEW)
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     htmlit_deck.clear_build_cache()
 
@@ -1358,7 +1383,7 @@ def test_a_pasted_story_keeps_its_own_second_person_edit_when_none_is_stored(wri
         deck_spec=None,
     )
     assert run.model_calls == 0
-    assert htmlit_deck.load(run.session_id)["story"] == pasted
+    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(pasted, keep_from=pasted)
 
 
 def test_a_model_story_with_no_deck_keeps_the_stored_lines(writer_env):
@@ -1377,3 +1402,235 @@ def test_a_model_story_with_no_deck_keeps_the_stored_lines(writer_env):
     expected = htmlit_deck.with_product_docs(copy.deepcopy(no_deck))
     expected["deck"] = {"lines": _MY_LINES}
     assert stored["version"] == 2 and stored["story"] == expected
+
+
+# ---------------------------------------------------------------------------
+# Task 13: the reply says what changed, and lists names with no docs page
+# ---------------------------------------------------------------------------
+
+GOV = json.loads((FIX / "governance_pov.json").read_text())  # save point 1's shape: four governance products
+SLIDE_6 = "One platform, governed in one layer"
+SLIDE_6_REQUEST = "update slide 6 to have aws databricks doc links per item"
+SLIDE_6_CHANGES = {"target_positions": [5], "operations": [], "deck_changes": None}
+UNLISTED = {"name": "Partner identity provider", "layer": "Unified governance", "c": "Control",
+            "shows": "People sign in once."}
+DOCS_GAPS_LEAD = "These names on the platform slide have no docs page in Tellr's list, so they show without a link:"
+ABAC_PAGE = "https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/"
+FILTERS_AND_MASKS_PAGE = "https://docs.databricks.com/aws/en/data-governance/unity-catalog/filters-and-masks/"
+
+
+def _gov_product(name, shows, **extra):
+    return {"name": name, "layer": "Unified governance", "c": "Control", "shows": shows, **extra}
+
+
+def _save_point_2(story: dict) -> dict:
+    """The model's answer on 2026-12-11: five governance products added, ABAC policies on another product's page."""
+    out = copy.deepcopy(story)
+    uc, binding, masks, audit = out["products"]
+    out["products"] = [
+        uc,
+        _gov_product("Account groups", "Groups of people get access together."),
+        _gov_product("Grants and privileges", "Each group gets only the privileges it needs."),
+        binding,
+        masks,
+        _gov_product("ABAC policies", "Tags decide who sees which rows and columns.", docs=FILTERS_AND_MASKS_PAGE),
+        _gov_product("Governed tags", "Tags mark sensitive data once."),
+        audit,
+        _gov_product("System tables", "Access history is queryable."),
+    ]
+    return out
+
+
+def _with_unlisted(story: dict) -> dict:
+    out = copy.deepcopy(story)
+    out["products"].append(dict(UNLISTED))
+    return out
+
+
+def _docs_gaps_block(*names) -> str:
+    return "\n\n" + DOCS_GAPS_LEAD + "\n" + "\n".join(f"- {n}" for n in names)
+
+
+def test_the_docs_gaps_lead_is_exact():
+    assert getattr(sw, "DOCS_GAPS_LEAD", None) == DOCS_GAPS_LEAD
+
+
+def test_topic_sections_is_each_topic_s_section_by_id():
+    deck = htmlit_deck.render(POV, "deck.html")
+    got = htmlit_deck.topic_sections(deck)
+    assert list(got.items()) == list(_sections(POV).items())
+    assert list(got) == [t.id for t in htmlit_deck.topics(POV)]
+
+
+def test_slide_6_answered_unchanged_says_it_did_not_change(writer_env):
+    """The reported turn, with the model answering the story as it was: the reply never claims a change."""
+    stored = htmlit_deck.with_product_docs(GOV)
+    writer_env.store(stored)
+    run = writer_env.run(answers=[{"story": copy.deepcopy(stored)}], intent="edit",
+                         user_request=SLIDE_6_REQUEST, htmlit_changes=SLIDE_6_CHANGES)
+    [reply] = run.replies
+    assert reply.text == _revised(GOV) + f"\nSlide 6, {SLIDE_6}, did not change."
+    assert "Changed:" not in reply.text
+
+
+def test_slide_6_with_the_governance_products_added_lists_exactly_the_links_added(writer_env):
+    stored = htmlit_deck.with_product_docs(GOV)
+    writer_env.store(stored)
+    answer = _save_point_2(stored)
+    run = writer_env.run(answers=[{"story": answer}], intent="edit",
+                         user_request=SLIDE_6_REQUEST, htmlit_changes=SLIDE_6_CHANGES)
+    [reply] = run.replies
+    # The added products also show on the intro, story and four-reasons topics, so those changed too.
+    assert reply.text == "\n".join([
+        _revised(answer),
+        "Changed: slide 3, Today's conversation, from requests to rules.",
+        "Changed: slide 4, One catalog, one set of rules.",
+        "Changed: slide 5, Four reasons to trust the rules.",
+        f"Changed: slide 6, {SLIDE_6}. Links added: Account groups, Grants and privileges, ABAC policies, "
+        "Governed tags, System tables.",
+    ])
+    saved = htmlit_deck.load(run.session_id)["story"]
+    by_name = {p["name"]: p.get("docs") for p in saved["products"]}
+    assert by_name["ABAC policies"] == ABAC_PAGE
+    assert by_name["Account groups"] == "https://docs.databricks.com/aws/en/admin/users-groups/groups"
+    assert by_name["Grants and privileges"] == (
+        "https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/")
+    assert by_name["Governed tags"] == "https://docs.databricks.com/aws/en/admin/governed-tags/"
+    assert by_name["System tables"] == "https://docs.databricks.com/aws/en/admin/system-tables/"
+
+
+def test_a_changed_link_is_listed_as_changed(writer_env):
+    """The stored story kept another product's page (the old rule); the saved one carries the name's own page."""
+    stored = htmlit_deck.with_product_docs(GOV)
+    stored["products"][1]["docs"] = "https://docs.databricks.com/aws/en/data-governance/unity-catalog/"
+    writer_env.store(stored)
+    run = writer_env.run(answers=[{"story": copy.deepcopy(stored)}], intent="edit",
+                         user_request=SLIDE_6_REQUEST, htmlit_changes=SLIDE_6_CHANGES)
+    [reply] = run.replies
+    assert reply.text == _revised(GOV) + (
+        f"\nChanged: slide 6, {SLIDE_6}. Links changed: Catalog to workspace binding.")
+
+
+def test_nothing_changed_says_so(writer_env):
+    stored = htmlit_deck.with_product_docs(POV)
+    writer_env.store(stored)
+    run = writer_env.run(answers=[{"story": copy.deepcopy(POV)}], intent="edit")
+    [reply] = run.replies
+    assert reply.text == _revised(POV) + "\nNothing on the slides changed."
+
+
+def test_a_first_build_keeps_today_s_reply(writer_env):
+    run = writer_env.run(answers=[{"story": GOV}], intent="build")
+    [reply] = run.replies
+    assert reply.text == _wrote(GOV)
+
+
+def test_a_write_reply_lists_the_names_with_no_docs_page(writer_env):
+    story = _with_unlisted(GOV)
+    run = writer_env.run(answers=[{"story": story}], intent="build")
+    [reply] = run.replies
+    assert reply.text == _wrote(story) + _docs_gaps_block("Partner identity provider")
+    saved = htmlit_deck.load(run.session_id)["story"]
+    assert "docs" not in saved["products"][-1]
+
+
+def test_the_docs_gaps_block_follows_the_topic_gaps_block(writer_env):
+    story = _with_unlisted(NO_WS)
+    gaps = htmlit_deck.check_story(htmlit_deck.with_product_docs(story)).gaps
+    assert gaps
+    run = writer_env.run(answers=[{"story": story}, {"story": copy.deepcopy(story)}], intent="build")
+    [reply] = run.replies
+    assert reply.text == (
+        _wrote(story) + "\n\n" + sw.GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in gaps)
+        + _docs_gaps_block("Partner identity provider")
+    )
+
+
+def test_a_revise_reply_lists_the_names_with_no_docs_page_after_its_change_lines(writer_env):
+    stored = htmlit_deck.with_product_docs(_with_unlisted(POV))
+    writer_env.store(stored)
+    answer = dict(copy.deepcopy(stored), title="MK-RETITLED")
+    run = writer_env.run(answers=[{"story": answer}], intent="edit")
+    [reply] = run.replies
+    assert reply.text == (_revised(answer) + "\nNothing on the slides changed."
+                          + _docs_gaps_block("Partner identity provider"))
+
+
+def test_a_pasted_story_lists_the_names_with_no_docs_page(writer_env):
+    pasted = _with_unlisted(GOV)
+    run = writer_env.run(answers=[], intent="build", user_request="```json\n" + json.dumps(pasted) + "\n```",
+                         deck_spec=None)
+    assert run.model_calls == 0
+    [reply] = run.replies
+    assert reply.text == _wrote(pasted) + _docs_gaps_block("Partner identity provider")
+
+
+def test_a_pasted_story_s_links_are_set_by_name_and_its_own_links_on_unlisted_names_kept(writer_env):
+    own = "https://example.com/our-idp-runbook"
+    pasted = copy.deepcopy(GOV)
+    pasted["products"][0]["docs"] = FILTERS_AND_MASKS_PAGE  # another product's page, on a listed name
+    pasted["products"].append(dict(UNLISTED, docs=own))
+    run = writer_env.run(answers=[], intent="build", user_request="```json\n" + json.dumps(pasted) + "\n```",
+                         deck_spec=None)
+    assert run.model_calls == 0
+    saved = htmlit_deck.load(run.session_id)["story"]
+    assert [p.get("docs") for p in saved["products"]] == [
+        "https://docs.databricks.com/aws/en/data-governance/unity-catalog/",
+        "https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control/workspace-catalog-binding",
+        FILTERS_AND_MASKS_PAGE,
+        "https://docs.databricks.com/aws/en/admin/account-settings/audit-logs",
+        own,
+    ]
+    assert saved == htmlit_deck.with_product_docs(pasted, keep_from=pasted)
+    # The unlisted name keeps the paste's own link, so it is no docs gap: the reply has no block.
+    [reply] = run.replies
+    assert reply.text == _wrote(pasted)
+
+
+def test_a_model_answer_keeps_a_person_s_link_on_an_unlisted_name_and_cannot_add_one(writer_env):
+    own = "https://example.com/our-idp-runbook"
+    stored = htmlit_deck.with_product_docs(GOV)
+    stored["products"].append(dict(UNLISTED, docs=own))
+    stored["products"].append(_gov_product("Our data hub", "One place for shared tables."))
+    writer_env.store(stored)
+    answer = copy.deepcopy(stored)
+    answer["products"][-1]["docs"] = "https://example.com/the-model-s-link"
+    run = writer_env.run(answers=[{"story": answer}], intent="edit")
+    saved = htmlit_deck.load(run.session_id)["story"]
+    assert saved["products"][-2]["docs"] == own
+    assert "docs" not in saved["products"][-1]
+    # Only the unlisted name that ends with no link is a docs gap; the kept link is not.
+    [reply] = run.replies
+    assert reply.text == _revised(answer) + "\nNothing on the slides changed." + _docs_gaps_block("Our data hub")
+
+
+def test_an_azure_deck_keeps_its_docs_cloud_across_a_revise(writer_env):
+    azure = copy.deepcopy(GOV)
+    azure["deck"]["docs_cloud"] = "azure"
+    stored = htmlit_deck.with_product_docs(azure)
+    assert all(p["docs"].startswith("https://learn.microsoft.com/en-us/azure/databricks/")
+               for p in stored["products"])
+    writer_env.store(stored)
+    answer = dict(copy.deepcopy(GOV), title="MK-AZURE-REVISE")  # the model left docs_cloud out
+    assert "docs_cloud" not in answer["deck"]
+    run = writer_env.run(answers=[{"story": answer}], intent="edit")
+    saved = htmlit_deck.load(run.session_id)["story"]
+    assert saved["deck"]["docs_cloud"] == "azure"
+    assert [p["docs"] for p in saved["products"]] == [
+        htmlit_deck.docs_page(p["name"], "azure") for p in saved["products"]]
+    assert saved == htmlit_deck.with_product_docs(dict(answer, deck=dict(answer["deck"], docs_cloud="azure")))
+
+
+def test_an_answer_that_names_the_aws_docs_switches_back(writer_env):
+    azure = copy.deepcopy(GOV)
+    azure["deck"]["docs_cloud"] = "azure"
+    writer_env.store(htmlit_deck.with_product_docs(azure))
+    answer = copy.deepcopy(GOV)
+    answer["deck"]["docs_cloud"] = "aws"
+    run = writer_env.run(answers=[{"story": answer}], intent="edit",
+                         user_request="switch back to the AWS docs")
+    saved = htmlit_deck.load(run.session_id)["story"]
+    assert saved["deck"]["docs_cloud"] == "aws"
+    assert [p["docs"] for p in saved["products"]] == [
+        htmlit_deck.docs_page(p["name"], "aws") for p in saved["products"]]
+    assert all(p["docs"].startswith("https://docs.databricks.com/aws/en/") for p in saved["products"])
