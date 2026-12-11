@@ -43,7 +43,7 @@ done
 
 # Tellr's local patches, in order, before PROVENANCE.md so it records the patched checksums.
 # Each fails loudly when html-it's passage changed; delete a patch once html-it ships it.
-PATCHES=(host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py)
+PATCHES=(host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py)
 for p in "${PATCHES[@]}"; do
   python3 -I "$REPO_ROOT/scripts/html_it_kit_patches/$p" "$DEST"
 done
@@ -57,7 +57,7 @@ COMMIT="$(git -C "$SRC" rev-parse HEAD 2>/dev/null || echo "none (plugin release
   echo "These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr"
   echo "(\`src/services/htmlit_deck.py\`). They are copied from html-it unchanged, except for Tellr's local"
   echo "patches in \`scripts/html_it_kit_patches/\` (${PATCHES[*]}), which"
-  echo "change \`examples/demo-package/DEMO_DECK.html\` and \`template-present-notes.html\`. The checksums below are"
+  echo "change \`examples/demo-package/DEMO_DECK.html\`, \`template-present-notes.html\` and \`template-reading-doc.html\`. The checksums below are"
   echo "taken after the patches. Do not edit these files here: change html-it or a patch, then run"
   echo "\`scripts/sync_html_it_kit.sh <html-it root>\`."
   echo
