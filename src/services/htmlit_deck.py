@@ -341,6 +341,31 @@ def _topic_document(deck_html: str, tid: str) -> str:
     return deck_html[:at] + "<head>" + head + deck_html[at + len("<head>"):]
 
 
+def branded(story: dict, html: str, *, db=None) -> str:
+    """*html* with the look the story names (``deck.look``), or unchanged.
+
+    A story with no look touches no database. A design system that is gone, inactive or the html-it row, or a
+    database error, leaves html-it's own look: a deck keeps serving rather than failing. The build cache never holds
+    the branded copy."""
+    ds_id = look_id(story)
+    if ds_id is None:
+        return html
+    from src.services import htmlit_brand
+
+    try:
+        if db is not None:
+            brand = htmlit_brand.brand_from_design_system(db, ds_id)
+        else:
+            from src.core.database import get_db_session
+
+            with get_db_session() as s:
+                brand = htmlit_brand.brand_from_design_system(s, ds_id)
+        return htmlit_brand.apply_brand(html, brand)
+    except Exception:
+        logger.warning("html-it look could not be read; serving html-it's own look", exc_info=True)
+        return html
+
+
 def topic_preview(story: dict, topic_id: str) -> str:
     """The deck opened on one topic settled, chrome hidden at 1280x720: a ribbon thumbnail's page.
 
@@ -348,14 +373,14 @@ def topic_preview(story: dict, topic_id: str) -> str:
     deck_html = render(story, "deck.html")
     if not _TOPIC_ID.match(topic_id) or topic_id not in {t.id for t in topics_from_deck(deck_html)}:
         raise ValueError(f"the deck has no topic {topic_id[:80]!r}")
-    return _topic_document(deck_html, topic_id)
+    return _topic_document(branded(story, deck_html), topic_id)
 
 
 def export_documents(story: Any) -> List[Dict[str, str]]:
     """One ``{"html", "notes"}`` per topic of a story, the shape ``build_pptx_huashu`` takes. Each ``html`` is the
     deck opened on that topic settled (:func:`_topic_document`); ``notes`` is what the presenter reads for it,
     with a person's saved lines in place of the deck's own."""
-    deck_html = render(story, "deck.html")
+    deck_html = branded(story, render(story, "deck.html"))
     saved = lines(story)
     documents: List[Dict[str, str]] = []
     for m in _SECTION.finditer(deck_html):
@@ -947,7 +972,7 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
 
 # Keys under the story's ``deck`` object that hold a person's own edits. A model turn never writes, drops or
 # changes them, and the Story view never shows or writes them.
-PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout")
+PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout", "look")
 
 # The most JSON a saved story edit may carry (bytes).
 STORY_EDIT_MAX_BYTES = 262144
@@ -1235,6 +1260,77 @@ def save_layout(session_id: str, layout_id: str, styles: Optional[dict], *,
             object_id=layout_id.split("/", 1)[0],
         )
         return {"id": layout_id, "styles": layouts(story).get(layout_id), "version": version}
+
+
+# ---------------------------------------------------------------------------
+# A person's look: the design system the deck is dressed in
+# ---------------------------------------------------------------------------
+def look_id(story: Any) -> Optional[int]:
+    """The design system id in ``deck.look``, or None for an absent or misshapen value."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    look = deck.get("look") if isinstance(deck, dict) else None
+    value = look.get("design_system_id") if isinstance(look, dict) else None
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    return None
+
+
+def with_look(story: dict, design_system_id: Optional[int]) -> dict:
+    """A copy of *story* with ``deck.look`` set to the design system, or removed for None. Reads no database."""
+    out = copy.deepcopy(story)
+    if design_system_id is None:
+        deck = out.get("deck")
+        if isinstance(deck, dict):
+            deck.pop("look", None)
+        return out
+    if not isinstance(design_system_id, int) or isinstance(design_system_id, bool) or design_system_id < 1:
+        raise ValueError("The design system id must be a whole number of 1 or more.")
+    deck = out.get("deck")
+    if not isinstance(deck, dict):
+        deck = out["deck"] = {}
+    deck["look"] = {"design_system_id": design_system_id}
+    return out
+
+
+def save_look(session_id: str, design_system_id: Optional[int], *, expected_version: Optional[int]) -> dict:
+    """Save which design system dresses the deck (or clear it), outside any turn, with no model call.
+
+    Mirrors ``save_layout``: a stale ``expected_version`` is ``VersionConflictError``, no save point is made, and
+    ``HtmlitStoryNotBuiltError`` means no html-it story. A design system that is missing, inactive or the built-in
+    html-it one is refused with ValueError."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services import htmlit_brand
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        if design_system_id is not None and htmlit_brand.brand_from_design_system(db, design_system_id) is None:
+            raise ValueError("That design system is not available. Pick another one.")
+        story = with_look(json.loads(row.story_json), design_system_id)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError("The deck could not be built with that look.")
+        version = _write(db, owner.id, story)
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=owner.slide_deck,
+            actor=MutationActor(session.session_id, session.graph_release_id),
+            operation="write_deck_level",
+            object_type="deck",
+            object_id=None,
+        )
+        return {"design_system_id": look_id(story), "version": version}
 
 
 # ---------------------------------------------------------------------------
