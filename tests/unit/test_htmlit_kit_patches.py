@@ -68,6 +68,9 @@ text_edit = _patch_module("text_edit")
 # window.HTMLIT_DECK line that applies a person's layout at boot in every context and, framed in Tellr, lets an editor
 # drag a box to move it and drag its handle to resize it.
 box_layout = _patch_module("box_layout")
+# The Edit toggle in the editor (Task 12b, Morgan 2026-12-11): html-it's host-state report also carries Tellr's own
+# edit state, tellrEdit, from the body class text_edit.py and box_layout.py set.
+edit_state = _patch_module("edit_state")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -81,10 +84,11 @@ PATCHES = [
     pytest.param(presenter_builds, PRESENTER, id="presenter_builds"),
     pytest.param(text_edit, DECK, id="text_edit"),
     pytest.param(box_layout, DECK, id="box_layout"),
+    pytest.param(edit_state, DECK, id="edit_state"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
-         single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout)
+         single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout, edit_state)
 
 
 def _upstream(rel: str) -> str:
@@ -169,8 +173,8 @@ def test_the_two_deck_patches_touch_separate_passages(kit_copy):
     removed alone and any order gives the same file. (Named for the first two; it now covers every deck patch.)"""
     deck_patches = _deck_patches()
     assert {host_toolbar, present_via_host, single_file_presenter, single_file_present_open, host_nav,
-            builds_toggle, text_edit, box_layout} <= set(deck_patches)
-    assert len(deck_patches) >= 8
+            builds_toggle, text_edit, box_layout, edit_state} <= set(deck_patches)
+    assert len(deck_patches) >= 9
     upstream = (kit_copy / DECK).read_text(encoding="utf-8")
     vendored = (KIT / DECK).read_text(encoding="utf-8")
     spans = {}
@@ -685,6 +689,105 @@ def test_every_inline_script_of_a_deck_with_a_layout_parses(example_story, tmp_p
         assert out.returncode == 0, f"script {i}: {out.stderr}"
 
 
+# --- edit_state.py (Task 12b): Tellr's edit state in html-it's host-state report --------------------------------------
+
+HOST_STATE_LINE = ("        builds:!BUILDS_OFF, frame:window.name, presenter:presenterLink()}, HOST_TARGET); }catch(e){}")
+TELL_HOST = "    function tellHost(){\n"
+EDIT_REPORT = re.compile(r"tellrEdit\s*:\s*document\.body\.classList\.contains\('tellr-edit-on'\)")
+EDIT_CLASS = ("document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on')"
+              " || root.classList.contains('tellr-layout-on'))")
+
+
+def test_edit_state_replaces_html_it_s_host_state_line_with_one_that_also_reports_tellr_edit():
+    """edit_state.py swaps html-it's own last line of the host-state literal (inside tellHost, once) for one that also
+    carries ``tellrEdit`` from ``<body>``'s ``tellr-edit-on`` class. The field is never ``edit`` (html-it's own Edit
+    button), and the patch posts nothing of its own: html-it's tellHost, which its body-class observer already calls,
+    is the report. Its behaviour is in test_htmlit_edit_toggle_browser.py."""
+    assert edit_state.TARGET == DECK
+    assert edit_state.MARKER == "/* tellr:edit_state */"
+    assert edit_state.OLD.rstrip("\n") == HOST_STATE_LINE
+    assert "(" in edit_state.OLD, "test_a_missing_anchor_fails_and_changes_nothing breaks the anchor at its first ("
+    new = edit_state.NEW
+    assert new.count(edit_state.MARKER) == 1
+    assert len(EDIT_REPORT.findall(new)) == 1, "one tellrEdit field, read from the body class"
+    for kept in ("builds:!BUILDS_OFF", "frame:window.name", "presenter:presenterLink()", "HOST_TARGET); }catch(e){}"):
+        assert kept in new, f"html-it's own {kept!r} stays in the report"
+    assert not re.search(r"(?<![A-Za-z])edit\s*:", new), "the field is tellrEdit, never html-it's own edit"
+    assert "postMessage" not in new and "addEventListener" not in new, "it adds a field, not a post or a listener"
+    assert "__TELLR_PRESENTER_B64__" not in new
+    upstream = _upstream(DECK)
+    assert upstream.count(edit_state.OLD) == 1
+    # the line is the end of html-it's host-state literal, in tellHost, which the body-class observer calls
+    at = upstream.index(edit_state.OLD)
+    assert upstream.count(TELL_HOST) == 1
+    tell = upstream.index(TELL_HOST)
+    assert tell < at < upstream.index("    }\n", tell), "the line is in tellHost's body"
+    assert "type:'htmlit:host-state'" in upstream[tell:at]
+    assert at < upstream.index("watch.observe(document.body, {attributes:true, attributeFilter:['class']});")
+
+
+def test_the_patched_kit_builds_a_deck_carrying_edit_state_once_in_tell_host(example_story):
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(example_story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert deck.count(edit_state.MARKER) == 1
+    assert deck.count(edit_state.NEW) == 1
+    assert HOST_STATE_LINE not in deck, "html-it's own line is replaced, not kept beside the new one"
+    tell = deck.index(TELL_HOST)
+    assert tell < deck.index(edit_state.NEW) < deck.index("    }\n", tell)
+    assert len(EDIT_REPORT.findall(deck)) == 1
+
+
+def test_text_edit_and_box_layout_hear_the_one_edit_switch_and_set_the_body_s_edit_class():
+    """Both editing patches hear the host's ``{cmd:'edit', value:boolean}`` beside their own ``text-edit`` and
+    ``layout-edit`` (which stay), and each one's setOn keeps ``<body>``'s ``tellr-edit-on`` class true while either is
+    on. The browser file proves the behaviour; these keep the source honest."""
+    for mod, own in ((text_edit, "'text-edit'"), (box_layout, "'layout-edit'")):
+        name = mod.__name__.rsplit(".", 1)[-1]
+        new = mod.NEW
+        assert own in new, f"{name} still hears its own {own}"
+        assert re.search(r"d\.cmd\s*===\s*'edit'\s*&&\s*typeof\s+d\.value\s*===\s*'boolean'\s*\)\s*setOn\(\s*d\.value\s*\)",
+                         new), f"{name} hears {{cmd:'edit', value:boolean}} and calls its own setOn"
+        assert new.count(EDIT_CLASS) >= 1, f"{name} sets the body's tellr-edit-on class from both root classes"
+        setter = new[new.index("    function setOn(value){"):]
+        setter = setter[:setter.index("\n    }\n")]
+        refused = setter.index("return;")
+        assert EDIT_CLASS not in setter[:refused], f"{name}: a refused turn-on changes no class"
+        assert setter.count(EDIT_CLASS) == 2, f"{name}: the class follows both the on and the off branch"
+        # the edit command is heard in the same listener as the others: from the parent, on the deck's own origin
+        listener = new[new.index("window.addEventListener('message'"):]
+        listener = listener[:listener.index("});")]
+        assert "'edit'" in listener
+        assert re.search(r"ev\.source\s*[!=]==\s*window\.parent", listener)
+        assert re.search(r"ev\.origin\s*[!=]==\s*location\.origin", listener)
+        assert "'htmlit:host-cmd'" in listener
+
+
+@pytest.mark.parametrize("which", ["deck.html", "deck_single_file.html", "presenter"])
+def test_no_built_file_carries_the_editing_classes_in_its_markup(which, example_story):
+    """Save as HTML and the exports never carry the editing patches in an active state (rule 8): no built file has
+    ``tellr-edit-on``, ``tellr-text-on`` or ``tellr-layout-on`` in a class attribute; the patches set them only at run
+    time, framed in Tellr, on the host's command."""
+    htmlit_deck.clear_build_cache()
+    try:
+        page = htmlit_deck.render(example_story, htmlit_deck.PRESENTER_NAME if which == "presenter" else which)
+    finally:
+        htmlit_deck.clear_build_cache()
+    for cls in ("tellr-edit-on", "tellr-text-on", "tellr-layout-on"):
+        assert not re.search(r"""class\s*=\s*["'][^"']*\b""" + cls, page), f"{which} carries {cls} in its markup"
+
+
+def test_the_sync_runs_exactly_the_patches_in_order_with_edit_state_last():
+    sync = (REPO / "scripts/sync_html_it_kit.sh").read_text(encoding="utf-8")
+    m = re.search(r"^PATCHES=\(([^)]*)\)$", sync, re.M)
+    assert m, "one PATCHES=(...) line"
+    listed = m.group(1).split()
+    assert listed == [mod.__name__.rsplit(".", 1)[-1] + ".py" for mod in ORDER]
+    assert listed[-1] == "edit_state.py" and len(listed) == 12
+
+
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
     new = present_via_host.NEW
     assert "!asked || !ev.isTrusted" in new
@@ -792,7 +895,7 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
     assert (sync.index("presenter_line_edit.py") < sync.index("single_file_presenter.py")
             < sync.index("single_file_present_open.py") < sync.index("host_nav.py")
             < sync.index("builds_toggle.py") < sync.index("presenter_builds.py") < sync.index("text_edit.py")
-            < sync.index("box_layout.py"))
+            < sync.index("box_layout.py") < sync.index("edit_state.py"))
 
 
 def test_the_patches_readme_has_a_row_for_every_patch():
