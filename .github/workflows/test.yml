@@ -852,6 +852,7 @@ jobs:
               - export-ui
               - incremental-slide-delivery
               - profiles-integration
+              - sidebar-configure-fold
               - slide-styles-integration
               - slide-styles-ui
           - shard: 5
