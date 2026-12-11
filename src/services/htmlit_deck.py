@@ -130,6 +130,7 @@ class Topic:
 class StoryCheck:
     errors: list
     gaps: list
+    warnings: list = dataclasses.field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -522,19 +523,89 @@ def check_story(story: Any, *, links: bool = False) -> StoryCheck:
     return StoryCheck([], gaps)
 
 
+_LINT_HINTS = {
+    "em-dash": "use a comma or a period, never a long dash",
+    "en-dash": 'use a comma, a period or "to", never a short dash',
+    "plus-for-and": 'write "and", never "+"',
+    "banned-word": "rephrase without this word",
+}
+
+
+def _lint_results(story: dict) -> List[tuple]:
+    """Hard prose-lint results as (file, rule, match), deck then runbook. A kit failure counts as none."""
+    out = []
+    try:
+        k = kit()
+        for which in ("deck.html", "runbook.html"):
+            try:
+                text = k["lint"]._strip_html(render(story, which))
+            except ValueError:
+                continue
+            for f in k["lint"].lint_text(text):
+                if f.get("severity") == "hard":
+                    out.append((which.split(".")[0], f["rule"], f["match"]))
+    except Exception:
+        logger.warning("html-it prose lint failed; treating it as no findings", exc_info=True)
+    return out
+
+
+def _story_warnings(story: dict) -> List[str]:
+    try:
+        return list(kit()["deck"].story_warnings(story))
+    except Exception:
+        logger.warning("html-it story warnings failed; treating them as none", exc_info=True)
+        return []
+
+
 def warnings(story: dict) -> List[str]:
-    """html-it's own story warnings plus its prose lint's hard findings. Shown, never enforced."""
-    k = kit()
-    out = list(k["deck"].story_warnings(story))
-    for which in ("deck.html", "runbook.html"):
-        try:
-            text = k["lint"]._strip_html(render(story, which))
-        except ValueError:
-            continue
-        for f in k["lint"].lint_text(text):
-            if f.get("severity") == "hard":
-                out.append(f"{which.split('.')[0]}: {f['rule']} \"{f['match']}\"")
+    """The writer-fixable findings, one line each, for the story writer's retry: hard prose-lint results (deck, then
+    runbook) and html-it's own story warnings. Soft lint results are left out. Never raises."""
+    out = []
+    for which, rule, match in _lint_results(story):
+        if rule == "unexpanded-acronym":
+            hint = f"spell it out where it first appears, as Full Name ({match})"
+        else:
+            hint = _LINT_HINTS.get(rule)
+        out.append(f'{which}: {rule} "{match}"' + (f": {hint}" if hint else ""))
+    out += _story_warnings(story)
     return list(dict.fromkeys(out))
+
+
+_DEFAULT_HEADLINE_LEAD = "these topics use the default headline: "
+_COMPANY_LEAD = "the company name matches html-it's worked example"
+
+
+def plain_warnings(story: dict) -> List[str]:
+    """The same findings as :func:`warnings`, in plain words for the reply. Never raises."""
+    out = []
+    seen = set()
+    for _which, rule, match in _lint_results(story):
+        if (rule, match) in seen:
+            continue
+        seen.add((rule, match))
+        if rule == "em-dash":
+            out.append("A long dash (\u2014). Use a comma or a period instead.")
+        elif rule == "en-dash":
+            out.append('A short dash (\u2013). Use a comma, a period or "to" instead.')
+        elif rule == "plus-for-and":
+            out.append('A "+" used for "and". Write "and" instead.')
+        elif rule == "banned-word":
+            out.append(f'The word "{match}", which html-it\'s house style leaves out.')
+        elif rule == "unexpanded-acronym":
+            out.append(f'"{match}" is not spelled out where it first appears. '
+                       f'Write the full name first, then "({match})".')
+        else:
+            out.append(f'html-it\'s writing check flags "{match}" ({rule}).')
+    for w in _story_warnings(story):
+        if w.startswith(_COMPANY_LEAD):
+            out.append("The company name is the one in html-it's worked example. Use the company's own name.")
+        elif w.startswith(_DEFAULT_HEADLINE_LEAD):
+            keys = w[len(_DEFAULT_HEADLINE_LEAD):].split(". ")[0].split(", ")
+            names = ", ".join(x.replace("_", " ") for x in keys)
+            out.append(f"These slides keep html-it's default headline: {names}. Give each its own headline.")
+        else:
+            out.append(w)
+    return out
 
 
 def load_quietly(session_id: Optional[str]) -> Optional[Dict[str, Any]]:
