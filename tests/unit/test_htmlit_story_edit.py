@@ -67,8 +67,8 @@ def _without_deck(story: dict) -> dict:
 # --- the constants ----------------------------------------------------------------------
 
 
-def test_the_person_edit_keys_are_lines_alone_and_the_edit_size_is_256_kib():
-    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines",)
+def test_the_person_edit_keys_are_exact_and_the_edit_size_is_256_kib():
+    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text")
     assert type(htmlit_deck.PERSON_EDIT_KEYS) is tuple
     assert htmlit_deck.STORY_EDIT_MAX_BYTES == 262144
 
