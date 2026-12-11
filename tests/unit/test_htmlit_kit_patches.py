@@ -61,6 +61,9 @@ host_nav = _patch_module("host_nav")
 # presenter's builds command and reports whether it has builds; the presenter gets a Builds on/off button.
 builds_toggle = _patch_module("builds_toggle")
 presenter_builds = _patch_module("presenter_builds")
+# Typing on html-it slides (Task 8, the way #402 types on Tellr slides): one block before html-it's boot lines that
+# applies a person's typed text at boot in every context and, framed in Tellr, lets an editor type in place.
+text_edit = _patch_module("text_edit")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -72,10 +75,11 @@ PATCHES = [
     pytest.param(host_nav, DECK, id="host_nav"),
     pytest.param(builds_toggle, DECK, id="builds_toggle"),
     pytest.param(presenter_builds, PRESENTER, id="presenter_builds"),
+    pytest.param(text_edit, DECK, id="text_edit"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
-         single_file_present_open, host_nav, builds_toggle, presenter_builds)
+         single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit)
 
 
 def _upstream(rel: str) -> str:
@@ -160,8 +164,8 @@ def test_the_two_deck_patches_touch_separate_passages(kit_copy):
     removed alone and any order gives the same file. (Named for the first two; it now covers every deck patch.)"""
     deck_patches = _deck_patches()
     assert {host_toolbar, present_via_host, single_file_presenter, single_file_present_open, host_nav,
-            builds_toggle} <= set(deck_patches)
-    assert len(deck_patches) >= 6
+            builds_toggle, text_edit} <= set(deck_patches)
+    assert len(deck_patches) >= 7
     upstream = (kit_copy / DECK).read_text(encoding="utf-8")
     vendored = (KIT / DECK).read_text(encoding="utf-8")
     spans = {}
@@ -436,6 +440,128 @@ def test_the_patched_kit_builds_a_presenter_carrying_presenter_builds_once(examp
     assert presenter.count(presenter_builds.NEW) == 1
 
 
+# --- text_edit.py (Task 8): typing on html-it slides -------------------------------------------------------------------
+
+BOOT_LINES = "  fitScale();\n  readHash();\n  render();\n"
+HTMLIT_DECK_LINE = "  window.HTMLIT_DECK={"
+
+
+def _calls(source: str, name: str) -> list:
+    """Each ``name(...)`` call in *source*: the text before it on its line and its argument text (parentheses matched)."""
+    out = []
+    at = source.find(name + "(")
+    while at >= 0:
+        depth, i = 0, at + len(name)
+        while i < len(source):
+            depth += {"(": 1, ")": -1}.get(source[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        line_start = source.rfind("\n", 0, at) + 1
+        out.append((source[line_start:at], source[at + len(name) + 1:i]))
+        at = source.find(name + "(", i)
+    return out
+
+
+def test_text_edit_inserts_one_block_just_before_html_it_s_boot_lines():
+    """text_edit.py is one marked block on html-it's own boot lines, in the engine's scope: after
+    ``window.HTMLIT_DECK=`` and html-it's host IIFE (which has applied tellr-lines, Correction 21), before the first
+    ``render()``, so it can take each element's path on the section as built. Its behaviour is in
+    test_htmlit_text_edit_browser.py."""
+    assert text_edit.TARGET == DECK
+    assert text_edit.MARKER == "/* tellr:text_edit */"
+    assert text_edit.OLD == BOOT_LINES
+    assert "(" in text_edit.OLD, "test_a_missing_anchor_fails_and_changes_nothing breaks the anchor at its first ("
+    new = text_edit.NEW
+    assert new.startswith("  " + text_edit.MARKER), "NEW is the marker, the block, then html-it's boot lines"
+    assert new.endswith(text_edit.OLD), "html-it's boot lines stay as html-it wrote them, after the block"
+    assert new.count(text_edit.MARKER) == 1
+    assert "__TELLR_PRESENTER_B64__" not in new, "PLAN-CORRECTIONS 2: the placeholder literal appears once, elsewhere"
+    upstream = _upstream(DECK)
+    assert upstream.count(BOOT_LINES) == 1
+    at = upstream.index(BOOT_LINES)
+    assert upstream.index(HTMLIT_DECK_LINE) < at
+    assert upstream.count(HOST_BLOCK) == 1 and upstream.index(HOST_BLOCK) < at, "after html-it's host IIFE"
+
+
+def test_text_edit_hears_the_parent_s_host_commands_and_posts_only_to_the_parent():
+    """The source keeps its guards and its fixed names (the browser file proves the behaviour; these keep the source
+    honest)."""
+    new = text_edit.NEW
+    # commands: from the parent, on the deck's own origin, html-it's host command type, the three names it knows
+    assert re.search(r"ev\.source\s*[!=]==\s*window\.parent", new), "commands only from the parent"
+    assert re.search(r"ev\.origin\s*[!=]==\s*location\.origin", new), "commands only from the deck's own origin"
+    assert "'htmlit:host-cmd'" in new
+    for name in ("'state'", "'text-edit'", "'text'"):
+        assert name in new, name
+    # only framed on http(s), never in an ?embed=1 preview
+    assert "/^https?:$/" in new or ("'http:'" in new and "'https:'" in new)
+    assert "classList.contains('embed')" in new
+    # what it posts, and where: every post goes to window.parent with target location.origin
+    assert "'htmlit:text-edit'" in new and "'htmlit:typing'" in new
+    posts = _calls(new, "postMessage")
+    assert posts, "the block posts its typing and edit reports"
+    for before, args in posts:
+        assert before.rstrip().endswith("window.parent."), f"a post not to window.parent: {before + args!r}"
+        assert args.rstrip().endswith("location.origin"), f"a post not to the deck's own origin: {args!r}"
+    # the stored text, the one whitespace rule, the cut, and builds off
+    assert re.search(r"""[#'"]tellr-text['"]""", new), "reads the tellr-text block"
+    assert "JSON.parse" in new
+    assert re.search(r"replace\(/\\s\+/g,\s*' '\)\.trim\(\)", new), "collapse(s) = s.replace(/\\s+/g, ' ').trim()"
+    assert "2000" in new
+    assert "builds-off" in new, "editing turns on only with builds off"
+    # editing: the class, the marks, plain-text editing, the caret at the click, keys kept from the deck
+    assert "tellr-text-on" in new and "data-tellr-text" in new
+    assert "plaintext-only" in new
+    assert "caretPositionFromPoint" in new or "caretRangeFromPoint" in new
+    assert "stopImmediatePropagation" in new
+    for kind in ("'keydown'", "'keypress'", "'keyup'"):
+        assert kind in new, kind
+    # the hover look is an outline, never a border, so the layout never moves
+    assert "outline" in new
+    assert not re.search(r"\bborder(-[a-z]+)?\s*:", new), "no border in the patch's style"
+
+
+def test_the_patched_kit_builds_a_deck_carrying_text_edit_once_before_its_boot_lines(example_story):
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(example_story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert deck.count(text_edit.MARKER) == 1
+    assert deck.count(text_edit.NEW) == 1
+    at = deck.index(text_edit.NEW)
+    assert at + len(text_edit.NEW) - len(BOOT_LINES) == deck.index(BOOT_LINES), "right before html-it's boot lines"
+    host_iife = deck.rindex(HOST_BLOCK, 0, deck.index(host_toolbar.MARKER))
+    assert host_iife < deck.index(host_toolbar.MARKER) < at, "after html-it's host IIFE, which applies tellr-lines"
+    assert deck.index(HTMLIT_DECK_LINE) < at
+    for earlier in (host_nav, builds_toggle):
+        assert deck.index(earlier.MARKER) < at, earlier.__name__
+
+
+def test_every_inline_script_of_a_deck_with_typed_text_parses(example_story, tmp_path):
+    """A deck with a person's typed text carries the tellr-text JSON block; its scripts (the patch's included) still
+    parse, and the block is data, not code."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed here")
+    assert text_edit.MARKER  # the patch is in the build being parsed
+    htmlit_deck.clear_build_cache()
+    try:
+        first = htmlit_deck.topics(example_story)[0].id
+        story = htmlit_deck.with_text(example_story, f"{first}/0.0", "MK-OLD", "MK-TEXT </script> & 'q'")
+        page = htmlit_deck.render(story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert 'id="tellr-text"' in page and page.count(text_edit.MARKER) == 1
+    scripts = [s for s in _inline_scripts(page) if s.strip()]
+    for i, body in enumerate(scripts):
+        f = tmp_path / f"script{i}.js"
+        f.write_text(body, encoding="utf-8")
+        out = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+        assert out.returncode == 0, f"script {i}: {out.stderr}"
+
+
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
     new = present_via_host.NEW
     assert "!asked || !ev.isTrusted" in new
@@ -542,7 +668,7 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
     assert sync.index("host_toolbar.py") < sync.index("present_via_host.py")
     assert (sync.index("presenter_line_edit.py") < sync.index("single_file_presenter.py")
             < sync.index("single_file_present_open.py") < sync.index("host_nav.py")
-            < sync.index("builds_toggle.py") < sync.index("presenter_builds.py"))
+            < sync.index("builds_toggle.py") < sync.index("presenter_builds.py") < sync.index("text_edit.py"))
 
 
 def test_the_patches_readme_has_a_row_for_every_patch():
