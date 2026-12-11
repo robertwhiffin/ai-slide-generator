@@ -13,8 +13,11 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
   (``AgentRuntime.run_code_owned_prompt``, the builder role's endpoint and limits
   on the session's pin), with the prompt :func:`htmlit_deck.build_prompt` makes
   from :func:`story_payload`. An answer that is not one JSON story object, or a
-  story with any check problem (gaps and stray whole-slide keys included), gets
-  ONE retry with the problems fed back. Each answer first takes the stored
+  story with any check problem (gaps and stray whole-slide keys included), or a
+  story that built but has writer-fixable findings (html-it's hard prose-lint
+  results and its story warnings, :func:`htmlit_deck.warnings`), gets ONE retry
+  with the problems fed back. A clean story makes one call. Soft lint results are
+  never fed back or shown. Each answer first takes the stored
   story's ``deck.docs_cloud`` when it names none, then goes through
   :func:`htmlit_deck.with_product_docs`, so every listed product links to its
   own docs page whatever the model wrote, and only a link the person put on an
@@ -24,7 +27,9 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
   story keeps its own lines under the stored ones.
 * **After the retry** whole-slide gaps do not block the save: the reply lists
   them, and then the product names with no docs page in Tellr's list
-  (:data:`DOCS_GAPS_LEAD`). Schema, URL, docs-link or build errors raise
+  (:data:`DOCS_GAPS_LEAD`). Findings left after the retry, and the findings of a
+  paste (which is never retried), are listed under :data:`WARNINGS_LEAD` in plain
+  words (:func:`htmlit_deck.plain_warnings`) and never fail the turn. Schema, URL, docs-link or build errors raise
   ``HtmlitStoryNotBuiltError``, and ``chat_service`` fails the turn with
   html-it's message.
 * **A revise reply says what changed**: the deck built from the stored story
@@ -63,6 +68,7 @@ DOCS_GAPS_LEAD = (
     "These names on the platform slide have no docs page in Tellr's list, so they "
     "show without a link:"
 )
+WARNINGS_LEAD = "html-it's writing check still flags these on the slides or the talk track:"
 NOTHING_CHANGED = "Nothing on the slides changed."
 
 
@@ -138,10 +144,17 @@ def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
     return _with_docs(result.output.story, current)
 
 
+def _with_findings(check: htmlit_deck.StoryCheck, story: dict) -> htmlit_deck.StoryCheck:
+    """*check* with html-it's findings on the story attached, only when the story built."""
+    if check.errors:
+        return check
+    return htmlit_deck.StoryCheck(check.errors, check.gaps, htmlit_deck.warnings(story))
+
+
 def _check(story: Optional[dict]) -> htmlit_deck.StoryCheck:
     if story is None:
         return htmlit_deck.StoryCheck([NOT_A_STORY], [])
-    return htmlit_deck.check_story(story, links=True)
+    return _with_findings(htmlit_deck.check_story(story, links=True), story)
 
 
 def _deck_or_empty(story: Optional[dict]) -> str:
@@ -208,16 +221,17 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
     if pasted is not None:
         # The paste's own links on names Tellr does not list are kept; every listed name gets its own page.
         story = htmlit_deck.with_product_docs(pasted, keep_from=pasted)
-        check = htmlit_deck.check_story(story, links=True)
+        check = _with_findings(htmlit_deck.check_story(story, links=True), story)
         verb = WROTE
     else:
         payload = story_payload(state, current)
         story = _call(state, htmlit_deck.build_prompt(payload), current)
         check = _check(story)
-        if check.errors or check.gaps:
-            retry = _call(state, htmlit_deck.build_prompt(payload, check.errors + check.gaps), current)
+        if check.errors or check.gaps or check.warnings:
+            feedback = check.errors + check.gaps + check.warnings
+            retry = _call(state, htmlit_deck.build_prompt(payload, feedback), current)
             retry_check = _check(retry)
-            # Keep the first story when it built with only gaps and the retry broke it.
+            # Keep the first story when it built (gaps or findings only) and the retry broke it.
             if not (check.ok and not retry_check.ok):
                 story, check = retry, retry_check
         verb = REVISED if current is not None else WROTE
@@ -242,5 +256,7 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
     docs_gaps = htmlit_deck.docs_gaps(story)
     if docs_gaps:
         reply += "\n\n" + DOCS_GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in docs_gaps)
+    if check.warnings:
+        reply += "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {w}" for w in htmlit_deck.plain_warnings(story))
     _persist_reply(state, reply)
     return {"htmlit_saved": scoped(turn_id, True)}
