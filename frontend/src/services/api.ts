@@ -41,6 +41,8 @@ export interface HtmlitDeckInfo {
   kit_version?: string;
   /** The deck's topics in order, for the topic ribbon; empty when the kit cannot build the story. */
   topics?: { id: string; label: string }[];
+  /** The design system whose look the deck wears, or none for html-it's own. */
+  look?: { design_system_id: number; name: string } | null;
 }
 
 /** A file of a session's html-it deck, served sandboxed by the backend. */
@@ -1024,6 +1026,40 @@ export const api = {
           : response.status === 423
             ? 'Someone else is editing this deck.'
             : 'Could not save the layout.';
+      throw new ApiError(response.status, message);
+    }
+
+    return response.json();
+  },
+
+  /**
+   * Give an html-it deck a design system's look (`designSystemId`), or html-it's own look (`null`). Answers the saved
+   * `{design_system_id, version}`.
+   */
+  async saveHtmlitLook(
+    sessionId: string,
+    designSystemId: number | null,
+    expectedVersion?: number
+  ): Promise<{ design_system_id: number | null; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/look`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, design_system_id: designSystemId, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      const fallback = 'Could not save the look.';
+      let message = fallback;
+      if (response.status === 409) message = 'The deck changed. Reload it and try again.';
+      else if (response.status === 423) message = 'Someone else is editing this deck.';
+      else if (response.status === 400) {
+        try {
+          const body = await response.json();
+          if (typeof body?.detail === 'string' && body.detail) message = body.detail;
+        } catch {
+          // Not JSON: keep the fallback.
+        }
+      }
       throw new ApiError(response.status, message);
     }
 

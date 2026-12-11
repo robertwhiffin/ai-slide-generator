@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Layers, Maximize2, StickyNote, SunMoon } from 'lucide-react';
+import { configApi } from '../../api/config';
 import { api, ApiError, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
 import { createWheelPager } from '../../services/wheelPaging';
@@ -47,6 +48,12 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * `{cmd: 'layout-edit', value}` with the same value, so this too works only with builds off. The deck posts each moved
  * or resized box as `htmlit:layout-edit`, which this frame saves with `api.saveHtmlitLayout` in the same way and with the
  * same status; a conflict or a lock puts the box back (`{cmd: 'layout', styles: before}`).
+ *
+ * The Look select, last in the bar, gives the deck the colours, fonts and logo of a design system, or html-it's own look.
+ * It offers the active design systems that are not html-it ones; a list that fails to load leaves only html-it's own
+ * (and the deck's current look). A change saves with `api.saveHtmlitLook`, then asks the caller to read the whole block
+ * again (`onBlockChanged`), so the look and the new version arrive together and the frame reloads. A refused save shows
+ * in the bar's status and `onNotice`, and the select goes back. A viewer sees the look's name as plain text.
  */
 interface HtmlitDeckFrameProps {
   sessionId: string;
@@ -61,6 +68,8 @@ interface HtmlitDeckFrameProps {
   textEditable?: boolean;
   /** Tells the person something, such as a refused save. With none, the bar's status alone carries it. */
   onNotice?: (message: string, kind: 'error' | 'success') => void;
+  /** A Look change was saved; the caller reads the whole block again. */
+  onBlockChanged?: () => Promise<void> | void;
 }
 
 type HostCmd = 'theme' | 'notes';
@@ -178,7 +187,7 @@ function BarButton({ label, icon, pressed, title, onClick }: BarButtonProps) {
 const ICON = { className: 'h-3.5 w-3.5', 'aria-hidden': true } as const;
 
 export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFrameProps>(
-  ({ sessionId, info, onPresent, readOnly = false, onVersion, textEditable = false, onNotice }, ref) => {
+  ({ sessionId, info, onPresent, readOnly = false, onVersion, textEditable = false, onNotice, onBlockChanged }, ref) => {
     const frameRef = useRef<HTMLIFrameElement | null>(null);
     const setFrame = useCallback(
       (el: HTMLIFrameElement | null) => {
@@ -197,6 +206,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     onVersionRef.current = onVersion;
     const onNoticeRef = useRef(onNotice);
     onNoticeRef.current = onNotice;
+    const onBlockChangedRef = useRef(onBlockChanged);
+    onBlockChangedRef.current = onBlockChanged;
 
     // The version the frame shows. A version this frame's own line save made is already in the deck, so the frame
     // keeps its page; any other new version (a chat turn, a collaborator, a restore) reloads it.
@@ -409,6 +420,62 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       return () => document.removeEventListener('fullscreenchange', sync);
     }, []);
 
+    // The Look select: the design systems on offer (loaded once per mount, never for a viewer), the person's choice, and
+    // whether a look save is in flight. A list that fails to load is quiet: only html-it's own look is offered.
+    const [designSystems, setDesignSystems] = useState<{ id: number; name: string }[]>([]);
+    useEffect(() => {
+      if (readOnly) return;
+      let live = true;
+      Promise.resolve()
+        .then(() => configApi.listDesignSystems())
+        .then((res) => {
+          if (!live) return;
+          const list = res?.design_systems;
+          if (!Array.isArray(list)) return;
+          setDesignSystems(
+            list
+              .filter((d) => d.is_active === true && d.deck_kind !== 'htmlit')
+              .map((d) => ({ id: d.id, name: d.name }))
+              .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id),
+          );
+        })
+        .catch(() => {});
+      return () => {
+        live = false;
+      };
+    }, [readOnly]);
+    const lookId = info.look ? String(info.look.design_system_id) : '';
+    const [lookChoice, setLookChoice] = useState(lookId);
+    const [lookSaving, setLookSaving] = useState(false);
+    const lookSavingRef = useRef(false);
+    lookSavingRef.current = lookSaving;
+    useEffect(() => {
+      if (!lookSavingRef.current) setLookChoice(lookId);
+    }, [lookId]);
+    const changeLook = async (value: string) => {
+      const previous = lookChoice;
+      setLookChoice(value);
+      setLookSaving(true);
+      showTextStatus({ kind: 'saving' });
+      try {
+        const saved = await api.saveHtmlitLook(sessionId, value === '' ? null : Number(value), latestVersion.current);
+        latestVersion.current = saved.version;
+        showTextStatus({ kind: 'saved' });
+        setLookSaving(false);
+        try {
+          await onBlockChangedRef.current?.();
+        } catch {
+          // The caller's re-read failed; the save itself went through.
+        }
+      } catch (err) {
+        const message = err instanceof Error && err.message ? err.message : 'Could not save the look.';
+        showTextStatus({ kind: 'refused', message });
+        onNoticeRef.current?.(message, 'error');
+        setLookChoice(previous);
+        setLookSaving(false);
+      }
+    };
+
     const cmd = (name: HostCmd) => send({ cmd: name });
 
     // A click acts on the deck now; outside Present it is also what closing Present puts back.
@@ -504,6 +571,29 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             {deck.hasBuilds && (
               <BarButton label={deck.builds ? 'Builds on' : 'Builds off'} icon={<Layers {...ICON} />} pressed={deck.builds}
                 title="Reveal each slide one part at a time, or show every slide whole" onClick={toggleBuilds} />
+            )}
+            {readOnly ? (
+              <span data-testid="htmlit-look">Look: {info.look?.name ?? 'html-it (Databricks)'}</span>
+            ) : (
+              <select
+                aria-label="Look"
+                data-testid="htmlit-look"
+                title="Give this deck the colours, fonts and logo of a design system"
+                className="rounded border bg-background px-1 py-0.5 text-xs text-foreground"
+                value={lookChoice}
+                disabled={lookSaving}
+                onChange={(e) => void changeLook(e.target.value)}
+              >
+                <option value="">html-it (Databricks)</option>
+                {designSystems.map((d) => (
+                  <option key={d.id} value={String(d.id)}>
+                    {d.name}
+                  </option>
+                ))}
+                {info.look && !designSystems.some((d) => d.id === info.look!.design_system_id) && (
+                  <option value={String(info.look.design_system_id)}>{info.look.name}</option>
+                )}
+              </select>
             )}
           </div>
           <a

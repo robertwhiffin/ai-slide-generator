@@ -1533,6 +1533,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                         onPresent={handlePresent}
                         readOnly={isReadOnly}
                         onVersion={handleHtmlitLineVersion}
+                        onBlockChanged={refreshHtmlitBlock}
                         textEditable={!isReadOnly && !isGenerating}
                         onNotice={(message, kind) => showToast(message, kind)}
                       />
