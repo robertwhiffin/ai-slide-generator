@@ -217,7 +217,9 @@ describe('TOUR_STEPS before hooks (behaviour)', () => {
 
     document.body.innerHTML =
       navViewIds.map(id => `<li data-tour="nav-${id}"><button type="button">${id}</button></li>`).join('') +
-      '<div data-testid="agent-config-bar"><button type="button" data-tour="agent-config-toggle">toggle</button></div>';
+      '<div data-testid="agent-config-bar"><button type="button" data-tour="agent-config-toggle">toggle</button></div>' +
+      // The sidebar's Configure heading, folded (a new browser's default).
+      '<button type="button" data-tour="configure-toggle" aria-expanded="false">Configure</button>';
     document.querySelectorAll<HTMLElement>('[data-tour]').forEach(el => {
       const id = el.getAttribute('data-tour')!;
       const btn = el.tagName === 'BUTTON' ? el : el.querySelector('button')!;
@@ -243,6 +245,7 @@ describe('TOUR_STEPS before hooks (behaviour)', () => {
 
   /** 1-indexed step number -> what its `before` hook must do. Every other step has no hook. */
   const EXPECTED: Record<number, string[]> = {
+    4: ['click:configure-toggle'],
     5: ['click:nav-profiles'],
     6: ['click:nav-deck_prompts'],
     7: ['click:nav-design_systems'],
@@ -288,6 +291,12 @@ describe('TOUR_STEPS before hooks (behaviour)', () => {
       expect(navViewIds, `step ${i + 1}`).toContain(viewId);
       expect(await runHook(step), `step ${i + 1}`).toEqual([`click:nav-${viewId}`]);
     }
+  });
+
+  it('the Configuration step leaves an open Configure group open', async () => {
+    const configuration = TOUR_STEPS.find(s => s.target === '[data-tour="configure-section"]')!;
+    document.querySelector('[data-tour="configure-toggle"]')!.setAttribute('aria-expanded', 'true');
+    expect(await runHook(configuration)).toEqual([]);
   });
 
   it('re-entering a stage step via Back does not re-run the stage', async () => {

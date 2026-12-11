@@ -1,5 +1,6 @@
 import * as React from "react"
 import {
+  ChevronRight,
   Plus,
   User,
   HelpCircle,
@@ -37,6 +38,25 @@ import {
 } from "@/ui/sidebar"
 
 type ViewMode = 'main' | 'profiles' | 'deck_prompts' | 'design_systems' | 'slide_styles' | 'images' | 'settings' | 'history' | 'help'
+
+/** This browser's choice for the Configure group: "true" keeps it open. Anything else, or nothing, folds it. */
+const CONFIGURE_OPEN_KEY = 'tellr-configure-open'
+
+function readConfigureOpen(): boolean {
+  try {
+    return localStorage.getItem(CONFIGURE_OPEN_KEY) === 'true'
+  } catch {
+    return false
+  }
+}
+
+function saveConfigureOpen(open: boolean): void {
+  try {
+    localStorage.setItem(CONFIGURE_OPEN_KEY, String(open))
+  } catch {
+    // Storage can be unavailable (private mode, quota); the choice then lasts until reload.
+  }
+}
 
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
   currentView: ViewMode
@@ -115,6 +135,15 @@ export function AppSidebar({
   const configureItems = !loading && isAdmin
     ? [...navSecondaryItems, { title: "Admin", viewId: "admin", icon: ShieldCheck }]
     : navSecondaryItems
+  // Folded by default, so the sidebar stays quiet; the App Tour opens it to show its pages.
+  const [configureOpen, setConfigureOpen] = React.useState(readConfigureOpen)
+  const toggleConfigure = () => {
+    const next = !configureOpen
+    saveConfigureOpen(next)
+    setConfigureOpen(next)
+  }
+  // Folded, the heading stands in for the active item it hides.
+  const configureActive = !configureOpen && configureItems.some((item) => item.viewId === currentView)
 
   return (
     <Sidebar className="border-r-0" data-tour="sidebar" {...props}>
@@ -144,18 +173,37 @@ export function AppSidebar({
       </SidebarContent>
       <SidebarFooter>
         <SidebarGroup data-tour="configure-section">
-          <SidebarGroupLabel>Configure</SidebarGroupLabel>
-          <NavSecondary
-            items={configureItems}
-            activeView={currentView}
-            onNavigate={(viewId) => {
-              if (viewId === 'admin') {
-                navigate('/admin')
-              } else {
-                onViewChange(viewId as ViewMode)
-              }
-            }}
-          />
+          <SidebarGroupLabel asChild>
+            <button
+              type="button"
+              data-tour="configure-toggle"
+              aria-expanded={configureOpen}
+              aria-controls="sidebar-configure-items"
+              data-active={configureActive ? "true" : undefined}
+              onClick={toggleConfigure}
+              className="w-full justify-between hover:bg-sidebar-accent hover:text-sidebar-accent-foreground data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground"
+            >
+              Configure
+              <ChevronRight
+                aria-hidden="true"
+                className={configureOpen ? "rotate-90 transition-transform" : "transition-transform"}
+              />
+            </button>
+          </SidebarGroupLabel>
+          {/* Hidden, not removed, when folded: the App Tour clicks these items to open their pages. */}
+          <div id="sidebar-configure-items" hidden={!configureOpen}>
+            <NavSecondary
+              items={configureItems}
+              activeView={currentView}
+              onNavigate={(viewId) => {
+                if (viewId === 'admin') {
+                  navigate('/admin')
+                } else {
+                  onViewChange(viewId as ViewMode)
+                }
+              }}
+            />
+          </div>
         </SidebarGroup>
         <SidebarMenu>
           <SidebarMenuItem>

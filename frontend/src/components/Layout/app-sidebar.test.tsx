@@ -1,3 +1,4 @@
+import type * as React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -27,7 +28,9 @@ vi.mock('@/components/Layout/brand-header', () => ({
   BrandHeader: () => null,
 }));
 
-function renderSidebar() {
+type ViewMode = React.ComponentProps<typeof AppSidebar>['currentView'];
+
+function renderSidebar(currentView: ViewMode = 'main') {
   const onViewChange = vi.fn();
   render(
     <MemoryRouter initialEntries={['/']}>
@@ -37,7 +40,7 @@ function renderSidebar() {
             path="/"
             element={
               <AppSidebar
-                currentView="main"
+                currentView={currentView}
                 onViewChange={onViewChange}
                 onSessionSelect={vi.fn()}
                 onNewSession={vi.fn()}
@@ -53,6 +56,7 @@ function renderSidebar() {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   whatsNew.hasNotes = false;
   tour.hasCompletedTour = true;
   whatsNew.open.mockReset();
@@ -202,5 +206,82 @@ describe('AppSidebar footer Tips item', () => {
     renderSidebar();
     expect(screen.getByRole('button', { name: 'App Tour' })).toBeInTheDocument(); // the footer rendered
     expect(screen.queryByRole('button', { name: 'Tips' })).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Folding Configure (owner, 2026-12-11: the sidebar had got busy). The Configure heading folds its
+ * items away. A new browser starts folded, and each person's choice is kept in their browser.
+ * Folded items stay in the page, hidden, because the App Tour clicks them to open their pages.
+ */
+describe('AppSidebar Configure fold', () => {
+  beforeEach(() => {
+    // SidebarProvider's mobile hook reads matchMedia, which jsdom lacks.
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof window.matchMedia;
+    currentUser.isAdmin = false;
+    currentUser.loading = false;
+  });
+
+  const heading = () => screen.getByRole('button', { name: 'Configure' });
+  const ITEMS = ['Settings', 'Agent profiles', 'Deck prompts', 'Design systems', 'Slide styles', 'Images', 'Help'];
+
+  it('starts folded in a new browser: the heading says so and none of its items shows', () => {
+    renderSidebar();
+    expect(heading()).toHaveAttribute('aria-expanded', 'false');
+    for (const name of ITEMS) {
+      expect(screen.queryByRole('button', { name }), name).not.toBeInTheDocument();
+    }
+  });
+
+  it('opens on a click on the heading, shows every item, and keeps that choice', () => {
+    renderSidebar();
+    fireEvent.click(heading());
+    expect(heading()).toHaveAttribute('aria-expanded', 'true');
+    for (const name of ITEMS) {
+      expect(screen.getByRole('button', { name }), name).toBeVisible();
+    }
+    expect(localStorage.getItem('tellr-configure-open')).toBe('true');
+  });
+
+  it('folds again on a second click, and keeps that choice too', () => {
+    renderSidebar();
+    fireEvent.click(heading());
+    fireEvent.click(heading());
+    expect(heading()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(localStorage.getItem('tellr-configure-open')).toBe('false');
+  });
+
+  it('starts open for someone who left it open', () => {
+    localStorage.setItem('tellr-configure-open', 'true');
+    renderSidebar();
+    expect(heading()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Settings' })).toBeVisible();
+  });
+
+  it('marks the folded heading active while you are on one of its pages, and drops the mark once open', () => {
+    renderSidebar('slide_styles');
+    expect(heading()).toHaveAttribute('data-active', 'true');
+    fireEvent.click(heading());
+    // Open, the Slide styles item itself shows as active.
+    expect(heading()).not.toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: 'Slide styles' })).toHaveAttribute('data-active', 'true');
+  });
+
+  it('does not mark the folded heading active on a page outside Configure', () => {
+    renderSidebar('main');
+    expect(heading()).not.toHaveAttribute('data-active', 'true');
+  });
+
+  it('keeps folded items in the page, so a click on one (as the App Tour makes) still opens its page', () => {
+    const { onViewChange } = renderSidebar();
+    const help = document.querySelector('[data-tour="nav-help"] button') as HTMLElement | null;
+    expect(help).not.toBeNull();
+    fireEvent.click(help!);
+    expect(onViewChange).toHaveBeenCalledWith('help');
   });
 });
