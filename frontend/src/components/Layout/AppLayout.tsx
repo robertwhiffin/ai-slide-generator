@@ -1045,13 +1045,17 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
   }, []);
 
   // A story edit can change the title and topics as well as the version: read the whole block again.
-  // A failed read keeps the block that is showing.
+  // A failed read keeps the block that is showing. A read that answers after the person has moved to another
+  // session is dropped, so it never shows the old session's deck.
   const refreshHtmlitBlock = useCallback(async () => {
-    if (!sessionId) return;
+    const sid = sessionId;
+    if (!sid) return;
     try {
-      const result = await api.getSlides(sessionId);
+      const result = await api.getSlides(sid);
+      if (sessionIdRef.current !== sid) return;
       setHtmlit(result?.htmlit ?? null);
     } catch {
+      if (sessionIdRef.current !== sid) return;
       showToast('Could not reload the deck.', 'error');
     }
   }, [sessionId, showToast]);
@@ -1535,6 +1539,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                         onVersion={handleHtmlitLineVersion}
                         onBlockChanged={refreshHtmlitBlock}
                         textEditable={!isReadOnly && !isGenerating}
+                        lookDisabled={isGenerating}
                         onNotice={(message, kind) => showToast(message, kind)}
                       />
                     ) : (
