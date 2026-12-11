@@ -955,13 +955,13 @@ def test_a_story_view_put_keeps_the_stored_layout_and_never_writes_its_own(app_c
     edit = dict(got["story"], title="MK-STORY-EDIT")
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": edit, "expected_version": got["version"]})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == _with(edit, lines=MY_LINES, layout=MY_LAYOUT)
+    assert htmlit_deck.load(app.sid)["story"] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, layout=MY_LAYOUT)
 
     version = htmlit_deck.load(app.sid)["version"]
     own = _with(edit, layout={CARD: {"translate": "9px 9px"}})
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": version})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == _with(edit, lines=MY_LINES, layout=MY_LAYOUT)
+    assert htmlit_deck.load(app.sid)["story"] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, layout=MY_LAYOUT)
 
 
 def test_a_story_view_put_cannot_add_a_layout_when_none_is_stored(app_client):
@@ -970,4 +970,4 @@ def test_a_story_view_put_cannot_add_a_layout_when_none_is_stored(app_client):
     own = _with(DEMO, layout={CARD: {"translate": "9px 9px"}})
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == DEMO
+    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(DEMO, keep_from=own)
