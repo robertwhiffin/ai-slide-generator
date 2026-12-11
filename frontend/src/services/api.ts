@@ -58,6 +58,41 @@ export function htmlitTopicUrl(sessionId: string, topicId: string): string {
   return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/topics/${encodeURIComponent(topicId)}.html`;
 }
 
+/** The `detail` of the session lock's 409 (slides.py): another request is running, so the save never started. */
+const HTMLIT_BUSY_DETAIL = 'Session is currently processing another request.';
+
+/** The body's `detail`, or undefined when the body is not JSON. */
+async function responseDetail(response: Response): Promise<unknown> {
+  try {
+    const body = await response.json();
+    return body?.detail;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The error every html-it save throws for a refusal. A 409 is busy (the session lock's detail) or stale (any other);
+ * 423 is the editing lock; a 400's non-empty string `detail` is the server's reason, when `reason400` is set.
+ * Anything else is `fallback`.
+ */
+async function htmlitSaveError(response: Response, fallback: string, reason400 = true): Promise<ApiError> {
+  let message = fallback;
+  if (response.status === 409) {
+    const detail = await responseDetail(response);
+    message =
+      typeof detail === 'string' && detail.startsWith(HTMLIT_BUSY_DETAIL)
+        ? 'Tellr is busy with this deck. Try again in a moment.'
+        : 'The deck changed. Reload it and try again.';
+  } else if (response.status === 423) {
+    message = 'Someone else is editing this deck.';
+  } else if (response.status === 400 && reason400) {
+    const detail = await responseDetail(response);
+    if (typeof detail === 'string' && detail) message = detail;
+  }
+  return new ApiError(response.status, message);
+}
+
 export type RollbackOutcome = 'rolled_back' | 'kept_foreign_change' | 'restore_failed';
 
 /** A failed chat turn; `rollback` says what happened to the deck (null: nothing to report, e.g. Legacy). */
@@ -959,13 +994,7 @@ export const api = {
     });
 
     if (!response.ok) {
-      const message =
-        response.status === 409
-          ? 'The deck changed. Reload it and try again.'
-          : response.status === 423
-            ? 'Someone else is editing this deck.'
-            : 'Could not save the line.';
-      throw new ApiError(response.status, message);
+      throw await htmlitSaveError(response, 'Could not save the line.');
     }
 
     return response.json();
@@ -990,13 +1019,7 @@ export const api = {
     });
 
     if (!response.ok) {
-      const message =
-        response.status === 409
-          ? 'The deck changed. Reload it and try again.'
-          : response.status === 423
-            ? 'Someone else is editing this deck.'
-            : 'Could not save the text.';
-      throw new ApiError(response.status, message);
+      throw await htmlitSaveError(response, 'Could not save the text.');
     }
 
     return response.json();
@@ -1020,13 +1043,7 @@ export const api = {
     });
 
     if (!response.ok) {
-      const message =
-        response.status === 409
-          ? 'The deck changed. Reload it and try again.'
-          : response.status === 423
-            ? 'Someone else is editing this deck.'
-            : 'Could not save the layout.';
-      throw new ApiError(response.status, message);
+      throw await htmlitSaveError(response, 'Could not save the layout.');
     }
 
     return response.json();
@@ -1048,19 +1065,7 @@ export const api = {
     });
 
     if (!response.ok) {
-      const fallback = 'Could not save the look.';
-      let message = fallback;
-      if (response.status === 409) message = 'The deck changed. Reload it and try again.';
-      else if (response.status === 423) message = 'Someone else is editing this deck.';
-      else if (response.status === 400) {
-        try {
-          const body = await response.json();
-          if (typeof body?.detail === 'string' && body.detail) message = body.detail;
-        } catch {
-          // Not JSON: keep the fallback.
-        }
-      }
-      throw new ApiError(response.status, message);
+      throw await htmlitSaveError(response, 'Could not save the look.');
     }
 
     return response.json();
@@ -1091,11 +1096,10 @@ export const api = {
 
     if (!response.ok) {
       const fallback = 'Could not save the story.';
+      if (response.status !== 400 && response.status !== 413) throw await htmlitSaveError(response, fallback, false);
       let message = fallback;
-      if (response.status === 409) message = 'The deck changed. Reload it and try again.';
-      else if (response.status === 423) message = 'Someone else is editing this deck.';
-      else if (response.status === 413) message = 'The story is too long to save.';
-      else if (response.status === 400) {
+      if (response.status === 413) message = 'The story is too long to save.';
+      else {
         try {
           const body = await response.json();
           const detail = body?.detail;
