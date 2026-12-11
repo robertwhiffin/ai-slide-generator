@@ -192,7 +192,10 @@ def test_every_platform_name_links_to_its_own_page():
     for name, url in LITERAL_AWS.items():
         assert links[name] == url, name
     assert all(h.startswith(AWS_ROOT) for h in hrefs)
-    assert len(hrefs) == 15 and len(set(hrefs)) == 15, "every name has its own page"
+    # The quiet names of the six quiet rows plus the four products (the used governance row replaces the quiet
+    # "Unity Catalog").
+    n = sum(len(v) for v in QUIET.values()) + len(GOV_PRODUCTS)
+    assert len(hrefs) == n == 14 and len(set(hrefs)) == n, "every name has its own page"
 
 
 def test_quiet_row_text_is_unchanged():
@@ -211,7 +214,8 @@ def test_an_azure_deck_links_the_azure_pages():
     rows = _rows(_normalised(GOV, "azure"))
     hrefs = _check_every_link(rows, "azure")
     assert all(h.startswith(AZURE_ROOT) for h in hrefs), hrefs
-    assert len(hrefs) == 15 and len(set(hrefs)) == 15
+    n = sum(len(v) for v in QUIET.values()) + len(GOV_PRODUCTS)
+    assert len(hrefs) == n == 14 and len(set(hrefs)) == n
     links = {t: a["href"] for r in rows for t, a in r["links"]}
     assert links["Delta Lake"] == AZURE_DELTA
     assert [r["text"] for r in rows if r["kind"] == "quiet"] == [QUIET_TEXT[k] for k in QUIET_TEXT]
