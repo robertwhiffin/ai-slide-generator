@@ -6,8 +6,8 @@
  *     JSON body `{session_id, id, styles, expected_version}` (`styles` an object of strings, or `null` to delete). Ok:
  *     the body (`{id, styles, version}`) as sent.
  *   - Not ok: `ApiError(status, message)`, the message fixed per status: 409 "The deck changed. Reload it and try
- *     again.", 423 "Someone else is editing this deck.", anything else "Could not save the layout." (the server's own
- *     `detail` never becomes the message).
+ *     again.", 423 "Someone else is editing this deck.", a 400 the server's string `detail` (review M3), anything else
+ *     "Could not save the layout." (the server's own `detail` never becomes the message).
  *
  * Harness: a stubbed global `fetch` answering real `Response` objects, as api.htmlitText.test.ts does.
  *
@@ -16,6 +16,7 @@
  *   - `styles` left out of the body, or null dropped -> the request tests RED.
  *   - the 409 or 423 message swapped                 -> that status's test RED.
  *   - the server's detail used as the message        -> "anything else" RED.
+ *   - a 400's detail dropped                         -> "a 400 with the server's detail" RED.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, htmlitFileUrl } from './api';
@@ -103,7 +104,15 @@ describe('api.saveHtmlitLayout', () => {
     expect(err.message).toBe(message);
   });
 
-  for (const status of [400, 403, 404, 422, 500]) {
+  // Review M3 (2026-12-11): a 400 is a refusal the person can act on, so it carries the server's reason.
+  it("rejects a 400 with the server's detail string as the message", async () => {
+    stubFetch(() => json({ detail: 'server words' }, 400));
+    const err = await rejection(saveHtmlitLayout('sess-1', 'big-picture/1.0.1', { width: '300px' }, 3));
+    expect(err.status).toBe(400);
+    expect(err.message).toBe('server words');
+  });
+
+  for (const status of [403, 404, 422, 500]) {
     it(`rejects anything else (${status}) with "Could not save the layout."`, async () => {
       stubFetch(() => json({ detail: 'server words' }, status));
       const err = await rejection(saveHtmlitLayout('sess-1', 'big-picture/1.0.1', { width: '300px' }, 3));
