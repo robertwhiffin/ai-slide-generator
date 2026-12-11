@@ -921,6 +921,51 @@ class Deck:
                 self.one_decision(), self.platform(), self.phases(), self.close(), self.end()]
 
 
+# tellr:platform_docs
+# Tellr's local patch (scripts/html_it_kit_patches/platform_docs.py): each name in a quiet platform row links to its
+# own docs page. NAME_DOCS is cloud -> {name -> URL}, filled by Tellr from its docs registry; empty, as here, every
+# AWS deck is html-it's own.
+NAME_DOCS = {}
+# Each quiet row's names and the text between them, in order. Joined, each is exactly LAYER_SHORT's string.
+QUIET_NAMES = {
+    "Open infrastructure": ("Delta Lake", " and ", "Apache Iceberg"),
+    "Agentic data": ("Lakeflow", " · ", "Lakehouse", " · ", "Lakebase"),
+    "Unified governance": ("Unity Catalog",),
+    "Enterprise context": ("Genie Ontology",),
+    "Agentic work": ("Genie", " · ", "AI/BI dashboards"),
+    "Agentic development": ("Agent Bricks",),
+    "Agentic apps": ("Databricks Apps",),
+}
+_html_it_platform = Deck.platform
+
+
+def _quiet_row(layer, lp):
+    return f'<div class="layer quiet"><span class="ln">{e(layer)}</span><span class="lp">{lp}</span></div>'
+
+
+def _link(url, name):
+    return f'<a href="{e(url)}" target="_blank" rel="noopener">{e(name)}</a>' if url else e(name)
+
+
+def _platform_with_name_docs(self):
+    out = _html_it_platform(self)
+    cloud = (self.s.get("deck") or {}).get("docs_cloud") or "aws"
+    docs = (NAME_DOCS.get(cloud) if isinstance(cloud, str) else None) or {}
+    for layer, parts in QUIET_NAMES.items():
+        short = LAYER_SHORT.get(layer, "")
+        if "".join(parts) != short:
+            continue  # html-it renamed this row: it keeps its own text
+        if not any(docs.get(n) for n in parts[::2]) and cloud == "aws":
+            continue  # html-it's own row, its LAYER_DOCS link included
+        theirs = _link(LAYER_DOCS.get(layer), short)
+        mine = "".join(e(p) if i % 2 else _link(docs.get(p), p) for i, p in enumerate(parts))
+        out = out.replace(_quiet_row(layer, theirs), _quiet_row(layer, mine), 1)
+    return out
+
+
+Deck.platform = _platform_with_name_docs
+
+
 def shell():
     """The worked example's text before the first topic and after the last one, unchanged."""
     s = EXAMPLE.read_text(encoding="utf-8")

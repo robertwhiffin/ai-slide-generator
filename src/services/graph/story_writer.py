@@ -5,22 +5,31 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
 ``session_slides`` row, never renames the session, and never makes a save point.
 
 * **A pasted story** (the message itself is a story, for example one Solution
-  Builder wrote) is checked and saved as is. It is never sent to the model, so a
-  pasted story that fails its checks fails the turn at once.
+  Builder wrote) is checked and saved as is, except that its products' docs
+  links are set by name (:func:`htmlit_deck.with_product_docs`, keeping the
+  paste's own links on names Tellr does not list). It is never sent to the
+  model, so a pasted story that fails its checks fails the turn at once.
 * **A written or revised story** comes from one code-owned model call
   (``AgentRuntime.run_code_owned_prompt``, the builder role's endpoint and limits
   on the session's pin), with the prompt :func:`htmlit_deck.build_prompt` makes
   from :func:`story_payload`. An answer that is not one JSON story object, or a
   story with any check problem (gaps and stray whole-slide keys included), gets
-  ONE retry with the problems fed back. Each answer first goes through
-  :func:`htmlit_deck.with_product_docs`, so every product carries a listed docs
-  page whatever the model wrote.
+  ONE retry with the problems fed back. Each answer first takes the stored
+  story's ``deck.docs_cloud`` when it names none, then goes through
+  :func:`htmlit_deck.with_product_docs`, so every listed product links to its
+  own docs page whatever the model wrote, and only a link the person put on an
+  unlisted name survives. Every story is checked with ``links=True``.
 * **A person's own edits** (``deck.lines`` and the other ``htmlit_deck.PERSON_EDIT_KEYS``) are put back over the
   final story with :func:`htmlit_deck.keep_person_edits`: the model never replaces, adds or drops one, and a pasted
   story keeps its own lines under the stored ones.
 * **After the retry** whole-slide gaps do not block the save: the reply lists
-  them. Schema, URL or build errors raise ``HtmlitStoryNotBuiltError``, and
-  ``chat_service`` fails the turn with html-it's message.
+  them, and then the product names with no docs page in Tellr's list
+  (:data:`DOCS_GAPS_LEAD`). Schema, URL, docs-link or build errors raise
+  ``HtmlitStoryNotBuiltError``, and ``chat_service`` fails the turn with
+  html-it's message.
+* **A revise reply says what changed**: the deck built from the stored story
+  and the deck built from the saved one are compared topic by topic, with no
+  model call (:func:`change_lines`).
 
 Progress: ``WRITING_STORY`` when the node starts (the model call, the checks and
 the retry all run inside it), ``BUILDING_DECK`` once the final story has passed
@@ -50,6 +59,11 @@ GAPS_LEAD = (
     "These topics read their build lines with Builds off, because they have no "
     "whole-slide script yet:"
 )
+DOCS_GAPS_LEAD = (
+    "These names on the platform slide have no docs page in Tellr's list, so they "
+    "show without a link:"
+)
+NOTHING_CHANGED = "Nothing on the slides changed."
 
 
 def story_payload(state: dict, current: Optional[dict]) -> Dict[str, Any]:
@@ -83,7 +97,17 @@ def story_payload(state: dict, current: Optional[dict]) -> Dict[str, Any]:
     }
 
 
-def _call(state: dict, prompt: str) -> Optional[dict]:
+def _with_docs(story: Any, current: Optional[dict]) -> Any:
+    """A model answer with its docs links set by name. An answer that names no ``deck.docs_cloud`` keeps the stored
+    story's, so an Azure deck stays Azure across turns; one that names a value keeps its own."""
+    stored = (current.get("deck") or {}) if isinstance(current, dict) else {}
+    if (isinstance(story, dict) and isinstance(stored, dict) and "docs_cloud" in stored
+            and isinstance(story.get("deck", {}), dict) and "docs_cloud" not in story.get("deck", {})):
+        story = dict(story, deck=dict(story.get("deck") or {}, docs_cloud=stored["docs_cloud"]))
+    return htmlit_deck.with_product_docs(story, keep_from=current)
+
+
+def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
     """One model call; the story, or None when the answer is not one story object.
 
     An answer the runtime cannot parse or validate into ``StoryAnswer`` is a
@@ -109,15 +133,58 @@ def _call(state: dict, prompt: str) -> Optional[dict]:
             logger.info("The story writer's answer did not parse; it counts as a failed check")
             return None
         raise
-    # Every product gets a listed docs page in code, before the checks, so the
-    # links never depend on the model.
-    return htmlit_deck.with_product_docs(result.output.story)
+    # Every product's docs link is set from its name in code, before the checks,
+    # so the links never depend on the model.
+    return _with_docs(result.output.story, current)
 
 
 def _check(story: Optional[dict]) -> htmlit_deck.StoryCheck:
     if story is None:
         return htmlit_deck.StoryCheck([NOT_A_STORY], [])
-    return htmlit_deck.check_story(story)
+    return htmlit_deck.check_story(story, links=True)
+
+
+def _deck_or_empty(story: Optional[dict]) -> str:
+    """The built deck, or ``""`` when there is no story or the kit rejects it (an empty old deck)."""
+    if not isinstance(story, dict):
+        return ""
+    try:
+        return htmlit_deck.render(story, "deck.html")
+    except ValueError:
+        return ""
+
+
+def change_lines(current: Optional[dict], saved: dict, target_positions: Any) -> list:
+    """What a revise changed on the slides, one line per topic, by comparing the two built decks (contract C7).
+
+    A topic whose section differs, or whose id is new, is ``Changed: slide <N>, <headline>.``; on the platform topic
+    it also names the links added and changed. A targeted topic (positions in the stored deck's order) that did not
+    change is ``Slide <N>, <headline>, did not change.`` With neither, the line is :data:`NOTHING_CHANGED`. Slide
+    numbers and headlines are the saved deck's. A topic only in the old deck is not listed."""
+    old_html, new_html = _deck_or_empty(current), htmlit_deck.render(saved, "deck.html")
+    old, new = htmlit_deck.topic_sections(old_html), htmlit_deck.topic_sections(new_html)
+    old_ids = list(old)
+    targets = target_positions if isinstance(target_positions, list) else []
+    targeted = {old_ids[p] for p in targets
+                if isinstance(p, int) and not isinstance(p, bool) and 0 <= p < len(old_ids)}
+    labels = {t.id: t.label for t in htmlit_deck.topics_from_deck(new_html)}
+    lines = []
+    for n, (tid, section) in enumerate(new.items(), 1):
+        label = labels.get(tid, tid)
+        if old.get(tid) != section:
+            line = f"Changed: slide {n}, {label}."
+            if tid == "platform":
+                before, after = htmlit_deck.platform_links(old_html), htmlit_deck.platform_links(new_html)
+                added = [k for k in after if k not in before]
+                changed = [k for k in after if k in before and before[k] != after[k]]
+                if added:
+                    line += f" Links added: {', '.join(added)}."
+                if changed:
+                    line += f" Links changed: {', '.join(changed)}."
+            lines.append(line)
+        elif tid in targeted:
+            lines.append(f"Slide {n}, {label}, did not change.")
+    return lines or [NOTHING_CHANGED]
 
 
 def _persist_reply(state: dict, reply: str) -> None:
@@ -139,14 +206,16 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
 
     pasted = htmlit_deck.story_in_message(scoped_vals(state, "user_request"))
     if pasted is not None:
-        story, check = pasted, htmlit_deck.check_story(pasted)
+        # The paste's own links on names Tellr does not list are kept; every listed name gets its own page.
+        story = htmlit_deck.with_product_docs(pasted, keep_from=pasted)
+        check = htmlit_deck.check_story(story, links=True)
         verb = WROTE
     else:
         payload = story_payload(state, current)
-        story = _call(state, htmlit_deck.build_prompt(payload))
+        story = _call(state, htmlit_deck.build_prompt(payload), current)
         check = _check(story)
         if check.errors or check.gaps:
-            retry = _call(state, htmlit_deck.build_prompt(payload, check.errors + check.gaps))
+            retry = _call(state, htmlit_deck.build_prompt(payload, check.errors + check.gaps), current)
             retry_check = _check(retry)
             # Keep the first story when it built with only gaps and the retry broke it.
             if not (check.ok and not retry_check.ok):
@@ -162,7 +231,16 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         session_id, story, graph_release_id=state["graph_release_id"], pasted=pasted is not None
     )
     reply = f"{verb} the html-it deck: {htmlit_deck.topic_count(story)} topics."
+    if verb == REVISED:
+        # The outcome, not the plan: the stored and the saved story (read back, so person edits are in both), built.
+        saved = htmlit_deck.load(session_id)
+        changes = scoped_vals(state, "htmlit_changes")
+        targets = changes.get("target_positions") if isinstance(changes, dict) else None
+        reply += "\n" + "\n".join(change_lines(current, saved["story"] if saved else story, targets))
     if check.gaps:
         reply += "\n\n" + GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in check.gaps)
+    docs_gaps = htmlit_deck.docs_gaps(story)
+    if docs_gaps:
+        reply += "\n\n" + DOCS_GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in docs_gaps)
     _persist_reply(state, reply)
     return {"htmlit_saved": scoped(turn_id, True)}
