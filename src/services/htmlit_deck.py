@@ -64,6 +64,7 @@ import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
+from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel
@@ -165,6 +166,9 @@ def kit() -> Dict[str, Any]:
                 sys.modules[name] = mod
                 spec.loader.exec_module(mod)
                 mods[key] = mod
+            # Tellr's kit patch platform_docs.py links each quiet platform name from this, filled once from the
+            # one registry (both clouds). A builder without the patch has no NAME_DOCS and ignores it.
+            mods["deck"].NAME_DOCS = name_docs()
             _kit.update(mods)
     return _kit
 
@@ -480,9 +484,16 @@ def _link_error(value: str, where: str, scheme: "re.Pattern[str]") -> Optional[s
     return None
 
 
-def check_story(story: Any) -> StoryCheck:
+def check_story(story: Any, *, links: bool = False) -> StoryCheck:
     """Schema, link schemes and both builds make ``errors``; whole-slide
-    script gaps and stray ``deck.whole_say`` keys make ``gaps``."""
+    script gaps and stray ``deck.whole_say`` keys make ``gaps``.
+
+    With *links* (the story writer and the Story view save, after
+    :func:`with_product_docs`) the docs checks add to ``errors``: the deck's
+    docs cloud, every listed product name linked to its own page, and, after
+    the build, every registry name on the platform topic linked to its page.
+    Without it (a person's line, text, layout or look save) a deck saved
+    before these checks is never refused for its links."""
     if not isinstance(story, dict):
         return StoryCheck(["the story must be one JSON object"], [])
     import jsonschema
@@ -493,6 +504,8 @@ def check_story(story: Any) -> StoryCheck:
         where = "/".join(str(p) for p in err.absolute_path) or "(top level)"
         errors.append(f"{where}: {err.message[:MAX_ERROR_CHARS]}")
     errors += _url_errors(story)
+    if links:
+        errors += _docs_errors(story)
     if errors:
         return StoryCheck(errors, [])
     try:
@@ -504,6 +517,8 @@ def check_story(story: Any) -> StoryCheck:
     gaps = [f"{sid}: no whole-slide script (deck.whole_say)" for sid in kit()["deck"].whole_say_gaps(deck)]
     stray = sorted(set(((story.get("deck") or {}).get("whole_say") or {})) - set(ids))
     gaps += [f"whole_say.{k}: names no topic in the deck" for k in stray]
+    if links:
+        return StoryCheck(_platform_link_errors(deck, docs_cloud(story)), gaps)
     return StoryCheck([], gaps)
 
 
@@ -1041,8 +1056,10 @@ def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[
     """Save an edited story on the deck owner, outside any turn, with no model call and no save point.
 
     Mirrors :func:`save_line`: the owner hop, a stale ``expected_version`` is ``VersionConflictError``, and
-    ``HtmlitStoryNotBuiltError`` when there is no story. The edit is checked as sent (``ValueError`` carrying the
-    check's errors), then the stored person edits are put back over it. Returns ``{"version": int}``."""
+    ``HtmlitStoryNotBuiltError`` when there is no story. The edit's docs links are set by name
+    (:func:`with_product_docs`, keeping the edit's own links on unlisted names), then it is checked with
+    ``links=True`` (``ValueError`` carrying the check's errors), then the stored person edits are put back over it.
+    Returns ``{"version": int}``."""
     from src.api.services.session_manager import VersionConflictError, get_session_manager
     from src.core.database import get_db_session
     from src.database.models import HtmlitDeck
@@ -1057,7 +1074,10 @@ def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[
             raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
         if expected_version is not None and row.version != expected_version:
             raise VersionConflictError(row.version, expected_version)
-        checked = check_story(story)
+        # Every listed product's docs link is set from its name, and a person's own link on an unlisted name is kept,
+        # before the checks, as on a turn (Task 13).
+        story = with_product_docs(story, keep_from=story)
+        checked = check_story(story, links=True)
         if checked.errors:
             raise ValueError(checked.errors)
         merged = keep_person_edits(story, json.loads(row.story_json), pasted=False)
@@ -1390,134 +1410,395 @@ def story_in_message(message: str) -> Optional[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Docs links on every product
+# Docs links on every Databricks name
 # ---------------------------------------------------------------------------
 # html-it's builder links a product's name on the platform topic only when the
-# product carries ``docs``. These are the only pages a written or revised story
-# may link: each was fetched live on 2026-12-07 and loads a page about that
-# product on the AWS docs. Add a page only after the same check.
+# product carries ``docs``, and Tellr's kit patch ``platform_docs.py`` links each
+# name in a quiet platform row from the kit's ``NAME_DOCS``. Both come from this
+# one list. A name gets a link when Databricks documents it as a Databricks
+# feature; another vendor's product or a client's own system is not listed and
+# shows without a link. This rule is Databricks-specific, so a later setting can
+# turn it off.
 #
-# Each entry: the canonical name, its page, and the other names it goes by.
-_PRODUCT_DOC_ENTRIES: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
-    ("Unity Catalog", "https://docs.databricks.com/aws/en/data-governance/unity-catalog/", ("UC",)),
-    ("Row filters and column masks",
-     "https://docs.databricks.com/aws/en/data-governance/unity-catalog/filters-and-masks/",
+# Each entry: the canonical name, its AWS page, its Azure page, and the other
+# names it goes by. Every page was fetched live on 2026-12-11 with no redirect
+# followed: each answered 200, AWS titles end "| Databricks on AWS", Azure
+# titles end "- Azure Databricks | Microsoft Learn" (Azure Databricks docs live
+# on Microsoft Learn; docs.databricks.com/azure/en/ redirects to a 404). The
+# title of each page is in the comment above its entry, AWS first. Add a page
+# only after the same check; tests/unit/test_htmlit_product_docs.py's network
+# test checks them all again.
+AWS_DOCS = "https://docs.databricks.com/aws/en/"
+AZURE_DOCS = "https://learn.microsoft.com/en-us/azure/databricks/"
+DOCS_CLOUDS = ("aws", "azure")
+
+_A, _Z = AWS_DOCS, AZURE_DOCS
+_PRODUCT_DOC_ENTRIES: Tuple[Tuple[str, str, Optional[str], Tuple[str, ...]], ...] = (
+    # "What is Unity Catalog?" / "What is Unity Catalog?"
+    ("Unity Catalog", _A + "data-governance/unity-catalog/", _Z + "data-governance/unity-catalog/", ("UC",)),
+    # "Row filters and column masks" / "Row filters and column masks"
+    ("Row filters and column masks", _A + "data-governance/unity-catalog/filters-and-masks/",
+     _Z + "data-governance/unity-catalog/filters-and-masks/",
      ("Row filters", "Column masks", "Row filters and masks")),
-    ("Audit logs", "https://docs.databricks.com/aws/en/admin/account-settings/audit-logs",
+    # "Audit log reference" / "Diagnostic log reference" (Azure's name for the same log)
+    ("Audit logs", _A + "admin/account-settings/audit-logs", _Z + "admin/account-settings/audit-logs",
      ("Audit log", "Audit logging")),
-    ("System tables", "https://docs.databricks.com/aws/en/admin/system-tables/", ()),
-    ("Compute policies", "https://docs.databricks.com/aws/en/admin/clusters/policies",
-     ("Cluster policies",)),
-    ("Private Link", "https://docs.databricks.com/aws/en/security/network/classic/privatelink",
-     ("PrivateLink", "AWS PrivateLink")),
-    ("Customer-managed keys", "https://docs.databricks.com/aws/en/security/keys/customer-managed-keys",
+    # "System tables reference" / "System tables reference"
+    ("System tables", _A + "admin/system-tables/", _Z + "admin/system-tables/", ()),
+    # "Create and manage classic compute policies" / the same
+    ("Compute policies", _A + "admin/clusters/policies", _Z + "admin/clusters/policies", ("Cluster policies",)),
+    # "Configure classic private connectivity to Databricks" / "Private Link concepts"
+    ("Private Link", _A + "security/network/classic/privatelink",
+     _Z + "security/network/concepts/privatelink-concepts", ("PrivateLink", "AWS PrivateLink")),
+    # "Customer-managed keys for encryption" / the same
+    ("Customer-managed keys", _A + "security/keys/customer-managed-keys", _Z + "security/keys/customer-managed-keys",
      ("Customer managed keys", "CMK")),
-    ("Genie", "https://docs.databricks.com/aws/en/genie/", ()),
-    ("Genie Agents", "https://docs.databricks.com/aws/en/genie-agents/",
-     ("Genie Agent", "Genie space", "Genie spaces")),
-    ("Genie One", "https://docs.databricks.com/aws/en/genie-one/", ()),
-    ("Genie Code", "https://docs.databricks.com/aws/en/genie-code/", ()),
-    ("AI/BI dashboards", "https://docs.databricks.com/aws/en/dashboards/",
-     ("AI/BI dashboard", "Dashboards", "Dashboard")),
-    ("Genie Ontology", "https://docs.databricks.com/aws/en/genie/genie-ontology", ()),
-    ("Agent Bricks", "https://docs.databricks.com/aws/en/agents", ()),
-    ("Knowledge Assistant",
-     "https://docs.databricks.com/aws/en/agents/agent-bricks/knowledge-assistant", ()),
-    ("Databricks Apps", "https://docs.databricks.com/aws/en/dev-tools/databricks-apps/",
-     ("Databricks App",)),
-    ("Lakebase", "https://docs.databricks.com/aws/en/oltp/projects", ("Lakebase Postgres",)),
-    ("Lakeflow pipelines", "https://docs.databricks.com/aws/en/ldp/",
+    # "Genie" / "Genie"
+    ("Genie", _A + "genie/", _Z + "genie/", ()),
+    # "Genie Agents" / "Genie Agents"
+    ("Genie Agents", _A + "genie-agents/", _Z + "genie-agents/", ("Genie Agent", "Genie space", "Genie spaces")),
+    # "Genie One" / "Genie One"
+    ("Genie One", _A + "genie-one/", _Z + "genie-one/", ()),
+    # "Genie Code" / "Genie Code"
+    ("Genie Code", _A + "genie-code/", _Z + "genie-code/", ()),
+    # "Dashboards" / "Dashboards"
+    ("AI/BI dashboards", _A + "dashboards/", _Z + "dashboards/", ("AI/BI dashboard", "Dashboards", "Dashboard")),
+    # "Genie Ontology" / "Genie Ontology"
+    ("Genie Ontology", _A + "genie/genie-ontology", _Z + "genie/genie-ontology/", ()),
+    # "Develop agents on Databricks" / "Develop agents on Azure Databricks"
+    ("Agent Bricks", _A + "agents", _Z + "agents/", ()),
+    # "Use Knowledge Assistant to create a high-quality chatbot over your documents" / the same
+    ("Knowledge Assistant", _A + "agents/agent-bricks/knowledge-assistant",
+     _Z + "agents/agent-bricks/knowledge-assistant", ()),
+    # "Use Supervisor Agent to create a coordinated multi-agent system (legacy)" / the same. Supervisor Agent is
+    # itself a legacy offering ("not recommended for new systems"), and this is the only page about it on either
+    # cloud: there is no newer Supervisor Agent page to choose.
+    ("Supervisor agent", _A + "agents/agent-bricks/multi-agent-supervisor",
+     _Z + "agents/agent-bricks/multi-agent-supervisor", ()),
+    # "Databricks Apps" / "Databricks Apps"
+    ("Databricks Apps", _A + "dev-tools/databricks-apps/", _Z + "dev-tools/databricks-apps/", ("Databricks App",)),
+    # "Lakebase Postgres" / "Lakebase Postgres"
+    ("Lakebase", _A + "oltp/projects", _Z + "oltp/projects/", ("Lakebase Postgres",)),
+    # "Spark Declarative Pipelines on Lakeflow" / the same
+    ("Lakeflow pipelines", _A + "ldp/", _Z + "ldp/",
      ("Lakeflow pipeline", "Lakeflow Declarative Pipelines", "Lakeflow Spark Declarative Pipelines",
       "Spark Declarative Pipelines", "Delta Live Tables", "DLT")),
-    ("Lakeflow Jobs", "https://docs.databricks.com/aws/en/jobs/",
-     ("Lakeflow Job", "Databricks Jobs")),
-    ("Lakeflow Connect", "https://docs.databricks.com/aws/en/ingestion/lakeflow-connect/", ()),
-    ("Lakeflow", "https://docs.databricks.com/aws/en/data-engineering/", ()),
-    ("Zerobus Ingest", "https://docs.databricks.com/aws/en/ingestion/zerobus-overview",
-     ("Zerobus",)),
-    ("Delta Lake", "https://docs.databricks.com/aws/en/delta/", ("Delta tables", "Delta")),
-    ("Apache Iceberg", "https://docs.databricks.com/aws/en/iceberg/",
-     ("Iceberg", "Iceberg tables")),
-    ("Databricks SQL", "https://docs.databricks.com/aws/en/sql/",
-     ("DBSQL", "SQL warehouse", "SQL warehouses")),
-    ("Model Serving", "https://docs.databricks.com/aws/en/machine-learning/model-serving/",
+    # "Lakeflow Jobs" / "Lakeflow Jobs"
+    ("Lakeflow Jobs", _A + "jobs/", _Z + "jobs/", ("Lakeflow Job", "Databricks Jobs")),
+    # "Lakeflow Connect connector concepts" / the same
+    ("Lakeflow Connect", _A + "ingestion/lakeflow-connect/", _Z + "ingestion/lakeflow-connect/", ()),
+    # "Data engineering with Databricks" / the same
+    ("Lakeflow", _A + "data-engineering/", _Z + "data-engineering/", ()),
+    # "Zerobus Ingest overview" / the same
+    ("Zerobus Ingest", _A + "ingestion/zerobus-overview", _Z + "ingestion/zerobus-overview", ("Zerobus",)),
+    # "What is a data lakehouse?" / the same
+    ("Lakehouse", _A + "lakehouse/", _Z + "lakehouse/", ()),
+    # "What is Delta Lake in Databricks?" / "What is Delta Lake in Azure Databricks?"
+    ("Delta Lake", _A + "delta/", _Z + "delta/", ("Delta tables", "Delta")),
+    # "What is Apache Iceberg in Databricks?" / "What is Apache Iceberg in Azure Databricks?"
+    ("Apache Iceberg", _A + "iceberg/", _Z + "iceberg/", ("Iceberg", "Iceberg tables")),
+    # "Data warehousing on Databricks" / "Connect to a SQL warehouse". Learn's own Databricks SQL overview (sql/)
+    # titles itself "... - Azure Databricks - Databricks SQL | Microsoft Learn", outside the Azure title rule, so the
+    # Azure deck links the SQL warehouse page.
+    ("Databricks SQL", _A + "sql/", _Z + "compute/sql-warehouse/", ("DBSQL", "SQL warehouse", "SQL warehouses")),
+    # "Model Serving" / "Model Serving"
+    ("Model Serving", _A + "machine-learning/model-serving/", _Z + "machine-learning/model-serving/",
      ("Mosaic AI Model Serving",)),
-    # The page reads "Databricks AI Search (formerly Databricks Vector Search)".
-    ("Vector Search", "https://docs.databricks.com/aws/en/ai-search/ai-search",
+    # "Databricks AI Search" / the same (the page reads "formerly Databricks Vector Search")
+    ("Vector Search", _A + "ai-search/ai-search", _Z + "ai-search/ai-search",
      ("AI Search", "Databricks AI Search", "Mosaic AI Vector Search")),
-    ("MLflow", "https://docs.databricks.com/aws/en/mlflow/", ("Managed MLflow",)),
-    ("OpenSharing", "https://docs.databricks.com/aws/en/opensharing", ("Delta Sharing",)),
-    ("Metric views", "https://docs.databricks.com/aws/en/uc-semantics/metric-views",
+    # "MLflow on Databricks" / the same
+    ("MLflow", _A + "mlflow/", _Z + "mlflow/", ("Managed MLflow",)),
+    # "What is OpenSharing?" / the same
+    ("OpenSharing", _A + "opensharing", _Z + "opensharing/", ("Delta Sharing",)),
+    # "Unity Catalog metric views" / the same
+    ("Metric views", _A + "uc-semantics/metric-views", _Z + "uc-semantics/metric-views/",
      ("Metric view", "Unity Catalog metric views")),
-    ("Serverless compute", "https://docs.databricks.com/aws/en/compute/serverless/",
-     ("Serverless",)),
-    ("Unity Gateway", "https://docs.databricks.com/aws/en/ai-gateway/",
-     ("Unity AI Gateway", "AI Gateway")),
+    # "Connect to serverless compute" / the same
+    ("Serverless compute", _A + "compute/serverless/", _Z + "compute/serverless/", ("Serverless",)),
+    # "AI governance with Unity Gateway" / the same
+    ("Unity Gateway", _A + "ai-gateway/", _Z + "ai-gateway/", ("Unity AI Gateway", "AI Gateway")),
+    # "Groups" / "Groups"
+    ("Groups", _A + "admin/users-groups/groups", _Z + "admin/users-groups/groups", ("Account groups",)),
+    # "Manage privileges in Unity Catalog" / the same
+    ("Privileges", _A + "data-governance/unity-catalog/manage-privileges/",
+     _Z + "data-governance/unity-catalog/manage-privileges/",
+     ("Grants and privileges", "Grants", "Unity Catalog privileges")),
+    # "Workspace-catalog binding" / the same (the AWS page catalogs/binding redirects here)
+    ("Workspace-catalog binding", _A + "data-governance/unity-catalog/access-control/workspace-catalog-binding",
+     _Z + "data-governance/unity-catalog/access-control/workspace-catalog-binding",
+     ("Catalog to workspace binding", "Workspace binding")),
+    # "Governed tags" / "Governed tags"
+    ("Governed tags", _A + "admin/governed-tags/", _Z + "admin/governed-tags/", ()),
+    # "Attribute-based access control in Unity Catalog" / the same
+    ("ABAC policies", _A + "data-governance/unity-catalog/abac/", _Z + "data-governance/unity-catalog/abac/",
+     ("ABAC", "Attribute-based access control")),
 )
 
-#: Canonical product name -> its docs page (checked 2026-12-07).
-PRODUCT_DOCS: Dict[str, str] = {name: url for name, url, _ in _PRODUCT_DOC_ENTRIES}
+#: Canonical product name -> its AWS docs page (checked 2026-12-11).
+PRODUCT_DOCS: Dict[str, str] = {name: aws for name, aws, _azure, _aliases in _PRODUCT_DOC_ENTRIES}
 
-#: One page per layer in ``positioning_data.json``, for a product the table does
-#: not name (checked 2026-12-07).
-LAYER_DOC_PAGES: Dict[str, str] = {
-    "Open infrastructure": "https://docs.databricks.com/aws/en/lakehouse/",
-    "Agentic data": "https://docs.databricks.com/aws/en/data-engineering/",
-    "Unified governance": "https://docs.databricks.com/aws/en/data-governance/",
-    "Enterprise context": "https://docs.databricks.com/aws/en/genie/genie-ontology",
-    "Agentic work": "https://docs.databricks.com/aws/en/genie/",
-    "Agentic development": "https://docs.databricks.com/aws/en/agents",
-    "Agentic apps": "https://docs.databricks.com/aws/en/dev-tools/databricks-apps/",
-}
 
-_DOCS_URLS = frozenset(PRODUCT_DOCS.values()) | frozenset(LAYER_DOC_PAGES.values())
+def _keyed(text: str) -> Tuple[str, List[int]]:
+    """*text* as a matching key (casefolded, ``-`` read as a space, whitespace collapsed) and, for each key
+    character, the index of the character of *text* it came from."""
+    out: List[str] = []
+    where: List[int] = []
+    space = True
+    for i, ch in enumerate(text):
+        if ch == "-" or ch.isspace():
+            if not space:
+                out.append(" ")
+                where.append(i)
+                space = True
+            continue
+        for c in ch.casefold():
+            out.append(c)
+            where.append(i)
+        space = False
+    if out and out[-1] == " ":
+        out.pop()
+        where.pop()
+    return "".join(out), where
 
 
 def _doc_key(name: str) -> str:
-    return " ".join(name.split()).casefold()
+    return _keyed(name)[0]
 
 
-_DOCS_BY_NAME: Dict[str, str] = {
-    _doc_key(n): url for name, url, aliases in _PRODUCT_DOC_ENTRIES for n in (name, *aliases)
+# Each name and alias's key -> its entry's index, and one whole-phrase pattern per key.
+_ENTRY_BY_KEY: Dict[str, int] = {
+    _doc_key(n): i for i, (name, _aws, _azure, aliases) in enumerate(_PRODUCT_DOC_ENTRIES) for n in (name, *aliases)
 }
+_KEY_PATTERNS = [(re.compile(rf"(?<!\w){re.escape(k)}(?!\w)"), i) for k, i in _ENTRY_BY_KEY.items()]
 
 
-def product_docs_url(name: Any, layer: Any) -> Optional[str]:
-    """The docs page for a product: by name or alias (any case), else its layer's page."""
-    if isinstance(name, str) and _doc_key(name) in _DOCS_BY_NAME:
-        return _DOCS_BY_NAME[_doc_key(name)]
-    if isinstance(layer, str):
-        return LAYER_DOC_PAGES.get(layer)
-    return None
+def _registry_matches(text: str) -> List[Tuple[int, int, int]]:
+    """Every registry name or alias in *text* as a whole phrase, ``(start, end, entry index)`` on *text* itself, in
+    order. A match lying inside a longer match's span is dropped ("Lakeflow" inside "Lakeflow pipelines")."""
+    key, where = _keyed(text)
+    found = [(m.start(), m.end(), i) for pattern, i in _KEY_PATTERNS for m in pattern.finditer(key)]
+    kept = [f for f in found
+            if not any(o[0] <= f[0] and f[1] <= o[1] and (o[1] - o[0]) > (f[1] - f[0]) for o in found)]
+    return sorted({(where[s], where[e - 1] + 1, i) for s, e, i in kept})
 
 
-def with_product_docs(story: Any) -> Any:
-    """A copy of *story* with a listed ``docs`` page on every product it can place.
+def _entry_of(name: Any) -> Optional[int]:
+    """The registry entry a name places in (contract C3): its exact key, else the one entry all its whole-phrase
+    matches belong to. None for no match or matches of two entries."""
+    if not isinstance(name, str):
+        return None
+    key = _doc_key(name)
+    if not key:
+        return None
+    if key in _ENTRY_BY_KEY:
+        return _ENTRY_BY_KEY[key]
+    entries = {i for _s, _e, i in _registry_matches(name)}
+    return entries.pop() if len(entries) == 1 else None
 
-    A product keeps ``docs`` only when it is exactly a page in the table; any
-    other value is replaced from the table, by name and then by layer, and
-    dropped when neither is known. Anything that is not a story with a list of
-    products is returned unchanged. It never raises, so ``docs`` never fails a
-    turn. A pasted story does not come through here: it is saved as is."""
+
+def _page(entry: int, cloud: str) -> Optional[str]:
+    _name, aws, azure, _aliases = _PRODUCT_DOC_ENTRIES[entry]
+    return azure if cloud == "azure" else aws
+
+
+def docs_page(name: Any, cloud: str = "aws") -> Optional[str]:
+    """The docs page Tellr links *name* to on *cloud*'s docs (``"aws"`` or ``"azure"``), or None when the name is
+    not listed: no registry name in it, or names of two different entries."""
+    entry = _entry_of(name)
+    return None if entry is None else _page(entry, cloud)
+
+
+def docs_cloud(story: Any) -> str:
+    """The deck's docs cloud: ``story["deck"]["docs_cloud"]`` when it is ``"aws"`` or ``"azure"``, else ``"aws"``.
+    ``check_story(..., links=True)`` refuses any other value."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    value = deck.get("docs_cloud") if isinstance(deck, dict) else None
+    return value if isinstance(value, str) and value in DOCS_CLOUDS else "aws"
+
+
+def name_docs() -> Dict[str, Dict[str, str]]:
+    """Every registry name and alias -> its page, per cloud: what the kit's ``NAME_DOCS`` is filled with."""
+    out: Dict[str, Dict[str, str]] = {cloud: {} for cloud in DOCS_CLOUDS}
+    for i, (name, _aws, _azure, aliases) in enumerate(_PRODUCT_DOC_ENTRIES):
+        for cloud in DOCS_CLOUDS:
+            page = _page(i, cloud)
+            if page:
+                for n in (name, *aliases):
+                    out[cloud][n] = page
+    return out
+
+
+def with_product_docs(story: Any, *, keep_from: Any = None) -> Any:
+    """A copy of *story* with every product's ``docs`` set from its name (contract C4).
+
+    A listed name (:func:`docs_page` gives a page for the deck's cloud) gets that page, whatever URL was there. An
+    unlisted name loses ``docs``, except a person's own link: when *keep_from* has a product with the same name
+    (by key) and the same ``docs``, it stays. A model answer passes the stored story, a paste and a Story view
+    save pass themselves. Anything that is not a story with a list of products is returned unchanged. It never
+    raises, and neither argument is changed."""
     if not isinstance(story, dict) or not isinstance(story.get("products"), list):
         return story
     out = copy.deepcopy(story)
+    cloud = docs_cloud(out)
+    kept: Dict[str, set] = {}
+    if isinstance(keep_from, dict) and isinstance(keep_from.get("products"), list):
+        for p in keep_from["products"]:
+            if isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("docs"), str):
+                kept.setdefault(_doc_key(p["name"]), set()).add(p["docs"])
     for product in out["products"]:
-        if not isinstance(product, dict) or product.get("docs") in _DOCS_URLS:
+        if not isinstance(product, dict):
             continue
-        url = product_docs_url(product.get("name"), product.get("layer"))
-        if url:
-            product["docs"] = url
-        else:
+        name, docs = product.get("name"), product.get("docs")
+        page = docs_page(name, cloud)
+        if page:
+            product["docs"] = page
+        elif not (isinstance(name, str) and isinstance(docs, str) and docs in kept.get(_doc_key(name), ())):
             product.pop("docs", None)
     return out
 
 
+def docs_gaps(story: Any) -> List[str]:
+    """The product names with no docs page in Tellr's list that end with no link, in product order, the first
+    spelling once per name. A person's own link kept on an unlisted name is no gap."""
+    if not isinstance(story, dict) or not isinstance(story.get("products"), list):
+        return []
+    cloud, seen, out = docs_cloud(story), set(), []
+    for p in story["products"]:
+        if not isinstance(p, dict) or not isinstance(p.get("name"), str) or p.get("docs"):
+            continue
+        key = _doc_key(p["name"])
+        if docs_page(p["name"], cloud) is None and key and key not in seen:
+            seen.add(key)
+            out.append(p["name"])
+    return out
+
+
+def _docs_errors(story: dict) -> List[str]:
+    """The ``links=True`` checks on the story: its docs cloud, and every listed name linked to its own page."""
+    deck = story.get("deck")
+    if isinstance(deck, dict) and "docs_cloud" in deck and not (
+            isinstance(deck["docs_cloud"], str) and deck["docs_cloud"] in DOCS_CLOUDS):
+        return ['deck/docs_cloud: must be "aws" or "azure"']
+    products = story.get("products")
+    if not isinstance(products, list):
+        return []
+    cloud, errors = docs_cloud(story), []
+    for i, p in enumerate(products):
+        if not isinstance(p, dict):
+            continue
+        page = docs_page(p.get("name"), cloud)
+        if page and p.get("docs") != page:
+            errors.append(f'products/{i}/docs: "{p["name"]}" must link to its page in Tellr\'s list, {page}')
+    return errors
+
+
+class _PlatformRows(HTMLParser):
+    """The ``.layer`` rows of a platform section: each row's kind (``used`` or ``quiet``) and its ``.lp`` parts in
+    order, a part being ``("text", s)`` or ``("a", text, href)``. Markup inside ``.lp`` other than links is read
+    as its text."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows: List[Dict[str, Any]] = []
+        self._row: Optional[Dict[str, Any]] = None
+        self._lp_depth = 0  # >0 while inside the row's .lp span
+        self._link: Optional[list] = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        classes = (a.get("class") or "").split()
+        if self._lp_depth:
+            if tag == "span":
+                self._lp_depth += 1
+            if tag == "a" and self._link is None:
+                self._link = ["a", "", a.get("href") or ""]
+            return
+        if tag == "div" and "layer" in classes:
+            self._row = {"kind": "used" if "used" in classes else "quiet", "parts": []}
+            self.rows.append(self._row)
+        elif tag == "span" and "lp" in classes and self._row is not None:
+            self._lp_depth = 1
+
+    def handle_endtag(self, tag):
+        if not self._lp_depth:
+            return
+        if tag == "a" and self._link is not None:
+            self._row["parts"].append(tuple(self._link))
+            self._link = None
+        elif tag == "span":
+            self._lp_depth -= 1
+            if not self._lp_depth:
+                self._row = None
+
+    def handle_data(self, data):
+        if not self._lp_depth:
+            return
+        if self._link is not None:
+            self._link[1] += data
+        else:
+            self._row["parts"].append(("text", data))
+
+
+def _platform_rows(deck_html: str) -> List[Dict[str, Any]]:
+    sections = topic_sections(deck_html)
+    if "platform" not in sections:
+        return []
+    parser = _PlatformRows()
+    parser.feed(sections["platform"])
+    parser.close()
+    return parser.rows
+
+
+def topic_sections(deck_html: str) -> Dict[str, str]:
+    """Each topic's ``<section>`` of a built deck, byte for byte, by topic id, in deck order."""
+    out: Dict[str, str] = {}
+    for m in _SECTION.finditer(deck_html):
+        sid = _ATTR("data-slide-id").search(m.group(1))
+        if sid:
+            out[sid.group(1)] = m.group(0)
+    return out
+
+
+def platform_links(deck_html: str) -> Dict[str, str]:
+    """Every linked name in the platform topic's rows, its visible text (whitespace collapsed) -> its ``href``, in
+    deck order. A deck with no platform topic gives ``{}``."""
+    out: Dict[str, str] = {}
+    for row in _platform_rows(deck_html):
+        for part in row["parts"]:
+            if part[0] == "a":
+                out.setdefault(" ".join(part[1].split()), part[2])
+    return out
+
+
+def _platform_link_errors(deck_html: str, cloud: str) -> List[str]:
+    """Every registry name on the built platform topic that is not inside a link to its own page (contract C6).
+
+    A quiet row is html-it's own names, so every registry name in its plain text counts. A used row is the story's
+    products, joined by a dot: a plain product counts only when its whole name is listed, so an unlisted product
+    (gentle, contract C4) is never an error. A link on a name the list does not hold is a person's own."""
+    errors: List[str] = []
+    for row in _platform_rows(deck_html):
+        for part in row["parts"]:
+            if part[0] == "a":
+                text = " ".join(part[1].split())
+                page = docs_page(text, cloud)
+                if page and part[2] != page:
+                    errors.append(f'platform: "{text}" has no docs link')
+                continue
+            text = part[1]
+            if row["kind"] == "quiet":
+                names = [text[s:e] for s, e, _i in _registry_matches(text)]
+            else:
+                names = [n for n in (x.strip() for x in text.split("·")) if n and docs_page(n, cloud)]
+            errors += [f'platform: "{" ".join(n.split())}" has no docs link' for n in names]
+    return list(dict.fromkeys(errors))
+
+
 def _docs_list() -> str:
     return "\n".join(
-        [f"- {name}: {url}" for name, url in PRODUCT_DOCS.items()]
-        + ["Layer pages, for a product not named above:"]
-        + [f"- {layer}: {url}" for layer, url in LAYER_DOC_PAGES.items()]
+        f"- {name}" + (f" (also: {', '.join(aliases)})" if aliases else "")
+        for name, _aws, _azure, aliases in _PRODUCT_DOC_ENTRIES
     )
 
 
@@ -1543,9 +1824,11 @@ Follow html-it's story guide, its JSON Schema, and its worked example below.
 - "vertical" is exactly one of the VERTICALS below, or left out in POV mode
   when none fits. Each product's "layer" is one of the LAYERS below, and its
   "c" one of the C's that layer answers.
-- Every product carries "docs": the PRODUCT DOCS page for that product, or
-  its layer's page when the product is not listed. Choose only from PRODUCT
-  DOCS below. Never write any other docs address.
+- Name each product by a PRODUCT DOCS name where one fits. Tellr sets every
+  docs link from the name, so never write "docs". A product with no listed
+  name shows without a link.
+- Set "deck.docs_cloud": "azure" only when the REQUEST asks for Azure
+  Databricks docs. Otherwise leave it out: the links go to the AWS docs.
 - Write the optional "deck" block: a "title_lead" and "title_accent" for each
   topic, as a conclusion about this story, short spoken lines, and a
   "glossary" for every domain acronym the story uses.
@@ -1583,7 +1866,7 @@ def build_prompt(payload: dict, errors: Optional[List[str]] = None) -> str:
         WRITE_RULES,
         "VERTICALS:\n" + "\n".join(f"- {v}" for v in verticals),
         "LAYERS:\n" + "\n".join(f"- {l}" for l in layers),
-        "PRODUCT DOCS (the only docs pages a product may link):\n" + _docs_list(),
+        "PRODUCT DOCS (the names Tellr links to their own docs pages; \"also\" lists other names for the same product):\n" + _docs_list(),
         "HTML-IT STORY GUIDE (DEMO_PACKAGE.md):\n" + (KIT / "DEMO_PACKAGE.md").read_text(encoding="utf-8"),
         "JSON SCHEMA (demo_story.schema.json):\n" + (KIT / "demo_story.schema.json").read_text(encoding="utf-8"),
         "WORKED EXAMPLE, POV MODE (examples/pov-package/pov_story.json), for a deck with no live demo."
