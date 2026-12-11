@@ -1875,7 +1875,7 @@ def test_the_story_view_hides_and_keeps_the_look(app_client):
     edit = dict(got.json()["story"], title="MK-STORY-EDIT")
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": edit, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == _with(edit, lines=MY_LINES, look=_look(ds_id))
+    assert htmlit_deck.load(app.sid)["story"] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, look=_look(ds_id))
 
 
 # ---------------------------------------------------------------------------
