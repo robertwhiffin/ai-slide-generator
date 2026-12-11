@@ -304,7 +304,7 @@ def test_an_edit_bumps_the_version_keeps_the_stored_lines_and_updates_the_deck_r
     assert out == {"version": v1 + 1}
     loaded = htmlit_deck.load(app.sid)
     assert loaded["version"] == v1 + 1
-    expected = copy.deepcopy(edit)
+    expected = htmlit_deck.with_product_docs(copy.deepcopy(edit), keep_from=edit)  # Task 13: docs set by name
     expected["deck"]["lines"] = MINE
     assert loaded["story"] == expected
     deck = app.env.deck_row(app.sid)
@@ -323,7 +323,7 @@ def test_an_edit_with_no_expected_version_saves(app_client):
     v1 = app.store_via_save_story(DEMO)
     edit = dict(copy.deepcopy(DEMO), title="MK-NO-VERSION")
     assert htmlit_deck.save_story_edit(app.sid, edit, expected_version=None) == {"version": v1 + 1}
-    assert htmlit_deck.load(app.sid)["story"] == edit
+    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(edit, keep_from=edit)
 
 
 def test_an_edit_runs_outside_any_turn_even_with_a_dead_request_id_bound(app_client):
@@ -339,7 +339,7 @@ def test_an_edit_runs_outside_any_turn_even_with_a_dead_request_id_bound(app_cli
     finally:
         chat_request_id_var.reset(token)
     assert out == {"version": v1 + 1}
-    assert htmlit_deck.load(app.sid)["story"] == edit
+    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(edit, keep_from=edit)
 
 
 def test_a_stale_version_raises_and_writes_nothing(app_client):
@@ -367,7 +367,8 @@ def test_a_story_the_checks_refuse_raises_its_errors_and_writes_nothing(app_clie
     v1 = app.store_via_save_story(_with(DEMO, lines=MINE))
     before = _everything(app)
     edit = make(copy.deepcopy(DEMO))
-    errors = htmlit_deck.check_story(edit).errors
+    # Task 13: the edit is checked with the docs checks once its docs links are set by name (contract C4).
+    errors = htmlit_deck.check_story(htmlit_deck.with_product_docs(edit, keep_from=edit), links=True).errors
     assert errors, "the fixture is a refused story"
     with pytest.raises(ValueError) as info:
         htmlit_deck.save_story_edit(app.sid, copy.deepcopy(edit), expected_version=v1)
@@ -400,7 +401,7 @@ def test_a_contributor_s_edit_writes_the_owner_s_row_and_is_attributed_to_the_co
     owner_pk, contrib_pk = app.env.pk(app.sid), app.env.pk(contrib)
     rows = _story_rows(app)
     assert [(sid, version) for sid, version, _ in rows] == [(owner_pk, v1 + 1)], "one row, the owner's"
-    assert rows[0][2] == _with(edit, lines=MINE)
+    assert rows[0][2] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MINE)
     assert htmlit_deck.load(app.sid) == htmlit_deck.load(contrib)
     assert app.env.deck_row(app.sid)["title"] == "MK-CONTRIBUTOR-EDIT"
     assert app.env.deck_row(contrib) is None
@@ -523,8 +524,9 @@ def test_put_round_trips_a_changed_title_and_keeps_the_lines(app_client):
 
     again = _get(app)
     assert again.status_code == 200
-    assert again.json() == {"story": story, "version": got["version"] + 1}
-    assert htmlit_deck.load(app.sid)["story"] == _with(story, lines=MINE)
+    saved = htmlit_deck.with_product_docs(story, keep_from=story)  # Task 13: docs set by name
+    assert again.json() == {"story": saved, "version": got["version"] + 1}
+    assert htmlit_deck.load(app.sid)["story"] == _with(saved, lines=MINE)
     assert app.env.deck_row(app.sid)["title"] == "MK-ROUND-TRIP"
     assert [(e["operation"], e["object_type"], e["object_id"]) for e in _events(app)[len(events0):]] == [
         ("save_deck", "deck", None)
@@ -577,7 +579,7 @@ def test_put_at_exactly_the_size_saves(app_client):
     r = _put(app, story, expected_version=v1)
     assert r.status_code == 200, r.text
     assert r.json() == {"version": v1 + 1}
-    assert htmlit_deck.load(app.sid)["story"] == story
+    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(story, keep_from=story)
 
 
 def test_the_default_demo_story_is_under_the_size():
@@ -645,7 +647,8 @@ def test_put_a_refused_story_is_a_400_with_at_most_eight_reasons_and_writes_noth
     v1 = app.store_via_save_story(_with(DEMO, lines=MINE))
     before = _everything(app)
     story = make(copy.deepcopy(DEMO))
-    errors = htmlit_deck.check_story(story).errors
+    # Task 13: the edit is checked with the docs checks once its docs links are set by name (contract C4).
+    errors = htmlit_deck.check_story(htmlit_deck.with_product_docs(story, keep_from=story), links=True).errors
     assert errors
     assert htmlit_deck.MAX_FAIL_ERRORS == 8
     if "title" in story and story["title"] == 1:
@@ -700,3 +703,72 @@ def test_put_shapes_any_refusal_as_at_most_eight_capped_reasons(app_client, monk
     manager = get_session_manager()
     assert manager.acquire_session_lock(app.sid) is True, "the lock is released after a refusal"
     manager.release_session_lock(app.sid)
+
+
+# --- Task 13: a Story view save sets every product's docs link by name (contract C4) ----------------------------
+
+
+def test_a_story_view_save_sets_each_listed_product_s_docs_by_name_and_keeps_a_person_s_own_link(app_client):
+    app = app_client
+    v1 = app.store_via_save_story(DEMO)
+    own = "https://example.com/our-idp-runbook"
+    edit = copy.deepcopy(DEMO)
+    edit["products"][0]["docs"] = "https://docs.databricks.com/aws/en/made-up-page"
+    edit["products"][2]["docs"] = "javascript:alert(1)"  # a listed name: replaced by its page, never checked as sent
+    edit["products"].append({"name": "Partner identity provider", "layer": "Unified governance", "c": "Control",
+                             "shows": "People sign in once.", "docs": own})
+    assert htmlit_deck.save_story_edit(app.sid, copy.deepcopy(edit), expected_version=v1) == {"version": v1 + 1}
+    saved = htmlit_deck.load(app.sid)["story"]
+    assert [p.get("docs") for p in saved["products"]] == [
+        htmlit_deck.docs_page(p["name"]) for p in DEMO["products"]] + [own]
+    assert saved["products"][0]["docs"] == "https://docs.databricks.com/aws/en/delta/"
+    assert saved["products"][2]["docs"] == "https://docs.databricks.com/aws/en/data-governance/unity-catalog/"
+    assert saved == htmlit_deck.with_product_docs(edit, keep_from=edit)
+
+
+def test_a_story_view_save_refuses_a_bad_link_a_person_put_on_an_unlisted_name(app_client):
+    app = app_client
+    v1 = app.store_via_save_story(DEMO)
+    before = _everything(app)
+    edit = copy.deepcopy(DEMO)
+    edit["products"].append({"name": "Partner identity provider", "layer": "Unified governance", "c": "Control",
+                             "shows": "People sign in once.", "docs": "javascript:alert(1)"})
+    with pytest.raises(ValueError) as info:
+        htmlit_deck.save_story_edit(app.sid, copy.deepcopy(edit), expected_version=v1)
+    assert info.value.args[0] == htmlit_deck.check_story(htmlit_deck.with_product_docs(edit, keep_from=edit), links=True).errors
+    assert any(e.startswith("products/7/docs: only https: and http: links") for e in info.value.args[0])
+    assert _everything(app) == before
+
+
+# --- Task 13, contract C8: a person's edits keep saving on a story stored before the docs rule ----------------------
+
+GOV = json.loads((FIX / "governance_pov.json").read_text())
+
+
+def _stored_before_task_13() -> dict:
+    """The governance deck as the old normaliser saved it (2026-12-11 save point 2): another product's page on a
+    listed name, and a layer page on Account groups."""
+    story = copy.deepcopy(GOV)
+    story["products"][0]["docs"] = "https://docs.databricks.com/aws/en/data-governance/unity-catalog/"
+    story["products"][1]["docs"] = "https://docs.databricks.com/aws/en/data-governance/unity-catalog/"
+    story["products"][2]["docs"] = "https://docs.databricks.com/aws/en/data-governance/unity-catalog/filters-and-masks/"
+    story["products"][3]["docs"] = "https://docs.databricks.com/aws/en/admin/account-settings/audit-logs"
+    story["products"].append({"name": "Account groups", "layer": "Unified governance", "c": "Control",
+                              "shows": "Groups of people get access together.",
+                              "docs": "https://docs.databricks.com/aws/en/data-governance/"})
+    return story
+
+
+def test_a_line_saves_on_a_story_stored_before_the_docs_rule(app_client):
+    app = app_client
+    v1 = app.store_via_save_story(_stored_before_task_13())
+    out = htmlit_deck.save_line(app.sid, "title/settled", "Good morning.", expected_version=v1)
+    assert out == {"id": "title/settled", "text": "Good morning.", "version": v1 + 1}
+    assert htmlit_deck.lines(htmlit_deck.load(app.sid)["story"]) == {"title/settled": "Good morning."}
+
+
+def test_clearing_the_look_saves_on_a_story_stored_before_the_docs_rule(app_client):
+    app = app_client
+    v1 = app.store_via_save_story(_stored_before_task_13())
+    htmlit_deck.save_look(app.sid, None, expected_version=v1)
+    assert htmlit_deck.load(app.sid)["version"] == v1 + 1
