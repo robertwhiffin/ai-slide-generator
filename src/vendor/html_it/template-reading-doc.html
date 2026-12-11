@@ -208,7 +208,7 @@ html[data-theme="dark"] .toolbar button[aria-pressed="true"]:hover { background:
   .rail .rl .n { color: var(--muted); margin-right: 6px; }
   .rail button:hover .rl, .rail button:focus-visible .rl { opacity: 1; transform: translateY(-50%) translateX(0); }
   @media screen and (max-width: 820px) { .rail { display: none; } }
-  @media print { .keyhint, .rail, .toolbar { display: none !important; } .page { zoom: 1 !important; } .intro, .sec { min-height: 0 !important; } }
+  @media print { .keyhint, .rail, .toolbar { display: none !important; } html, body { background: #fff !important; } .page { zoom: 1 !important; } .intro, .sec { min-height: 0 !important; } }
 </style>
 <script id="htmlit-reader-js">
 (function () {
@@ -222,6 +222,11 @@ html[data-theme="dark"] .toolbar button[aria-pressed="true"]:hover { background:
     new MutationObserver(syncTheme).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
     syncTheme();
   }
+  /* tellr:reading_doc_print */
+  // Print is always on the light theme, whatever is on screen; afterprint puts the reader's theme back.
+  var printTheme = null;
+  window.addEventListener("beforeprint", function () { if (printTheme === null) { printTheme = root.dataset.theme; root.dataset.theme = "warm"; } });
+  window.addEventListener("afterprint", function () { if (printTheme === null) return; if (printTheme === undefined) delete root.dataset.theme; else root.dataset.theme = printTheme; printTheme = null; });
   var secs = page ? [].slice.call(page.querySelectorAll(".sec")) : [];
   if (!secs.length) return;
   var old = document.querySelector(".to-top"); if (old) old.remove();   // the rail replaces the Top button
