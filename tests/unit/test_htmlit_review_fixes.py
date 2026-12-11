@@ -179,8 +179,10 @@ def test_an_edit_saved_during_the_turn_survives_it(writer_env, monkeypatch):
         return real_invoke(**kw)
 
     monkeypatch.setattr(adapter, "invoke", invoke_after_a_save)
-    revised = dict(copy.deepcopy(POV), title="MK-REVISED")
+    # Task 15: a lower-case marker title, because "MK-REVISED" reads as unexpanded acronyms and now retries.
+    revised = dict(copy.deepcopy(POV), title="Revised title")
     run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    assert run.model_calls == 1
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
 
     stored = htmlit_deck.load(run.session_id)
