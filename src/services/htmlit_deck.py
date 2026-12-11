@@ -28,15 +28,22 @@ HTML. Instead:
 2. **The build.** html-it's ``build_demo_deck.py`` builds the whole deck from
    the story, and ``build_demo_runbook.py`` its talk-track runbook. The
    presenter view is html-it's ``template-present-notes.html``. All three are
-   vendored unchanged in ``src/vendor/html_it`` (see its PROVENANCE.md),
+   vendored in ``src/vendor/html_it``, unchanged except for Tellr's local
+   patches to the deck template and the presenter
+   (``scripts/html_it_kit_patches/``; see the kit's PROVENANCE.md), and
    loaded in process the way Enrich loads them (``modules/pov_deck.py``).
 3. **The platform.** Tellr stores the story (``HtmlitDeck``), versions it in
    its save points, checks access with its session permissions, and serves
-   the three built files from one folder path, so the deck opens its
-   presenter by the relative name html-it writes into ``data-notes-url``.
+   the deck, its presenter, its runbook and the single file (``FILES``) from
+   one folder path, so the deck opens its presenter by the relative name
+   html-it writes into ``data-notes-url``.
 
-Tellr never edits the built HTML. Changing the deck means changing the story
-and building again, as html-it's guide requires.
+Tellr never rewrites html-it's slides. Changing the deck means changing the
+story and building again, as html-it's guide requires. What Tellr adds to a
+built deck is a person's edits and the look: the JSON blocks of a person's
+own lines, typed text and box layout, which the kit patches apply (the single
+file also carries the lines in its markup, :func:`bake_lines`), and, when it
+is served, the look's style block and logo (:func:`branded`).
 """
 
 from __future__ import annotations
