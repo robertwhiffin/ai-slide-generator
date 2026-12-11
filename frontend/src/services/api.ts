@@ -969,6 +969,37 @@ export const api = {
     return response.json();
   },
 
+  /**
+   * Save a person's typed text for one element of an html-it slide (`id` is `<topic id>/<child-index path>`), with no
+   * model call. `old` is html-it's own text there, so the deck shows the text only while the element still holds it;
+   * an empty `text` puts back html-it's own. Answers the saved `{id, text, version}`.
+   */
+  async saveHtmlitText(
+    sessionId: string,
+    id: string,
+    old: string,
+    text: string,
+    expectedVersion?: number
+  ): Promise<{ id: string; text: string; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/text`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, id, old, text, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      const message =
+        response.status === 409
+          ? 'The deck changed. Reload it and try again.'
+          : response.status === 423
+            ? 'Someone else is editing this deck.'
+            : 'Could not save the text.';
+      throw new ApiError(response.status, message);
+    }
+
+    return response.json();
+  },
+
   /** Read an html-it deck's story (without a person's own edits) and the deck version it belongs to. */
   async getHtmlitStory(sessionId: string): Promise<{ story: Record<string, unknown>; version: number }> {
     const response = await fetch(
