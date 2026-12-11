@@ -488,7 +488,20 @@ export const LoadProfileDialog: React.FC<{
 // Main Component
 // ---------------------------------------------------------------------------
 
-export const AgentConfigBar: React.FC = () => {
+const HTMLIT_SWITCH_TITLE = 'Start a new deck to switch between html-it and Tellr slides.';
+const HTMLIT_NEEDS_AGENT_TITLE = 'html-it decks run on Agent mode.';
+
+interface AgentConfigBarProps {
+  /** The slides read carries an `htmlit` block: this deck is an html-it deck. */
+  htmlitDeck?: boolean;
+  /** The deck holds at least one Tellr slide. */
+  deckHasSlides?: boolean;
+}
+
+export const AgentConfigBar: React.FC<AgentConfigBarProps> = ({
+  htmlitDeck = false,
+  deckHasSlides = false,
+}) => {
   const {
     agentConfig,
     addTool,
@@ -502,7 +515,15 @@ export const AgentConfigBar: React.FC = () => {
     saveAsProfile,
     loadProfile,
   } = useAgentConfig();
-  const { sessionId } = useSession();
+  const { sessionId, storedDeckMode, selectedDeckMode } = useSession();
+  // The backend decides; the bar only explains. Legacy wins over the slides-deck reason.
+  const legacyDeck = (storedDeckMode ?? selectedDeckMode) === 'legacy';
+  const htmlitEntryTitle = legacyDeck
+    ? HTMLIT_NEEDS_AGENT_TITLE
+    : deckHasSlides && !htmlitDeck
+      ? HTMLIT_SWITCH_TITLE
+      : undefined;
+  const tellrLockTitle = htmlitDeck ? HTMLIT_SWITCH_TITLE : undefined;
 
   // Expanded / collapsed state
   const [expanded, setExpanded] = useState(false);
@@ -543,6 +564,11 @@ export const AgentConfigBar: React.FC = () => {
           d.id === agentConfig.design_system_id,
       )
     : designSystems;
+  // The html-it entry (identified by deck_kind only) is listed first; the rest keep server order.
+  const orderedDesignSystems = [
+    ...filteredDesignSystems.filter((d) => d.deck_kind === 'htmlit'),
+    ...filteredDesignSystems.filter((d) => d.deck_kind !== 'htmlit'),
+  ];
   const selectedDesignSystem =
     agentConfig.design_system_id != null
       ? designSystems.find((d) => d.id === agentConfig.design_system_id) ?? null
@@ -801,10 +827,23 @@ export const AgentConfigBar: React.FC = () => {
                 className="w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50"
                 data-testid="design-system-selector"
               >
-                <option value="">{designSystemsLoading ? 'Loading design systems…' : 'None'}</option>
-                {filteredDesignSystems.map(d => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
+                <option value="" disabled={htmlitDeck} title={tellrLockTitle}>
+                  {designSystemsLoading ? 'Loading design systems…' : 'Tellr slides'}
+                </option>
+                {orderedDesignSystems.map(d => {
+                  const isHtmlit = d.deck_kind === 'htmlit';
+                  const title = isHtmlit ? htmlitEntryTitle : tellrLockTitle;
+                  return (
+                    <option
+                      key={d.id}
+                      value={d.id}
+                      disabled={title !== undefined}
+                      title={title}
+                    >
+                      {d.name}
+                    </option>
+                  );
+                })}
               </select>
               {!designSystemsLoading && designSystems.length === 0 && (
                 <p className="mt-1 text-[11px] text-gray-400">
@@ -866,9 +905,9 @@ export const AgentConfigBar: React.FC = () => {
                 className="w-full px-2 py-1.5 border border-gray-300 rounded text-sm bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50"
                 data-testid="style-selector"
               >
-                <option value="">None (default)</option>
+                <option value="" disabled={htmlitDeck} title={tellrLockTitle}>None (default)</option>
                 {slideStyles.map(s => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
+                  <option key={s.id} value={s.id} disabled={htmlitDeck} title={tellrLockTitle}>{s.name}</option>
                 ))}
               </select>
 

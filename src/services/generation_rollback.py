@@ -2,7 +2,8 @@
 
 When Enter is pressed, :func:`take_generation_snapshot` records, in the database,
 everything the turn can change: the owner's deck content columns (or "no deck
-row"), every ``session_slides`` row of the owner, the owner's ``deck_mode``,
+row"), every ``session_slides`` row of the owner, the owner's html-it story
+row (or "no story"), the owner's ``deck_mode``,
 ``graph_release_id`` and ``title``, the actor's ``title``, its ``genie_one``
 conversation id and each Genie Agent's (``genie`` entry's), the actor thread's
 newest checkpoint id, and a watermark into
@@ -51,6 +52,7 @@ from src.api.services.session_manager import get_session_manager
 from src.core.checkpointer import get_checkpointer
 from src.core.database import get_db_session
 from src.database.models.generation_snapshot import GenerationSnapshot
+from src.database.models.htmlit_deck import HtmlitDeck
 from src.database.models.session import (
     ChatRequest,
     SessionMessage,
@@ -241,6 +243,13 @@ def take_generation_snapshot(db: Session, *, request_id: str, session_id: str) -
         )
     ).scalar()
 
+    htmlit_row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+    htmlit_deck_json = (
+        json.dumps({"story_json": htmlit_row.story_json, "version": htmlit_row.version})
+        if htmlit_row is not None
+        else None
+    )
+
     db.add(
         GenerationSnapshot(
             request_id=request_id,
@@ -252,6 +261,7 @@ def take_generation_snapshot(db: Session, *, request_id: str, session_id: str) -
             session_fields_json=json.dumps(session_fields),
             checkpoint_id=get_checkpointer().latest_checkpoint_id(actor.session_id, session=db),
             mutation_watermark=watermark or 0,
+            htmlit_deck_json=htmlit_deck_json,
         )
     )
     db.flush()
@@ -446,7 +456,22 @@ def _restore_deck(
     The restore is recorded as the actor's ``restore_version``; with the actor's
     session gone there is no one to attribute it to, so nothing is recorded (the
     version bump still makes open clients and other processes reload).
+
+    The owner's html-it story goes back first, before the no-deck early return,
+    so a turn that wrote only a story still loses it.
     """
+    htmlit_row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+    saved = json.loads(snapshot.htmlit_deck_json) if snapshot.htmlit_deck_json else None
+    if saved is None:
+        if htmlit_row is not None:
+            db.delete(htmlit_row)
+    else:
+        if htmlit_row is None:
+            htmlit_row = HtmlitDeck(session_id=owner.id)
+            db.add(htmlit_row)
+        htmlit_row.story_json, htmlit_row.version = saved["story_json"], saved["version"]
+    db.flush()
+
     slide_table = SessionSlide.__table__
     db.execute(delete(slide_table).where(slide_table.c.session_id == owner.id))
 

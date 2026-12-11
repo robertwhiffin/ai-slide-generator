@@ -624,7 +624,7 @@ import uvicorn
 import src.api.main as main
 from src.api.routes import export as export_routes, tools
 from src.core.database import get_db
-from src.services import pptx_from_html_huashu
+from src.services import htmlit_deck, pptx_from_html_huashu
 
 pptx_from_html_huashu.SIDECAR_SCRIPT = Path(sys.argv[1])
 pptx_from_html_huashu.is_available = lambda: True
@@ -632,6 +632,7 @@ chat = MagicMock()
 chat.get_slides.return_value = {"title": "Deck", "slides": [{"slide_id": "s1", "html": "<p>x</p>"}]}
 export_routes._check_deck_permission_for_session = lambda *a, **k: None
 export_routes.get_chat_service = lambda: chat
+htmlit_deck.session_kind = lambda session_id, db=None: "slides"
 tools._discover_genie_spaces = lambda: []
 main.get_or_create_user_client_and_identity = lambda token: (
     SimpleNamespace(), SimpleNamespace(id="u1", user_name="alice@example.com")

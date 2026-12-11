@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import sys
 import warnings
 
 import src.core.database  # noqa: F401 - break import cycle before src.* imports
@@ -157,7 +158,12 @@ def _image_tool_summary(agent_key: str, run_id: str) -> str:
     return f"{agent_key}: run_id={run_id} pass_rate={rate('pass_rate')} {metric}={rate(metric)}"
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "story_writer":
+        from evals.story_writer import run as story_writer_run
+
+        return story_writer_run.main(argv[1:])
     ap = argparse.ArgumentParser(prog="run_eval")
     ap.add_argument("--agent", default="all", help="'all' or an agent key")
     ap.add_argument("--config", default="v1-baseline",

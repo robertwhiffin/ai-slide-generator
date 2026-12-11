@@ -1084,6 +1084,7 @@ class TestInvokeGraphCarriesTheRequestId:
         fake = _RecordingGraph()
         monkeypatch.setattr(builder_module, "_compiled_graph", fake)
         monkeypatch.setattr(builder_module, "get_session_local", lambda: object())
+        monkeypatch.setattr(builder_module, "load_deck_kind", lambda factory, sid: "slides")
 
         def turn(request_id):
             builder_module.invoke_graph(

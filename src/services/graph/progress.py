@@ -68,6 +68,8 @@ class TurnPhase(str, Enum):
     CHECKING_SLIDES = "checking_slides"
     BUILDING = "building"
     REVIEWING_DECK = "reviewing_deck"
+    WRITING_STORY = "writing_story"
+    BUILDING_DECK = "building_deck"
 
 
 class SlideProgressStage(str, Enum):
@@ -83,6 +85,8 @@ PHASE_RANK: Dict[TurnPhase, int] = {
     TurnPhase.CHECKING_SLIDES: 0,
     TurnPhase.BUILDING: 1,
     TurnPhase.REVIEWING_DECK: 2,
+    TurnPhase.WRITING_STORY: 3,
+    TurnPhase.BUILDING_DECK: 4,
 }
 
 STAGE_RANK: Dict[SlideProgressStage, int] = {

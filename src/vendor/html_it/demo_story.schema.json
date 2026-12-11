@@ -1,0 +1,921 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "html-it demo_story",
+  "description": "One demo or one point of view (POV), as plain data, for html-it to build a paired present deck and runbook. See DEMO_PACKAGE.md.",
+  "type": "object",
+  "required": [
+    "title",
+    "audience",
+    "decision",
+    "story",
+    "products",
+    "next_step"
+  ],
+  "if": {
+    "not": {
+      "properties": {
+        "mode": {
+          "const": "pov"
+        }
+      },
+      "required": [
+        "mode"
+      ]
+    }
+  },
+  "then": {
+    "required": [
+      "vertical",
+      "acts"
+    ]
+  },
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "demo",
+        "pov"
+      ],
+      "default": "demo",
+      "description": "\"demo\" (the default) for a live demo with acts. \"pov\" for a point of view on one use case with no live demo: acts are optional, the deck leaves out the live-demo topic, the runbook is a talk track, and vertical may be left out when no vertical in positioning_data.json fits."
+    },
+    "title": {
+      "type": "string"
+    },
+    "audience": {
+      "type": "string"
+    },
+    "vertical": {
+      "type": "string",
+      "description": "Exactly one vertical name from positioning_data.json. Required in demo mode; optional in POV mode."
+    },
+    "decision": {
+      "type": "string"
+    },
+    "story": {
+      "type": "object",
+      "required": [
+        "company",
+        "protagonist",
+        "challenge",
+        "journey",
+        "resolution",
+        "impact"
+      ],
+      "properties": {
+        "company": {
+          "type": "string"
+        },
+        "protagonist": {
+          "type": "string"
+        },
+        "challenge": {
+          "type": "string"
+        },
+        "journey": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "resolution": {
+          "type": "string"
+        },
+        "impact": {
+          "type": "string"
+        }
+      }
+    },
+    "key_numbers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "illustrative": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "description": "Optional. Where the figure comes from, for example \"Annual report 2025, p.12\". A POV deck shows it under the figure, and the runbook lists it."
+          }
+        }
+      }
+    },
+    "acts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "surface",
+          "minutes",
+          "do",
+          "say"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "surface": {
+            "type": "string"
+          },
+          "minutes": {
+            "type": "number"
+          },
+          "do": {
+            "type": "string"
+          },
+          "say": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "shows": {
+            "type": "string",
+            "description": "Optional. One line the buyer sees on screen in this act, shown on its live-demo card. Defaults to the first short sentence of say."
+          },
+          "number": {
+            "type": "object",
+            "required": [
+              "label",
+              "value"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "description": "Optional. The act's key number, from the story only, shown on its live-demo card."
+          },
+          "resource": {
+            "type": "string",
+            "description": "Optional. The name of a resources entry this act uses. Its address becomes a new-tab link; a null address shows \"link appears after the build\"."
+          },
+          "url": {
+            "type": "string",
+            "description": "Optional. A direct address for this act, used when it has no resources entry."
+          }
+        }
+      },
+      "description": "The live walkthrough, in order. Required in demo mode, at least one act; optional in POV mode."
+    },
+    "products": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "layer",
+          "c",
+          "shows"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "layer": {
+            "type": "string"
+          },
+          "c": {
+            "enum": [
+              "Context",
+              "Control",
+              "Cost",
+              "Choice"
+            ]
+          },
+          "shows": {
+            "type": "string"
+          },
+          "resource": {
+            "type": "string",
+            "description": "Optional. The name of a resources entry this product uses. Its address becomes a new-tab link; a null address shows \"link appears after the build\"."
+          },
+          "docs": {
+            "type": "string",
+            "description": "Optional. A docs.databricks.com/aws/en URL. When present, the platform topic links the product name to this docs page in a new tab."
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "url"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "seed"
+            ],
+            "description": "Optional. \"seed\" when the address is the deployed seed demo the project was forked from, not the project's own build. The runbook marks it \"Seed demo, not your deployment yet\"; the client deck never shows the label."
+          }
+        }
+      }
+    },
+    "discovery": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "next_step": {
+      "type": "string"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "deck": {
+      "type": "object",
+      "description": "Optional on-screen copy for build_demo_deck.py. Every field is optional; a missing one falls back to plain wording from the required fields and the positioning pack. Plain text only (no HTML). Numbers come only from key_numbers or the story.",
+      "properties": {
+        "eyebrow": {
+          "type": "string",
+          "description": "Eyebrow on the title and intro topics."
+        },
+        "title_lead": {
+          "type": "string"
+        },
+        "title_accent": {
+          "type": "string",
+          "description": "The title topic headline: a lead, then the accent words."
+        },
+        "byline": {
+          "type": "string"
+        },
+        "title_say": {
+          "type": "string"
+        },
+        "headline": {
+          "type": "string",
+          "description": "The demo's own headline, for example the demo script's opening line. Heads the story topic unless story.title_lead and story.title_accent are set."
+        },
+        "intro": {
+          "type": "object",
+          "properties": {
+            "title_lead": {
+              "type": "string"
+            },
+            "title_accent": {
+              "type": "string"
+            },
+            "goals": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "object",
+                "required": [
+                  "t"
+                ],
+                "properties": {
+                  "t": {
+                    "type": "string"
+                  },
+                  "s": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "goal_say": {
+              "type": "string"
+            },
+            "demo_label": {
+              "type": "string"
+            },
+            "decide": {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "string"
+              }
+            },
+            "decide_say": {
+              "type": "string"
+            }
+          }
+        },
+        "one_decision": {
+          "type": "object",
+          "properties": {
+            "eyebrow": {
+              "type": "string"
+            },
+            "claims": {
+              "type": "object",
+              "properties": {
+                "Context": {
+                  "type": "object",
+                  "properties": {
+                    "v": {
+                      "type": "string"
+                    },
+                    "s": {
+                      "type": "string"
+                    },
+                    "say": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    }
+                  }
+                },
+                "Control": {
+                  "type": "object",
+                  "properties": {
+                    "v": {
+                      "type": "string"
+                    },
+                    "s": {
+                      "type": "string"
+                    },
+                    "say": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    }
+                  }
+                },
+                "Cost": {
+                  "type": "object",
+                  "properties": {
+                    "v": {
+                      "type": "string"
+                    },
+                    "s": {
+                      "type": "string"
+                    },
+                    "say": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    }
+                  }
+                },
+                "Choice": {
+                  "type": "object",
+                  "properties": {
+                    "v": {
+                      "type": "string"
+                    },
+                    "s": {
+                      "type": "string"
+                    },
+                    "say": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "title_lead": {
+              "type": "string",
+              "description": "Optional. The topic headline before the accent words."
+            },
+            "title_accent": {
+              "type": "string",
+              "description": "Optional. The accent words of the topic headline."
+            }
+          }
+        },
+        "story": {
+          "type": "object",
+          "properties": {
+            "eyebrow": {
+              "type": "string"
+            },
+            "title_lead": {
+              "type": "string"
+            },
+            "title_accent": {
+              "type": "string"
+            },
+            "signal": {
+              "type": "object",
+              "properties": {
+                "k": {
+                  "type": "string"
+                },
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                }
+              }
+            },
+            "journey": {
+              "type": "object",
+              "properties": {
+                "k": {
+                  "type": "string"
+                },
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                }
+              }
+            },
+            "plan": {
+              "type": "object",
+              "properties": {
+                "k": {
+                  "type": "string"
+                },
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                }
+              }
+            },
+            "evidence_say": {
+              "type": "string"
+            },
+            "settled_caption": {
+              "type": "string"
+            },
+            "settled_say": {
+              "type": "string"
+            },
+            "hz": {
+              "type": "string"
+            },
+            "cards": {
+              "type": "array",
+              "maxItems": 5,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "k": {
+                    "type": "string"
+                  },
+                  "v": {
+                    "type": "string"
+                  },
+                  "s": {
+                    "type": "string"
+                  },
+                  "caption": {
+                    "type": "string"
+                  },
+                  "say": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "Optional. The story's details as the demo tells them, one card per build, for example the cause, one patient, the plan, the write-back, and the what-if."
+            }
+          }
+        },
+        "live_demo": {
+          "type": "object",
+          "properties": {
+            "eyebrow": {
+              "type": "string"
+            },
+            "title_lead": {
+              "type": "string"
+            },
+            "title_accent": {
+              "type": "string"
+            },
+            "acts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "v": {
+                    "type": "string"
+                  },
+                  "s": {
+                    "type": "string"
+                  },
+                  "say": {
+                    "type": "string"
+                  },
+                  "cue": {
+                    "type": "string"
+                  },
+                  "shows": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "four_cs": {
+          "type": "object",
+          "properties": {
+            "Context": {
+              "type": "object",
+              "properties": {
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            },
+            "Control": {
+              "type": "object",
+              "properties": {
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            },
+            "Cost": {
+              "type": "object",
+              "properties": {
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            },
+            "Choice": {
+              "type": "object",
+              "properties": {
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "platform": {
+          "type": "object",
+          "properties": {
+            "title_lead": {
+              "type": "string"
+            },
+            "title_accent": {
+              "type": "string"
+            }
+          }
+        },
+        "phases": {
+          "type": "object",
+          "properties": {
+            "title_lead": {
+              "type": "string"
+            },
+            "title_accent": {
+              "type": "string"
+            },
+            "augment": {
+              "type": "object",
+              "properties": {
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "m": {
+                  "type": "string"
+                }
+              }
+            },
+            "automate": {
+              "type": "object",
+              "properties": {
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "m": {
+                  "type": "string"
+                }
+              }
+            },
+            "reimagine": {
+              "type": "object",
+              "properties": {
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "m": {
+                  "type": "string"
+                }
+              }
+            },
+            "question": {
+              "type": "string"
+            }
+          }
+        },
+        "close": {
+          "type": "object",
+          "properties": {
+            "title_lead": {
+              "type": "string"
+            },
+            "title_accent": {
+              "type": "string"
+            },
+            "next_v": {
+              "type": "string"
+            },
+            "next_s": {
+              "type": "string"
+            }
+          }
+        },
+        "notes": {
+          "type": "object",
+          "description": "Speaker notes per topic id (title, intro, one-decision, story, live-demo, four-cs, platform, phases, close).",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "whole_say": {
+          "type": "object",
+          "description": "Optional. The read-aloud script for each topic shown whole, per topic id, used when Builds is off and as the .pptx speaker notes. Carry every build's point in order, figures and names included, in two to four short beats separated by a blank line, and end on the settled question. A topic left out reads its build lines, then its settled script.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "glossary": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Optional. Domain acronyms and their expansions, for example {\"HRRP\": \"Hospital Readmissions Reduction Program\"}. The builders spell each one out at its first visible use, so the deck and runbook pass the prose lint's acronym rule."
+        },
+        "big_picture": {
+          "type": "object",
+          "description": "Optional. The big-picture topic right after the title: the system, the signal, and the stakes, in the buyer's world before any product. Defaults from story.company, story.challenge, and key_numbers.",
+          "properties": {
+            "eyebrow": {
+              "type": "string"
+            },
+            "title_lead": {
+              "type": "string"
+            },
+            "title_accent": {
+              "type": "string"
+            },
+            "system": {
+              "type": "object",
+              "properties": {
+                "k": {
+                  "type": "string"
+                },
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                }
+              }
+            },
+            "signal": {
+              "type": "object",
+              "properties": {
+                "k": {
+                  "type": "string"
+                },
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                },
+                "chart": {
+                  "type": "object",
+                  "description": "Two stated values and an optional flat band, drawn without any invented points between them.",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "band": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "stakes": {
+              "type": "object",
+              "properties": {
+                "k": {
+                  "type": "string"
+                },
+                "v": {
+                  "type": "string"
+                },
+                "s": {
+                  "type": "string"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "say": {
+                  "type": "string"
+                }
+              }
+            },
+            "settled_caption": {
+              "type": "string"
+            },
+            "settled_say": {
+              "type": "string"
+            },
+            "hz": {
+              "type": "string"
+            }
+          }
+        },
+        "style": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional. Named style switches, so an edit can change the look without touching the HTML. Leave a switch out for the template default.",
+          "properties": {
+            "shimmer": {
+              "type": "boolean",
+              "description": "false turns off the moving shine on each headline's accent words; the accent stays Lava. Default true."
+            }
+          }
+        }
+      }
+    }
+  }
+}

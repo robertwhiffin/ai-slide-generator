@@ -82,6 +82,13 @@ _EMPTY_FOR: dict[str, Any] = {
     "gateway_images":       [],
     "generated_images":     [],
     "image_tool_usage":     [],
+    # html-it decks (see src/services/htmlit_deck.py). False, not None: the router's
+    # html-it branch must read a bool on a turn that set nothing.
+    "htmlit_deck":          False,
+    "user_request":         "",
+    "htmlit_saved":         None,
+    "analyst_synthesis":    [],
+    "htmlit_changes":       None,
 }
 
 
@@ -383,6 +390,14 @@ class GraphState(TypedDict, total=False):
     # inherit turn 1's figures or its round count from the checkpoint.
     analyst_figures: Annotated[Any, turn_scoped_concat]
     analyst_rounds: Annotated[Any, turn_scoped_concat]
+    # html-it decks: the message the analyst handed the architect, one entry per round.
+    analyst_synthesis: Annotated[Any, turn_scoped_concat]
+
+    # html-it decks (src/services/htmlit_deck.py), all turn-scoped.
+    htmlit_deck: Any
+    user_request: Any
+    htmlit_saved: Any
+    htmlit_changes: Any
 
     # AI Gateway MCP connections.  Written by architect_node and
     # data_analyst_node, once per pass, and ONLY when the actor's agent config

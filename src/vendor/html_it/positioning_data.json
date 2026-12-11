@@ -1,0 +1,285 @@
+{
+  "generated_from": "DATABRICKS_POSITIONING.md",
+  "positioning_version": "FY27",
+  "narrative": "Accelerating the Agentic Enterprise with an open data and artificial intelligence (AI) platform",
+  "last_verified": "2026-09-30",
+  "review_by": "2026-12-31",
+  "sources": [
+    "https://docs.google.com/presentation/d/1cp6oYzBygSZtK6DbJ_JlozzSQ_nDuLuoTpwGsW4PGEI/edit",
+    "https://docs.google.com/presentation/d/1ryeRzjrjhk6Yhp-opdbnEwbw6kNoLQQrji5JzHQtFQQ/edit",
+    "https://docs.google.com/document/d/14gJW175b5YnTQ2XxnUmSAvwLrfpGk6BmtIA-MdZ1SGw/edit",
+    "https://docs.google.com/document/d/1NMvV9z0wJmouXMxl0gYB8pI9pKifiAQDHkHPAF3iEOg/edit"
+  ],
+  "four_cs": [
+    "Context",
+    "Control",
+    "Cost",
+    "Choice"
+  ],
+  "layers": [
+    {
+      "layer": "Open infrastructure",
+      "products": "Open format data lake (Delta Lake and Apache Iceberg) on any cloud",
+      "gives": "Own your data in open formats and use it with the cloud, engine, and model of your choice.",
+      "answers": [
+        "Choice"
+      ]
+    },
+    {
+      "layer": "Agentic data",
+      "products": "Lakeflow (ingest, streaming, extract-transform-load (ETL), with Zerobus for push streaming and Lakeflow Designer for visual pipelines), Lakehouse (Structured Query Language (SQL) warehousing), Lakebase (serverless Postgres)",
+      "gives": "One data foundation for ingest, analytics, and transactions. Agents loop, run many queries at once, and write back, so the data layer must serve all three.",
+      "answers": [
+        "Context",
+        "Cost"
+      ]
+    },
+    {
+      "layer": "Unified governance",
+      "products": "Unity Catalog (UC) and Unity AI Gateway",
+      "gives": "UC governs tables, files, models, Model Context Protocol (MCP) tools, skills, and agents in one catalog. The AI Gateway is one entry point for model traffic, with budgets by user and team, rate limits, guardrails, audit, and identity.",
+      "answers": [
+        "Control",
+        "Cost"
+      ]
+    },
+    {
+      "layer": "Enterprise context",
+      "products": "Genie Ontology",
+      "gives": "A continuously learned, permission-aware map of business meaning. It combines modeled semantics (UC semantics, glossaries) with knowledge learned from usage, so agents start with context instead of searching for it live.",
+      "answers": [
+        "Context"
+      ]
+    },
+    {
+      "layer": "Agentic work",
+      "products": "Genie (Genie One, Genie Agents, Genie Code, ZeroOps, App Builder, and AI/BI (AI business intelligence) dashboards)",
+      "gives": "Data-smart AI coworkers for every employee, reusable business agents, and background agents that detect and repair pipeline issues.",
+      "answers": [
+        "Context",
+        "Control"
+      ]
+    },
+    {
+      "layer": "Agentic development",
+      "products": "Agent Bricks, powered by Omnigent",
+      "gives": "An open developer platform to build, deploy, optimize, and govern custom agents with any model, framework, or harness.",
+      "answers": [
+        "Choice"
+      ]
+    },
+    {
+      "layer": "Agentic apps",
+      "products": "Databricks Apps, CustomerLake (agentic marketing), Lakewatch (agentic security)",
+      "gives": "Packaged agentic applications on the same governed data.",
+      "answers": [
+        "Context",
+        "Control"
+      ]
+    }
+  ],
+  "verticals": [
+    {
+      "vertical": "Retail",
+      "value_at_stake": "$10B to $15B, top retailer",
+      "kpis": [
+        "Loyalty penetration",
+        "average transaction value",
+        "retail media revenue",
+        "comparable sales growth"
+      ],
+      "one_decision": "Which products to promote, replenish, or mark down, by store and shopper, to grow margin without stockouts?"
+    },
+    {
+      "vertical": "Consumer packaged goods (CPG)",
+      "value_at_stake": "$5B to $8B, top CPG firm",
+      "kpis": [
+        "Household penetration",
+        "gross productivity savings",
+        "trade spend return on investment (ROI)",
+        "organic sales growth"
+      ],
+      "one_decision": "Which price, promotion, and pack changes, by retailer and market, grow volume without giving away margin?"
+    },
+    {
+      "vertical": "Travel and hospitality",
+      "value_at_stake": "$3B to $8B (footnote mislabeled as CPG)",
+      "kpis": [
+        "Revenue per available room (RevPAR) or load factor",
+        "gross productivity savings",
+        "asset uptime",
+        "direct booking revenue"
+      ],
+      "one_decision": "Which offer or recovery action, by traveler, trip, and channel, protects yield and loyalty?"
+    },
+    {
+      "vertical": "Manufacturing",
+      "value_at_stake": "$1B to $2B, top manufacturer",
+      "kpis": [
+        "Overall equipment effectiveness (OEE) and uptime",
+        "working capital",
+        "aftermarket revenue",
+        "gross margin"
+      ],
+      "one_decision": "Where to intervene, by plant, line, and product, to prevent downtime, scrap, and margin loss?"
+    },
+    {
+      "vertical": "Energy and utilities",
+      "value_at_stake": "$2B to $3.5B, top utility",
+      "kpis": [
+        "Reliability and customer satisfaction (CSAT)",
+        "capital ROI",
+        "energy margin",
+        "operations and maintenance efficiency"
+      ],
+      "one_decision": "Which grid assets to inspect, dispatch, or de-energize next to reduce outage and wildfire risk?"
+    },
+    {
+      "vertical": "Transportation and logistics",
+      "value_at_stake": "Not sized on the slide",
+      "kpis": [
+        "Revenue per shipment",
+        "cost per package or mile",
+        "asset utilization",
+        "on-time performance"
+      ],
+      "one_decision": "Which shipments, lanes, and assets to act on next to protect service and yield without adding cost?"
+    },
+    {
+      "vertical": "Construction",
+      "value_at_stake": "$1B to $2B, top construction firm",
+      "kpis": [
+        "Project margin",
+        "on-time delivery",
+        "safety incident rate",
+        "equipment utilization"
+      ],
+      "one_decision": "Which projects, crews, and equipment to prioritize, by job, phase, and site, to protect margin and schedule?"
+    },
+    {
+      "vertical": "Telecommunications",
+      "value_at_stake": "$20B, Tier 1 telco",
+      "kpis": [
+        "Churn",
+        "average revenue per user (ARPU) and CSAT",
+        "service revenue",
+        "earnings before interest",
+        "taxes",
+        "depreciation",
+        "and amortization (EBITDA) margin"
+      ],
+      "one_decision": "Which network issue to address first, by site, service, and subscriber impact, to prevent outages and churn?"
+    },
+    {
+      "vertical": "Media, advertising, and entertainment",
+      "value_at_stake": "$6B to $9B, top media firm",
+      "kpis": [
+        "Engagement and retention",
+        "ARPU",
+        "ad revenue",
+        "content and campaign ROI"
+      ],
+      "one_decision": "Where to shift content and media investment, by audience, channel, and creative, to grow engagement and return?"
+    },
+    {
+      "vertical": "Banking",
+      "value_at_stake": "$10B to $20B, top bank",
+      "kpis": [
+        "Retention and CSAT",
+        "deeper relationships",
+        "fee and net interest income (NII) growth",
+        "efficiency ratio"
+      ],
+      "one_decision": "Which payments need intervention now to stop financial crime without blocking legitimate customers?"
+    },
+    {
+      "vertical": "Capital markets",
+      "value_at_stake": "$3B to $6B, top firm",
+      "kpis": [
+        "Client coverage",
+        "alpha per desk",
+        "trading and fee revenue",
+        "cost to income"
+      ],
+      "one_decision": "Which signal, exposure, or issuer needs attention now to capture alpha within risk limits?"
+    },
+    {
+      "vertical": "Insurance",
+      "value_at_stake": "$5B to $10B, top-10 insurer",
+      "kpis": [
+        "Retention and CSAT",
+        "premium per policy",
+        "gross written premium (GWP) growth",
+        "combined ratio"
+      ],
+      "one_decision": "Which submission or claim needs action next to improve loss ratio without slowing the customer?"
+    },
+    {
+      "vertical": "Public sector",
+      "value_at_stake": "$5B to $15B, top agency",
+      "kpis": [
+        "Citizen satisfaction",
+        "case throughput",
+        "fraud prevented",
+        "cost to serve"
+      ],
+      "one_decision": "Which case or claim needs intervention now to prevent improper payments without delaying eligible people?"
+    },
+    {
+      "vertical": "Health plan",
+      "value_at_stake": "$6.8B to $9.3B for a $100B-revenue payer",
+      "kpis": [
+        "Star Ratings and Consumer Assessment of Healthcare Providers and Systems (CAHPS)",
+        "per member per month (PMPM) net margin",
+        "member experience",
+        "medical loss ratio (MLR)"
+      ],
+      "one_decision": "Which members need intervention next to improve outcomes and reduce avoidable cost?"
+    },
+    {
+      "vertical": "Health system (provider)",
+      "value_at_stake": "$0.5B to $1B for a $10B-revenue system",
+      "kpis": [
+        "Physician burnout",
+        "quality and experience",
+        "administrative and labor cost",
+        "net revenue yield"
+      ],
+      "one_decision": "What is the next-best action to prevent disease onset for this patient?"
+    },
+    {
+      "vertical": "Biopharma",
+      "value_at_stake": "$1.7B to $2.9B for a $65B-revenue firm",
+      "kpis": [
+        "Time and cost to market",
+        "manufacturing margin",
+        "commercial revenue",
+        "pipeline value"
+      ],
+      "one_decision": "Which trial site or batch needs intervention next to protect patient safety, quality, and timelines?"
+    },
+    {
+      "vertical": "Medical technology (MedTech)",
+      "value_at_stake": "$0.5B to $0.9B for a $20B-revenue firm",
+      "kpis": [
+        "Time and cost to market",
+        "manufacturing margin",
+        "commercial revenue",
+        "pipeline value"
+      ],
+      "one_decision": "Which device lot, field incident, or trial site needs intervention next to protect patient safety, quality, and timelines?"
+    },
+    {
+      "vertical": "Digital native",
+      "value_at_stake": "$1B to $3B, top AI-first firm",
+      "kpis": [
+        "Retention and net promoter score (NPS)",
+        "customer acquisition cost (CAC) efficiency",
+        "lifetime value",
+        "gross margin"
+      ],
+      "one_decision": "Where to intervene next, across product usage, data pipelines, and customer value, to grow without scaling cost?"
+    }
+  ],
+  "note": "Value at stake is a deck estimate for an illustrative firm. Label it as an estimate and resize it with the client's own inputs before use (pack section 7)."
+}

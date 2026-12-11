@@ -1,0 +1,116 @@
+{
+ "mode": "pov",
+ "title": "Leakage: from network data to the next repair",
+ "audience": "Water utility leaders: Chief Operating Officer, asset management, and network operations",
+ "vertical": "Energy and utilities",
+ "decision": "Which mains and districts should crews repair next to cut leakage fastest?",
+ "story": {
+  "company": "Brookfell Water, a regional water and wastewater utility (fictional)",
+  "protagonist": "The Chief Operating Officer",
+  "challenge": "The utility has committed to cut leakage by 20% by 2030 while demand grows across its region.",
+  "journey": [
+   "Smart meters and pressure sensors already report across the network.",
+   "Joining that telemetry with asset records shows which districts lose the most water.",
+   "Crews get a ranked repair list each week instead of a fixed inspection cycle."
+  ],
+  "resolution": "One governed view of meter, sensor, and asset data ranks the next repairs by water saved.",
+  "impact": "The team spends each repair where it saves the most water, on the way to its 2030 target."
+ },
+ "key_numbers": [
+  {
+   "label": "Leakage reduction target by 2030",
+   "value": "20%",
+   "illustrative": true,
+   "source": "Annual report 2025, p.12"
+  },
+  {
+   "label": "Homes with smart meters",
+   "value": "1.1 million",
+   "illustrative": true,
+   "source": "Annual report 2025, p.8"
+  },
+  {
+   "label": "Water lost to leakage each day",
+   "value": "180 megalitres",
+   "illustrative": true,
+   "source": "Annual report 2025, p.40"
+  }
+ ],
+ "products": [
+  {
+   "name": "Lakeflow pipelines",
+   "layer": "Agentic data",
+   "c": "Cost",
+   "shows": "Meter and sensor data lands once and refreshes only what changed."
+  },
+  {
+   "name": "Unity Catalog",
+   "layer": "Unified governance",
+   "c": "Control",
+   "shows": "One set of permissions and lineage covers the network and asset data."
+  },
+  {
+   "name": "AI/BI dashboard",
+   "layer": "Agentic work",
+   "c": "Context",
+   "shows": "Operations leaders see leakage by district beside the repair plan."
+  },
+  {
+   "name": "Genie Agent",
+   "layer": "Agentic work",
+   "c": "Context",
+   "shows": "A network manager asks which districts lost the most water last week."
+  }
+ ],
+ "discovery": [
+  "How does your team choose which mains to repair first today?",
+  "Which network and asset data would you want in one place first?",
+  "Who owns the leakage target day to day?"
+ ],
+ "next_step": "A one-day workshop to map the first leakage use case to your own data and teams.",
+ "sources": [
+  "Annual report 2025 (illustrative)"
+ ],
+ "deck": {
+  "title_lead": "Leakage:",
+  "title_accent": "from network data to the next repair",
+  "intro": {
+   "title_lead": "Today's conversation,",
+   "title_accent": "from target to plan",
+   "goals": [
+    {
+     "t": "Their commitment",
+     "s": "20% less leakage by 2030"
+    },
+    {
+     "t": "The use case",
+     "s": "Rank repairs by water saved"
+    },
+    {
+     "t": "A first step",
+     "s": "Agreed together"
+    }
+   ]
+  },
+  "story": {
+   "title_lead": "One network,",
+   "title_accent": "one ranked repair list"
+  },
+  "one_decision": {
+   "title_lead": "Four reasons",
+   "title_accent": "to trust the plan"
+  },
+  "platform": {
+   "title_lead": "One platform,",
+   "title_accent": "built up in layers"
+  },
+  "phases": {
+   "title_lead": "Pick a phase,",
+   "title_accent": "see where it leads"
+  },
+  "close": {
+   "title_lead": "Start with",
+   "title_accent": "one use case"
+  }
+ }
+}

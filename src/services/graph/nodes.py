@@ -55,6 +55,8 @@ from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
 from typing import Any, Dict, Final, List, Literal, Optional, Sequence, Set, Tuple, get_type_hints
 
+from sqlalchemy import or_
+
 from src.api.schemas.agent_config import (
     AgentConfig,
     GatewayMcpTool,
@@ -121,7 +123,7 @@ from src.domain.slide_operations import (
     problem_sentence,
 )
 from src.domain.stage_pointers import StagePointer, mark_pointed_elements, strip_pointer_marks
-from src.services import image_service
+from src.services import htmlit_deck, image_service
 from src.services.agent import SAFETY_RETRY_NOTICE, UnsafeContentError
 from src.services.agent_runtime import (
     AgentAssemblyContext,
@@ -1095,6 +1097,15 @@ def _design_system_library() -> List[dict]:
                     DesignSystem.is_default,
                 )
                 .filter(DesignSystem.is_active.is_(True))
+                # The built-in html-it row is never offered to a slides deck: picking it
+                # would turn the deck into an html-it deck.  Read in this query, so no
+                # second session is opened for it.
+                .filter(
+                    or_(
+                        DesignSystem.created_by.is_(None),
+                        DesignSystem.created_by != htmlit_deck.CREATED_BY,
+                    )
+                )
                 .order_by(DesignSystem.name)
                 .all()
             )
@@ -3237,6 +3248,7 @@ def _plan_answer(
     brand: Dict[str, Any],
     slide_payload: Dict[str, Any],
     deck_style_dropped: Optional[Tuple[str, ...]] = None,
+    htmlit: bool = False,
 ) -> _PlannedAnswer:
     """Check one architect answer from the top; say and write nothing (spec §5).
 
@@ -3254,6 +3266,11 @@ def _plan_answer(
     *out* has already been through :func:`_sanitise_answer_deck_style`, and
     *deck_style_dropped* is its notes when that kept nothing of
     ``deck_changes.deck_style``.
+
+    *htmlit* (an html-it deck) returns every answer unplanned, where a
+    discussion returns: the story writer applies a build or an edit to the
+    story, so no guard, operations plan, alignment or refusal applies, and the
+    answer is never refused.
     """
     session_id = state["session_id"]
     intent = out.intent
@@ -3292,9 +3309,9 @@ def _plan_answer(
                 [message.rstrip(), _SLIDE_STYLE_DROPPED.format(dropped_style_id)]
             )
 
-    if intent not in ("build", "edit"):
+    if intent not in ("build", "edit") or htmlit:
         # Nothing to plan: a discussion, a data request or a confirmation is
-        # never refused.
+        # never refused, and neither is any answer on an html-it deck.
         return _PlannedAnswer(
             out=out,
             intent=intent,
@@ -4756,6 +4773,10 @@ def _say_images_not_placed(
         _say(state, _image_not_placed_notice(None, sources), message_type="info")
 
 
+#: What the architect says on an html-it deck when the message already is a story.
+_HTMLIT_PASTED_STORY: Final = "Building the deck from the story you gave."
+
+
 def architect_node(state: dict) -> Dict[str, Any]:
     """Decide the turn's intent, commit the spec, resolve every brand value.
 
@@ -4860,6 +4881,15 @@ def architect_node(state: dict) -> Dict[str, Any]:
     spec), the refusal's included.  ``generated_images`` / ``image_tool_usage``
     are written on every return path.  A bound tool that is never called
     changes nothing else, and with the feature off none of this runs.
+
+    **An html-it deck** (``scoped_vals(state, "htmlit_deck")``).  The payload
+    describes the deck as it is on screen: ``htmlit_deck.architect_view`` of the
+    stored story as ``current_deck_spec``, one position per topic, no stage
+    slide and no design-system library.  The ``generate_image`` tool is not
+    bound, :func:`_plan_answer` never refuses, and every intent takes the one
+    early return, which carries ``deck_spec`` and, on an edit,
+    ``htmlit_changes`` for the story writer.  A message that already is a whole
+    story makes no model call.
     """
     session_id = state["session_id"]
     turn_id = state["turn_id"]
@@ -4868,6 +4898,28 @@ def architect_node(state: dict) -> Dict[str, Any]:
     # #319: the placeholder's first stage, for the whole architect call
     report_phase(TurnPhase.PLANNING)
 
+    # ---- html-it mode (spec "The architect on an html-it deck") -------------
+    # The story is read once, and a read error fails the turn (fail closed: an
+    # unreadable story is never "no story").  A message that already is a whole
+    # story makes no model call: the story writer builds from it.
+    htmlit = bool(scoped_vals(state, "htmlit_deck"))
+    htmlit_story: Optional[dict] = None
+    htmlit_ds_id: Optional[int] = None
+    if htmlit:
+        loaded = htmlit_deck.load(session_id)
+        htmlit_story = loaded["story"] if loaded else None
+        if htmlit_deck.story_in_message(scoped_vals(state, "user_request")) is not None:
+            message = _HTMLIT_PASTED_STORY
+            _say_architect_message(state, message, "build", metadata=None)
+            return {
+                "architect_intent": "build",
+                "architect_message": message,
+                "target_positions": None,
+                "fix_target": None,
+                "error_state": None,
+            }
+        htmlit_ds_id = htmlit_deck.htmlit_design_system_id()
+
     committed_rows = _committed_slide_rows(session_id)
     committed_htmls = [row.get("html") or "" for row in committed_rows]
     committed_positions = {
@@ -4875,6 +4927,30 @@ def architect_node(state: dict) -> Dict[str, Any]:
         for row in committed_rows
         if row.get("position") is not None
     }
+    # On an html-it deck a topic is a slide: the deck on screen has one position
+    # per topic, and the payload counts them.
+    #
+    # A stored story the current kit cannot build (a re-vendor tightened the
+    # builders) is a deck with no committed topics: no positions, no
+    # current_deck_spec.  ``htmlit_story`` itself is kept, so the story writer's
+    # revise prompt still carries it and this build or edit turn revises it
+    # (spec "Kit upgrades"; the fallback page promises exactly this).
+    htmlit_topic_count = 0
+    htmlit_view = None  # the stored story as a DeckSpec, when the kit builds it
+    if htmlit_story:
+        try:
+            htmlit_topic_count = htmlit_deck.topic_count(htmlit_story)
+            htmlit_view = htmlit_deck.architect_view(htmlit_story, htmlit_ds_id)
+        except ValueError:
+            logger.warning(
+                "The stored html-it story does not build with the current kit; "
+                "this turn revises it from no committed topics",
+                exc_info=True,
+            )
+            htmlit_topic_count = 0
+            htmlit_view = None
+    if htmlit:
+        committed_positions = set(range(htmlit_topic_count))
     prior_digest = compute_deck_digest(committed_htmls) if committed_htmls else None
     prior_review = None
     if prior_digest is not None:
@@ -4907,10 +4983,15 @@ def architect_node(state: dict) -> Dict[str, Any]:
             )
 
     persisted_spec_dict = None
-    try:
-        persisted_spec_dict = read_deck_spec(session_id)
-    except Exception:
-        logger.debug("No persisted deck spec", exc_info=True)
+    if htmlit:
+        # The deck as it is on screen, built in memory; nothing is written.
+        if htmlit_view is not None:
+            persisted_spec_dict = htmlit_view.model_dump()
+    else:
+        try:
+            persisted_spec_dict = read_deck_spec(session_id)
+        except Exception:
+            logger.debug("No persisted deck spec", exc_info=True)
     prior_spec: Optional[DeckSpec] = None
     if isinstance(persisted_spec_dict, dict):
         try:
@@ -4937,9 +5018,10 @@ def architect_node(state: dict) -> Dict[str, Any]:
         # turn's value is no stage) and resolved against THIS deck's committed
         # rows, by stable id first and never falling back to the number.  The
         # rows always go in (``[]`` included), so the payload always carries
-        # ``stage_slide``; the resolved value is ints only.
-        stage_slide=scoped_vals(state, "stage_slide"),
-        slide_rows=committed_rows,
+        # ``stage_slide``; the resolved value is ints only.  An html-it deck's
+        # frame has no Tellr stage, so its stage is always null.
+        stage_slide=None if htmlit else scoped_vals(state, "stage_slide"),
+        slide_rows=[] if htmlit else committed_rows,
     )
 
     # The model-facing payload is content only (#258, user decision): no
@@ -4958,7 +5040,7 @@ def architect_node(state: dict) -> Dict[str, Any]:
         "conversation": conversation,
         "message": state.get("architect_message"),
         "current_deck_spec": persisted_spec_dict,
-        "committed_slide_count": len(committed_htmls),
+        "committed_slide_count": htmlit_topic_count if htmlit else len(committed_htmls),
         # #313: the user's 1-based slide numbers mapped to positions, and every
         # slide reference in the user's latest message already resolved
         # (src/domain/slide_numbering.py), so the model copies positions instead
@@ -4979,7 +5061,8 @@ def architect_node(state: dict) -> Dict[str, Any]:
         # _design_system_library.  Without this the architect cannot offer a
         # brand it cannot see: available_design_contract carries only the ids
         # already in force, so every other design system in the org is invisible.
-        "design_system_library": _design_system_library(),
+        # Empty on an html-it deck, so no design-contract change is proposed there.
+        "design_system_library": [] if htmlit else _design_system_library(),
         # The token names and template classes the deck style may use, without
         # any font data (see src/domain/deck_style.py).
         "deck_style_context": deck_style_context(
@@ -5034,10 +5117,11 @@ def architect_node(state: dict) -> Dict[str, Any]:
     # every turn (R5); then every line below runs exactly as before.  When it
     # is bound, the images it makes are known too, and a turn whose tool made
     # images has its references reconciled even without a Gateway pass.  A
-    # bound tool that is never called changes nothing.
+    # bound tool that is never called changes nothing.  Never on an html-it
+    # deck: a story has no image field, so it cannot place an image.
     images = (
         _ImageToolPass(state, _turn_image_owner(state))
-        if not describe_only and _image_generation_available()
+        if not describe_only and not htmlit and _image_generation_available()
         else None
     )
     if images is None and not describe_only and _showed_generated_images(conversation):
@@ -5189,6 +5273,7 @@ def architect_node(state: dict) -> Dict[str, Any]:
             brand=brand,
             slide_payload=slide_payload,
             deck_style_dropped=deck_style_dropped,
+            htmlit=htmlit,
         )
         refusal = answer.refusal
         if (
@@ -5263,10 +5348,42 @@ def architect_node(state: dict) -> Dict[str, Any]:
         updates["generated_images"] = scoped(turn_id, images.generated())
         updates["image_tool_usage"] = scoped(turn_id, [images.usage()])
 
-    if intent not in ("build", "edit"):
+    if intent not in ("build", "edit") or htmlit:
         # Said straight away (spec §7): nothing is planned on these turns, so
         # there is nothing to land first and nothing left that could refuse them.
         # Nothing is built either, so every image the turn made is on no slide.
+        #
+        # An html-it deck returns here on EVERY intent: the story writer applies
+        # a build or an edit to the story, so no slide row, deck-level column,
+        # title or brand is written below.  It carries the turn's spec (the
+        # answer's, else the deck as it is on screen) with the code-owned Genie
+        # figures, and an edit's changes.
+        if htmlit and intent in ("build", "edit"):
+            spec_out = spec
+            if spec_out is None and htmlit_view is not None:
+                spec_out = htmlit_view
+            if spec_out is not None:
+                genie_figures = _code_owned_genie_figures(state, prior_spec)
+                if genie_figures:
+                    spec_out = _with_genie_figures(spec_out, genie_figures)
+                updates["deck_spec"] = spec_out
+            if intent == "edit":
+                planned = answer.out
+                updates["htmlit_changes"] = scoped(
+                    turn_id,
+                    {
+                        "target_positions": list(planned.target_positions or []),
+                        "operations": [
+                            op.model_dump(mode="json", exclude_none=True)
+                            for op in (planned.operations or [])
+                        ],
+                        "deck_changes": (
+                            planned.deck_changes.model_dump(mode="json", exclude_none=True)
+                            if planned.deck_changes is not None
+                            else None
+                        ),
+                    },
+                )
         _say_architect_message(
             state,
             message,
@@ -5274,8 +5391,8 @@ def architect_node(state: dict) -> Dict[str, Any]:
             metadata=_generated_images_reply_metadata(turn_generated, None),
         )
         if intent == "ask_data":
-            # GraphState declares no analyst channel and undeclared keys are
-            # silently dropped (§11), so the request travels in architect_message —
+            # GraphState declares no key for the analyst's request and undeclared
+            # keys are silently dropped (§11), so it travels in architect_message —
             # the same key the analyst answers through.
             updates["architect_message"] = "\n\n".join(
                 [message, "DATA REQUEST: " + out.data_request.model_dump_json()]
@@ -6416,6 +6533,7 @@ def data_analyst_node(state: dict) -> Dict[str, Any]:
             "architect_message": _ANALYST_ROUNDS_COMPLETE,
             "analyst_figures": scoped(turn_id, []),
             "analyst_rounds": scoped(turn_id, [{"answers": 0}]),
+            "analyst_synthesis": scoped(turn_id, []),
         }
 
     request = state.get("architect_message") or ""
@@ -6579,8 +6697,8 @@ def data_analyst_node(state: dict) -> Dict[str, Any]:
     # ``llm_response`` here would come back to the architect next turn as the
     # ARCHITECT's own words — and it would arrive twice on THIS turn, because the
     # analyst also hands the same text to the architect on ``architect_message``
-    # (GraphState declares no analyst channel, Ruling C-7), which is the field the
-    # architect answers from.  ``info`` is the shipped type for exactly this:
+    # (Ruling C-7; ``analyst_synthesis`` keeps a per-turn copy of the same text
+    # for html-it decks), which is the field the architect answers from.  ``info`` is the shipped type for exactly this:
     # durable and visible, deliberately outside ``_AI_TYPES``.
     _say(state, message, message_type="info", metadata={"agent": "data_analyst"})
     if genie is not None:
@@ -6594,6 +6712,7 @@ def data_analyst_node(state: dict) -> Dict[str, Any]:
         "analyst_figures": scoped(turn_id, [figure.model_dump() for figure in figures]),
         # The answer count numbers a later round's questions turn-wide.
         "analyst_rounds": scoped(turn_id, [{"answers": len(answers)}]),
+        "analyst_synthesis": scoped(turn_id, [architect_message]),
     }
     if gateway is not None:
         # Figures stay code-built from Genie rows alone; the Gateway tools' saved

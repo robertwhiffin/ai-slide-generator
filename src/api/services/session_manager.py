@@ -23,6 +23,7 @@ from src.api.schemas.agent_config import (
     sanitize_agent_config_for_persist,
 )
 from src.core.database import get_db_session
+from src.database.models import HtmlitDeck
 from src.database.models.generation_snapshot import GenerationSnapshot
 from src.database.models.profile_contributor import PermissionLevel
 from src.database.models.session import (
@@ -41,6 +42,7 @@ from src.domain.conversation_engine import (
 )
 from src.domain.finding import findings_from_record
 from src.domain.finding_copy import plain_finding_issue, plain_finding_message
+from src.services import htmlit_deck
 from src.services.conversation_pins import (
     get_conversation_graph_version,
     get_conversation_graph_versions,
@@ -1732,6 +1734,10 @@ class SessionManager:
             if deck_owner.slide_deck is None:
                 raise ValueError("Source session has no slide deck to duplicate")
 
+            # Fails closed: an unreadable kind raises HtmlitKindUnavailableError.
+            source_kind = htmlit_deck.session_kind(source_session_id, db=db)
+            htmlit_story = None
+
             if version_number is not None:
                 version = (
                     db.query(SlideDeckVersion)
@@ -1751,6 +1757,8 @@ class SessionManager:
                 deck_json = version.deck_json
                 verification_map = version.verification_map_json
                 deck_spec_json = version.deck_spec_json
+                if source_kind == "htmlit":
+                    htmlit_story = deck_dict.get(htmlit_deck.STORY_KEY)
             else:
                 source_deck = deck_owner.slide_deck
                 html_content = source_deck.html_content
@@ -1759,6 +1767,20 @@ class SessionManager:
                 deck_json = source_deck.deck_json
                 verification_map = source_deck.verification_map
                 deck_spec_json = source_deck.deck_spec_json
+                if source_kind == "htmlit":
+                    live = (
+                        db.query(HtmlitDeck)
+                        .filter(HtmlitDeck.session_id == deck_owner.id)
+                        .first()
+                    )
+                    if live is not None:
+                        htmlit_story = json.loads(live.story_json)
+
+            if htmlit_story is not None:
+                slide_count = htmlit_deck.topic_count(htmlit_story)
+                # The copy's story lives in htmlit_decks; its deck row carries no
+                # story-bearing blob (see restore_version).
+                deck_json = None
 
             base_title = deck_owner.title or "Untitled"
             if title and title.strip():
@@ -1812,6 +1834,19 @@ class SessionManager:
             )
             db.add(new_deck)
             db.flush()
+
+            if htmlit_story is not None:
+                now_dt = datetime.utcnow()
+                db.add(
+                    HtmlitDeck(
+                        session_id=new_session.id,
+                        story_json=json.dumps(htmlit_story),
+                        version=1,
+                        created_at=now_dt,
+                        updated_at=now_dt,
+                    )
+                )
+                db.flush()
 
             logger.info(
                 "Duplicated session",
@@ -2185,6 +2220,17 @@ class SessionManager:
                             )
                             .values(graph_release_id=None)
                         )
+                        # A Legacy deck never keeps the html-it row: strip the
+                        # owner's config and, for a contributor, its own.
+                        from src.services import htmlit_deck
+
+                        owner.agent_config = htmlit_deck.strip_for_legacy(
+                            owner.agent_config, DECK_MODE_LEGACY, db
+                        )
+                        if session is not owner:
+                            session.agent_config = htmlit_deck.strip_for_legacy(
+                                session.agent_config, DECK_MODE_LEGACY, db
+                            )
                     elif owner.graph_release_id is None:
                         owner.graph_release_id = lock_active_graph_release(db).release_id
                         db.flush()
@@ -3561,6 +3607,11 @@ class SessionManager:
         Raises:
             TurnFencedError: If the turn this save point belongs to was stopped
         """
+        # An html-it save point carries its story in deck_dict; count its topics.
+        story = deck_dict.get(htmlit_deck.STORY_KEY)
+        if story is not None:
+            deck_dict = {**deck_dict, "slide_count": htmlit_deck.topic_count(story)}
+
         with get_db_session() as db:
             fence_turn_write(db, request_id)
             session = self._get_session_or_raise(db, session_id)
@@ -3959,12 +4010,25 @@ class SessionManager:
                 deck = deck_owner.slide_deck
 
                 # --- deck-level columns ---
-                deck.deck_json = version.deck_json
+                # An html-it deck row never carries the story-bearing blob: its
+                # story lives in htmlit_decks, and save_story updates only the
+                # title and slide_count columns, so a blob here would go stale
+                # and the slides read (which prefers it) would serve it.
+                if htmlit_deck.STORY_KEY in deck_dict:
+                    deck.deck_json = None
+                else:
+                    deck.deck_json = version.deck_json
                 deck.verification_map = version.verification_map_json
                 deck.title = deck_dict.get("title")
-                deck.slide_count = len(deck_dict.get("slides", []))
+                deck.slide_count = deck_dict.get(
+                    "slide_count", len(deck_dict.get("slides", []))
+                )
                 deck.updated_at = datetime.utcnow()
                 deck.version = (getattr(deck, "version", None) or 0) + 1
+
+                # An html-it save point also puts its story back (a no-op
+                # when the save point carries none).
+                htmlit_deck.restore_from_save_point(db, deck_owner.id, deck_dict)
 
                 # C9 — spec copy-back.
                 # Use getattr for compatibility with mock objects in existing tests

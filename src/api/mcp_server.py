@@ -52,7 +52,7 @@ from src.core.settings_db import (
     get_default_slide_style_id,
     get_default_template_id,
 )
-from src.services import design_system_service
+from src.services import design_system_service, htmlit_deck
 from src.services.conversation_pins import ActiveGraphReleaseUnavailableError
 from src.services.generation_rollback import RESTORE_PENDING_MESSAGE, RollbackResult
 from src.services.identity_provider import resolve_display_name
@@ -60,6 +60,7 @@ from src.services.mcp_deck_preview import (
     MAX_PREVIEW_SLIDES,
     MCP_RESULT_BUDGET_BYTES,
     build_deck_preview,
+    build_htmlit_preview,
     ds_asset_ids_in,
 )
 from src.services.permission_service import get_permission_service
@@ -619,6 +620,9 @@ _LONGEST_PREVIEW_NOTE = (
 )
 # When building the preview fails, the reply still carries the links and this note.
 _PREVIEW_UNAVAILABLE_NOTE = "A preview is not available for this deck. Open the full deck in tellr."
+# An html-it preview that does not fit beside the JSON part (``build_deck_preview``'s own
+# too-large note, so the reply reads the same whichever kind of deck it is).
+_PREVIEW_TOO_LARGE_NOTE = "This deck is too large to preview here. Open the full deck in tellr."
 
 
 def _build_deck_reply(
@@ -653,6 +657,23 @@ def _build_deck_reply(
     title = session.get("title") or deck_dict.get("title")
     slide_count = len(deck_dict.get("slides") or [])
 
+    # The kind and the story are read outside the quiet fallback below: an unreadable kind
+    # fails closed (HtmlitKindUnavailableError), and a read error is not an answer.
+    htmlit_story: Optional[dict] = None
+    if htmlit_deck.session_kind(session_id) == "htmlit":
+        loaded = htmlit_deck.load(session_id)
+        if loaded is not None:
+            htmlit_story = loaded["story"]
+            slide_count = 0
+            try:
+                htmlit_html = htmlit_deck.render(htmlit_story, "deck.html")
+                slide_count = len(htmlit_deck.topics_from_deck(htmlit_html))
+            except Exception:
+                logger.exception(
+                    "MCP html-it deck render failed (session_id=%s)", session_id
+                )
+                htmlit_html = None
+
     def payload_with(preview: dict) -> dict:
         return {
             **head,
@@ -673,6 +694,44 @@ def _build_deck_reply(
         McpToolReply(payload_with(placeholder)).to_content()[0].text.encode("utf-8")
     )
     max_html_bytes = MCP_RESULT_BUDGET_BYTES - item1_bytes - 256
+
+    if htmlit_story is not None:
+        try:
+            if htmlit_html is None:
+                raise ValueError("html-it deck did not render")
+            preview = build_htmlit_preview(
+                htmlit_html, title=title, deck_url=head["deck_url"]
+            )
+            if len(preview.html.encode("utf-8")) > max_html_bytes:
+                # A long ``reply`` or title leaves no room: the whole result stays in budget.
+                return McpToolReply(
+                    payload_with(
+                        {
+                            "included": False,
+                            "slides_shown": 0,
+                            "slides_total": slide_count,
+                            "images_hidden": 0,
+                            "note": _PREVIEW_TOO_LARGE_NOTE,
+                        }
+                    )
+                )
+        except Exception:
+            logger.exception(
+                "MCP html-it deck preview failed; replying without it (session_id=%s)",
+                session_id,
+            )
+            return McpToolReply(
+                payload_with(
+                    {
+                        "included": False,
+                        "slides_shown": 0,
+                        "slides_total": slide_count,
+                        "images_hidden": 0,
+                        "note": _PREVIEW_UNAVAILABLE_NOTE,
+                    }
+                )
+            )
+        return McpToolReply(payload_with(preview.as_payload()), preview.html)
 
     try:
         substitute_deck_slide_numbers(deck_dict)
@@ -944,6 +1003,9 @@ async def _get_deck_status_impl(
                 deck_changed = result_metadata.get("architect_intent") in (
                     "build",
                     "edit",
+                ) and (
+                    not result_metadata.get("htmlit_deck")
+                    or result_metadata.get("htmlit_saved") is True
                 )
                 clarification_needed = not deck_changed
                 clarification = reply if clarification_needed else None
@@ -1007,6 +1069,8 @@ async def _get_deck_status_impl(
         raise
     except MCPAuthError as e:
         raise MCPToolError(f"Authentication failed: {e}") from e
+    except htmlit_deck.HtmlitKindUnavailableError as e:
+        raise MCPToolError(htmlit_deck.KIND_UNAVAILABLE_DETAIL) from e
     except Exception as e:
         logger.exception("MCP get_deck_status failed")
         raise MCPToolError(f"Internal error: {e}") from e
@@ -1224,6 +1288,8 @@ async def _get_deck_impl(request: Request, session_id: str) -> McpToolReply:
         raise
     except MCPAuthError as e:
         raise MCPToolError(f"Authentication failed: {e}") from e
+    except htmlit_deck.HtmlitKindUnavailableError as e:
+        raise MCPToolError(htmlit_deck.KIND_UNAVAILABLE_DETAIL) from e
     except Exception as e:
         logger.exception("MCP get_deck failed")
         raise MCPToolError(f"Internal error: {e}") from e

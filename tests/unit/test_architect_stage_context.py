@@ -531,6 +531,7 @@ def checkpointed(graph_env_threadsafe, monkeypatch):
     compiled = build_graph(checkpointer=saver)
     monkeypatch.setattr(builder_module, "_compiled_graph", compiled)
     monkeypatch.setattr(builder_module, "get_session_local", lambda: env.factory)
+    monkeypatch.setattr(builder_module, "load_deck_kind", lambda factory, sid: "slides")
     env.compiled = compiled
     return env
 

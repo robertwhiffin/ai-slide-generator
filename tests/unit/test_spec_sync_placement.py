@@ -195,6 +195,7 @@ _EXPECTED_TRIGGERS: Dict[str, bool] = {
     "POST /{index}/duplicate": True,  # slide added
     "DELETE /{index}": True,          # slide removed
     "PATCH /{index}/notes": False,  # speaker notes are not spec content
+    "PATCH /htmlit/lines": False,  # an html-it deck's Read aloud or notes line: no spec
     # Out of scope for this PR, ruled out here rather than only in prose:
     "PATCH /{index}/verification": False,   # completes a task a prior change began
     "POST /versions/create": False,         # a version save leaves the live deck alone
@@ -277,8 +278,9 @@ class TestEveryMutatingRouteIsPinned:
             "POST /{index}/duplicate",
             "PUT /reorder",
         ]
-        # Ten: the notes-only save (PATCH /{index}/notes) joined the nine.
-        assert len([k for k, v in found.items() if not v]) == 10
+        # Eleven: the notes-only save (PATCH /{index}/notes) joined the nine, then the html-it line save
+        # (PATCH /htmlit/lines).
+        assert len([k for k, v in found.items() if not v]) == 11
 
     def test_the_insert_route_exists_and_fires_the_trigger(self):
         """Replaces `test_no_insert_route_exists_yet`, which was its negative form.

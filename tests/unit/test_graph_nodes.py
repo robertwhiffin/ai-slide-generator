@@ -1880,7 +1880,12 @@ class TestDataAnalystNode:
         updates = data_analyst_node(graph_env.state(architect_message="DATA REQUEST: x"))
 
         # Genie One in agent mode: every run also writes its figures and a round marker.
-        assert list(updates) == ["architect_message", "analyst_figures", "analyst_rounds"]
+        assert list(updates) == [
+            "architect_message",
+            "analyst_figures",
+            "analyst_rounds",
+            "analyst_synthesis",
+        ]
         assert expected_fragment in updates["architect_message"]
 
     def test_the_request_reaches_the_skill(self, graph_env):
@@ -5063,14 +5068,17 @@ _EXPECTED_NODE_WRITES = {
         "gateway_usage", "gateway_images",
         # The architect's generate_image tool: the refs it made and what it spent.
         "generated_images", "image_tool_usage",
+        # html-it decks: an edit's changes, for the story writer.
+        "htmlit_changes",
         # Ask Tellr: the slides the builder edits from their stored HTML.
         "edit_instructions",
     },
     # Genie One in agent mode: code-built figures and the per-turn round marker;
     # AI Gateway MCP connections: the run's Gateway usage and saved images.
+    # html-it decks: the message each run hands the architect, kept per turn.
     "data_analyst_node": {
         "architect_message", "analyst_figures", "analyst_rounds",
-        "gateway_usage", "gateway_images",
+        "analyst_synthesis", "gateway_usage", "gateway_images",
     },
     "foreman_node": {"dispatched_at", "error_state", "foreman_wakes"},
     "builder_node": {"placeheld_positions", "slides"},
@@ -5619,6 +5627,7 @@ class TestInvokeGraphResolvesTheTrace:
         fake = _FakeCompiled()
         monkeypatch.setattr(graph_builder, "_compiled_graph", fake)
         monkeypatch.setattr(graph_builder, "get_session_local", lambda: object())
+        monkeypatch.setattr(graph_builder, "load_deck_kind", lambda factory, sid: "slides")
         yield fake
         set_event_emitter(None)
 

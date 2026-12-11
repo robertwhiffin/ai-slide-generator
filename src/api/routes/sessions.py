@@ -14,10 +14,12 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import HTMLResponse
 
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from src.api.middleware.security_headers import HTMLIT_DECK_MARKER
 from src.api.routes._authz import (
     _check_deck_permission_for_session,
     _require_conversation_creator,
@@ -41,6 +43,7 @@ from src.services.collaboration_history import (
     authorized_collaboration_root,
     get_collaboration_history,
 )
+from src.services import htmlit_deck
 from src.services.conversation_pins import (
     ActiveGraphReleaseUnavailableError,
     ConversationGraphReleaseIntegrityError,
@@ -82,6 +85,18 @@ def _drop_knitted_html(deck_dict: dict) -> None:
     Dropped before image substitution, so its placeholders are never resolved.
     """
     deck_dict.pop("html_content", None)
+
+
+def _ensure_slides_key(deck_dict: dict) -> None:
+    """Give a deck dict bound for the browser a ``slides`` list.
+
+    ``SessionManager.get_slide_deck`` answers a deck row with no stored slides
+    (an html-it deck, or a slides deck between its architecture turn and its
+    first slide) without a ``slides`` key, and tests pin that key set. The
+    browser's ``SlideDeck`` type makes ``slides`` non-optional, so the slides
+    read adds the empty list here.
+    """
+    deck_dict.setdefault("slides", [])
 
 
 def _substitute_deck_images(deck_dict: dict, session_id: str) -> None:
@@ -735,6 +750,8 @@ async def duplicate_session(
         ) from e
     except HTTPException:
         raise
+    except htmlit_deck.HtmlitKindUnavailableError:
+        raise
     except ValueError as e:
         logger.warning(f"Validation error in duplicate_session: {e}")
         raise HTTPException(status_code=400, detail=str(e))
@@ -1095,9 +1112,12 @@ async def get_session_slides(session_id: str):
 
         if deck:
             _drop_knitted_html(deck)
+            _ensure_slides_key(deck)
             await asyncio.to_thread(_substitute_deck_images, deck, session_id)
 
-        return {"session_id": session_id, "slide_deck": deck}
+        htmlit = await asyncio.to_thread(_htmlit_block, session_id)
+
+        return {"session_id": session_id, "slide_deck": deck, "htmlit": htmlit}
 
     except SessionNotFoundError:
         raise HTTPException(
@@ -1112,6 +1132,79 @@ async def get_session_slides(session_id: str):
             status_code=500,
             detail="Failed to get slides",
         ) from e
+
+
+def _htmlit_block(session_id: str) -> Optional[dict]:
+    """The slides read's ``htmlit`` block: the deck owner's stored story, or None.
+
+    Uses ``load_quietly``, so an html-it read error means "no html-it deck" and
+    never fails the slides read."""
+    loaded = htmlit_deck.load_quietly(session_id)
+    if not loaded:
+        return None
+    try:
+        story = loaded["story"]
+        return {
+            "version": loaded["version"],
+            "title": story.get("title"),
+            "mode": story.get("mode") or "demo",
+            "updated_at": loaded["updated_at"],
+            "kit_version": htmlit_deck.kit_version(),
+        }
+    except Exception:  # the kit version or a misshapen stored story
+        logger.warning(
+            "html-it deck block failed; showing the Tellr deck",
+            exc_info=True,
+            extra={"session_id": session_id},
+        )
+        return None
+
+
+#: Served in place of a file when html-it's builder rejects a stored story (a
+#: story an earlier kit wrote). Self-contained: no script, no link, no image.
+_FALLBACK_PAGE = (
+    "<!doctype html>\n"
+    '<html lang="en"><head><meta charset="utf-8"><title>Deck</title>'
+    "<style>body{font-family:system-ui,sans-serif;margin:48px;color:#1B3139;"
+    "background:#F9F7F4}p{font-size:16px;line-height:1.5}</style></head>"
+    "<body><p>This deck was made with an earlier html-it. "
+    "Send any message in the chat to rebuild it.</p></body></html>\n"
+)
+
+
+@router.get("/{session_id}/htmlit/{file_name}", response_class=HTMLResponse)
+async def get_htmlit_file(session_id: str, file_name: str):
+    """One built file of the session's html-it deck: the deck, its presenter, or its runbook.
+
+    The three share this folder path, so the deck opens its presenter by the
+    relative name html-it wrote into ``data-notes-url``. The response carries
+    ``HTMLIT_DECK_MARKER``, and ``SecurityHeadersMiddleware`` swaps in the
+    sandboxed html-it policy and drops the marker. An unknown name is refused
+    before any permission check or story read. A failed story read answers 503
+    (fail closed); a story the kit no longer builds gets ``_FALLBACK_PAGE``.
+    """
+    if file_name not in htmlit_deck.FILES:
+        raise HTTPException(status_code=404)
+    await asyncio.to_thread(
+        _check_deck_permission_for_session, session_id, PermissionLevel.CAN_VIEW
+    )
+    try:
+        loaded = await asyncio.to_thread(htmlit_deck.load, session_id)
+    except Exception as exc:  # fail closed: the app's handler answers 503
+        raise htmlit_deck.HtmlitKindUnavailableError(str(exc)) from exc
+    if loaded is None:
+        raise HTTPException(status_code=404)
+    marker = "deck" if file_name == "deck.html" else "page"
+    try:
+        body = await asyncio.to_thread(htmlit_deck.render, loaded["story"], file_name)
+    except ValueError:
+        logger.warning(
+            "html-it could not build the stored story; serving the fallback page",
+            exc_info=True,
+            extra={"session_id": session_id, "file_name": file_name},
+        )
+        body = _FALLBACK_PAGE
+    return HTMLResponse(body, headers={HTMLIT_DECK_MARKER: marker, "Cache-Control": "no-store"})
 
 
 # F-CR-16 (SDR-4437): the POST /cleanup endpoint was removed — it had no

@@ -428,6 +428,53 @@ describe('which stop applies (the spec table)', () => {
     expect(stopNeedsConfirmation(at('checking_slides'))).toBe(false);
     expect(stopNeedsConfirmation(at('building'))).toBe(true);
     expect(stopNeedsConfirmation(at('reviewing_deck'))).toBe(true);
+    // Task 15: the html-it story writer's phases ask first too.
+    expect(stopNeedsConfirmation(at('writing_story'))).toBe(true);
+    expect(stopNeedsConfirmation(at('building_deck'))).toBe(true);
+  });
+
+  // Task 15 (binding ruling 7): an html-it deck being written asks before stopping, with its own
+  // message (ChatPanel passes `turnProgress?.phase` as stopDialogMessage's third argument).
+  // SABOTAGE: an html-it phase left instant -> cancelChat called, no dialog, RED; the phase not passed
+  // to stopDialogMessage -> the slides message shows, RED.
+  describe('test_stop_while_html_it_deck_is_written_asks_first', () => {
+    const HTMLIT_DIALOG =
+      'Your deck is being written. If you stop now, the deck goes back to how it was before you sent this message.';
+    it.each<[TurnPhase]>([['writing_story'], ['building_deck']])(
+      '%s: the confirmation with the html-it message, Keep generating focused, nothing stopped yet',
+      async (phase) => {
+        const turn = await runningTurn(progressEvent(phase));
+
+        await clickStop();
+
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByText(DIALOG_TITLE)).toBeInTheDocument();
+        expect(within(dialog).getByText(HTMLIT_DIALOG)).toBeInTheDocument();
+        expect(within(dialog).queryByText(/Your slides are being built/)).toBeNull();
+        const keep = within(dialog).getByRole('button', { name: KEEP });
+        await waitFor(() => expect(keep).toHaveFocus());
+        expect(within(dialog).getByRole('button', { name: DISCARD })).toBeInTheDocument();
+
+        await settle();
+        expect(h.cancelChat).not.toHaveBeenCalled();
+        expect(turn.cancel).not.toHaveBeenCalled();
+        expect(progressPlaceholder()).not.toBeNull();
+      },
+    );
+
+    it('writing_story: Stop and discard then cancels and rolls back, as for slides', async () => {
+      const turn = await runningTurn(progressEvent('writing_story'));
+      await clickStop();
+      const dialog = screen.getByRole('dialog');
+
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: DISCARD })); });
+
+      expect(queryDialog()).toBeNull();
+      expect(h.cancelChat).toHaveBeenCalledTimes(1);
+      expect(h.cancelChat).toHaveBeenCalledWith('req-1');
+      await expectRolledBack(turn);
+      expect(screen.getByText(CANCELLED)).toBeInTheDocument();
+    });
   });
 
   describe('test_stop_during_planning_is_instant', () => {
@@ -1333,6 +1380,21 @@ describe("final review: a rolled-back failure shows the server's reason (F3)", (
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss notice' })); });
     expect(screen.queryByText(FAILED)).toBeNull();
     expect(screen.queryByText('Genie space access denied (403)')).toBeNull();
+  });
+
+  it("test_failure_rolled_back_shows_html_it_s_builder_errors_as_detail", async () => {
+    const message = "html-it's builder reported: build: the story is missing topics";
+    const turn = await runningTurn(building());
+
+    await fail(turn, new ChatTurnError(message, 'rolled_back'));
+
+    await waitFor(() => expect(screen.getByText(FAILED)).toBeInTheDocument());
+    const detail = screen.getByText(message);
+    expect(screen.getByRole('status')).toContainElement(detail);
+    expect(errorShown()).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dismiss notice' })); });
+    expect(screen.queryByText(FAILED)).toBeNull();
+    expect(screen.queryByText(message)).toBeNull();
   });
 
   it.each<[string, string]>([

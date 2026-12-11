@@ -74,11 +74,27 @@ def _seed_library(env):
         db.close()
 
 
+def _without_htmlit(env, library):
+    """Leave out the built-in html-it row the startup seed adds (created_by
+    "system:htmlit"); these tests are about user-uploaded design systems."""
+    db = env.factory()
+    try:
+        htmlit_ids = {
+            row.id
+            for row in db.query(DesignSystem.id).filter(
+                DesignSystem.created_by == "system:htmlit"
+            )
+        }
+    finally:
+        db.close()
+    return [entry for entry in library if entry["design_system_id"] not in htmlit_ids]
+
+
 def test_the_library_lists_live_systems_with_their_templates(graph_env):
     env = graph_env
     ids = _seed_library(env)
 
-    library = _design_system_library()
+    library = _without_htmlit(env, _design_system_library())
 
     by_id = {entry["design_system_id"]: entry for entry in library}
     assert sorted(by_id) == sorted([ids["acme"], ids["beta"]]), library
@@ -98,7 +114,7 @@ def test_the_library_lists_live_systems_with_their_templates(graph_env):
 def test_the_library_is_absent_when_there_are_no_design_systems(graph_env):
     """The paired direction. Without this, a test that asserts "Acme is listed"
     would also pass against a hard-coded catalog."""
-    assert _design_system_library() == []
+    assert _without_htmlit(graph_env, _design_system_library()) == []
 
 
 def test_the_architect_payload_carries_the_library_and_no_compiled_bytes(graph_env):

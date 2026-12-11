@@ -45,6 +45,7 @@ from src.api.routes._authz import (
     _check_deck_permission_for_session,
     _require_slide_permission,
 )
+from src.api.routes._htmlit_guard import refuse_if_htmlit
 from src.api.routes.sessions import CONVERSATION_BUSY_DETAIL
 from src.api.services.chat_service import ArcReviewInFlightError, get_chat_service
 from src.api.services.session_manager import (
@@ -59,6 +60,7 @@ from src.core.database import get_db
 from src.core.permission_context import get_permission_context  # noqa: F401 — patched by integration-test fixtures
 from src.core.user_context import get_current_user  # noqa: F401 — patched by integration-test fixtures
 from src.database.models.profile_contributor import PermissionLevel
+from src.services import htmlit_deck
 from src.services.spec_sync import mark_dirty
 
 logger = logging.getLogger(__name__)
@@ -212,6 +214,7 @@ async def insert_slide(request: InsertSlideRequest, db: Session = Depends(get_db
             error
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
 
     session_manager = get_session_manager()
 
@@ -292,6 +295,7 @@ async def reorder_slides(request: ReorderRequest, db: Session = Depends(get_db))
         HTTPException: 403 if no permission, 400 for validation errors, 409 if session busy, 500 on error
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
     
     session_manager = get_session_manager()
 
@@ -363,6 +367,7 @@ async def update_slide(index: int, request: UpdateSlideRequest, db: Session = De
         HTTPException: 403 if no permission, 400 for validation errors, 409 if session busy, 500 on error
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
     session_manager = get_session_manager()
 
     try:
@@ -415,6 +420,51 @@ async def update_slide(index: int, request: UpdateSlideRequest, db: Session = De
         )
 
 
+class HtmlitLineRequest(BaseModel):
+    """One of a person's own lines on an html-it deck: a Read aloud line or a topic's notes, as plain text.
+
+    ``id`` is ``<slide id>/<n>``, ``/settled``, ``/whole`` or ``/notes``; ``""`` deletes the line, so the deck
+    reads the model's again."""
+
+    session_id: str
+    id: str = Field(max_length=100)
+    text: str = Field(max_length=htmlit_deck.LINE_MAX)
+    expected_version: Optional[int] = None
+
+
+@router.patch("/htmlit/lines")
+async def save_htmlit_line(request: HtmlitLineRequest):
+    """Save one line of an html-it deck's presenter script or notes, with no model call (Option B).
+
+    It lives beside ``update_slide_notes``, which it mirrors (PR #395's notes save): CAN_EDIT, the editing lock (423), the session lock (409 while busy), a stale
+    ``expected_version`` (409), and no save point. A slides deck, or a deck with no story, is a 409. Answers
+    ``{id, text, version}``; ``version`` is the story's new version.
+    """
+    session_id = request.session_id
+    await asyncio.to_thread(_check_deck_permission_for_session, session_id, PermissionLevel.CAN_EDIT)
+    if await asyncio.to_thread(htmlit_deck.session_kind, session_id) != htmlit_deck.DECK_KIND:
+        raise HTTPException(status_code=409, detail="This is not an html-it deck.")
+    session_manager = get_session_manager()
+    try:
+        await run_in_thread_with_context(session_manager.require_editing_lock, session_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=423, detail=str(e))
+    if not await asyncio.to_thread(session_manager.acquire_session_lock, session_id):
+        raise HTTPException(status_code=409, detail="Session is currently processing another request. Please wait.")
+    try:
+        return await run_in_thread_with_context(
+            htmlit_deck.save_line, session_id, request.id, request.text, expected_version=request.expected_version
+        )
+    except VersionConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except htmlit_deck.HtmlitStoryNotBuiltError as e:
+        raise HTTPException(status_code=409, detail="; ".join(e.errors))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        await asyncio.to_thread(session_manager.release_session_lock, session_id)
+
+
 @router.patch("/{index}/notes")
 async def update_slide_notes(index: int, request: UpdateSlideNotesRequest, db: Session = Depends(get_db)):
     """Save a slide's speaker notes alone (no HTML change, no spec-dirty mark).
@@ -422,6 +472,7 @@ async def update_slide_notes(index: int, request: UpdateSlideNotesRequest, db: S
     Requires CAN_EDIT permission. Uses session locking like ``update_slide``.
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
     session_manager = get_session_manager()
 
     try:
@@ -491,6 +542,7 @@ async def duplicate_slide(index: int, request: SlideActionRequest, db: Session =
         HTTPException: 403 if no permission, 400 for validation errors, 409 if session busy, 500 on error
     """
     _require_slide_permission(request.session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
     
     session_manager = get_session_manager()
 
@@ -567,6 +619,7 @@ async def delete_slide(
         HTTPException: 403 if no permission, 400 for validation errors, 409 if session busy or version conflict, 500 on error
     """
     _require_slide_permission(session_id, db, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, session_id)
     
     session_manager = get_session_manager()
 
@@ -644,6 +697,7 @@ async def update_slide_verification(index: int, request: UpdateVerificationReque
     """
     # SDR-4437 HIGH-1: version/verification writes require CAN_EDIT.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
 
     from src.utils.slide_hash import compute_slide_hash
 
@@ -758,13 +812,31 @@ async def create_version(request: CreateVersionRequest):
     # SDR-4437 HIGH-1: version/verification writes require CAN_EDIT.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_EDIT)
 
+    # Outside the try: a failed lookup raises HtmlitKindUnavailableError, which
+    # the app's handler answers with 503 (the except below would make it a 500).
+    # Both reads block on the database, so they run off the event loop as the
+    # other html-it guard calls do.
+    kind = await asyncio.to_thread(htmlit_deck.session_kind, request.session_id)
+
     try:
-        chat_service = get_chat_service()
-        version_info = await asyncio.to_thread(
-            chat_service.create_save_point,
-            request.session_id,
-            request.description,
-        )
+        if kind == "htmlit":
+            loaded = await asyncio.to_thread(htmlit_deck.load, request.session_id)
+            if loaded is None:
+                raise ValueError("No html-it story available to save")
+            version_info = await asyncio.to_thread(
+                get_session_manager().create_version,
+                session_id=request.session_id,
+                description=request.description,
+                deck_dict=htmlit_deck.save_point_snapshot(loaded["story"]),
+                verification_map={},
+            )
+        else:
+            chat_service = get_chat_service()
+            version_info = await asyncio.to_thread(
+                chat_service.create_save_point,
+                request.session_id,
+                request.description,
+            )
 
         logger.info(
             "Created save point via API",
@@ -807,6 +879,7 @@ async def update_version_verification(
     """
     # SDR-4437 HIGH-1: version/verification writes require CAN_EDIT.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
 
     try:
         session_manager = get_session_manager()
@@ -855,6 +928,7 @@ async def sync_latest_version_verification(request: SyncVerificationRequest):
     """
     # SDR-4437 HIGH-1: version/verification writes require CAN_EDIT.
     _check_deck_permission_for_session(request.session_id, PermissionLevel.CAN_EDIT)
+    await asyncio.to_thread(refuse_if_htmlit, request.session_id)
 
     try:
         session_manager = get_session_manager()

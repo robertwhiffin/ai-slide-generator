@@ -20,6 +20,7 @@ import {
   parseTurnProgress,
 } from './turnProgress';
 import type { TurnPhase, TurnProgress } from '../types/turnProgress';
+import { TURN_PHASES } from '../types/turnProgress';
 
 const ELLIPSIS = '…';
 
@@ -328,5 +329,33 @@ describe('parseTurnProgress: only a well-formed snapshot is ever rendered', () =
 
   it.each(REJECTED)('rejects %s', (_name, value) => {
     expect(parseTurnProgress(value)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 15 (html-it decks): the story writer's two phases. Task 8 landed them (ruling R5), and no
+// test pinned the two labels until now (Task 8 addendum), so these pin rather than go red.
+// SABOTAGE: rename either label, drop the ellipsis, or reorder/drop either phase -> RED here.
+// ---------------------------------------------------------------------------
+
+describe('Task 15: the html-it story phases', () => {
+  it('TURN_PHASES ends with writing_story, building_deck (after every existing phase)', () => {
+    expect(TURN_PHASES.slice(-2)).toEqual(['writing_story', 'building_deck']);
+    expect(TURN_PHASES.slice(0, -2)).toEqual(['planning', 'gathering_data', 'checking_slides', 'building', 'reviewing_deck']);
+  });
+
+  it('writing_story reads "Writing the story…"', () => {
+    expect(label(snapshot('writing_story'))).toBe(`Writing the story${ELLIPSIS}`);
+    expect(label(snapshot('writing_story'))).toBe('Writing the story…');
+  });
+
+  it('building_deck reads "Building the deck…", whatever the slide lists say', () => {
+    expect(label(snapshot('building_deck'))).toBe(`Building the deck${ELLIPSIS}`);
+    expect(label(snapshot('building_deck', 3, { done: [0], building: [1] }))).toBe('Building the deck…');
+  });
+
+  it.each(['writing_story', 'building_deck'])('accepts phase %s with no slides yet (total 0, every list empty)', (phase) => {
+    const start = { seq: 1, phase, slides: { total: 0, building: [], reviewing: [], fixing: [], done: [] } };
+    expect(parseTurnProgress(start)).toEqual(start);
   });
 });

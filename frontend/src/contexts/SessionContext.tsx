@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
-import { api, ApiError, type CollaborationHistory, type DeckMode } from '../services/api';
+import { api, ApiError, type CollaborationHistory, type DeckMode, type HtmlitDeckInfo } from '../services/api';
 import type { SlideDeck } from '../types/slide';
 
 function generateLocalSessionId(): string {
@@ -9,6 +9,8 @@ function generateLocalSessionId(): string {
 interface SessionRestoreResult {
   slideDeck: SlideDeck | null;
   rawHtml: string | null;
+  /** The slides read's html-it block; null when no slides read was made or it has none. */
+  htmlit: HtmlitDeckInfo | null;
 }
 
 /** Optional session info to avoid duplicate getSession when caller already has it */
@@ -183,9 +185,11 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         // Get slide deck if it has one
         let slideDeck: SlideDeck | null = null;
         let rawHtml: string | null = null;
+        let htmlit: HtmlitDeckInfo | null = null;
         if (sessionInfo.has_slide_deck) {
           const result = await api.getSlides(newSessionId);
           slideDeck = result.slide_deck;
+          htmlit = result.htmlit ?? null;
           // Extract raw HTML from the slide deck (stored as html_content in DB)
           rawHtml = slideDeck?.html_content || null;
         }
@@ -237,7 +241,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
           });
         }
 
-        return { slideDeck, rawHtml };
+        return { slideDeck, rawHtml, htmlit };
       } catch (err) {
         // Let 404 (session not found) and 403 (access revoked) propagate to caller
         if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
@@ -246,7 +250,7 @@ export const SessionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         console.error('Failed to switch session:', err);
         setError('Failed to restore session. Starting new session.');
         createNewSession();
-        return { slideDeck: null, rawHtml: null };
+        return { slideDeck: null, rawHtml: null, htmlit: null };
       } finally {
         setIsInitializing(false);
       }
