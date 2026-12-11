@@ -13,6 +13,8 @@ The browser behaviour is in test_htmlit_host_toolbar_browser.py.
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import json
 import pathlib
 import re
 import shutil
@@ -28,6 +30,7 @@ KIT = htmlit_deck.KIT
 DECK = "examples/demo-package/DEMO_DECK.html"
 PRESENTER = "template-present-notes.html"
 READING_DOC = "template-reading-doc.html"
+BUILDER = "build_demo_deck.py"
 
 
 class _NotWritten:
@@ -75,6 +78,9 @@ edit_state = _patch_module("edit_state")
 # The talk track prints readable in dark theme (Task 14, Morgan 2026-12-11): html-it's reading doc flips to its light
 # theme on beforeprint, puts the reader's theme back on afterprint, and prints html and body white.
 reading_doc_print = _patch_module("reading_doc_print")
+# Every Databricks name on the platform topic links to its own docs page (Task 13, Morgan 2026-12-11): html-it's
+# builder renders each quiet-row name as its own link from a module-level NAME_DOCS, which Tellr fills from its registry.
+platform_docs = _patch_module("platform_docs")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -90,11 +96,12 @@ PATCHES = [
     pytest.param(box_layout, DECK, id="box_layout"),
     pytest.param(edit_state, DECK, id="edit_state"),
     pytest.param(reading_doc_print, READING_DOC, id="reading_doc_print"),
+    pytest.param(platform_docs, BUILDER, id="platform_docs"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
          single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout, edit_state,
-         reading_doc_print)
+         reading_doc_print, platform_docs)
 
 
 def _upstream(rel: str) -> str:
@@ -111,8 +118,8 @@ def _upstream(rel: str) -> str:
 
 @pytest.fixture
 def kit_copy(tmp_path):
-    """A kit folder holding html-it 0.5.3's own deck, presenter and reading doc."""
-    for rel in (DECK, PRESENTER, READING_DOC):
+    """A kit folder holding html-it 0.5.3's own deck, presenter, reading doc and deck builder."""
+    for rel in (DECK, PRESENTER, READING_DOC, BUILDER):
         dest = tmp_path / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(_upstream(rel), encoding="utf-8")
@@ -120,7 +127,7 @@ def kit_copy(tmp_path):
 
 
 def test_upstream_text_differs_from_the_vendored_text_only_by_the_patches():
-    for rel in (DECK, PRESENTER, READING_DOC):
+    for rel in (DECK, PRESENTER, READING_DOC, BUILDER):
         upstream = _upstream(rel)
         vendored = (KIT / rel).read_text(encoding="utf-8")
         assert upstream != vendored
@@ -132,7 +139,7 @@ def test_upstream_text_differs_from_the_vendored_text_only_by_the_patches():
 def test_applying_every_patch_in_order_rebuilds_the_vendored_files(kit_copy):
     for mod in ORDER:
         assert all(status == "patched" for _, status in mod.patch(kit_copy))
-    for rel in (DECK, PRESENTER, READING_DOC):
+    for rel in (DECK, PRESENTER, READING_DOC, BUILDER):
         assert (kit_copy / rel).read_bytes() == (KIT / rel).read_bytes()
 
 
@@ -974,13 +981,13 @@ def test_every_inline_script_of_the_patched_runbook_parses(which_story, example_
         assert out.returncode == 0, f"runbook script {i}: {out.stderr}"
 
 
-def test_the_sync_runs_exactly_the_patches_in_order_with_reading_doc_print_last():
+def test_the_sync_runs_exactly_the_patches_in_order_with_platform_docs_last():
     sync = (REPO / "scripts/sync_html_it_kit.sh").read_text(encoding="utf-8")
     m = re.search(r"^PATCHES=\(([^)]*)\)$", sync, re.M)
     assert m, "one PATCHES=(...) line"
     listed = m.group(1).split()
     assert listed == [mod.__name__.rsplit(".", 1)[-1] + ".py" for mod in ORDER]
-    assert listed[-1] == "reading_doc_print.py" and len(listed) == 13
+    assert listed[-2:] == ["reading_doc_print.py", "platform_docs.py"] and len(listed) == 14
 
 
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
@@ -1090,7 +1097,8 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
     assert (sync.index("presenter_line_edit.py") < sync.index("single_file_presenter.py")
             < sync.index("single_file_present_open.py") < sync.index("host_nav.py")
             < sync.index("builds_toggle.py") < sync.index("presenter_builds.py") < sync.index("text_edit.py")
-            < sync.index("box_layout.py") < sync.index("edit_state.py") < sync.index("reading_doc_print.py"))
+            < sync.index("box_layout.py") < sync.index("edit_state.py") < sync.index("reading_doc_print.py")
+            < sync.index("platform_docs.py"))
 
 
 def test_the_patches_readme_has_a_row_for_every_patch():
@@ -1105,6 +1113,14 @@ def test_provenance_names_the_patches():
     assert "scripts/html_it_kit_patches/" in text
     for mod in ORDER:
         assert mod.__name__.rsplit(".", 1)[-1] + ".py" in text
+    # The sentence naming the files the patches change names all four, the deck builder included (Task 13).
+    changed = text[text.index("), which"):text.index("The checksums below")]
+    for rel in (DECK, PRESENTER, READING_DOC, BUILDER):
+        assert f"`{rel}`" in changed, rel
+    sync = (REPO / "scripts/sync_html_it_kit.sh").read_text(encoding="utf-8")
+    [line] = [ln for ln in sync.splitlines() if ln.lstrip().startswith('echo "change ')]
+    for rel in (DECK, PRESENTER, READING_DOC, BUILDER):
+        assert f"\\`{rel}\\`" in line, rel
 
 
 def test_the_sync_reproduces_the_vendored_kit_from_html_it_053(tmp_path):
@@ -1121,5 +1137,117 @@ def test_the_sync_reproduces_the_vendored_kit_from_html_it_053(tmp_path):
     shutil.copytree(REPO / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
     out = subprocess.run(["bash", str(root / "scripts/sync_html_it_kit.sh"), str(src)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
-    for rel in (DECK, PRESENTER, READING_DOC):
+    for rel in (DECK, PRESENTER, READING_DOC, BUILDER):
         assert (root / "src/vendor/html_it" / rel).read_bytes() == (KIT / rel).read_bytes(), rel
+
+
+# --- platform_docs.py (Task 13): every quiet-row name on the platform topic links to its own page -------------------
+
+QUIET_NAMES = ("Delta Lake", "Apache Iceberg", "Lakeflow", "Lakehouse", "Lakebase", "Unity Catalog",
+               "Genie Ontology", "Genie", "AI/BI dashboards", "Agent Bricks", "Databricks Apps")
+STORY_FIXTURES = pathlib.Path(__file__).parent / "fixtures/htmlit_stories"
+
+
+def _builder_module(source: str, root: pathlib.Path, name: str):
+    """html-it's deck builder loaded from *source*, in a scratch copy of the vendored kit (its shell and pack)."""
+    kit_dir = root / name
+    shutil.copytree(KIT, kit_dir, ignore=shutil.ignore_patterns("__pycache__"))
+    (kit_dir / BUILDER).write_text(source, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(f"tellr_task13_{name}_build_demo_deck", kit_dir / BUILDER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _section(deck_html: str, sid: str) -> str:
+    for m in re.finditer(r"<section\b([^>]*)>(.*?)</section>", deck_html, re.S):
+        if f'data-slide-id="{sid}"' in m.group(1):
+            return m.group(0)
+    raise AssertionError(f"no {sid} topic")
+
+
+def _story_fixture(name: str) -> dict:
+    return htmlit_deck.with_product_docs(json.loads((STORY_FIXTURES / name).read_text(encoding="utf-8")))
+
+
+def test_platform_docs_is_one_pair_on_html_it_s_platform_rows():
+    assert platform_docs.TARGET == BUILDER
+    old, new, marker = platform_docs.OLD, platform_docs.NEW, platform_docs.MARKER
+    assert isinstance(old, str) and isinstance(new, str) and isinstance(marker, str), "one OLD/NEW pair"
+    assert "(" in old, "test_a_missing_anchor_fails_and_changes_nothing breaks the anchor at its first ("
+    upstream = _upstream(BUILDER)
+    assert upstream.count(old) == 1, "anchors on html-it's own text, once"
+    assert new.count(marker) == 1 and marker not in old and marker not in upstream
+    vendored = (KIT / BUILDER).read_text(encoding="utf-8")
+    assert vendored.count(new) == 1
+    assert re.search(r"^NAME_DOCS = \{\}", vendored, re.M), "a module-level NAME_DOCS, empty in html-it's own builder"
+    compile(vendored, BUILDER, "exec")  # the patched builder is valid Python
+
+
+def test_the_vendored_builder_still_carries_html_it_s_own_quiet_row_text():
+    deck_mod = htmlit_deck.kit()["deck"]
+    assert deck_mod.LAYER_SHORT == {
+        "Open infrastructure": "Delta Lake and Apache Iceberg",
+        "Agentic data": "Lakeflow · Lakehouse · Lakebase",
+        "Unified governance": "Unity Catalog",
+        "Enterprise context": "Genie Ontology",
+        "Agentic work": "Genie · AI/BI dashboards",
+        "Agentic development": "Agent Bricks",
+        "Agentic apps": "Databricks Apps",
+    }
+
+
+@pytest.mark.parametrize("fixture", ["governance_pov.json", "pov_example.json", "demo_example.json"])
+def test_with_name_docs_empty_the_patched_builder_builds_html_it_s_own_deck(fixture, tmp_path):
+    """A standalone html-it build (NAME_DOCS empty) is byte for byte the unpatched kit's output for the same story."""
+    vendored = (KIT / BUILDER).read_text(encoding="utf-8")
+    assert vendored.count(platform_docs.MARKER) == 1, "platform_docs.py is applied to the vendored builder"
+    patched = _builder_module(vendored, tmp_path, "patched")
+    upstream = _builder_module(_upstream(BUILDER), tmp_path, "upstream")
+    assert patched.NAME_DOCS == {}
+    story = _story_fixture(fixture)
+    assert patched.build(copy_story(story), htmlit_deck.PRESENTER_NAME) == upstream.build(
+        copy_story(story), htmlit_deck.PRESENTER_NAME)
+
+
+def copy_story(story: dict) -> dict:
+    return json.loads(json.dumps(story))
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_with_name_docs_filled_only_the_quiet_rows_gain_links_for_the_deck_s_cloud(cloud, tmp_path):
+    vendored = (KIT / BUILDER).read_text(encoding="utf-8")
+    assert vendored.count(platform_docs.MARKER) == 1, "platform_docs.py is applied to the vendored builder"
+    patched = _builder_module(vendored, tmp_path, "patched")
+    upstream = _builder_module(_upstream(BUILDER), tmp_path, "upstream")
+    fake = {c: {n: f"https://example.com/{c}/{i}" for i, n in enumerate(QUIET_NAMES)} for c in ("aws", "azure")}
+    patched.NAME_DOCS = fake
+    story = _story_fixture("governance_pov.json")
+    if cloud == "azure":
+        story["deck"]["docs_cloud"] = "azure"
+    got = patched.build(copy_story(story), htmlit_deck.PRESENTER_NAME)
+    want = upstream.build(copy_story(story), htmlit_deck.PRESENTER_NAME)
+    # Outside the platform topic nothing changes.
+    assert got.replace(_section(got, "platform"), "") == want.replace(_section(want, "platform"), "")
+    mine, theirs = _section(got, "platform"), _section(want, "platform")
+    strip = lambda s: re.sub(r"<[^>]+>", "", s)  # noqa: E731
+    assert strip(mine) == strip(theirs), "the visible text stays html-it's own, character for character"
+    for i, name in enumerate(QUIET_NAMES):
+        if name == "Unity Catalog":
+            continue  # its row is used in this deck: the product's own link
+        url = fake[cloud][name]
+        shown = ("artificial intelligence and business intelligence (AI/BI) dashboards"
+                 if name == "AI/BI dashboards" else name)
+        assert mine.count(f'<a href="{url}" target="_blank" rel="noopener">{shown}</a>') == 1, (name, url)
+    other = "azure" if cloud == "aws" else "aws"
+    assert "https://example.com/" + other not in mine
+
+
+def test_the_built_deck_carries_no_platform_docs_marker(tmp_path):
+    """The marker is in the builder's source, not in any deck it writes."""
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(_story_fixture("governance_pov.json"), "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert platform_docs.MARKER not in deck
