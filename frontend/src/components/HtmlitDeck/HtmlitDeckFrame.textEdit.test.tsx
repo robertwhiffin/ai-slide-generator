@@ -2,13 +2,17 @@
  * Typing on html-it slides (Task 8, the way #402 types on Tellr slides): the frame's half.
  *
  * Contract (task-8-constraints.md "Frontend", with PLAN-CORRECTIONS Addendum (Task 2b): typing works only with builds
- * off):
+ * off, and Task 12b (task-12b-constraints.md items 4-11): typing needs the person's Edit toggle on):
  *   - Props `textEditable?: boolean` (default false) and `onNotice?: (message, kind: 'error' | 'success') => void`.
  *     The frame never calls `useToast`, so it renders bare.
- *   - `editOn = textEditable && !deck.builds`. After the deck's first `htmlit:host-state` (from the frame's own window),
- *     and on every later change of `editOn`, the frame posts `{type:'htmlit:host-cmd', cmd:'text-edit', value: editOn}`
- *     to the frame's window with target '*', only when it differs from what it last sent. A new frame (a new
- *     `frameVersion`) starts as "sent false, no state seen". With `textEditable` false nothing is ever posted.
+ *   - Task 12b replaces Task 8's `editOn = textEditable && !deck.builds` with `editOn = textEditable && editWant &&
+ *     !deck.builds`, where `editWant` is the Edit button (off at mount and on every new frame version). After the
+ *     deck's first `htmlit:host-state` (from the frame's own window), and on every later change of `editOn`, the frame
+ *     posts `{type:'htmlit:host-cmd', cmd:'edit', value: editOn}` (one switch for typing and boxes; never `text-edit`
+ *     or `layout-edit`) to the frame's window with target '*', only when it differs from what it last sent. A new
+ *     frame starts as "sent false, no state seen, Edit off". With `textEditable` false nothing is ever posted. Builds
+ *     turning on, Present opening and a chat turn turn Edit off, and it stays off until pressed again. The rest of the
+ *     Edit toggle is pinned in HtmlitDeckFrame.editToggle.test.tsx.
  *   - `htmlit:typing` (own window, `version: 1`, boolean `on`) sets typing. While typing, a version from elsewhere does
  *     not reload the frame; typing off reloads it once to the latest version if that version is not its own.
  *   - `htmlit:text-edit` (own window, `version: 1`, `id`, `old`, `before`, `text` all strings, `text` at most 2000):
@@ -24,9 +28,9 @@
  * messages are dispatched on `window` with the frame's `contentWindow` as their source, as the other frame tests do.
  *
  * SABOTAGE (for the reviewer):
- *   - post text-edit on every host-state                    -> "only on change" RED (and the existing exact counts).
- *   - post `textEditable` alone, not `&& !deck.builds`       -> "builds on posts text-edit false" RED.
- *   - keep sentEdit across a new frame                       -> "a new frame ... gets text-edit true again" RED.
+ *   - post edit on every host-state                          -> "only on change" RED (and the existing exact counts).
+ *   - post `textEditable && editWant` alone, not `&& !deck.builds` -> "builds on posts edit false" RED.
+ *   - keep sentEdit or Edit across a new frame               -> "a new frame starts with Edit off" RED.
  *   - reload while typing                                    -> "a version from elsewhere waits" RED.
  *   - no `{cmd:'text'}` on 409/423                           -> "puts the slide back" RED.
  *   - accept a 2001-character text or another window's edit  -> the ignored-messages table RED.
@@ -49,6 +53,9 @@ const HIDE = { type: 'htmlit:host-cmd', cmd: 'toolbar', value: false };
 const textEdit = (value: boolean) => ({ type: 'htmlit:host-cmd', cmd: 'text-edit', value });
 // Task 9: the frame sends layout-edit with the same value right after every text-edit (task-9-constraints.md).
 const layoutEdit = (value: boolean) => ({ type: 'htmlit:host-cmd', cmd: 'layout-edit', value });
+// Task 12b: the frame sends one switch for typing and boxes, `edit`, and only once the person presses Edit.
+const edit = (value: boolean) => ({ type: 'htmlit:host-cmd', cmd: 'edit', value });
+const builds = (value: boolean) => ({ type: 'htmlit:host-cmd', cmd: 'builds', value });
 const EDIT = {
   type: 'htmlit:text-edit', version: 1, id: 'title/0.1.0', old: 'to a plan', before: 'to a plan, soon',
   text: 'to a plan, today',
@@ -96,6 +103,15 @@ function textEditPosts(post: ReturnType<typeof vi.spyOn>) {
   return post.mock.calls.filter((c) => (c[0] as { cmd?: string } | undefined)?.cmd === 'text-edit');
 }
 
+function editPosts(post: ReturnType<typeof vi.spyOn>) {
+  return post.mock.calls.filter((c) => (c[0] as { cmd?: string } | undefined)?.cmd === 'edit');
+}
+
+/** Tellr's Edit button in the deck bar (Task 12b). */
+function pressEdit() {
+  fireEvent.click(within(screen.getByRole('toolbar', { name: 'Deck toolbar' })).getByRole('button', { name: 'Edit' }));
+}
+
 function textPosts(post: ReturnType<typeof vi.spyOn>) {
   return post.mock.calls.filter((c) => (c[0] as { cmd?: string } | undefined)?.cmd === 'text');
 }
@@ -108,11 +124,16 @@ function chipText(): string {
   return (chip()?.textContent ?? '').trim();
 }
 
-/** Mount an editor's frame, let the deck send its first report (builds off), and watch what follows. */
+/** Mount an editor's frame, let the deck send its first report (builds off), press Edit (Task 12b: editing is off
+ * until the person turns it on), let the deck report it, and watch what follows. */
 function mountEditing(props: Props = {}) {
   const mounted = mount({ textEditable: true, ...props });
   hostState(mounted.frame.contentWindow);
-  expect(textEditPosts(mounted.post)).toEqual([[textEdit(true), '*']]);
+  expect(editPosts(mounted.post)).toEqual([]);
+  pressEdit();
+  expect(editPosts(mounted.post)).toEqual([[edit(true), '*']]);
+  hostState(mounted.frame.contentWindow, { tellrEdit: true });
+  expect(textEditPosts(mounted.post)).toEqual([]);
   mounted.post.mockClear();
   return mounted;
 }
@@ -145,63 +166,78 @@ afterEach(() => {
 });
 
 describe('the frame turns editing on and off in the deck', () => {
-  it('posts text-edit true once, after the first host-state, for an editor with builds off', () => {
+  // Task 12b replaces "posts text-edit true once, after the first host-state, for an editor with builds off": editing
+  // is off until the person presses Edit, and then the one `edit` switch replaces text-edit and layout-edit.
+  it('posts edit true once Edit is pressed, after the first host-state, for an editor with builds off', () => {
     const { frame, post } = mount({ textEditable: true });
-    expect(textEditPosts(post)).toEqual([]);
+    expect(editPosts(post)).toEqual([]);
     hostState(frame.contentWindow);
-    expect(post.mock.calls).toHaveLength(3);
-    expect(post.mock.calls).toContainEqual([HIDE, '*']);
-    expect(post.mock.calls).toContainEqual([textEdit(true), '*']);
-    expect(post.mock.calls).toContainEqual([layoutEdit(true), '*']);
+    expect(post.mock.calls).toEqual([[HIDE, '*']]);
+    pressEdit();
+    expect(post.mock.calls).toEqual([[HIDE, '*'], [edit(true), '*']]);
     // later reports change nothing, so nothing new is posted
-    hostState(frame.contentWindow);
-    hostState(frame.contentWindow, { theme: 'dark', notes: true });
-    expect(post.mock.calls).toHaveLength(3);
+    hostState(frame.contentWindow, { tellrEdit: true });
+    hostState(frame.contentWindow, { theme: 'dark', notes: true, tellrEdit: true });
+    expect(post.mock.calls).toEqual([[HIDE, '*'], [edit(true), '*']]);
+    expect(post.mock.calls).not.toContainEqual([textEdit(true), '*']);
+    expect(post.mock.calls).not.toContainEqual([layoutEdit(true), '*']);
   });
 
-  it('posts text-edit false when the prop turns false, and true again when it turns back', () => {
+  // Task 12b replaces "posts text-edit false when the prop turns false, and true again when it turns back": a chat
+  // turn turns Edit off, and it stays off after the turn until the person presses it again.
+  it('posts edit false when the prop turns false, and edit true again only when Edit is pressed after it turns back', () => {
     const { frame, post, rerender } = mountEditing();
     rerender(element({ textEditable: false }));
-    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [layoutEdit(false), '*']]);
+    expect(post.mock.calls).toEqual([[edit(false), '*']]);
     rerender(element({ textEditable: false }));
     hostState(frame.contentWindow);
-    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [layoutEdit(false), '*']]);
+    expect(post.mock.calls).toEqual([[edit(false), '*']]);
     rerender(element({ textEditable: true }));
-    expect(post.mock.calls).toEqual([
-      [textEdit(false), '*'], [layoutEdit(false), '*'], [textEdit(true), '*'], [layoutEdit(true), '*'],
-    ]);
+    expect(post.mock.calls).toEqual([[edit(false), '*']]);
+    pressEdit();
+    expect(post.mock.calls).toEqual([[edit(false), '*'], [edit(true), '*']]);
     expect(frameOf(document.body)).toBe(frame);
   });
 
-  it('a host-state with builds on posts text-edit false, and builds off again posts true', () => {
+  // Task 12b replaces "a host-state with builds on posts text-edit false, and builds off again posts true": builds
+  // turning on turns Edit off, and builds off again leaves it off (Edit and Builds turn each other off).
+  it('a host-state with builds on posts edit false, and builds off again leaves Edit off until pressed', () => {
     const { frame, post } = mountEditing();
     hostState(frame.contentWindow, { builds: true });
-    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [layoutEdit(false), '*']]);
+    expect(post.mock.calls).toEqual([[edit(false), '*']]);
     hostState(frame.contentWindow, { builds: true });
-    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [layoutEdit(false), '*']]);
+    expect(post.mock.calls).toEqual([[edit(false), '*']]);
     hostState(frame.contentWindow, { builds: false });
-    expect(post.mock.calls).toEqual([
-      [textEdit(false), '*'], [layoutEdit(false), '*'], [textEdit(true), '*'], [layoutEdit(true), '*'],
-    ]);
+    expect(post.mock.calls).toEqual([[edit(false), '*']]);
+    pressEdit();
+    expect(post.mock.calls).toEqual([[edit(false), '*'], [edit(true), '*']]);
   });
 
-  it('opening Present (builds on) turns editing off, and closing it (builds off again) turns it back on', () => {
+  // Task 12b replaces "opening Present (builds on) turns editing off, and closing it (builds off again) turns it back
+  // on": Present opening turns Edit off (before it turns builds on), and closing leaves Edit off.
+  it('opening Present turns editing off before builds go on, and closing it (builds off again) leaves Edit off', () => {
     const { frame, post } = mountEditing();
-    hostState(frame.contentWindow, { present: true, builds: false }); // Present opens: the frame turns builds on
-    expect(post.mock.calls).toEqual([[{ type: 'htmlit:host-cmd', cmd: 'builds', value: true }, '*']]);
+    hostState(frame.contentWindow, { present: true, builds: false }); // Present opens: Edit off, then builds on
+    expect(post.mock.calls).toEqual([[edit(false), '*'], [builds(true), '*']]);
     hostState(frame.contentWindow, { present: true, builds: true });
-    expect(textEditPosts(post)).toEqual([[textEdit(false), '*']]);
+    expect(editPosts(post)).toEqual([[edit(false), '*']]);
     hostState(frame.contentWindow, { present: false, builds: true }); // closing puts back builds off
     hostState(frame.contentWindow, { present: false, builds: false });
-    expect(textEditPosts(post)).toEqual([[textEdit(false), '*'], [textEdit(true), '*']]);
+    expect(editPosts(post)).toEqual([[edit(false), '*']]);
+    expect(post.mock.calls).toEqual([[edit(false), '*'], [builds(true), '*'], [builds(false), '*']]);
   });
 
-  it('a deck whose first report has builds on gets no text-edit until builds turn off', () => {
+  // Task 12b replaces "a deck whose first report has builds on gets no text-edit until builds turn off": Edit pressed
+  // while builds are on turns them off at once, and edit true follows once the deck reports builds off.
+  it('Edit pressed on a deck whose first report has builds on asks builds off, and edit true follows once they are', () => {
     const { frame, post } = mount({ textEditable: true });
     hostState(frame.contentWindow, { builds: true });
-    expect(textEditPosts(post)).toEqual([]);
+    expect(editPosts(post)).toEqual([]);
+    post.mockClear();
+    pressEdit();
+    expect(post.mock.calls).toEqual([[builds(false), '*']]);
     hostState(frame.contentWindow, { builds: false });
-    expect(textEditPosts(post)).toEqual([[textEdit(true), '*']]);
+    expect(post.mock.calls).toEqual([[builds(false), '*'], [edit(true), '*']]);
   });
 
   it('with textEditable false (or not given) nothing about text-edit is ever posted', () => {
@@ -217,17 +253,23 @@ describe('the frame turns editing on and off in the deck', () => {
     }
   });
 
-  it('a prop change before the first host-state posts nothing until the deck reports', () => {
+  // Task 12b replaces "a prop change before the first host-state posts nothing until the deck reports": with the prop
+  // back on and Edit pressed before the first report, edit true waits for the report.
+  it('a prop change and an Edit press before the first host-state post nothing until the deck reports', () => {
     const { frame, post, rerender } = mount({ textEditable: true });
     rerender(element({ textEditable: false }));
     rerender(element({ textEditable: true }));
-    expect(textEditPosts(post)).toEqual([]);
+    pressEdit();
+    expect(editPosts(post)).toEqual([]);
     hostState(frame.contentWindow);
-    expect(textEditPosts(post)).toEqual([[textEdit(true), '*']]);
+    expect(editPosts(post)).toEqual([[edit(true), '*']]);
+    expect(textEditPosts(post)).toEqual([]);
   });
 
+  // Task 12b: Edit is pressed first, so a report from another window would otherwise release the edit command.
   it('a host-state from another window does not count as the first', () => {
     const { post } = mount({ textEditable: true });
+    pressEdit();
     const other = document.createElement('iframe');
     document.body.appendChild(other);
     hostState(other.contentWindow);
@@ -235,18 +277,19 @@ describe('the frame turns editing on and off in the deck', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it('a new frame starts with editing off and gets text-edit true again after its first host-state', () => {
+  // Task 12b replaces "a new frame starts with editing off and gets text-edit true again after its first host-state":
+  // a new frame starts with Edit off, so its first report gets no edit command until the person presses Edit.
+  it('a new frame starts with Edit off and gets edit true only once Edit is pressed after its first host-state', () => {
     const { frame, container, rerender } = mountEditing();
     rerender(element({ textEditable: true }, { ...INFO, version: 4 }));
     const next = frameOf(container);
     expect(next).not.toBe(frame);
     const nextPost = vi.spyOn(next.contentWindow!, 'postMessage');
-    expect(textEditPosts(nextPost)).toEqual([]);
+    expect(editPosts(nextPost)).toEqual([]);
     hostState(next.contentWindow);
-    expect(nextPost.mock.calls).toHaveLength(3);
-    expect(nextPost.mock.calls).toContainEqual([HIDE, '*']);
-    expect(nextPost.mock.calls).toContainEqual([textEdit(true), '*']);
-    expect(nextPost.mock.calls).toContainEqual([layoutEdit(true), '*']);
+    expect(nextPost.mock.calls).toEqual([[HIDE, '*']]);
+    pressEdit();
+    expect(nextPost.mock.calls).toEqual([[HIDE, '*'], [edit(true), '*']]);
   });
 });
 
@@ -487,8 +530,10 @@ describe('the status chip', () => {
     const toolbar = within(bar).getByRole('toolbar', { name: 'Deck toolbar' });
     expect(toolbar.contains(status)).toBe(false);
     expect(status.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // the bar's own buttons are unchanged
-    expect(within(toolbar).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual(['Theme', 'Notes', 'Fit']);
+    // the bar's own buttons are unchanged, plus Task 12b's Edit toggle for an editor
+    expect(within(toolbar).getAllByRole('button').map((b) => b.textContent?.trim())).toEqual([
+      'Theme', 'Notes', 'Fit', 'Edit',
+    ]);
   });
 
   it('renders an editor\'s frame with no onNotice and no toast provider', () => {
