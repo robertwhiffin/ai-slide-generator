@@ -40,5 +40,11 @@
     "title": "You can see the full definition of your deck",
     "body": "Click Spec to see your deck's full definition, enough for another agent to build a similar deck; ask in the chat to change it.",
     "screenshot": true
+  },
+  {
+    "id": "htmlit-deck-story",
+    "title": "html-it decks build as you present, from a story you can edit",
+    "body": "An html-it deck builds each slide step by step when you present, and Story beside Slides lets you read and edit its story.",
+    "screenshot": false
   }
 ]
