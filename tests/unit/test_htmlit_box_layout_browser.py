@@ -1334,3 +1334,38 @@ def test_a_height_alone_on_a_row_flex_card_leaves_its_width_and_sets_no_flex(ser
     deck.wait_for_function("(s) => document.querySelector(s).style.height === '320px'", arg=CARD)
     f = _flex(deck, CARD)
     assert f["inline"] == "" and abs(f["width"] - plain_width) < 0.5, f
+
+
+def test_a_resize_is_clamped_so_the_box_stays_inside_the_canvas(server, context):
+    """A drag on the handle past the canvas bottom stops the height where the box's border box meets the canvas edge
+    (task-9-constraints.md "Resize": clamped to the ranges and so the box's border box stays inside the canvas)."""
+    page, deck = _host(server, context, "?w=1384&h=860")
+    _ready(page, deck)
+    assert _fit(deck) == 1
+    canvas = deck.evaluate("(() => { var r = document.querySelector('.deck').getBoundingClientRect();"
+                           " return {x: r.x, y: r.y, w: r.width, h: r.height}; })()")
+    assert canvas["w"] == 1360 and canvas["h"] == 765
+    at = _where(deck)
+    handle = _select(page, deck, CARD)
+    size = deck.evaluate("(s) => { var cs = getComputedStyle(document.querySelector(s));"
+                         " return [parseFloat(cs.width), parseFloat(cs.height)]; }", CARD)
+    card = _rect(deck, CARD)
+    bottom = canvas["y"] + canvas["h"]
+    room = bottom - (card["y"] + card["h"])
+    fx, fy = _frame_xy(page)
+    grip = (round(fx + handle["x"]), round(fy + handle["y"]))
+    frame_bottom = fy + 860
+    delta_y = int(frame_bottom - 6 - grip[1])
+    assert delta_y > room + 30, f"fixture drift: the pointer cannot pass the canvas bottom by 30 px ({delta_y}, {room})"
+    _drag(page, grip, (0, delta_y))
+    _round_trip(page)
+    [edit] = _moves(page)
+    assert edit["id"] == CARD_ID and edit["before"] is None and set(edit["styles"]) == {"width", "height"}, edit
+    height = int(edit["styles"]["height"][:-2])
+    unclamped = _jsround(size[1] + delta_y)
+    assert size[1] < height <= size[1] + room + 1, f"the height stops at the canvas edge: {height} (unclamped {unclamped})"
+    assert height < unclamped - 20
+    _settle(deck)
+    resized = _rect(deck, CARD)
+    assert resized["y"] + resized["h"] <= bottom + 1, "the resized box stays inside the canvas"
+    assert _where(deck) == at
