@@ -9,7 +9,8 @@
  *     no such method, a missing or non-array `design_systems`) leaves only the default option, with no notice and no
  *     chip.
  *   - The select: `aria-label="Look"`, `data-testid="htmlit-look"`, title "Give this deck the colours, fonts and logo of
- *     a design system", the LAST control of the `role="toolbar"` group (after Fit, and after Builds when it shows);
+ *     a design system", the LAST control of the `role="toolbar"` group (after Fit, after Builds when it shows, and
+ *     after Task 12b's Edit toggle, which an editor's bar has);
  *     the Talk track link stays after the group. Options in order: "html-it (Databricks)" (value ""), the offered
  *     systems (value the id), and, when `info.look` names one that is not offered, one more for it, last. Its value is
  *     `info.look`'s id ("" when none) and follows `info.look` when no look save is in flight.
@@ -208,7 +209,8 @@ describe('the Look select in the deck bar', () => {
     const group = bar();
     expect(group.lastElementChild).toBe(select);
     const buttons = within(group).getAllByRole('button').map((b) => b.textContent?.trim());
-    expect(buttons).toEqual(['Theme', 'Notes', 'Fit']);
+    // Task 12b: an editor's bar also has the Edit toggle, right before the Look
+    expect(buttons).toEqual(['Theme', 'Notes', 'Fit', 'Edit']);
     // The Talk track link stays after the group.
     const next = group.nextElementSibling as HTMLElement | null;
     expect(next?.tagName).toBe('A');
@@ -223,11 +225,12 @@ describe('the Look select in the deck bar', () => {
     const controls = [...group.children].map((el) =>
       el.tagName === 'SELECT' ? 'Look' : (el.textContent ?? '').trim(),
     );
-    expect(controls).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Look']);
+    // Task 12b: the Edit toggle sits after Builds and before the Look
+    expect(controls).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Edit', 'Look']);
     expect(group.lastElementChild).toBe(look());
     const header = screen.getByTestId('htmlit-deck').firstElementChild as HTMLElement;
     expect([...header.querySelectorAll('button, a')].map((el) => el.textContent?.trim())).toEqual([
-      'Theme', 'Notes', 'Fit', 'Builds off', 'Talk track',
+      'Theme', 'Notes', 'Fit', 'Builds off', 'Edit', 'Talk track',
     ]);
   });
 
