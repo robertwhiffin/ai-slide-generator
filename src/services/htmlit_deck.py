@@ -1378,6 +1378,74 @@ def save_layout(session_id: str, layout_id: str, styles: Optional[dict], *,
         return {"id": layout_id, "styles": layouts(story).get(layout_id), "version": version}
 
 
+#: The most elements one hand layout gesture may change (the deck's selection cap, #406's MAX_POINTED).
+LAYOUTS_MAX = 20
+
+
+def _with_layouts(story: dict, items: Any) -> dict:
+    """A copy of *story* with every item of *items* (a list of 1 to ``LAYOUTS_MAX`` ``{id, styles}`` with unique ids)
+    applied through ``with_layout``. Raises ValueError for the whole batch, with ``with_layout``'s own message for an
+    item it refuses."""
+    if not isinstance(items, list):
+        raise ValueError("A batch of layouts is a list of boxes.")
+    if not 1 <= len(items) <= LAYOUTS_MAX:
+        raise ValueError(f"A batch of layouts holds 1 to {LAYOUTS_MAX} boxes.")
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"id", "styles"}:
+            raise ValueError("Each box in a batch names its id and its styles.")
+    ids = [item["id"] for item in items if isinstance(item["id"], str)]
+    if len(set(ids)) != len(ids):
+        raise ValueError("A batch of layouts names each box once.")
+    out = story
+    for item in items:
+        out = with_layout(out, item["id"], item["styles"])
+    return out
+
+
+def save_layouts(session_id: str, items: Any, *, expected_version: Optional[int]) -> dict:
+    """Save one hand layout gesture that changed 2 to 20 boxes (1 is accepted too) in ONE story save, outside any turn,
+    with no model call. Mirrors ``save_layout``: one version bump, one ``update_slide`` event per topic touched, no
+    save point, the same refusals; any invalid item refuses the whole batch with nothing written. Answers
+    ``{"items": [{"id", "styles"}, ...], "version"}``, each ``styles`` the stored entry or ``None``."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        story = _with_layouts(json.loads(row.story_json), items)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError("The deck could not be built with that layout.")
+        version = _write(db, owner.id, story)
+        touched: List[str] = []
+        for item in items:
+            topic = item["id"].split("/", 1)[0]
+            if topic not in touched:
+                touched.append(topic)
+        for topic in touched:
+            record_shared_deck_mutation(
+                db,
+                requesting_session=session,
+                deck_owner=owner,
+                deck=owner.slide_deck,
+                actor=MutationActor(session.session_id, session.graph_release_id),
+                operation="update_slide",
+                object_type="deck",
+                object_id=topic,
+            )
+        found = layouts(story)
+        return {"items": [{"id": item["id"], "styles": found.get(item["id"])} for item in items], "version": version}
+
+
 # ---------------------------------------------------------------------------
 # A person's look: the design system the deck is dressed in
 # ---------------------------------------------------------------------------

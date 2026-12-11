@@ -550,6 +550,55 @@ async def save_htmlit_layout(request: HtmlitLayoutRequest):
         await asyncio.to_thread(session_manager.release_session_lock, session_id)
 
 
+class HtmlitLayoutItem(BaseModel):
+    """One box of a hand layout gesture: ``id`` and ``styles`` as in ``HtmlitLayoutRequest`` (``styles`` required)."""
+
+    id: str = Field(max_length=200)
+    styles: Optional[Dict[str, str]]
+
+
+class HtmlitLayoutsRequest(BaseModel):
+    """One hand layout gesture on an html-it deck that changed several boxes: ``items`` is 1 to 20 ``{id, styles}``
+    with unique ids, saved together or not at all."""
+
+    session_id: str
+    items: List[HtmlitLayoutItem]
+    expected_version: Optional[int] = None
+
+
+@router.patch("/htmlit/layouts")
+async def save_htmlit_layouts(request: HtmlitLayoutsRequest):
+    """Save every box of one hand layout gesture in one story save, mirroring ``save_htmlit_layout``: CAN_EDIT, the
+    editing lock (423), the session lock (409 while busy), a stale ``expected_version`` (409), no save point. A slides
+    deck, or a deck with no story, is a 409; any refused item is a 400 for the whole batch. Answers
+    ``{items: [{id, styles}], version}``."""
+    session_id = request.session_id
+    await asyncio.to_thread(_check_deck_permission_for_session, session_id, PermissionLevel.CAN_EDIT)
+    if await asyncio.to_thread(htmlit_deck.session_kind, session_id) != htmlit_deck.DECK_KIND:
+        raise HTTPException(status_code=409, detail="This is not an html-it deck.")
+    session_manager = get_session_manager()
+    try:
+        await run_in_thread_with_context(session_manager.require_editing_lock, session_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=423, detail=str(e))
+    if not await asyncio.to_thread(session_manager.acquire_session_lock, session_id):
+        raise HTTPException(status_code=409, detail="Session is currently processing another request. Please wait.")
+    try:
+        return await run_in_thread_with_context(
+            htmlit_deck.save_layouts, session_id,
+            [{"id": item.id, "styles": item.styles} for item in request.items],
+            expected_version=request.expected_version,
+        )
+    except VersionConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except htmlit_deck.HtmlitStoryNotBuiltError as e:
+        raise HTTPException(status_code=409, detail="; ".join(e.errors))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        await asyncio.to_thread(session_manager.release_session_lock, session_id)
+
+
 class HtmlitLookRequest(BaseModel):
     """Which design system dresses an html-it deck: ``design_system_id`` is required, and ``null`` clears the look."""
 
