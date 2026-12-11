@@ -70,6 +70,8 @@ interface HtmlitDeckFrameProps {
   onNotice?: (message: string, kind: 'error' | 'success') => void;
   /** A Look change was saved; the caller reads the whole block again. */
   onBlockChanged?: () => Promise<void> | void;
+  /** A chat turn is running: the Look select waits until it ends. */
+  lookDisabled?: boolean;
 }
 
 type HostCmd = 'theme' | 'notes';
@@ -147,6 +149,13 @@ type TextStatus =
 
 const SAVED_FOR_MS = 1500;
 
+const EDITING_OFF = 'Editing is off, so this change was not saved.';
+
+/** A refusal the person cannot fix by trying again: a conflict, a lock, or a 400 with the server's reason. */
+function refusal(err: unknown): err is ApiError {
+  return err instanceof ApiError && (err.status === 409 || err.status === 423 || err.status === 400);
+}
+
 function readState(prev: DeckState, data: Record<string, unknown>): DeckState {
   return {
     dark: data.theme === 'dark' ? true : data.theme === 'warm' ? false : prev.dark,
@@ -187,7 +196,10 @@ function BarButton({ label, icon, pressed, title, onClick }: BarButtonProps) {
 const ICON = { className: 'h-3.5 w-3.5', 'aria-hidden': true } as const;
 
 export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFrameProps>(
-  ({ sessionId, info, onPresent, readOnly = false, onVersion, textEditable = false, onNotice, onBlockChanged }, ref) => {
+  (
+    { sessionId, info, onPresent, readOnly = false, onVersion, textEditable = false, onNotice, onBlockChanged, lookDisabled = false },
+    ref,
+  ) => {
     const frameRef = useRef<HTMLIFrameElement | null>(null);
     const setFrame = useCallback(
       (el: HTMLIFrameElement | null) => {
@@ -245,7 +257,15 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     const [stateSeenFor, setStateSeenFor] = useState<number | null>(null);
     const sentEdit = useRef(false);
     const sentLayout = useRef(false);
+    // The ribbon: the version each topic's thumbnail shows after this frame's own save into it (`<topic id>/...`).
+    // A topic with none shows the frame's version.
+    const [thumbVersions, setThumbVersions] = useState<Record<string, number>>({});
+    const ownSaved = useCallback((id: string, version: number) => {
+      const topic = id.split('/')[0];
+      if (topic) setThumbVersions((prev) => ({ ...prev, [topic]: version }));
+    }, []);
     useEffect(() => {
+      setThumbVersions({});
       setDeck(START);
       setWhere(null);
       toolbarHidden.current = false;
@@ -267,8 +287,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     const wheelPager = useRef<((deltaY: number) => void) | null>(null);
     if (!wheelPager.current) wheelPager.current = createWheelPager((value) => send({ cmd: 'page', value }));
 
-    // One typed text into the story. Success keeps the frame (the deck already shows it); a conflict or a lock puts the
-    // slide's text back; any other failure offers Retry.
+    // One typed text into the story. Success keeps the frame (the deck already shows it); a conflict, a lock or a
+    // refusal (400, with the server's reason) puts the slide's text back; any other failure offers Retry.
     const [textStatus, setTextStatus] = useState<TextStatus | null>(null);
     const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const showTextStatus = useCallback((next: TextStatus | null) => {
@@ -285,60 +305,87 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     useEffect(() => () => {
       if (savedTimer.current) clearTimeout(savedTimer.current);
     }, []);
+    // Every person-edit save (typed text, a box, a line, the look) runs one at a time, in order: each starts once the
+    // one before it has settled, and reads latestVersion then, so a quick second edit saves with the version the first
+    // one made instead of meeting the session lock or a stale version. An idle queue starts a save at once.
+    const saveQueue = useRef<Promise<void> | null>(null);
+    const enqueue = useCallback(<T,>(job: () => Promise<T>): Promise<T> => {
+      const before = saveQueue.current;
+      const result = before ? before.then(job) : job();
+      const tail = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      saveQueue.current = tail;
+      void tail.then(() => {
+        if (saveQueue.current === tail) saveQueue.current = null;
+      });
+      return result;
+    }, []);
     const saveText = useCallback(
-      async (edit: TextEdit) => {
+      (edit: TextEdit) => {
         showTextStatus({ kind: 'saving' });
         saving.current += 1;
-        try {
-          const saved = await api.saveHtmlitText(sessionId, edit.id, edit.old, edit.text, latestVersion.current);
-          ownVersions.current.add(saved.version);
-          latestVersion.current = saved.version;
-          onVersionRef.current?.(saved.version);
-          showTextStatus({ kind: 'saved' });
-        } catch (err) {
-          if (err instanceof ApiError && (err.status === 409 || err.status === 423)) {
-            onNoticeRef.current?.(err.message, 'error');
-            send({ cmd: 'text', id: edit.id, text: edit.before });
-            showTextStatus({ kind: 'refused', message: err.message });
-          } else {
-            showTextStatus({ kind: 'failed', save: { what: 'text', edit } });
+        return enqueue(async () => {
+          showTextStatus({ kind: 'saving' });
+          try {
+            const saved = await api.saveHtmlitText(sessionId, edit.id, edit.old, edit.text, latestVersion.current);
+            ownVersions.current.add(saved.version);
+            latestVersion.current = saved.version;
+            onVersionRef.current?.(saved.version);
+            ownSaved(edit.id, saved.version);
+            showTextStatus({ kind: 'saved' });
+          } catch (err) {
+            if (refusal(err)) {
+              onNoticeRef.current?.(err.message, 'error');
+              send({ cmd: 'text', id: edit.id, text: edit.before });
+              showTextStatus({ kind: 'refused', message: err.message });
+            } else {
+              showTextStatus({ kind: 'failed', save: { what: 'text', edit } });
+            }
+          } finally {
+            saving.current -= 1;
+            releaseHeld();
           }
-        } finally {
-          saving.current -= 1;
-          releaseHeld();
-        }
+        });
       },
-      [sessionId, send, showTextStatus, releaseHeld],
+      [sessionId, send, showTextStatus, releaseHeld, enqueue, ownSaved],
     );
     const saveTextRef = useRef(saveText);
     saveTextRef.current = saveText;
+    const showTextStatusRef = useRef(showTextStatus);
+    showTextStatusRef.current = showTextStatus;
 
     // One moved or resized box into the story, the same way: success keeps the frame (the deck already shows it); a
-    // conflict or a lock puts the box back; any other failure offers Retry.
+    // conflict, a lock or a refusal puts the box back; any other failure offers Retry.
     const saveLayout = useCallback(
-      async (edit: LayoutEdit) => {
+      (edit: LayoutEdit) => {
         showTextStatus({ kind: 'saving' });
         saving.current += 1;
-        try {
-          const saved = await api.saveHtmlitLayout(sessionId, edit.id, edit.styles, latestVersion.current);
-          ownVersions.current.add(saved.version);
-          latestVersion.current = saved.version;
-          onVersionRef.current?.(saved.version);
-          showTextStatus({ kind: 'saved' });
-        } catch (err) {
-          if (err instanceof ApiError && (err.status === 409 || err.status === 423)) {
-            onNoticeRef.current?.(err.message, 'error');
-            send({ cmd: 'layout', id: edit.id, styles: edit.before });
-            showTextStatus({ kind: 'refused', message: err.message });
-          } else {
-            showTextStatus({ kind: 'failed', save: { what: 'layout', edit } });
+        return enqueue(async () => {
+          showTextStatus({ kind: 'saving' });
+          try {
+            const saved = await api.saveHtmlitLayout(sessionId, edit.id, edit.styles, latestVersion.current);
+            ownVersions.current.add(saved.version);
+            latestVersion.current = saved.version;
+            onVersionRef.current?.(saved.version);
+            ownSaved(edit.id, saved.version);
+            showTextStatus({ kind: 'saved' });
+          } catch (err) {
+            if (refusal(err)) {
+              onNoticeRef.current?.(err.message, 'error');
+              send({ cmd: 'layout', id: edit.id, styles: edit.before });
+              showTextStatus({ kind: 'refused', message: err.message });
+            } else {
+              showTextStatus({ kind: 'failed', save: { what: 'layout', edit } });
+            }
+          } finally {
+            saving.current -= 1;
+            releaseHeld();
           }
-        } finally {
-          saving.current -= 1;
-          releaseHeld();
-        }
+        });
       },
-      [sessionId, send, showTextStatus, releaseHeld],
+      [sessionId, send, showTextStatus, releaseHeld, enqueue, ownSaved],
     );
     const saveLayoutRef = useRef(saveLayout);
     saveLayoutRef.current = saveLayout;
@@ -350,6 +397,10 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     // Typing and moving boxes work only with builds off: the deck is told after its first report, and again only when
     // this changes. layout-edit always follows text-edit, with the same value.
     const editOn = textEditable && !deck.builds;
+    // Whether an edit the deck posts is saved: the person may edit (an editor, not during a turn). Builds are left out
+    // on purpose: builds turning on ends typing with a commit the deck posts, and that commit was made while editing.
+    const mayEdit = useRef(false);
+    mayEdit.current = textEditable && !readOnly;
     useEffect(() => {
       if (stateSeenFor !== frameVersion || editOn === sentEdit.current) return;
       sentEdit.current = editOn;
@@ -404,10 +455,21 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           }
         } else if (data.type === 'htmlit:text-edit') {
           const edit = readTextEdit(data);
-          if (edit) void saveTextRef.current(edit);
+          if (!edit) return;
+          if (mayEdit.current) void saveTextRef.current(edit);
+          else {
+            // Editing is off (a viewer, or a turn started while someone typed): nothing is saved, the slide goes back.
+            target.postMessage({ type: 'htmlit:host-cmd', cmd: 'text', id: edit.id, text: edit.before }, '*');
+            showTextStatusRef.current({ kind: 'refused', message: EDITING_OFF });
+          }
         } else if (data.type === 'htmlit:layout-edit') {
           const edit = readLayoutEdit(data);
-          if (edit) void saveLayoutRef.current(edit);
+          if (!edit) return;
+          if (mayEdit.current) void saveLayoutRef.current(edit);
+          else {
+            target.postMessage({ type: 'htmlit:host-cmd', cmd: 'layout', id: edit.id, styles: edit.before }, '*');
+            showTextStatusRef.current({ kind: 'refused', message: EDITING_OFF });
+          }
         }
       }
       window.addEventListener('message', onMessage);
@@ -452,28 +514,31 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     useEffect(() => {
       if (!lookSavingRef.current) setLookChoice(lookId);
     }, [lookId]);
-    const changeLook = async (value: string) => {
+    const changeLook = (value: string) => {
       const previous = lookChoice;
       setLookChoice(value);
       setLookSaving(true);
       showTextStatus({ kind: 'saving' });
-      try {
-        const saved = await api.saveHtmlitLook(sessionId, value === '' ? null : Number(value), latestVersion.current);
-        latestVersion.current = saved.version;
-        showTextStatus({ kind: 'saved' });
-        setLookSaving(false);
+      void enqueue(async () => {
+        showTextStatus({ kind: 'saving' });
         try {
-          await onBlockChangedRef.current?.();
-        } catch {
-          // The caller's re-read failed; the save itself went through.
+          const saved = await api.saveHtmlitLook(sessionId, value === '' ? null : Number(value), latestVersion.current);
+          latestVersion.current = saved.version;
+          showTextStatus({ kind: 'saved' });
+          setLookSaving(false);
+          try {
+            await onBlockChangedRef.current?.();
+          } catch {
+            // The caller's re-read failed; the save itself went through.
+          }
+        } catch (err) {
+          const message = err instanceof Error && err.message ? err.message : 'Could not save the look.';
+          showTextStatus({ kind: 'refused', message });
+          onNoticeRef.current?.(message, 'error');
+          setLookChoice(previous);
+          setLookSaving(false);
         }
-      } catch (err) {
-        const message = err instanceof Error && err.message ? err.message : 'Could not save the look.';
-        showTextStatus({ kind: 'refused', message });
-        onNoticeRef.current?.(message, 'error');
-        setLookChoice(previous);
-        setLookSaving(false);
-      }
+      });
     };
 
     const cmd = (name: HostCmd) => send({ cmd: name });
@@ -487,22 +552,24 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
 
     // One line into the story, then into the deck in place. Rejects with a short message for the drawer or presenter.
     const saveLine = useCallback(
-      async (id: string, text: string) => {
-        let saved: { id: string; text: string; version: number };
-        try {
-          saved = await api.saveHtmlitLine(sessionId, id, text, latestVersion.current);
-        } catch (err) {
-          throw new Error(err instanceof Error && err.message ? err.message : 'Could not save the line.');
-        }
-        ownVersions.current.add(saved.version);
-        latestVersion.current = saved.version;
-        frameRef.current?.contentWindow?.postMessage(
-          { type: 'htmlit:host-cmd', cmd: 'line', id: saved.id, text: saved.text },
-          '*',
-        );
-        onVersionRef.current?.(saved.version);
-      },
-      [sessionId],
+      (id: string, text: string) =>
+        enqueue(async () => {
+          let saved: { id: string; text: string; version: number };
+          try {
+            saved = await api.saveHtmlitLine(sessionId, id, text, latestVersion.current);
+          } catch (err) {
+            throw new Error(err instanceof Error && err.message ? err.message : 'Could not save the line.');
+          }
+          ownVersions.current.add(saved.version);
+          latestVersion.current = saved.version;
+          frameRef.current?.contentWindow?.postMessage(
+            { type: 'htmlit:host-cmd', cmd: 'line', id: saved.id, text: saved.text },
+            '*',
+          );
+          onVersionRef.current?.(saved.version);
+          ownSaved(saved.id, saved.version);
+        }),
+      [sessionId, enqueue, ownSaved],
     );
 
     // The presenter's own editor saves through this frame, while it is on screen and the person can edit.
@@ -525,6 +592,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           <HtmlitTopicRibbon
             sessionId={sessionId}
             version={frameVersion}
+            topicVersions={thumbVersions}
             topics={info.topics}
             currentId={where?.slideId ?? null}
             onSelect={(id) => send({ cmd: 'goto', id })}
@@ -581,8 +649,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
                 title="Give this deck the colours, fonts and logo of a design system"
                 className="rounded border bg-background px-1 py-0.5 text-xs text-foreground"
                 value={lookChoice}
-                disabled={lookSaving}
-                onChange={(e) => void changeLook(e.target.value)}
+                disabled={lookSaving || lookDisabled}
+                onChange={(e) => changeLook(e.target.value)}
               >
                 <option value="">html-it (Databricks)</option>
                 {designSystems.map((d) => (
