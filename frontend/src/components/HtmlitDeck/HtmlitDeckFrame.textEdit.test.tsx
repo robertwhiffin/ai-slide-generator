@@ -47,6 +47,8 @@ import { ApiError, htmlitFileUrl } from '../../services/api';
 const INFO = { version: 3, title: 'Churn story', mode: 'demo', updated_at: '2026-12-07T10:00:00Z', kit_version: '0.5.3' };
 const HIDE = { type: 'htmlit:host-cmd', cmd: 'toolbar', value: false };
 const textEdit = (value: boolean) => ({ type: 'htmlit:host-cmd', cmd: 'text-edit', value });
+// Task 9: the frame sends layout-edit with the same value right after every text-edit (task-9-constraints.md).
+const layoutEdit = (value: boolean) => ({ type: 'htmlit:host-cmd', cmd: 'layout-edit', value });
 const EDIT = {
   type: 'htmlit:text-edit', version: 1, id: 'title/0.1.0', old: 'to a plan', before: 'to a plan, soon',
   text: 'to a plan, today',
@@ -147,35 +149,40 @@ describe('the frame turns editing on and off in the deck', () => {
     const { frame, post } = mount({ textEditable: true });
     expect(textEditPosts(post)).toEqual([]);
     hostState(frame.contentWindow);
-    expect(post.mock.calls).toHaveLength(2);
+    expect(post.mock.calls).toHaveLength(3);
     expect(post.mock.calls).toContainEqual([HIDE, '*']);
     expect(post.mock.calls).toContainEqual([textEdit(true), '*']);
+    expect(post.mock.calls).toContainEqual([layoutEdit(true), '*']);
     // later reports change nothing, so nothing new is posted
     hostState(frame.contentWindow);
     hostState(frame.contentWindow, { theme: 'dark', notes: true });
-    expect(post.mock.calls).toHaveLength(2);
+    expect(post.mock.calls).toHaveLength(3);
   });
 
   it('posts text-edit false when the prop turns false, and true again when it turns back', () => {
     const { frame, post, rerender } = mountEditing();
     rerender(element({ textEditable: false }));
-    expect(post.mock.calls).toEqual([[textEdit(false), '*']]);
+    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [layoutEdit(false), '*']]);
     rerender(element({ textEditable: false }));
     hostState(frame.contentWindow);
-    expect(post.mock.calls).toEqual([[textEdit(false), '*']]);
+    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [layoutEdit(false), '*']]);
     rerender(element({ textEditable: true }));
-    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [textEdit(true), '*']]);
+    expect(post.mock.calls).toEqual([
+      [textEdit(false), '*'], [layoutEdit(false), '*'], [textEdit(true), '*'], [layoutEdit(true), '*'],
+    ]);
     expect(frameOf(document.body)).toBe(frame);
   });
 
   it('a host-state with builds on posts text-edit false, and builds off again posts true', () => {
     const { frame, post } = mountEditing();
     hostState(frame.contentWindow, { builds: true });
-    expect(post.mock.calls).toEqual([[textEdit(false), '*']]);
+    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [layoutEdit(false), '*']]);
     hostState(frame.contentWindow, { builds: true });
-    expect(post.mock.calls).toEqual([[textEdit(false), '*']]);
+    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [layoutEdit(false), '*']]);
     hostState(frame.contentWindow, { builds: false });
-    expect(post.mock.calls).toEqual([[textEdit(false), '*'], [textEdit(true), '*']]);
+    expect(post.mock.calls).toEqual([
+      [textEdit(false), '*'], [layoutEdit(false), '*'], [textEdit(true), '*'], [layoutEdit(true), '*'],
+    ]);
   });
 
   it('opening Present (builds on) turns editing off, and closing it (builds off again) turns it back on', () => {
@@ -236,9 +243,10 @@ describe('the frame turns editing on and off in the deck', () => {
     const nextPost = vi.spyOn(next.contentWindow!, 'postMessage');
     expect(textEditPosts(nextPost)).toEqual([]);
     hostState(next.contentWindow);
-    expect(nextPost.mock.calls).toHaveLength(2);
+    expect(nextPost.mock.calls).toHaveLength(3);
     expect(nextPost.mock.calls).toContainEqual([HIDE, '*']);
     expect(nextPost.mock.calls).toContainEqual([textEdit(true), '*']);
+    expect(nextPost.mock.calls).toContainEqual([layoutEdit(true), '*']);
   });
 });
 
