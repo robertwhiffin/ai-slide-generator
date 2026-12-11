@@ -1,0 +1,119 @@
+{
+ "mode": "pov",
+ "title": "Governed access: one set of rules for every team",
+ "audience": "Data platform leaders: the Chief Data Officer, data governance, and security",
+ "vertical": "Banking",
+ "decision": "How should teams get governed access to shared data without a ticket for every request?",
+ "story": {
+  "company": "A regional lender (fictional)",
+  "protagonist": "The Chief Data Officer",
+  "challenge": "More teams want the same customer and loan data, and each access request takes days to review.",
+  "journey": [
+   "Teams already keep their tables in one catalog.",
+   "Access rules written once apply in every workspace that is bound to the catalog.",
+   "Reviewers read the audit logs instead of approving each request by hand."
+  ],
+  "resolution": "One catalog holds the grants, the bindings, and the filters and masks for every team.",
+  "impact": "Teams reach the data they need in hours, and every access stays reviewable."
+ },
+ "key_numbers": [
+  {
+   "label": "Days to approve an access request today",
+   "value": "5",
+   "illustrative": true,
+   "source": "Internal survey (illustrative)"
+  },
+  {
+   "label": "Teams asking for shared data",
+   "value": "12",
+   "illustrative": true,
+   "source": "Internal survey (illustrative)"
+  }
+ ],
+ "products": [
+  {
+   "name": "Unity Catalog",
+   "layer": "Unified governance",
+   "c": "Control",
+   "shows": "One catalog holds the permissions and lineage for every team's data."
+  },
+  {
+   "name": "Catalog to workspace binding",
+   "layer": "Unified governance",
+   "c": "Control",
+   "shows": "A catalog opens only in the workspaces it is bound to."
+  },
+  {
+   "name": "Row filters and column masks",
+   "layer": "Unified governance",
+   "c": "Control",
+   "shows": "Each person sees only the rows and columns their role allows."
+  },
+  {
+   "name": "Audit logs",
+   "layer": "Unified governance",
+   "c": "Control",
+   "shows": "Reviewers see who read which table, and when."
+  }
+ ],
+ "discovery": [
+  "How does a team ask for access to shared data today?",
+  "Which data needs row or column rules first?",
+  "Who reviews access after it is granted?"
+ ],
+ "next_step": "A one-day workshop to write the first access rules for one shared catalog.",
+ "sources": [
+  "Internal survey (illustrative)"
+ ],
+ "deck": {
+  "title_lead": "Governed access:",
+  "title_accent": "one set of rules for every team",
+  "intro": {
+   "title_lead": "Today's conversation,",
+   "title_accent": "from requests to rules",
+   "goals": [
+    {
+     "t": "The goal",
+     "s": "Access in hours, not days"
+    },
+    {
+     "t": "The use case",
+     "s": "One set of access rules"
+    },
+    {
+     "t": "A first step",
+     "s": "Agreed together"
+    }
+   ]
+  },
+  "story": {
+   "title_lead": "One catalog,",
+   "title_accent": "one set of rules"
+  },
+  "one_decision": {
+   "title_lead": "Four reasons",
+   "title_accent": "to trust the rules"
+  },
+  "platform": {
+   "title_lead": "One platform,",
+   "title_accent": "governed in one layer"
+  },
+  "phases": {
+   "title_lead": "Pick a phase,",
+   "title_accent": "see where it leads"
+  },
+  "close": {
+   "title_lead": "Start with",
+   "title_accent": "one catalog"
+  },
+  "whole_say": {
+   "big-picture": "Meet a regional lender (fictional). More teams want the same customer and loan data, and each access request takes days to review.\n\nSo teams reach the data they need in hours, and every access stays reviewable. Now the details.",
+   "intro": "Today comes down to one question: how should teams get governed access to shared data without a ticket for every request?\n\nWe walk through the story, show how it works and why you can trust it, then pick where to start together.",
+   "story": "Teams already keep their tables in one catalog. Access rules written once apply in every workspace bound to it.\n\nReviewers read the audit logs instead of approving each request by hand. Today a request takes five days, and twelve teams are asking.",
+   "one-decision": "The decision is how teams get governed access without a ticket for every request. Four reasons say you can trust the rules.\n\nContext, control, cost and choice each come from the same catalog.\n\nHow does a team ask for access to shared data today?",
+   "platform": "The platform builds up in four layers, and this use case lives in governance. It holds groups and grants, catalog to workspace binding, and the row filters and column masks that the access rules use.\n\nAudit logs let you review access afterwards. The other layers are there when you need them.",
+   "phases": "The journey runs in three phases. Your team picks the one to begin with, and each runs on the same governed data.\n\nWhich phase would help your team most first?",
+   "close": "Here is what we propose: one catalog to start with, an owner on your side, and a date for the next step.\n\nThat next step is a one-day workshop to write the first access rules. Does that work for you?"
+  }
+ }
+}
