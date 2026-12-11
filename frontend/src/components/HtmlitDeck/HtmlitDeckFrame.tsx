@@ -40,20 +40,25 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * An editor can also type on a slide (`textEditable`, text_edit.py): after the deck's first state report the frame
  * sends `{cmd: 'text-edit', value}`, true only while builds are off, and again only when that changes. The deck posts
  * each typed text as `htmlit:text-edit`, which this frame saves with `api.saveHtmlitText` (no model call, no reload),
- * showing Saving…, Saved, or Not saved with Retry in the bar. A conflict or a lock tells the person (`onNotice`) and
- * puts the slide's text back. While someone types (`htmlit:typing`), a new version from elsewhere waits, and the frame
- * reloads once typing and saving end.
+ * showing Saving…, Saved, or Not saved with Retry in the bar. A conflict, a lock or a refusal (a 400, with the server's
+ * reason) tells the person (`onNotice`) and puts the slide's text back, with no Retry. While someone types
+ * (`htmlit:typing`), a new version from elsewhere waits, and the frame reloads once typing and saving end. An edit the
+ * deck posts while the person may not edit (`textEditable` false, or `readOnly`) is not saved and is put back.
  *
  * The same editor can move and resize the slide's boxes (box_layout.py): right after each `text-edit` the frame sends
  * `{cmd: 'layout-edit', value}` with the same value, so this too works only with builds off. The deck posts each moved
  * or resized box as `htmlit:layout-edit`, which this frame saves with `api.saveHtmlitLayout` in the same way and with the
- * same status; a conflict or a lock puts the box back (`{cmd: 'layout', styles: before}`).
+ * same status; a conflict, a lock or a refusal puts the box back (`{cmd: 'layout', styles: before}`).
+ *
+ * Every person-edit save here (text, box, line, look) waits for the one before it and then sends the latest version,
+ * so two quick edits both save. A text, box or line save also reloads its topic's ribbon thumbnail.
  *
  * The Look select, last in the bar, gives the deck the colours, fonts and logo of a design system, or html-it's own look.
  * It offers the active design systems that are not html-it ones; a list that fails to load leaves only html-it's own
  * (and the deck's current look). A change saves with `api.saveHtmlitLook`, then asks the caller to read the whole block
  * again (`onBlockChanged`), so the look and the new version arrive together and the frame reloads. A refused save shows
- * in the bar's status and `onNotice`, and the select goes back. A viewer sees the look's name as plain text.
+ * in the bar's status and `onNotice`, and the select goes back. While a chat turn runs (`lookDisabled`) the select
+ * waits. A viewer sees the look's name as plain text.
  */
 interface HtmlitDeckFrameProps {
   sessionId: string;
