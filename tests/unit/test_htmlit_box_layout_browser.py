@@ -33,6 +33,15 @@ eyebrow (``big-picture/0.0``) are not boxes; the signal card's value ``.v`` (``b
 Its hero has ``--hz:1.0``, so a canvas px of translate is a canvas px on screen apart from the settled stage's own
 ``scale(1.02)``.
 
+Task 16a (task-16a-constraints.md rule 22) reverses three of these rules, and the tests here say so where they change:
+a box is now any *selectable* (rule 1: an element with an id that is not inline, not inside ``svg`` or the deck's
+controls; no visible background or border needed), so the hero and the eyebrow are selectable and boot apply and the
+``layout`` command set them; a move or resize is the pointer's offset over the element's *own* screen px per canvas px
+(rule 5, ``_k``), not over ``--fit``, and snaps to other elements unless Alt is held (rule 8), so exact-value drags here
+hold Alt; a resize keeps its opposite edge still on screen by also writing ``translate`` (rule 6), so a resize may post
+``translate`` too. Multi-selection, the eight handles, nudges and snapping are pinned in
+test_htmlit_hand_layout_browser.py.
+
 Same rules as test_htmlit_text_edit_browser.py: the module skips unless ``SHARED_BROWSER_CDP`` (attach to the shared
 headless browser, one new context per test, closed after it) or ``CI`` is set. The deck is a real built deck served by
 Tellr's own routes through the real ``SecurityHeadersMiddleware``, so it runs with an opaque origin, as in Tellr. Every
@@ -95,10 +104,14 @@ FIRST_CARD = BP + ' [data-build-id="bp-system"]'      # "The system", the left c
 FIRST_CARD_ID = "big-picture/1.0.0"
 CARD_VALUE = CARD + " .v"                               # "11% to 18%", typed text (Task 8)
 CARD_VALUE_ID = "big-picture/1.0.1.0.1"
-HERO = BP + " .hero"                                    # no background, no border: not a box
+HERO = BP + " .hero"                                    # no background, no border: a selectable since Task 16a
 HERO_ID = "big-picture/1.0"
 EYEBROW = BP + " .eyebrow"
 EYEBROW_ID = "big-picture/0.0"
+CHART_DOT = CARD + " svg circle:nth-of-type(1)"         # inside the signal card's svg: never selectable
+CHART_DOT_ID = "big-picture/1.0.1.0.3.1"
+NOTES_HEAD = BP + " aside.notes h2"                      # inside the speaker notes: never selectable
+NOTES_HEAD_ID = "big-picture/3.0"
 STORY_CARD = 'section[data-slide-id="story"] [data-build-id="detail-2"]'
 STORY_CARD_ID = "story/1.0.0.1"
 
@@ -465,11 +478,35 @@ def _press(page, start) -> None:
     page.mouse.down()
 
 
-def _drag(page, start, delta, *, steps: int = 8, release: bool = True) -> None:
+def _drag(page, start, delta, *, steps: int = 8, release: bool = True, keys: tuple = ()) -> None:
+    """``keys`` are held from before the press to after the release (Task 16a: Alt turns snapping off)."""
+    assert release or not keys, "keys are released with the mouse"
+    for key in keys:
+        page.keyboard.down(key)
     _press(page, start)
     page.mouse.move(start[0] + delta[0], start[1] + delta[1], steps=steps)
     if release:
         page.mouse.up()
+    for key in reversed(keys):
+        page.keyboard.up(key)
+
+
+def _k(target, selector: str) -> float:
+    """The element's own screen px per canvas px (Task 16a rule 5): its drawn width over its layout width."""
+    return target.evaluate("(s) => { var el = document.querySelector(s); return el.getBoundingClientRect().width"
+                           " / el.offsetWidth; }", selector)
+
+
+def _whole(value: float) -> int:
+    """JavaScript's Math.round of a canvas px value. A value within 0.05 of a half is fixture drift: its rounding would
+    depend on how ``k`` is measured, so the test picks another offset."""
+    assert abs(abs(value) % 1 - 0.5) > 0.05, f"fixture drift: {value:.3f} canvas px rounds either way"
+    return _jsround(value)
+
+
+def _canvas_k(k: float, dx: float, dy: float) -> tuple:
+    """Whole canvas px for a pointer offset of (dx, dy) screen px over the element's own ``k`` (Task 16a rule 5)."""
+    return _whole(dx / k), _whole(dy / k)
 
 
 def _canvas(fit: float, dx: float, dy: float) -> tuple:
@@ -482,6 +519,26 @@ def _translate(x: int, y: int) -> str:
 
 def _edit(eid: str, before, styles) -> dict:
     return {"type": LAYOUT_EDIT, "version": 1, "id": eid, "before": before, "styles": styles}
+
+
+def _assert_resize(edit: dict, eid: str, before, width: int | None, height: int | None) -> None:
+    """A resize post (Task 16a rule 6): exactly the id and before, ``width`` and ``height`` as given (``None``: absent
+    or the size at the press, which the caller checks), and at most a ``translate`` besides (the opposite edge kept
+    still), never ``flex`` or anything else."""
+    assert {k: v for k, v in edit.items() if k != "styles"} == {"type": LAYOUT_EDIT, "version": 1, "id": eid,
+                                                               "before": before}, edit
+    styles = edit["styles"]
+    assert isinstance(styles, dict) and set(styles) <= {"translate", "width", "height"}, edit
+    if width is not None:
+        assert styles.get("width") == f"{width}px", edit
+    if height is not None:
+        assert styles.get("height") == f"{height}px", edit
+
+
+def _assert_corner_still(before: dict, after: dict, k: float, corner: str = "nw") -> None:
+    """The edges a south-east drag does not hold stay where they were on screen, within 1 canvas px."""
+    assert abs(after["x"] - before["x"]) <= k + 0.05, f"the left edge stays still: {before} -> {after}"
+    assert abs(after["y"] - before["y"]) <= k + 0.05, f"the top edge stays still: {before} -> {after}"
 
 
 def _handle(deck, selector: str):
@@ -581,10 +638,10 @@ def test_ids_stay_the_as_built_paths_when_nodes_are_added_after_boot(server, con
                   " add.className = 'mk-added'; sec.insertBefore(add, sec.firstElementChild); }", BP)
     assert _path_of(deck, CARD) == "big-picture/2.0.1", "the card's place in the DOM has moved"
     _settle(deck)
-    fit = _fit(deck)
-    _drag(page, _at(page, deck, CARD), (30, 0))
+    k = _k(deck, CARD)
+    _drag(page, _at(page, deck, CARD), (30, 0), keys=("Alt",))
     _round_trip(page)
-    assert _moves(page) == [_edit(CARD_ID, None, {"translate": _translate(_canvas(fit, 30, 0)[0], 0)})]
+    assert _moves(page) == [_edit(CARD_ID, None, {"translate": _translate(_canvas_k(k, 30, 0)[0], 0)})]
     page.evaluate("(id) => window.__cmd({cmd: 'layout', id: id, styles: {height: '280px'}})", CARD_ID)
     deck.wait_for_function("(s) => document.querySelector(s).style.height === '280px'", arg=CARD)
     page.evaluate("() => window.__cmd({cmd: 'layout', id: 'big-picture/2.0.1', styles: {height: '200px'}})")
@@ -610,10 +667,21 @@ def test_hovering_a_box_shows_a_move_cursor_and_an_outline_and_moves_nothing(ser
     assert hovered["cursor"] == "move"
     assert hovered["border"] == plain["border"], "never a border"
     assert hovered["box"] == plain["box"], "the layout does not move"
-    # not a box: no move cursor
+    # Task 16a: the eyebrow has no background or border but is selectable now, so it shows the look too
     page.mouse.move(*_at(page, deck, EYEBROW, "center"))
     page.wait_for_timeout(200)
-    assert deck.evaluate(look, EYEBROW)["cursor"] != "move"
+    eyebrow = deck.evaluate(look, EYEBROW)
+    assert eyebrow["cursor"] == "move" and eyebrow["outline"] != "none", eyebrow
+    # the slide's own area (the section, never selectable): no move cursor, no outline on the section
+    fx, fy = _frame_xy(page)
+    bare = deck.evaluate("(s) => { var sec = document.querySelector(s), r = sec.getBoundingClientRect(),"
+                         " y = r.top + r.height / 2; for (var x = r.left + 3; x < r.left + 60; x += 2)"
+                         " if (document.elementFromPoint(x, y) === sec) return [x, y]; return null; }", BP)
+    assert bare, "fixture drift: no bare slide area left of the stage"
+    page.mouse.move(round(fx + bare[0]), round(fy + bare[1]))
+    page.wait_for_timeout(200)
+    section = deck.evaluate(look, BP)
+    assert section["cursor"] != "move" and section["outline"] == "none", section
     # off: the look goes
     _layout_off(page, deck)
     page.mouse.move(*_at(page, deck, CARD))
@@ -635,36 +703,41 @@ def test_a_drag_moves_a_card_and_posts_one_layout_edit_in_canvas_px(frame, serve
         assert fit == 1, fit
     else:
         assert fit < 0.8, fit
+    k = _k(deck, CARD)   # Task 16a rule 5: the card's own scale (--fit times the settled stage's 1.02), not --fit
+    assert abs(k - fit * 1.02) < 0.005, f"fixture drift: {k} vs {fit}"
     at = _where(deck)
     plain = _rect(deck, CARD)
     start = _at(page, deck, CARD)
 
-    # mid-drag the card follows the pointer
-    _drag(page, start, (120, -60), release=False)
-    x1, y1 = _canvas(fit, 120, -60)
+    # mid-drag the card follows the pointer (Alt held: no snapping, Task 16a rule 8)
+    page.keyboard.down("Alt")
+    _drag(page, start, (110, -60), release=False)
+    x1, y1 = _canvas_k(k, 110, -60)
     assert _inline(deck, CARD)["translate"] == _as_set(deck, "translate", _translate(x1, y1)), "the box moves live"
     page.mouse.up()
+    page.keyboard.up("Alt")
     _round_trip(page)
     assert _moves(page) == [_edit(CARD_ID, None, {"translate": _translate(x1, y1)})], "one edit, exactly its fields"
     assert _inline(deck, CARD) == {"translate": _as_set(deck, "translate", _translate(x1, y1)), "width": "",
                                    "height": ""}
     _settle(deck)
     moved = _rect(deck, CARD)
-    for shift, want in (((moved["x"] - plain["x"]) / fit, x1), ((moved["y"] - plain["y"]) / fit, y1)):
+    for shift, want in (((moved["x"] - plain["x"]) / k, x1), ((moved["y"] - plain["y"]) / k, y1)):
         assert abs(shift - want) <= max(1.5, abs(want) * 0.03), f"moved {shift:.1f} canvas px, posted {want}"
     assert _where(deck) == at, "a drag never moves the deck"
 
     # a second drag of the same card starts from where it is: before is the first edit's styles
-    _drag(page, _at(page, deck, CARD), (-30, 20))
-    dx2, dy2 = _canvas(fit, -30, 20)
+    _drag(page, _at(page, deck, CARD), (-30, 20), keys=("Alt",))
+    dx2, dy2 = _canvas_k(k, -30, 20)
     _round_trip(page)
     assert _moves(page)[1:] == [_edit(CARD_ID, {"translate": _translate(x1, y1)},
                                       {"translate": _translate(x1 + dx2, y1 + dy2)})]
 
     # another card, straight across: canonical whole numbers, "0px" for no move down
-    _drag(page, _at(page, deck, FIRST_CARD), (50, 0))
+    k1 = _k(deck, FIRST_CARD)
+    _drag(page, _at(page, deck, FIRST_CARD), (50, 0), keys=("Alt",))
     _round_trip(page)
-    assert _moves(page)[2:] == [_edit(FIRST_CARD_ID, None, {"translate": _translate(_canvas(fit, 50, 0)[0], 0)})]
+    assert _moves(page)[2:] == [_edit(FIRST_CARD_ID, None, {"translate": _translate(_canvas_k(k1, 50, 0)[0], 0)})]
     assert len(_moves(page)) == 3
     assert _where(deck) == at
 
@@ -675,10 +748,12 @@ def test_a_drag_back_to_the_start_posts_nothing(server, context):
     at = _where(deck)
     plain = _rect(deck, CARD)
     start = _at(page, deck, CARD)
+    page.keyboard.down("Alt")   # Task 16a rule 8: no snapping, so the pointer's own start is where it lands
     _drag(page, start, (60, 25), release=False)
     assert _inline(deck, CARD)["translate"] != "", "the box moved while dragged"
     page.mouse.move(*start, steps=6)
     page.mouse.up()
+    page.keyboard.up("Alt")
     _round_trip(page)
     assert _moves(page) == []
     st = _inline(deck, CARD)
@@ -748,7 +823,7 @@ def test_a_drag_is_clamped_inside_the_canvas(server, context):
     card = _rect(deck, CARD)
     room = canvas["y"] + canvas["h"] - (card["y"] + card["h"])
     assert 100 < room < 280, f"fixture drift: the card sits {room} px above the canvas bottom"
-    _drag(page, _at(page, deck, CARD), (0, 300))
+    _drag(page, _at(page, deck, CARD), (0, 300), keys=("Alt",))
     _round_trip(page)
     [edit] = _moves(page)
     assert edit["id"] == CARD_ID and edit["before"] is None and set(edit["styles"]) == {"translate"}
@@ -769,9 +844,12 @@ def test_a_drag_is_clamped_inside_the_canvas(server, context):
 
 
 def test_a_resize_through_the_handle_posts_width_and_height(server, context):
+    """Task 16a: the south-east handle (``_handle`` finds the one on the corner) adds the pointer's offset over the
+    card's own ``k``, held with Alt (no snap); the card's top-left stays still on screen, which in its centred flex row
+    the deck may do with a ``translate`` (rule 6)."""
     page, deck = _host(server, context)
     _ready(page, deck)
-    fit = _fit(deck)
+    k = _k(deck, CARD)
     at = _where(deck)
     handle = _select(page, deck, CARD)
     assert _handle_shown(deck)
@@ -782,14 +860,18 @@ def test_a_resize_through_the_handle_posts_width_and_height(server, context):
     plain = _rect(deck, CARD)
     fx, fy = _frame_xy(page)
     grip = (round(fx + handle["x"]), round(fy + handle["y"]))
-    _drag(page, grip, (40, 30))
+    _drag(page, grip, (40, 30), keys=("Alt",))
     _round_trip(page)
-    width, height = _jsround(size[0] + 40 / fit), _jsround(size[1] + 30 / fit)
-    assert _moves(page) == [_edit(CARD_ID, None, {"width": f"{width}px", "height": f"{height}px"})]
-    assert _inline(deck, CARD) == {"translate": "", "width": f"{width}px", "height": f"{height}px"}
+    width, height = _whole(size[0] + 40 / k), _whole(size[1] + 30 / k)
+    [edit] = _moves(page)
+    _assert_resize(edit, CARD_ID, None, width, height)
+    kept = edit["styles"].get("translate")
+    assert _inline(deck, CARD) == {"translate": _as_set(deck, "translate", kept) if kept else "",
+                                   "width": f"{width}px", "height": f"{height}px"}
     _settle(deck)
     resized = _rect(deck, CARD)
     assert abs(resized["h"] / plain["h"] - height / size[1]) < 0.01, "the box is drawn at its new height"
+    _assert_corner_still(plain, resized, k)
     assert _where(deck) == at, "a resize never moves the deck"
 
     # a second resize, cancelled with Escape: the size at its press comes back, and nothing is posted
@@ -798,28 +880,35 @@ def test_a_resize_through_the_handle_posts_width_and_height(server, context):
     _drag(page, (round(fx + handle["x"]), round(fy + handle["y"])), (50, 20), release=False)
     assert _inline(deck, CARD)["height"] != f"{height}px", "the drag resized the box"
     page.keyboard.press("Escape")
-    assert _inline(deck, CARD) == {"translate": "", "width": f"{width}px", "height": f"{height}px"}
+    assert _inline(deck, CARD) == {"translate": _as_set(deck, "translate", kept) if kept else "",
+                                   "width": f"{width}px", "height": f"{height}px"}
     page.mouse.up()
     _round_trip(page)
     assert len(_moves(page)) == 1
 
 
-def test_a_resize_keeps_a_translate_the_box_already_has(server, context):
+def test_a_resize_of_a_box_with_a_translate_reports_it_as_before_and_keeps_its_top_left_still(server, context):
+    """Task 9 kept the translate unchanged; Task 16a rule 6 keeps the box's top-left still on screen instead (its
+    centred flex row recentres it as it narrows), so the posted translate is whatever does that, and before is the
+    translate the box had."""
     page, deck = _host(server, context)
     _ready(page, deck)
-    fit = _fit(deck)
     page.evaluate("(id) => window.__cmd({cmd: 'layout', id: id, styles: {translate: '-30px 12px'}})", CARD_ID)
     deck.wait_for_function("(s) => document.querySelector(s).style.translate !== ''", arg=CARD)
     _settle(deck)
+    k = _k(deck, CARD)
+    plain = _rect(deck, CARD)
     handle = _select(page, deck, CARD)
     size = deck.evaluate("(s) => { var cs = getComputedStyle(document.querySelector(s));"
                          " return [parseFloat(cs.width), parseFloat(cs.height)]; }", CARD)
     fx, fy = _frame_xy(page)
-    _drag(page, (round(fx + handle["x"]), round(fy + handle["y"])), (-20, 24))
+    _drag(page, (round(fx + handle["x"]), round(fy + handle["y"])), (-20, 24), keys=("Alt",))
     _round_trip(page)
-    assert _moves(page) == [_edit(CARD_ID, {"translate": "-30px 12px"},
-                                  {"translate": "-30px 12px", "width": f"{_jsround(size[0] - 20 / fit)}px",
-                                   "height": f"{_jsround(size[1] + 24 / fit)}px"})]
+    [edit] = _moves(page)
+    _assert_resize(edit, CARD_ID, {"translate": "-30px 12px"}, _whole(size[0] - 20 / k), _whole(size[1] + 24 / k))
+    assert "translate" in edit["styles"], "the box keeps a translate"
+    _settle(deck)
+    _assert_corner_still(plain, _rect(deck, CARD), k)
 
 
 # --- builds, selection and commands --------------------------------------------------------------------------------
@@ -1027,26 +1116,35 @@ def test_the_layout_command_sets_and_clears_styles_and_is_what_the_next_before_r
     assert _inline(deck, CARD) == {"translate": "", "width": "", "height": "260px"}
     assert deck.evaluate("(s) => { var st = document.querySelector(s).style; return st.color + st.left; }", CARD) == ""
 
-    # a box on another topic is set too; an element that is not a box, a path that is not there, and a stray
-    # field change nothing
+    # a box on another topic is set too; an element that is not selectable (Task 16a rule 13: an inline span, a shape
+    # inside an svg, a heading inside the notes), a path that is not there, and a stray field change nothing
     page.evaluate("(id) => window.__cmd({cmd: 'layout', id: id, styles: {translate: '-15px 5px'}})", STORY_CARD_ID)
     deck.wait_for_function("(s) => document.querySelector(s).style.translate !== ''", arg=STORY_CARD)
     assert _inline(deck, STORY_CARD)["translate"] == _as_set(deck, "translate", "-15px 5px")
-    for eid in (HERO_ID, EYEBROW_ID, CARD_VALUE_ID, "big-picture/9.9", "nope/0"):
+    for eid in (CARD_VALUE_ID, CHART_DOT_ID, NOTES_HEAD_ID, "big-picture/9.9", "nope/0"):
         page.evaluate("(id) => window.__cmd({cmd: 'layout', id: id, styles: {translate: '5px 5px'}})", eid)
     _round_trip(page)
-    for selector in (HERO, EYEBROW, CARD_VALUE):
+    for selector in (CARD_VALUE, CHART_DOT, NOTES_HEAD):
         assert _inline(deck, selector)["translate"] == "", selector
+    # Task 16a rule 13: the hero and the eyebrow (no background, no border) are selectable, so the command sets them
+    for eid, selector in ((HERO_ID, HERO), (EYEBROW_ID, EYEBROW)):
+        page.evaluate("(id) => window.__cmd({cmd: 'layout', id: id, styles: {translate: '5px 5px'}})", eid)
+        deck.wait_for_function("(s) => document.querySelector(s).style.translate !== ''", arg=selector)
+        assert _inline(deck, selector) == {"translate": _as_set(deck, "translate", "5px 5px"), "width": "",
+                                           "height": ""}, selector
+        page.evaluate("(id) => window.__cmd({cmd: 'layout', id: id, styles: null})", eid)
+        deck.wait_for_function("(s) => document.querySelector(s).style.translate === ''", arg=selector)
     assert _inline(deck, CARD) == {"translate": "", "width": "", "height": "260px"}
     assert _moves(page) == [], "a host command posts no edit"
 
     # the command's styles are the box's current styles: the next drag reports them as before
     _layout_on(page, deck)
-    fit = _fit(deck)
-    _drag(page, _at(page, deck, CARD), (40, 0))
+    _settle(deck)
+    k = _k(deck, CARD)
+    _drag(page, _at(page, deck, CARD), (50, 0), keys=("Alt",))
     _round_trip(page)
     assert _moves(page) == [_edit(CARD_ID, {"height": "260px"},
-                                  {"height": "260px", "translate": _translate(_canvas(fit, 40, 0)[0], 0)})]
+                                  {"height": "260px", "translate": _translate(_canvas_k(k, 50, 0)[0], 0)})]
 
 
 # --- boot apply: a stored layout, in every context -------------------------------------------------------------------
@@ -1057,8 +1155,11 @@ def _stored_layout_story() -> dict:
     story.setdefault("deck", {})["layout"] = {
         CARD_ID: {"translate": "40px -20px", "height": "300px"},
         STORY_CARD_ID: {"translate": "-15px 5px"},
-        HERO_ID: {"translate": "10px 10px"},              # not a box: skipped
-        EYEBROW_ID: {"translate": "10px 10px"},           # not a box: skipped
+        HERO_ID: {"translate": "10px 10px"},              # no box look, but selectable (Task 16a rule 13): applied
+        EYEBROW_ID: {"width": "500px"},                   # the same
+        CARD_VALUE_ID: {"translate": "10px 10px"},        # an inline span: not selectable, skipped
+        CHART_DOT_ID: {"translate": "10px 10px"},         # inside an svg: skipped
+        NOTES_HEAD_ID: {"translate": "10px 10px"},        # inside the notes: skipped
         "big-picture/9.9.9": {"width": "100px"},          # no element: skipped
         "nope/0": {"width": "100px"},                     # no topic: skipped
     }
@@ -1071,7 +1172,9 @@ def _assert_layout_applied(target) -> None:
                                      "height": "300px"}
     assert target.evaluate("(s) => getComputedStyle(document.querySelector(s)).translate", CARD) == "40px -20px"
     assert _inline(target, STORY_CARD)["translate"] == _as_set(target, "translate", "-15px 5px")
-    for selector in (HERO, EYEBROW, FIRST_CARD):
+    assert _inline(target, HERO) == {"translate": _as_set(target, "translate", "10px 10px"), "width": "", "height": ""}
+    assert _inline(target, EYEBROW) == {"translate": "", "width": "500px", "height": ""}
+    for selector in (CARD_VALUE, CHART_DOT, NOTES_HEAD, FIRST_CARD):
         assert _inline(target, selector) == {"translate": "", "width": "", "height": ""}, selector
     assert target.evaluate("!!window.HTMLIT_DECK"), "an entry with no element breaks nothing"
 
@@ -1110,13 +1213,13 @@ def test_a_stored_layout_shows_at_boot_in_every_context(where, server, context, 
     _assert_layout_applied(target)
 
 
-def test_the_boot_apply_skips_a_bad_value_another_property_and_an_element_that_is_not_a_box(server, context):
+def test_the_boot_apply_skips_a_bad_value_another_property_and_an_element_that_is_not_selectable(server, context):
     raw = json.dumps({
         CARD_ID: {"translate": "12.5px 0px", "height": "300px", "width": "9999px", "color": "red", "left": "4px"},
         FIRST_CARD_ID: {"translate": "05px 0px", "width": "200px", "height": 300},
         STORY_CARD_ID: "translate: 5px 5px",
-        HERO_ID: {"height": "100px"},
-        EYEBROW_ID: {"width": "100px"},
+        CHART_DOT_ID: {"height": "100px"},     # Task 16a: the hero and eyebrow are selectable now, so these two
+        NOTES_HEAD_ID: {"width": "100px"},     # are the elements that are not
         "big-picture/1.0.2": None,
     })
     _store_raw("layout-raw", raw)
@@ -1125,7 +1228,7 @@ def test_the_boot_apply_skips_a_bad_value_another_property_and_an_element_that_i
     assert _inline(deck, CARD) == {"translate": "", "width": "", "height": "300px"}
     assert deck.evaluate("(s) => { var st = document.querySelector(s).style; return st.color + st.left; }", CARD) == ""
     assert _inline(deck, FIRST_CARD) == {"translate": "", "width": "200px", "height": ""}
-    for selector in (STORY_CARD, HERO, EYEBROW, BP + ' [data-build-id="bp-stakes"]'):
+    for selector in (STORY_CARD, CHART_DOT, NOTES_HEAD, BP + ' [data-build-id="bp-stakes"]'):
         assert _inline(deck, selector) == {"translate": "", "width": "", "height": ""}, selector
 
     # a block that is not JSON: nothing, and the deck runs
@@ -1164,11 +1267,12 @@ def test_a_click_on_text_inside_a_card_still_starts_typing_and_a_drag_from_it_mo
     deck.evaluate("() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }")
     assert _ours(page) == [TYPING_ON, {"type": "htmlit:typing", "version": 1, "on": False}]
 
-    # a drag that starts on the text moves the card, and typing never starts
-    fit = _fit(deck)
-    _drag(page, _at(page, deck, CARD_VALUE, "center"), (60, 30))
+    # a drag that starts on the text moves the card (the text is a span, so the card is the innermost selectable
+    # under it, Task 16a rule 3), and typing never starts
+    k = _k(deck, CARD)
+    _drag(page, _at(page, deck, CARD_VALUE, "center"), (60, 30), keys=("Alt",))
     _round_trip(page)
-    x, y = _canvas(fit, 60, 30)
+    x, y = _canvas_k(k, 60, 30)
     assert _ours(page)[2:] == [_edit(CARD_ID, None, {"translate": _translate(x, y)})], "one layout edit, no typing"
     assert deck.evaluate("(s) => document.querySelector(s).hasAttribute('contenteditable')", CARD_VALUE) is False
     assert deck.evaluate("document.querySelectorAll('[contenteditable]').length") == 0
@@ -1245,19 +1349,21 @@ def test_a_width_resize_of_a_flex_card_shows_at_its_new_width_and_posts_only_the
     page, deck = _host(server, context)
     _ready(page, deck)
     _assert_row_flex_card(deck, CARD)
-    fit = _fit(deck)
+    k = _k(deck, CARD)
     plain = _rect(deck, CARD)
     handle = _select(page, deck, CARD)
     size = deck.evaluate("(s) => { var cs = getComputedStyle(document.querySelector(s));"
                          " return [parseFloat(cs.width), parseFloat(cs.height)]; }", CARD)
     fx, fy = _frame_xy(page)
-    _drag(page, (round(fx + handle["x"]), round(fy + handle["y"])), (40, 0))
+    _drag(page, (round(fx + handle["x"]), round(fy + handle["y"])), (40, 0), keys=("Alt",))
     _round_trip(page)
-    width, height = _jsround(size[0] + 40 / fit), _jsround(size[1])
+    width, height = _whole(size[0] + 40 / k), _jsround(size[1])
     assert width <= 380, "fixture drift: the card's own max-width is 380px"
     [edit] = _moves(page)
-    assert edit == _edit(CARD_ID, None, {"width": f"{width}px", "height": f"{height}px"}), \
-        "flex is derived: never posted"
+    # flex is derived: never posted; Task 16a rule 6: the height stays the size at the press (or is left out) and a
+    # translate may keep the card's left edge still as its centred row reflows
+    _assert_resize(edit, CARD_ID, None, width, None)
+    assert edit["styles"].get("height", f"{height}px") == f"{height}px", edit
     f = _flex(deck, CARD)
     assert f["inline"] == _as_set(deck, "flex", "none") and f["grow"] == "0" and f["shrink"] == "0", f
     assert abs(f["width"] - width) < 0.5, f"the card's used width is the posted width: {f}"
@@ -1357,10 +1463,13 @@ def test_a_resize_is_clamped_so_the_box_stays_inside_the_canvas(server, context)
     frame_bottom = fy + 860
     delta_y = int(frame_bottom - 6 - grip[1])
     assert delta_y > room + 30, f"fixture drift: the pointer cannot pass the canvas bottom by 30 px ({delta_y}, {room})"
-    _drag(page, grip, (0, delta_y))
+    _drag(page, grip, (0, delta_y), keys=("Alt",))
     _round_trip(page)
     [edit] = _moves(page)
-    assert edit["id"] == CARD_ID and edit["before"] is None and set(edit["styles"]) == {"width", "height"}, edit
+    # Task 16a rule 6: the width stays the size at the press (or is left out), and a translate may keep the top still
+    assert edit["id"] == CARD_ID and edit["before"] is None and "height" in edit["styles"], edit
+    assert set(edit["styles"]) <= {"translate", "width", "height"}, edit
+    assert edit["styles"].get("width", f"{_jsround(size[0])}px") == f"{_jsround(size[0])}px", edit
     height = int(edit["styles"]["height"][:-2])
     unclamped = _jsround(size[1] + delta_y)
     assert size[1] < height <= size[1] + room + 1, f"the height stops at the canvas edge: {height} (unclamped {unclamped})"
