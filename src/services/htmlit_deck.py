@@ -52,6 +52,7 @@ import pathlib
 import re
 import sys
 import threading
+import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
@@ -180,7 +181,8 @@ def _key(story: dict) -> str:
 def _build_all(story: dict) -> dict:
     k = kit()
     try:
-        return {"deck.html": _with_lines_block(k["deck"].build(story, PRESENTER_NAME), lines(story)),
+        deck_html = _with_lines_block(k["deck"].build(story, PRESENTER_NAME), lines(story))
+        return {"deck.html": _with_text_block(deck_html, texts(story)),
                 "runbook.html": k["runbook"].render(story, "deck.html")}
     except SystemExit as exc:  # the builders report a bad story this way
         raise ValueError(str(exc)) from None
@@ -727,9 +729,14 @@ def _with_lines_block(deck_html: str, found: Dict[str, str]) -> str:
     deck starts. ``<``, ``>`` and ``&`` are escaped, so a line can never close the block or start markup."""
     if not found:
         return deck_html
+    return _with_json_block(deck_html, LINES_BLOCK_ID, found)
+
+
+def _with_json_block(deck_html: str, block_id: str, found: Any) -> str:
+    """*deck_html* with *found* as a JSON script block just before ``</head>``; ``<``, ``>`` and ``&`` are escaped."""
     body = (json.dumps(found, ensure_ascii=False, sort_keys=True)
             .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
-    block = f'<script type="application/json" id="{LINES_BLOCK_ID}">{body}</script>'
+    block = f'<script type="application/json" id="{block_id}">{body}</script>'
     at = deck_html.find("</head>")
     if at < 0:
         raise ValueError("the built deck has no </head>")
@@ -856,6 +863,66 @@ def with_line(story: dict, line_id: Any, text: Any) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# A person's own typed slide text (deck.text)
+# ---------------------------------------------------------------------------
+#: The longest typed text (or recorded original) a person may save, in characters.
+TEXT_MAX = 2000
+TEXT_BLOCK_ID = "tellr-text"
+# A topic id, then the element's child-index path from its section.
+_TEXT_ID = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,79})/(\d{1,3}(?:\.\d{1,3}){0,15})$")
+
+
+def texts(story: Any) -> Dict[str, Dict[str, str]]:
+    """The story's ``deck.text``: ``{id: {"old", "text"}}``, keeping only well-formed entries. ``{}`` when none."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    found = deck.get("text") if isinstance(deck, dict) else None
+    if not isinstance(found, dict):
+        return {}
+    return {k: {"old": v["old"], "text": v["text"]} for k, v in found.items()
+            if isinstance(k, str) and isinstance(v, dict)
+            and isinstance(v.get("old"), str) and isinstance(v.get("text"), str)}
+
+
+def _with_text_block(deck_html: str, found: Dict[str, Dict[str, str]]) -> str:
+    """The built deck with its typed text as a JSON block in ``<head>``, escaped as the lines block is."""
+    if not found:
+        return deck_html
+    return _with_json_block(deck_html, TEXT_BLOCK_ID, found)
+
+
+def with_text(story: dict, text_id: Any, old: Any, text: Any) -> dict:
+    """A copy of *story* with one typed-text override set in ``deck.text``. A blank text deletes it (and the last
+    one deletes the map), so the slide shows html-it's own text again; an existing entry keeps its stored ``old``.
+    Raises ValueError for an id of the wrong shape or a topic the deck lacks, a non-string, a value over
+    ``TEXT_MAX``, or a text with a line break or control character."""
+    match = _TEXT_ID.fullmatch(text_id) if isinstance(text_id, str) else None
+    if match is None:
+        raise ValueError("That is not text of this deck.")
+    if not isinstance(old, str) or not isinstance(text, str):
+        raise ValueError("Slide text is plain text.")
+    if len(old) > TEXT_MAX or len(text) > TEXT_MAX:
+        raise ValueError(f"Slide text is at most {TEXT_MAX} characters.")
+    if any(unicodedata.category(c) == "Cc" or c in "\u2028\u2029" for c in text):
+        raise ValueError("Slide text is one line, with no line break or control character.")
+    if match.group(1) not in {t.id for t in topics(story)}:
+        raise ValueError("That is not text of this deck.")
+    out = copy.deepcopy(story)
+    deck = out.setdefault("deck", {})
+    found = texts(out)
+    if text.strip() == "":
+        found.pop(text_id, None)
+    elif text_id in found:
+        found[text_id] = {"old": found[text_id]["old"], "text": text}
+    else:
+        found[text_id] = {"old": old, "text": text}
+    if found:
+        deck["text"] = found
+    else:
+        deck.pop("text", None)
+    return out
+
+
 def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
     """*story* with the stored story's lines put back: a model never replaces, adds or drops a person's line.
 
@@ -879,7 +946,7 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
 
 # Keys under the story's ``deck`` object that hold a person's own edits. A model turn never writes, drops or
 # changes them, and the Story view never shows or writes them.
-PERSON_EDIT_KEYS: tuple = ("lines",)
+PERSON_EDIT_KEYS: tuple = ("lines", "text")
 
 # The most JSON a saved story edit may carry (bytes).
 STORY_EDIT_MAX_BYTES = 262144
@@ -998,6 +1065,45 @@ def save_line(session_id: str, line_id: str, text: str, *, expected_version: Opt
             object_id=line_id.split("/", 1)[0],
         )
         return {"id": line_id, "text": lines(story).get(line_id, ""), "version": version}
+
+
+def save_text(session_id: str, text_id: str, old: str, text: str, *, expected_version: Optional[int]) -> dict:
+    """Save one of a person's typed-text overrides on the deck owner's story, outside any turn, with no model call.
+
+    Mirrors ``save_line``: a stale ``expected_version`` is ``VersionConflictError``, the version goes up, one
+    ``update_slide`` mutation event is recorded against the topic, and no save point is made. Raises
+    ``HtmlitStoryNotBuiltError`` when the session has no html-it story, and ValueError for a value ``with_text``
+    refuses or a story that no longer passes its checks."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        story = with_text(json.loads(row.story_json), text_id, old, text)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError("The deck could not be built with that text.")
+        version = _write(db, owner.id, story)
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=owner.slide_deck,
+            actor=MutationActor(session.session_id, session.graph_release_id),
+            operation="update_slide",
+            object_type="deck",
+            object_id=text_id.split("/", 1)[0],
+        )
+        return {"id": text_id, "text": texts(story).get(text_id, {}).get("text", ""), "version": version}
 
 
 # ---------------------------------------------------------------------------
