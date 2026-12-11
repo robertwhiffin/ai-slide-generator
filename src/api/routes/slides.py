@@ -466,6 +466,48 @@ async def save_htmlit_line(request: HtmlitLineRequest):
         await asyncio.to_thread(session_manager.release_session_lock, session_id)
 
 
+class HtmlitTextRequest(BaseModel):
+    """One of a person's typed-text overrides on an html-it deck: ``id`` is ``<slide id>/<child path>``, ``old`` the
+    element's own text, ``text`` the typed one-line text; a blank ``text`` deletes it."""
+
+    session_id: str
+    id: str = Field(max_length=200)
+    old: str = Field(max_length=htmlit_deck.TEXT_MAX)
+    text: str = Field(max_length=htmlit_deck.TEXT_MAX)
+    expected_version: Optional[int] = None
+
+
+@router.patch("/htmlit/text")
+async def save_htmlit_text(request: HtmlitTextRequest):
+    """Save one typed-text override of an html-it deck, with no model call, mirroring ``save_htmlit_line``: CAN_EDIT,
+    the editing lock (423), the session lock (409 while busy), a stale ``expected_version`` (409), no save point.
+    A slides deck, or a deck with no story, is a 409. Answers ``{id, text, version}``."""
+    session_id = request.session_id
+    await asyncio.to_thread(_check_deck_permission_for_session, session_id, PermissionLevel.CAN_EDIT)
+    if await asyncio.to_thread(htmlit_deck.session_kind, session_id) != htmlit_deck.DECK_KIND:
+        raise HTTPException(status_code=409, detail="This is not an html-it deck.")
+    session_manager = get_session_manager()
+    try:
+        await run_in_thread_with_context(session_manager.require_editing_lock, session_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=423, detail=str(e))
+    if not await asyncio.to_thread(session_manager.acquire_session_lock, session_id):
+        raise HTTPException(status_code=409, detail="Session is currently processing another request. Please wait.")
+    try:
+        return await run_in_thread_with_context(
+            htmlit_deck.save_text, session_id, request.id, request.old, request.text,
+            expected_version=request.expected_version,
+        )
+    except VersionConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except htmlit_deck.HtmlitStoryNotBuiltError as e:
+        raise HTTPException(status_code=409, detail="; ".join(e.errors))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        await asyncio.to_thread(session_manager.release_session_lock, session_id)
+
+
 class HtmlitStoryRequest(BaseModel):
     """Body of ``PUT /htmlit/story``: the whole edited story."""
 
