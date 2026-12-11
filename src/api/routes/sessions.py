@@ -1202,8 +1202,8 @@ _FALLBACK_PAGE = (
 async def get_htmlit_topic_preview(session_id: str, topic_id: str):
     """One topic of the session's html-it deck, settled and without chrome: a topic ribbon thumbnail's page.
 
-    Served under the ``page`` policy (the deck's sandbox policy still allows ``frame-ancestors 'self'``, so the
-    ribbon's frame works). An id that is not a plain topic id is refused before any permission check or story
+    Served under the ``page`` policy, ``HTMLIT_PAGE_CSP``: the deck's sandbox policy plus ``frame-ancestors 'self'``
+    (with ``X-Frame-Options: SAMEORIGIN``), so the ribbon's frame works. An id that is not a plain topic id is refused before any permission check or story
     read; an unknown topic is a 404; a story the kit no longer builds gets ``_FALLBACK_PAGE``.
     """
     if not htmlit_deck._TOPIC_ID.match(topic_id):

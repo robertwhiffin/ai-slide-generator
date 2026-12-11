@@ -1,11 +1,20 @@
 # Local patches to the vendored html-it kit
 
-Tellr vendors html-it 0.5.3 in `src/vendor/html_it/`. These patches change two of its files so that Tellr's deck
-header runs the deck's toolbar, the presenter's "deck: linked" pill takes you back to Tellr, and a person's own Read
-aloud lines and notes show in the deck and can be edited from Tellr and from the presenter. Morgan
-approved them for the html-it default-deck pull request (2026-12-07). They are ported from Enrich's patches of the
-same names (Enrich commit `3ba7bc9` and `scripts/html_it_kit_patches/` on its `deck-direct-edit` worktree), cut down
-to what 0.5.3 does not already carry.
+Tellr vendors html-it 0.5.3 in `src/vendor/html_it/`. These patches change two of its files, the deck
+(`examples/demo-package/DEMO_DECK.html`) and the presenter (`template-present-notes.html`), so that:
+
+- Tellr's deck header runs the deck's toolbar, and the deck's own Present asks Tellr to open the presenter;
+- the presenter's "deck: linked" pill takes you back to Tellr;
+- a person's own Read aloud lines and notes show in the deck and can be edited from Tellr and from the presenter;
+- Save as HTML gives one file with its presenter inside;
+- Tellr pages the deck one topic per wheel gesture, and its topic ribbon jumps to a topic;
+- builds can be turned on and off from Tellr's bar and from the presenter;
+- an editor can type on a slide, and move and resize its boxes.
+
+Morgan approved the first four patches in the table (the toolbar, Present, the linked pill and line editing) for
+the html-it default-deck pull request (2026-12-07). They are ported from Enrich's patches of the same names (Enrich
+commit `3ba7bc9` and `scripts/html_it_kit_patches/` on its `deck-direct-edit` worktree), cut down to what 0.5.3 does
+not already carry. The other seven were written for Robert's review of html-it decks in Tellr (2026-12-09).
 
 `scripts/sync_html_it_kit.sh` runs them after it copies the kit and before it writes `PROVENANCE.md`, so the
 checksums there are the patched files'. Each one is idempotent and fails with no change when html-it's passage
@@ -33,17 +42,32 @@ Why the toolbar patch: html-it's own toolbar fades out 4 seconds after load and 
 miss it.
 
 Security: every deck command is heard only from `window.parent`, only from the deck's own web origin, and only for a
-known command name. The presenter's `builds` command is heard under html-it's own presenter rules (`originOk`, the link token, never a preview, a true or false value, and only for a deck with builds). The deck reads nothing from the message but that name, except `builds`, which keeps its true or
-false value, `line` (a string id and text), `page` (exactly 1 or -1), `goto` (a string id, only compared), `text-edit` (true or false), `text` (a string id, only looked up, and a string set as plain text), `layout-edit` (true or false) and `layout` (a string id, only looked up, and `null` or an object of which only `translate`, `width` and `height` with valid values are set). The deck
-posts its state, `htmlit:present`, `htmlit:wheel`, `htmlit:host-builds`, `htmlit:typing`, `htmlit:text-edit` and `htmlit:layout-edit` only to the deck's own web origin, as 0.5.3 does. Tellr
-checks the source of every message: the deck's frame for the state and `htmlit:present`, and the presenter window it
-opened for `htmlit:host-back`.
+known command name. The presenter's `builds` command is heard under html-it's own presenter rules (`originOk`, the
+link token, never a preview, a true or false value, and only for a deck with builds). The deck reads nothing from a
+host command but its name, except these fields:
+
+- `builds`: its true or false value;
+- `line`: a string id and text;
+- `page`: exactly 1 or -1;
+- `goto`: a string id, only compared;
+- `text-edit` and `layout-edit`: true or false;
+- `text`: a string id, only looked up, and a string set as plain text;
+- `layout`: a string id, only looked up, and `null` or an object of which only `translate`, `width` and `height`
+  with valid values are set.
+
+The deck posts its state, `htmlit:host-where`, `htmlit:present`, `htmlit:wheel`, `htmlit:host-builds`,
+`htmlit:typing`, `htmlit:text-edit` and `htmlit:layout-edit` only to the deck's own web origin, as 0.5.3 does for its
+state. Tellr checks the source of every message: the deck's frame for everything the deck posts, and the presenter
+window it opened for `htmlit:host-back`, `htmlit:line-edit-ask` and `htmlit:line-edit`.
 
 Order: `host_toolbar.py`, then `present_via_host.py` (both patch the deck's host block, on separate lines), then
 `presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages). Then `single_file_presenter.py` and `single_file_present_open.py` (both patch the deck's head and Present handler, on separate passages). Then `host_nav.py` (before `goBuild`, on its own passage). Then `builds_toggle.py` (before `followPresenter`, on its own passage) and `presenter_builds.py` (after the presenter's Topic notes listener, on its own passage). Then `text_edit.py` (before html-it's boot lines, on its own passage; it runs after html-it's host block has applied `tellr-lines`). Then `box_layout.py` (before html-it's `window.HTMLIT_DECK=` line, four lines above `text_edit.py`'s passage and disjoint from it; its block runs before `text_edit.py`'s).
 
 Delete a patch and its line in `scripts/sync_html_it_kit.sh` once a synced html-it release carries the change.
 `host_toolbar.py` is html-it next-release tally item 53. `present_via_host.py` and `presenter_link.py` are item 52. The line editing in `host_toolbar.py` and `presenter_line_edit.py` comes out once html-it ships per-line ids and an override map (the notes-editing review's H1, H2 and H5).
-When all three are gone, delete this folder. Tests: `tests/unit/test_htmlit_kit_patches.py`,
-`tests/unit/test_htmlit_host_toolbar_browser.py`, `tests/unit/test_htmlit_host_nav_browser.py`, `tests/unit/test_htmlit_builds_toggle_browser.py`, `tests/unit/test_htmlit_text_edit_browser.py`, `tests/unit/test_htmlit_box_layout_browser.py`,
+Once no patch is left, delete this folder. Tests: `tests/unit/test_htmlit_kit_patches.py`,
+`tests/unit/test_htmlit_host_toolbar_browser.py`, `tests/unit/test_htmlit_host_nav_browser.py`,
+`tests/unit/test_htmlit_builds_toggle_browser.py`, `tests/unit/test_htmlit_builds_present_browser.py`,
+`tests/unit/test_htmlit_text_edit_browser.py`, `tests/unit/test_htmlit_box_layout_browser.py`,
+`tests/unit/test_htmlit_single_file.py`, `tests/unit/test_htmlit_single_file_browser.py`,
 `tests/unit/test_htmlit_lines_kit.py` and `tests/unit/test_htmlit_lines_browser.py`.
