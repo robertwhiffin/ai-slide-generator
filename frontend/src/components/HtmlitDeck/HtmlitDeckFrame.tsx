@@ -42,6 +42,11 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * showing Saving…, Saved, or Not saved with Retry in the bar. A conflict or a lock tells the person (`onNotice`) and
  * puts the slide's text back. While someone types (`htmlit:typing`), a new version from elsewhere waits, and the frame
  * reloads once typing and saving end.
+ *
+ * The same editor can move and resize the slide's boxes (box_layout.py): right after each `text-edit` the frame sends
+ * `{cmd: 'layout-edit', value}` with the same value, so this too works only with builds off. The deck posts each moved
+ * or resized box as `htmlit:layout-edit`, which this frame saves with `api.saveHtmlitLayout` in the same way and with the
+ * same status; a conflict or a lock puts the box back (`{cmd: 'layout', styles: before}`).
  */
 interface HtmlitDeckFrameProps {
   sessionId: string;
@@ -99,10 +104,36 @@ function readTextEdit(data: Record<string, unknown>): TextEdit | null {
   return { id, old, before, text };
 }
 
+/** One moved or resized box the deck posted (`htmlit:layout-edit`); `before` is its layout at the press, to put back. */
+interface LayoutEdit {
+  id: string;
+  before: Record<string, string> | null;
+  styles: Record<string, string> | null;
+}
+
+function readStyles(value: unknown): Record<string, string> | null | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (!entries.every(([, v]) => typeof v === 'string')) return undefined;
+  return Object.fromEntries(entries) as Record<string, string>;
+}
+
+function readLayoutEdit(data: Record<string, unknown>): LayoutEdit | null {
+  if (data.version !== 1 || typeof data.id !== 'string') return null;
+  const before = readStyles(data.before);
+  const styles = readStyles(data.styles);
+  if (before === undefined || styles === undefined) return null;
+  return { id: data.id, before, styles };
+}
+
+/** A save that failed, kept so Retry can repeat it. */
+type FailedSave = { what: 'text'; edit: TextEdit } | { what: 'layout'; edit: LayoutEdit };
+
 type TextStatus =
   | { kind: 'saving' }
   | { kind: 'saved' }
-  | { kind: 'failed'; edit: TextEdit }
+  | { kind: 'failed'; save: FailedSave }
   | { kind: 'refused'; message: string };
 
 const SAVED_FOR_MS = 1500;
@@ -202,6 +233,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     // Typing: the frame version whose first state report has come in, and the text-edit value last sent to it.
     const [stateSeenFor, setStateSeenFor] = useState<number | null>(null);
     const sentEdit = useRef(false);
+    const sentLayout = useRef(false);
     useEffect(() => {
       setDeck(START);
       setWhere(null);
@@ -210,6 +242,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       wasPresent.current = false;
       setStateSeenFor(null);
       sentEdit.current = false;
+      sentLayout.current = false;
       typing.current = false;
       held.current = false;
     }, [frameVersion]);
@@ -257,7 +290,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             send({ cmd: 'text', id: edit.id, text: edit.before });
             showTextStatus({ kind: 'refused', message: err.message });
           } else {
-            showTextStatus({ kind: 'failed', edit });
+            showTextStatus({ kind: 'failed', save: { what: 'text', edit } });
           }
         } finally {
           saving.current -= 1;
@@ -269,12 +302,51 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     const saveTextRef = useRef(saveText);
     saveTextRef.current = saveText;
 
-    // Typing works only with builds off: the deck is told after its first report, and again only when this changes.
+    // One moved or resized box into the story, the same way: success keeps the frame (the deck already shows it); a
+    // conflict or a lock puts the box back; any other failure offers Retry.
+    const saveLayout = useCallback(
+      async (edit: LayoutEdit) => {
+        showTextStatus({ kind: 'saving' });
+        saving.current += 1;
+        try {
+          const saved = await api.saveHtmlitLayout(sessionId, edit.id, edit.styles, latestVersion.current);
+          ownVersions.current.add(saved.version);
+          latestVersion.current = saved.version;
+          onVersionRef.current?.(saved.version);
+          showTextStatus({ kind: 'saved' });
+        } catch (err) {
+          if (err instanceof ApiError && (err.status === 409 || err.status === 423)) {
+            onNoticeRef.current?.(err.message, 'error');
+            send({ cmd: 'layout', id: edit.id, styles: edit.before });
+            showTextStatus({ kind: 'refused', message: err.message });
+          } else {
+            showTextStatus({ kind: 'failed', save: { what: 'layout', edit } });
+          }
+        } finally {
+          saving.current -= 1;
+          releaseHeld();
+        }
+      },
+      [sessionId, send, showTextStatus, releaseHeld],
+    );
+    const saveLayoutRef = useRef(saveLayout);
+    saveLayoutRef.current = saveLayout;
+    const retry = (save: FailedSave) => {
+      if (save.what === 'text') void saveText(save.edit);
+      else void saveLayout(save.edit);
+    };
+
+    // Typing and moving boxes work only with builds off: the deck is told after its first report, and again only when
+    // this changes. layout-edit always follows text-edit, with the same value.
     const editOn = textEditable && !deck.builds;
     useEffect(() => {
       if (stateSeenFor !== frameVersion || editOn === sentEdit.current) return;
       sentEdit.current = editOn;
       send({ cmd: 'text-edit', value: editOn });
+      if (sentLayout.current !== editOn) {
+        sentLayout.current = editOn;
+        send({ cmd: 'layout-edit', value: editOn });
+      }
     }, [editOn, stateSeenFor, frameVersion, send]);
 
     useEffect(() => {
@@ -322,6 +394,9 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
         } else if (data.type === 'htmlit:text-edit') {
           const edit = readTextEdit(data);
           if (edit) void saveTextRef.current(edit);
+        } else if (data.type === 'htmlit:layout-edit') {
+          const edit = readLayoutEdit(data);
+          if (edit) void saveLayoutRef.current(edit);
         }
       }
       window.addEventListener('message', onMessage);
@@ -412,7 +487,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
               {textStatus.kind === 'failed' && (
                 <>
                   {' '}
-                  <button type="button" className="underline" onClick={() => void saveText(textStatus.edit)}>
+                  <button type="button" className="underline" onClick={() => retry(textStatus.save)}>
                     Retry
                   </button>
                 </>
