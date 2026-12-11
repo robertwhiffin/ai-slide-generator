@@ -9,13 +9,24 @@
  *   - a session that was on Spec and moves to an html-it deck shows the slides pane.
  * A Tellr slides deck (no `htmlit`) keeps Spec unchanged: the negative controls.
  *
+ * Task 6 (Requirement 5, Robert's point 4): Story takes Spec's place on an html-it deck. There:
+ *   - a Story toggle (`view-toggle-story`) shows, and still no Spec toggle;
+ *   - clicking Story shows the second pane (`spec-view-pane`) holding the Story view, not SpecView, and hides
+ *     the deck pane; Slides brings the deck back with the SAME frame element (hidden, never unmounted);
+ *   - the tour's switch to 'spec' stays a no-op (Story is not pressed);
+ *   - a slides deck shows Spec and no Story.
+ * The api mock gains `getHtmlitStory` (the Story view reads the story on mount) and `saveHtmlitStory`.
+ *
  * Arrange copied from AppLayout.htmlit.test.tsx (the REAL AppLayout, providers and router; the api module
  * mocked; leaf UI stubbed), with SpecView stubbed to a marker.
  *
  * SABOTAGE: render the Spec button unconditionally -> "no Spec toggle" RED; drop the htmlit guard in the tour
  * handler -> "tour switch is a no-op" RED; drop the reset when the deck becomes html-it -> "moves to" RED.
+ * Task 6: no Story toggle -> "shows a Story toggle" RED; Story on a slides deck -> "Spec unchanged" RED; SpecView
+ * kept in the second pane on an html-it deck -> "shows the story" RED; the deck pane conditionally rendered -> "same
+ * frame" RED.
  */
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -35,6 +46,15 @@ const DECK = {
 } as unknown as SlideDeck;
 
 type HtmlitBlock = { version: number; title?: string | null; mode?: string; updated_at?: string | null; kit_version?: string };
+
+/** A small story, as the story read answers it. */
+const STORY = {
+  title: 'Churn story',
+  audience: 'Retention leaders',
+  decision: 'Which customers need a call this week?',
+  story: { company: 'Acme Telecom (fictional)', journey: ['The churn rate rose.', 'Genie found the cause.'] },
+  deck: { title_lead: 'From churn', title_accent: 'to a plan' },
+};
 
 function block(version: number): HtmlitBlock {
   return { version, title: 'Churn story', mode: 'demo', updated_at: '2026-12-07T10:00:00Z', kit_version: '0.5.3' };
@@ -80,6 +100,8 @@ vi.mock('../../services/api', async (importOriginal) => {
       verifySlide: fn(async () => ({})),
       syncVersionVerification: fn(async () => undefined),
       checkGoogleSlidesAuth: fn(async () => ({ authorized: true, has_credentials: true })),
+      getHtmlitStory: fn(async () => ({ story: STORY, version: 1 })),
+      saveHtmlitStory: fn(async () => ({ version: 2 })),
     },
   };
 });
@@ -279,9 +301,12 @@ describe('a slides deck (no htmlit block): Spec unchanged', () => {
     await mountOn();
     expect(screen.getByTestId('view-toggle-slides')).toBeTruthy();
     expect(screen.getByTestId('view-toggle-spec')).toBeTruthy();
+    expect(screen.queryByTestId('view-toggle-story')).toBeNull();
     expectSlidesShown();
     await click('view-toggle-spec');
     expectSpecShown();
+    expect(screen.getByTestId('spec-view-stub')).toBeTruthy();
+    expect(screen.queryByTestId('htmlit-story-view')).toBeNull();
     await click('view-toggle-slides');
     expectSlidesShown();
   });
@@ -314,6 +339,52 @@ describe('an html-it deck: no Spec view', () => {
     await tourShow('spec');
     expectSlidesShown();
     expect(screen.queryByTestId('view-toggle-spec')).toBeNull();
+    expect(screen.getByTestId('view-toggle-story').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('view-toggle-slides').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('shows a Story toggle where Spec would be, and still no Spec toggle', async () => {
+    await mountOn();
+    expect(screen.queryByTestId('view-toggle-spec')).toBeNull();
+    const story = screen.getByTestId('view-toggle-story');
+    expect(story.textContent?.trim()).toBe('Story');
+    expect(story.getAttribute('aria-pressed')).toBe('false');
+    // After Slides, in the view controls.
+    const controls = screen.getByTestId('main-view-controls');
+    expect(controls.contains(story)).toBe(true);
+    const slides = screen.getByTestId('view-toggle-slides');
+    expect(slides.compareDocumentPosition(story) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('clicking Story shows the story and hides the deck; Slides brings back the same frame', async () => {
+    await mountOn();
+    const frame = deckFrame();
+    expect(frame).not.toBeNull();
+    await click('view-toggle-story');
+    expectSpecShown();
+    expect(screen.getByTestId('view-toggle-story').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('view-toggle-slides').getAttribute('aria-pressed')).toBe('false');
+    const storyView = within(specPane()).getByTestId('htmlit-story-view');
+    expect(within(storyView).getByRole('heading', { level: 3, name: 'The deck' })).toBeTruthy();
+    expect(within(storyView).getByText(STORY.decision)).toBeTruthy();
+    expect(screen.queryByTestId('spec-view-stub')).toBeNull();
+    // The deck pane is hidden, not unmounted: the frame is still in the document.
+    expect(frame!.isConnected).toBe(true);
+
+    await click('view-toggle-slides');
+    expectSlidesShown();
+    expect(deckFrame()).toBe(frame);
+    expect(screen.getByTestId('view-toggle-slides').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('view-toggle-story').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('the Story view stays mounted while the deck is shown', async () => {
+    await mountOn();
+    await click('view-toggle-story');
+    const storyView = screen.getByTestId('htmlit-story-view');
+    await click('view-toggle-slides');
+    expectSlidesShown();
+    expect(screen.getByTestId('htmlit-story-view')).toBe(storyView);
   });
 });
 
@@ -328,5 +399,6 @@ describe('moving from a slides deck on Spec to an html-it deck', () => {
     await settle();
     expect(screen.queryByTestId('view-toggle-spec')).toBeNull();
     expectSlidesShown();
+    expect(screen.getByTestId('view-toggle-story').getAttribute('aria-pressed')).toBe('false');
   });
 });
