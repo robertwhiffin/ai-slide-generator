@@ -140,6 +140,16 @@ POV_LINKS_ADDED = (
     "Changed: slide 6, One platform, built up in layers. "
     "Links added: Lakeflow pipelines, Unity Catalog, AI/BI dashboard, Genie Agent."
 )
+# Task 15: html-it's default-headline story warning on the demo fixture, as fed back to the model and as listed.
+DEMO_HEADLINE_WARNING = (
+    "these topics use the default headline: intro, live_demo, one_decision, platform, phases, close. "
+    "Set title_lead and title_accent for each, as a conclusion about this demo"
+)
+DEMO_HEADLINE_BLOCK = (
+    "\n\nhtml-it's writing check still flags these on the slides or the talk track:\n"
+    "- These slides keep html-it's default headline: intro, live demo, one decision, platform, phases, close. "
+    "Give each its own headline."
+)
 # Every topic of the demo fixture, when the old deck cannot be built: each id is new.
 DEMO_ALL_NEW = [
     "Changed: slide 1, From a readmission spike to a plan.",
@@ -1108,15 +1118,18 @@ def test_an_edit_on_a_stored_story_the_kit_rejects_revises_it(
     changes = scoped_vals(arch.state_after, "htmlit_changes")
     assert changes == {"target_positions": [2], "operations": [], "deck_changes": None}
 
+    # Task 15: DEMO carries html-it's default-headline story warning, so it gets the one retry, with that warning fed
+    # back; the model answers DEMO again, and the reply lists the warning in plain words.
     run = writer_env.run(
-        answers=[{"story": DEMO}],
+        answers=[{"story": DEMO}, {"story": copy.deepcopy(DEMO)}],
         intent="edit",
         user_request="Change topic 3 to lead with the repair plan",
         htmlit_changes=changes,
         deck_spec=arch.updates.get("deck_spec"),
     )
 
-    assert run.model_calls == 1
+    assert run.model_calls == 2
+    assert run.built[1].errors == [DEMO_HEADLINE_WARNING]
     assert run.payloads[0]["current_story"] == POV
     assert run.payloads[0]["changes"] == changes
     stored = htmlit_deck.load(run.session_id)
@@ -1124,7 +1137,7 @@ def test_an_edit_on_a_stored_story_the_kit_rejects_revises_it(
     # The architect's own say sits earlier on this session; this turn's reply is the writer's.
     [reply] = [r for r in run.replies if r.request_id == run.request_id]
     # Task 13: the stored story does not build, so the old deck counts as empty and every topic is new.
-    assert reply.text == _revised(DEMO) + "\n" + "\n".join(DEMO_ALL_NEW)
+    assert reply.text == _revised(DEMO) + "\n" + "\n".join(DEMO_ALL_NEW) + DEMO_HEADLINE_BLOCK
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     htmlit_deck.clear_build_cache()
 
@@ -1341,8 +1354,10 @@ def test_a_turn_keeps_a_stored_second_person_edit_over_the_model_s(writer_env, m
     own: ``keep_lines`` alone would let the model's value through."""
     monkeypatch.setattr(htmlit_deck, "PERSON_EDIT_KEYS", ("lines", "text"))
     writer_env.store(_with_deck(POV, lines=_MY_LINES, text=_MY_TEXT))
-    revised = _with_deck(dict(copy.deepcopy(POV), title="MK-REVISED"), text={"title/t0": "The model's words."})
+    # Task 15: a lower-case marker title, because "MK-REVISED" reads as two unexpanded acronyms and now retries.
+    revised = _with_deck(dict(copy.deepcopy(POV), title="Revised title"), text={"title/t0": "The model's words."})
     run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    assert run.model_calls == 1
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     stored = htmlit_deck.load(run.session_id)
     expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
@@ -1354,8 +1369,9 @@ def test_a_turn_keeps_a_stored_second_person_edit_over_the_model_s(writer_env, m
 def test_a_turn_puts_back_a_stored_second_person_edit_the_model_left_out(writer_env, monkeypatch):
     monkeypatch.setattr(htmlit_deck, "PERSON_EDIT_KEYS", ("lines", "text"))
     writer_env.store(_with_deck(POV, text=_MY_TEXT))
-    revised = dict(copy.deepcopy(POV), title="MK-REVISED")
+    revised = dict(copy.deepcopy(POV), title="Revised title")  # Task 15: "MK-REVISED" now retries (acronyms)
     run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    assert run.model_calls == 1
     stored = htmlit_deck.load(run.session_id)
     expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
     expected["deck"]["text"] = _MY_TEXT
@@ -1365,8 +1381,10 @@ def test_a_turn_puts_back_a_stored_second_person_edit_the_model_left_out(writer_
 def test_a_turn_drops_a_second_person_edit_the_model_wrote_itself(writer_env, monkeypatch):
     monkeypatch.setattr(htmlit_deck, "PERSON_EDIT_KEYS", ("lines", "text"))
     writer_env.store(POV)
-    revised = _with_deck(dict(copy.deepcopy(POV), title="MK-REVISED"), text={"title/t0": "The model's words."})
+    # Task 15: "MK-REVISED" now retries (two unexpanded acronyms), so the marker title is lower case.
+    revised = _with_deck(dict(copy.deepcopy(POV), title="Revised title"), text={"title/t0": "The model's words."})
     run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    assert run.model_calls == 1
     stored = htmlit_deck.load(run.session_id)
     expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
     del expected["deck"]["text"]
@@ -1477,8 +1495,13 @@ def test_slide_6_with_the_governance_products_added_lists_exactly_the_links_adde
     stored = htmlit_deck.with_product_docs(GOV)
     writer_env.store(stored)
     answer = _save_point_2(stored)
-    run = writer_env.run(answers=[{"story": answer}], intent="edit",
+    # Task 15: "ABAC" is not spelled out on the deck, so the answer gets the one retry with that finding fed back; the
+    # model answers the same story again, and the reply lists the finding after the change lines.
+    run = writer_env.run(answers=[{"story": answer}, {"story": copy.deepcopy(answer)}], intent="edit",
                          user_request=SLIDE_6_REQUEST, htmlit_changes=SLIDE_6_CHANGES)
+    assert run.model_calls == 2
+    assert run.built[1].errors == [
+        'deck: unexpanded-acronym "ABAC": spell it out where it first appears, as Full Name (ABAC)']
     [reply] = run.replies
     # The added products also show on the intro, story and four-reasons topics, so those changed too.
     assert reply.text == "\n".join([
@@ -1488,7 +1511,8 @@ def test_slide_6_with_the_governance_products_added_lists_exactly_the_links_adde
         "Changed: slide 5, Four reasons to trust the rules.",
         f"Changed: slide 6, {SLIDE_6}. Links added: Account groups, Grants and privileges, ABAC policies, "
         "Governed tags, System tables.",
-    ])
+    ]) + ("\n\nhtml-it's writing check still flags these on the slides or the talk track:\n"
+          '- "ABAC" is not spelled out where it first appears. Write the full name first, then "(ABAC)".')
     saved = htmlit_deck.load(run.session_id)["story"]
     by_name = {p["name"]: p.get("docs") for p in saved["products"]}
     assert by_name["ABAC policies"] == ABAC_PAGE
@@ -1549,8 +1573,9 @@ def test_the_docs_gaps_block_follows_the_topic_gaps_block(writer_env):
 def test_a_revise_reply_lists_the_names_with_no_docs_page_after_its_change_lines(writer_env):
     stored = htmlit_deck.with_product_docs(_with_unlisted(POV))
     writer_env.store(stored)
-    answer = dict(copy.deepcopy(stored), title="MK-RETITLED")
+    answer = dict(copy.deepcopy(stored), title="Retitled")  # Task 15: "MK-RETITLED" now retries (acronyms)
     run = writer_env.run(answers=[{"story": answer}], intent="edit")
+    assert run.model_calls == 1
     [reply] = run.replies
     assert reply.text == (_revised(answer) + "\nNothing on the slides changed."
                           + _docs_gaps_block("Partner identity provider"))
@@ -1624,9 +1649,11 @@ def test_an_azure_deck_keeps_its_docs_cloud_across_a_revise(writer_env):
     assert all(p["docs"].startswith("https://learn.microsoft.com/en-us/azure/databricks/")
                for p in stored["products"])
     writer_env.store(stored)
-    answer = dict(copy.deepcopy(GOV), title="MK-AZURE-REVISE")  # the model left docs_cloud out
+    # The model left docs_cloud out. Task 15: a lower-case marker title, because "MK-AZURE-REVISE" now retries.
+    answer = dict(copy.deepcopy(GOV), title="Azure revise")
     assert "docs_cloud" not in answer["deck"]
     run = writer_env.run(answers=[{"story": answer}], intent="edit")
+    assert run.model_calls == 1
     saved = htmlit_deck.load(run.session_id)["story"]
     assert saved["deck"]["docs_cloud"] == "azure"
     assert [p["docs"] for p in saved["products"]] == [
