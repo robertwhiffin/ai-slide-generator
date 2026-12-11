@@ -699,20 +699,31 @@ def _get(url: str):
 
 @pytest.mark.network
 def test_every_registry_page_loads():
-    """Each page answers 200 to a GET that does not follow redirects, and its title names its docs site (C1)."""
+    """Each page answers 200 to a GET that does not follow redirects, and its title names its docs site (C1).
+
+    An AWS title ends "| Databricks on AWS". A Microsoft Learn title ends "| Microsoft Learn" and names
+    " - Azure Databricks"; some put a section breadcrumb between the two (Databricks SQL's overview reads
+    "... - Azure Databricks - Databricks SQL | Microsoft Learn")."""
+
+    def aws_title(title):
+        return title.endswith("| Databricks on AWS")
+
+    def azure_title(title):
+        return title.endswith("| Microsoft Learn") and " - Azure Databricks" in title
+
     checks = []
     for name, aws, azure, _aliases in _entries():
-        checks.append((name, aws, "docs.databricks.com", "| Databricks on AWS"))
+        checks.append((name, aws, "docs.databricks.com", aws_title))
         if azure is not None:
-            checks.append((name, azure, "learn.microsoft.com", "- Azure Databricks | Microsoft Learn"))
+            checks.append((name, azure, "learn.microsoft.com", azure_title))
     for host in {host for _, _, host, _ in checks}:
         if not _reachable(host):
             pytest.skip(f"{host} cannot be reached from here")
     failures = []
-    for name, url, _host, suffix in checks:
+    for name, url, _host, title_ok in checks:
         status, body = _get(url)
         m = re.search(r"<title[^>]*>(.*?)</title>", body, re.S | re.I)
         title = " ".join(_html.unescape(m.group(1)).split()) if m else ""
-        if status != 200 or not title.endswith(suffix):
+        if status != 200 or not title_ok(title):
             failures.append(f"{name}: {url} answered {status}, title {title!r}")
     assert not failures, "\n".join(failures)
