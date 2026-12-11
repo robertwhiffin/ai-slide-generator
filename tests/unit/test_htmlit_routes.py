@@ -529,15 +529,17 @@ def test_slides_read_has_the_htmlit_block_and_never_fails_on_html_it(app_client,
 
 
 def test_the_htmlit_block_has_exactly_its_five_fields_from_the_stored_story(app_client):
-    """The block's fields, each from the stored story. Six now: Task 4 (Robert point 1b, the topic ribbon) adds
-    ``topics``. The name keeps "five" so the ledger and the PR body name one test (Correction 11)."""
+    """The block's fields, each from the stored story. Seven now: Task 4 (Robert point 1b, the topic ribbon) adds
+    ``topics``, and Task 10 (Robert point 6, a design system's look) adds ``look``. The name keeps "five" so the
+    ledger and the PR body name one test (Correction 11)."""
     app_client.store(DEMO)  # carries no "mode"
     app_client.store(POV)  # version 2, a different story, mode "pov"
     r = app_client.slides()
     assert r.status_code == 200
     block = r.json()["htmlit"]
-    # Six fields: the original five plus Task 4's topics.
-    assert set(block) == {"version", "title", "mode", "updated_at", "kit_version", "topics"}
+    # Seven fields: the original five plus Task 4's topics and Task 10's look.
+    assert set(block) == {"version", "title", "mode", "updated_at", "kit_version", "topics", "look"}
+    assert block["look"] is None, "a story with no deck.look has no look"
     assert block["topics"] == [{"id": t.id, "label": t.label} for t in htmlit_deck.topics(POV)]
     assert block["topics"] != [{"id": t.id, "label": t.label} for t in htmlit_deck.topics(DEMO)]
     stored = htmlit_deck.load(app_client.sid)
