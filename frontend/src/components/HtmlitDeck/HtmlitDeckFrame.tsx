@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Layers, Maximize2, StickyNote, SunMoon } from 'lucide-react';
+import { Layers, Maximize2, Pencil, StickyNote, SunMoon } from 'lucide-react';
 import { configApi } from '../../api/config';
 import { api, ApiError, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
@@ -23,8 +23,8 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * nothing is enforced, because the presenter has its own Builds toggle; closing Present puts back the person's own choice
  * (`wasPresent` is the last reported Present). A click on Builds while presenting acts on the presented deck but does not
  * change what closing restores. Viewers get the button too: it changes only their own view and saves nothing. With builds
- * on, the drawer shows and saves that build's own line (`<slide id>/<n>`). Edit is left out: Tellr does not take the deck's
- * edit requests. Fit puts the frame full screen from Tellr, because a click in Tellr does not let the frame go full
+ * on, the drawer shows and saves that build's own line (`<slide id>/<n>`). The deck's own Edit button is left out: Tellr does
+ * not take the deck's edit requests. Tellr's own Edit button (editors only) comes after Builds and is described below. Fit puts the frame full screen from Tellr, because a click in Tellr does not let the frame go full
  * screen itself.
  *
  * Export and Present are Tellr's, not the bar's: one export and one Present (2026-12-09). Tellr's Export menu
@@ -37,18 +37,22 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * place (`{cmd: 'line'}`), so the frame is not reloaded for a version this frame's own save made, and an open
  * presenter stays linked. The same save serves the presenter's own editor, through the bridge's line saver.
  *
- * An editor can also type on a slide (`textEditable`, text_edit.py): after the deck's first state report the frame
- * sends `{cmd: 'text-edit', value}`, true only while builds are off, and again only when that changes. The deck posts
- * each typed text as `htmlit:text-edit`, which this frame saves with `api.saveHtmlitText` (no model call, no reload),
- * showing Saving…, Saved, or Not saved with Retry in the bar. A conflict, a lock or a refusal (a 400, with the server's
- * reason) tells the person (`onNotice`) and puts the slide's text back, with no Retry. While someone types
- * (`htmlit:typing`), a new version from elsewhere waits, and the frame reloads once typing and saving end. An edit the
- * deck posts while the person may not edit (`textEditable` false, or `readOnly`) is not saved and is put back.
- *
- * The same editor can move and resize the slide's boxes (box_layout.py): right after each `text-edit` the frame sends
- * `{cmd: 'layout-edit', value}` with the same value, so this too works only with builds off. The deck posts each moved
- * or resized box as `htmlit:layout-edit`, which this frame saves with `api.saveHtmlitLayout` in the same way and with the
- * same status; a conflict, a lock or a refusal puts the box back (`{cmd: 'layout', styles: before}`).
+ * An editor can type on a slide (`textEditable`, text_edit.py) and move and resize its boxes (box_layout.py), but only with
+ * Edit on. The Edit button (editors only, disabled while a chat turn runs) starts off at every load; with it off neither
+ * kit patch acts on a click, key or wheel, so every click reaches html-it's own handlers. After the deck's first state
+ * report the frame sends one command, `{cmd: 'edit', value}`, which both patches hear, true only while `editWant` is set
+ * and builds are off, and again only when that changes. The button's pressed state follows the deck's report
+ * (`tellrEdit`, edit_state.py), not the click. Edit and Builds turn each other off: Edit pressed with builds on sends builds
+ * off first (the edit command follows when the deck reports it); Builds pressed with Edit on sends edit off first. Opening
+ * Present, a chat turn starting, or builds turning on from anywhere turns Edit off; closing Present leaves it off. Edit
+ * never touches the chat, and its state stays here. The deck posts each typed text as `htmlit:text-edit`, which this frame
+ * saves with `api.saveHtmlitText` (no model call, no reload), showing Saving…, Saved, or Not saved with Retry in the bar. A
+ * conflict, a lock or a refusal (a 400, with the server's reason) tells the person (`onNotice`) and puts the slide's text
+ * back, with no Retry. While someone types (`htmlit:typing`), a new version from elsewhere waits, and the frame reloads
+ * once typing and saving end. An edit the deck posts while the person may not edit (`textEditable` false, or `readOnly`) is
+ * not saved and is put back. Each moved or resized box is posted as `htmlit:layout-edit`, saved with
+ * `api.saveHtmlitLayout` in the same way and with the same status; a conflict, a lock or a refusal puts the box back
+ * (`{cmd: 'layout', styles: before}`).
  *
  * Every person-edit save here (text, box, line, look) waits for the one before it and then sends the latest version,
  * so two quick edits both save. A text, box or line save also reloads its topic's ribbon thumbnail.
@@ -96,9 +100,10 @@ interface DeckState {
   builds: boolean;
   present: boolean;
   hasBuilds: boolean;
+  edit: boolean;
 }
 
-const START: DeckState = { dark: false, notes: false, builds: false, present: false, hasBuilds: false };
+const START: DeckState = { dark: false, notes: false, builds: false, present: false, hasBuilds: false, edit: false };
 
 /** One typed text the deck posted (`htmlit:text-edit`); `before` is the text when typing began, to put back. */
 interface TextEdit {
@@ -168,28 +173,31 @@ function readState(prev: DeckState, data: Record<string, unknown>): DeckState {
     builds: typeof data.builds === 'boolean' ? data.builds : prev.builds,
     present: typeof data.present === 'boolean' ? data.present : prev.present,
     hasBuilds: prev.hasBuilds,
+    edit: typeof data.tellrEdit === 'boolean' ? data.tellrEdit : prev.edit,
   };
 }
 
 const BAR_BUTTON =
   'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground ' +
-  'aria-pressed:bg-muted aria-pressed:text-foreground';
+  'aria-pressed:bg-muted aria-pressed:text-foreground disabled:pointer-events-none disabled:opacity-50';
 
 interface BarButtonProps {
   label: string;
   icon: React.ReactNode;
   pressed?: boolean;
   title: string;
+  disabled?: boolean;
   onClick: () => void;
 }
 
-function BarButton({ label, icon, pressed, title, onClick }: BarButtonProps) {
+function BarButton({ label, icon, pressed, title, disabled, onClick }: BarButtonProps) {
   return (
     <button
       type="button"
       className={BAR_BUTTON}
       aria-pressed={pressed === undefined ? undefined : pressed}
       title={title}
+      disabled={disabled}
       onClick={onClick}
     >
       {icon}
@@ -261,7 +269,9 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     // Typing: the frame version whose first state report has come in, and the text-edit value last sent to it.
     const [stateSeenFor, setStateSeenFor] = useState<number | null>(null);
     const sentEdit = useRef(false);
-    const sentLayout = useRef(false);
+    // The person's Edit choice (editWant, off at every load) and the last reported builds, for a false-to-true change.
+    const [editWant, setEditWant] = useState(false);
+    const buildsSeen = useRef(false);
     // The ribbon: the version each topic's thumbnail shows after this frame's own save into it (`<topic id>/...`).
     // A topic with none shows the frame's version.
     const [thumbVersions, setThumbVersions] = useState<Record<string, number>>({});
@@ -278,7 +288,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       wasPresent.current = false;
       setStateSeenFor(null);
       sentEdit.current = false;
-      sentLayout.current = false;
+      setEditWant(false);
+      buildsSeen.current = false;
       typing.current = false;
       held.current = false;
     }, [frameVersion]);
@@ -399,9 +410,12 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       else void saveLayout(save.edit);
     };
 
-    // Typing and moving boxes work only with builds off: the deck is told after its first report, and again only when
-    // this changes. layout-edit always follows text-edit, with the same value.
-    const editOn = textEditable && !deck.builds;
+    // Typing and moving boxes work only with Edit on, and Edit needs builds off: the deck is told after its first report
+    // with the one command {cmd:'edit'}, and again only when this changes. A chat turn turns Edit off for good.
+    const editOn = textEditable && editWant && !deck.builds;
+    useEffect(() => {
+      if (!textEditable) setEditWant(false);
+    }, [textEditable]);
     // Whether an edit the deck posts is saved: the person may edit (an editor, not during a turn). Builds are left out
     // on purpose: builds turning on ends typing with a commit the deck posts, and that commit was made while editing.
     const mayEdit = useRef(false);
@@ -409,11 +423,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     useEffect(() => {
       if (stateSeenFor !== frameVersion || editOn === sentEdit.current) return;
       sentEdit.current = editOn;
-      send({ cmd: 'text-edit', value: editOn });
-      if (sentLayout.current !== editOn) {
-        sentLayout.current = editOn;
-        send({ cmd: 'layout-edit', value: editOn });
-      }
+      send({ cmd: 'edit', value: editOn });
     }, [editOn, stateSeenFor, frameVersion, send]);
 
     useEffect(() => {
@@ -424,6 +434,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
         if (!data || typeof data !== 'object') return;
         if (data.type === 'htmlit:host-state') {
           setDeck((prev) => readState(prev, data));
+          // Builds turning on, from the presenter, the deck or Present, turns Edit off. Only a false-to-true change does.
+          if (typeof data.builds === 'boolean') {
+            if (data.builds && !buildsSeen.current) setEditWant(false);
+            buildsSeen.current = data.builds;
+          }
           setStateSeenFor(frameVersionRef.current);
           // The deck's first report proves its host listener runs. This header bar replaces its own toolbar.
           if (!toolbarHidden.current) {
@@ -434,6 +449,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           const present = data.present === true;
           if (typeof data.builds === 'boolean') {
             if (present && !wasPresent.current) {
+              setEditWant(false);
+              if (sentEdit.current) {
+                sentEdit.current = false;
+                target.postMessage({ type: 'htmlit:host-cmd', cmd: 'edit', value: false }, '*');
+              }
               if (!data.builds) target.postMessage({ type: 'htmlit:host-cmd', cmd: 'builds', value: true }, '*');
             } else if (!present && wasPresent.current) {
               if (data.builds !== wantBuilds.current) {
@@ -551,8 +571,29 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     // A click acts on the deck now; outside Present it is also what closing Present puts back.
     const toggleBuilds = () => {
       const value = !deck.builds;
+      if (value && editWant) {
+        setEditWant(false);
+        if (sentEdit.current) {
+          sentEdit.current = false;
+          send({ cmd: 'edit', value: false });
+        }
+      }
       send({ cmd: 'builds', value });
       if (!wasPresent.current) wantBuilds.current = value;
+    };
+
+    // Edit and Builds turn each other off. Turning Edit on while builds are on sends builds off at once (and makes that
+    // the person's own Builds choice outside Present); the edit command follows when the deck reports builds off.
+    const toggleEdit = () => {
+      if (editWant) {
+        setEditWant(false);
+        return;
+      }
+      if (deck.builds) {
+        send({ cmd: 'builds', value: false });
+        if (!wasPresent.current) wantBuilds.current = false;
+      }
+      setEditWant(true);
     };
 
     // One line into the story, then into the deck in place. Rejects with a short message for the drawer or presenter.
@@ -644,6 +685,10 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             {deck.hasBuilds && (
               <BarButton label={deck.builds ? 'Builds on' : 'Builds off'} icon={<Layers {...ICON} />} pressed={deck.builds}
                 title="Reveal each slide one part at a time, or show every slide whole" onClick={toggleBuilds} />
+            )}
+            {!readOnly && (
+              <BarButton label="Edit" icon={<Pencil {...ICON} />} pressed={deck.edit} disabled={!textEditable}
+                title="Type on the slides and move their boxes" onClick={toggleEdit} />
             )}
             {readOnly ? (
               <span data-testid="htmlit-look">Look: {info.look?.name ?? 'html-it (Databricks)'}</span>
