@@ -674,7 +674,9 @@ def _write(db, owner_id: int, story: dict) -> int:
     return row.version
 
 
-def save_story(session_id: str, story: dict, *, graph_release_id: Optional[int]) -> int:
+def save_story(
+    session_id: str, story: dict, *, graph_release_id: Optional[int], pasted: Optional[bool] = None
+) -> int:
     """Save a turn's story on the deck owner, with its deck row and evidence, in one transaction.
 
     *session_id* is the acting session (owner or contributor) and
@@ -682,6 +684,11 @@ def save_story(session_id: str, story: dict, *, graph_release_id: Optional[int])
     fence first, the owner hop, a minimal ``session_slide_decks`` row when there
     is none, and one ``save_deck`` mutation event attributed to the actor. Never
     writes ``session_slides``. Returns the new story version.
+
+    With *pasted* given (a turn's write), the person edits stored at this moment
+    are read in the same transaction and put back over *story* with
+    :func:`keep_person_edits`, so an edit saved while the model was thinking is
+    kept, not replaced by the copy the turn read when it started.
 
     Raises:
         TurnFencedError: the current turn is no longer live.
@@ -699,6 +706,12 @@ def save_story(session_id: str, story: dict, *, graph_release_id: Optional[int])
         manager = get_session_manager()
         session = manager._get_session_or_raise(db, session_id)
         owner = manager._get_deck_owner_session(db, session)
+        if pasted is not None:
+            from src.database.models import HtmlitDeck
+
+            row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+            stored = json.loads(row.story_json) if row is not None else None
+            story = keep_person_edits(story, stored, pasted=pasted)
         version = _write(db, owner.id, story)
         deck = owner.slide_deck
         if deck is None:

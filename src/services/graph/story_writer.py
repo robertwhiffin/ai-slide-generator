@@ -155,11 +155,12 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
 
     if check.errors:
         raise htmlit_deck.HtmlitStoryNotBuiltError(check.errors)
-    # A person's own edits (deck.lines and the other PERSON_EDIT_KEYS) survive every turn, in code.
-    story = htmlit_deck.keep_person_edits(story, current, pasted=pasted is not None)
-
     report_phase(TurnPhase.BUILDING_DECK)
-    htmlit_deck.save_story(session_id, story, graph_release_id=state["graph_release_id"])
+    # A person's own edits (deck.lines and the other PERSON_EDIT_KEYS) survive every turn, in code. save_story reads
+    # them when it writes, not from `current`, so an edit saved while the model was thinking is kept.
+    htmlit_deck.save_story(
+        session_id, story, graph_release_id=state["graph_release_id"], pasted=pasted is not None
+    )
     reply = f"{verb} the html-it deck: {htmlit_deck.topic_count(story)} topics."
     if check.gaps:
         reply += "\n\n" + GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in check.gaps)
