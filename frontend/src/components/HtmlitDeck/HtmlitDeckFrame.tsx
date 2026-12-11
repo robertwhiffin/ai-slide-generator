@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Layers, Maximize2, StickyNote, SunMoon } from 'lucide-react';
-import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
+import { api, ApiError, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
 import { createWheelPager } from '../../services/wheelPaging';
 import { HtmlitTopicRibbon } from './HtmlitTopicRibbon';
@@ -35,6 +35,13 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * an editor save it straight into the story, with no model call (`api.saveHtmlitLine`). The deck then sets the line in
  * place (`{cmd: 'line'}`), so the frame is not reloaded for a version this frame's own save made, and an open
  * presenter stays linked. The same save serves the presenter's own editor, through the bridge's line saver.
+ *
+ * An editor can also type on a slide (`textEditable`, text_edit.py): after the deck's first state report the frame
+ * sends `{cmd: 'text-edit', value}`, true only while builds are off, and again only when that changes. The deck posts
+ * each typed text as `htmlit:text-edit`, which this frame saves with `api.saveHtmlitText` (no model call, no reload),
+ * showing Saving…, Saved, or Not saved with Retry in the bar. A conflict or a lock tells the person (`onNotice`) and
+ * puts the slide's text back. While someone types (`htmlit:typing`), a new version from elsewhere waits, and the frame
+ * reloads once typing and saving end.
  */
 interface HtmlitDeckFrameProps {
   sessionId: string;
@@ -45,6 +52,10 @@ interface HtmlitDeckFrameProps {
   readOnly?: boolean;
   /** A line save made the story's version `version`; the caller updates `info.version`. */
   onVersion?: (version: number) => void;
+  /** The person may type on the slides (an editor, not during a turn). Typing works only with builds off. */
+  textEditable?: boolean;
+  /** Tells the person something, such as a refused save. With none, the bar's status alone carries it. */
+  onNotice?: (message: string, kind: 'error' | 'success') => void;
 }
 
 type HostCmd = 'theme' | 'notes';
@@ -67,6 +78,34 @@ interface DeckState {
 }
 
 const START: DeckState = { dark: false, notes: false, builds: false, present: false, hasBuilds: false };
+
+/** One typed text the deck posted (`htmlit:text-edit`); `before` is the text when typing began, to put back. */
+interface TextEdit {
+  id: string;
+  old: string;
+  before: string;
+  text: string;
+}
+
+const TEXT_MAX = 2000;
+
+function readTextEdit(data: Record<string, unknown>): TextEdit | null {
+  const { version, id, old, before, text } = data;
+  if (version !== 1) return null;
+  if (typeof id !== 'string' || typeof old !== 'string' || typeof before !== 'string' || typeof text !== 'string') {
+    return null;
+  }
+  if (text.length > TEXT_MAX) return null;
+  return { id, old, before, text };
+}
+
+type TextStatus =
+  | { kind: 'saving' }
+  | { kind: 'saved' }
+  | { kind: 'failed'; edit: TextEdit }
+  | { kind: 'refused'; message: string };
+
+const SAVED_FOR_MS = 1500;
 
 function readState(prev: DeckState, data: Record<string, unknown>): DeckState {
   return {
@@ -108,7 +147,7 @@ function BarButton({ label, icon, pressed, title, onClick }: BarButtonProps) {
 const ICON = { className: 'h-3.5 w-3.5', 'aria-hidden': true } as const;
 
 export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFrameProps>(
-  ({ sessionId, info, onPresent, readOnly = false, onVersion }, ref) => {
+  ({ sessionId, info, onPresent, readOnly = false, onVersion, textEditable = false, onNotice }, ref) => {
     const frameRef = useRef<HTMLIFrameElement | null>(null);
     const setFrame = useCallback(
       (el: HTMLIFrameElement | null) => {
@@ -125,28 +164,54 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     onPresentRef.current = onPresent;
     const onVersionRef = useRef(onVersion);
     onVersionRef.current = onVersion;
+    const onNoticeRef = useRef(onNotice);
+    onNoticeRef.current = onNotice;
 
     // The version the frame shows. A version this frame's own line save made is already in the deck, so the frame
     // keeps its page; any other new version (a chat turn, a collaborator, a restore) reloads it.
+    // While someone types on a slide, or a typed text is saving, a new version waits (held) and the frame reloads
+    // once both end, so a reload never throws away what is being typed.
     const ownVersions = useRef(new Set<number>());
     const [frameVersion, setFrameVersion] = useState(info.version);
+    const frameVersionRef = useRef(frameVersion);
+    frameVersionRef.current = frameVersion;
     const latestVersion = useRef(info.version);
+    const typing = useRef(false);
+    const saving = useRef(0);
+    const held = useRef(false);
     useEffect(() => {
       latestVersion.current = info.version;
-      if (!ownVersions.current.has(info.version)) setFrameVersion(info.version);
+      if (ownVersions.current.has(info.version)) return;
+      if (typing.current || saving.current > 0) {
+        held.current = true;
+        return;
+      }
+      setFrameVersion(info.version);
     }, [info.version]);
+    const releaseHeld = useCallback(() => {
+      if (!held.current || typing.current || saving.current > 0) return;
+      held.current = false;
+      if (latestVersion.current !== frameVersionRef.current) setFrameVersion(latestVersion.current);
+    }, []);
 
     // A new frame: its deck starts over, its own toolbar is hidden again, and where it is comes in again.
     const toolbarHidden = useRef(false);
     // wantBuilds is the person's own Builds choice outside Present; wasPresent is the last reported Present.
     const wantBuilds = useRef(false);
     const wasPresent = useRef(false);
+    // Typing: the frame version whose first state report has come in, and the text-edit value last sent to it.
+    const [stateSeenFor, setStateSeenFor] = useState<number | null>(null);
+    const sentEdit = useRef(false);
     useEffect(() => {
       setDeck(START);
       setWhere(null);
       toolbarHidden.current = false;
       wantBuilds.current = false;
       wasPresent.current = false;
+      setStateSeenFor(null);
+      sentEdit.current = false;
+      typing.current = false;
+      held.current = false;
     }, [frameVersion]);
 
     // The frame's origin is opaque, so only '*' reaches it; the message carries nothing but the command.
@@ -158,6 +223,60 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     const wheelPager = useRef<((deltaY: number) => void) | null>(null);
     if (!wheelPager.current) wheelPager.current = createWheelPager((value) => send({ cmd: 'page', value }));
 
+    // One typed text into the story. Success keeps the frame (the deck already shows it); a conflict or a lock puts the
+    // slide's text back; any other failure offers Retry.
+    const [textStatus, setTextStatus] = useState<TextStatus | null>(null);
+    const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const showTextStatus = useCallback((next: TextStatus | null) => {
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+      savedTimer.current = null;
+      setTextStatus(next);
+      if (next?.kind === 'saved') {
+        savedTimer.current = setTimeout(() => {
+          savedTimer.current = null;
+          setTextStatus(null);
+        }, SAVED_FOR_MS);
+      }
+    }, []);
+    useEffect(() => () => {
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+    }, []);
+    const saveText = useCallback(
+      async (edit: TextEdit) => {
+        showTextStatus({ kind: 'saving' });
+        saving.current += 1;
+        try {
+          const saved = await api.saveHtmlitText(sessionId, edit.id, edit.old, edit.text, latestVersion.current);
+          ownVersions.current.add(saved.version);
+          latestVersion.current = saved.version;
+          onVersionRef.current?.(saved.version);
+          showTextStatus({ kind: 'saved' });
+        } catch (err) {
+          if (err instanceof ApiError && (err.status === 409 || err.status === 423)) {
+            onNoticeRef.current?.(err.message, 'error');
+            send({ cmd: 'text', id: edit.id, text: edit.before });
+            showTextStatus({ kind: 'refused', message: err.message });
+          } else {
+            showTextStatus({ kind: 'failed', edit });
+          }
+        } finally {
+          saving.current -= 1;
+          releaseHeld();
+        }
+      },
+      [sessionId, send, showTextStatus, releaseHeld],
+    );
+    const saveTextRef = useRef(saveText);
+    saveTextRef.current = saveText;
+
+    // Typing works only with builds off: the deck is told after its first report, and again only when this changes.
+    const editOn = textEditable && !deck.builds;
+    useEffect(() => {
+      if (stateSeenFor !== frameVersion || editOn === sentEdit.current) return;
+      sentEdit.current = editOn;
+      send({ cmd: 'text-edit', value: editOn });
+    }, [editOn, stateSeenFor, frameVersion, send]);
+
     useEffect(() => {
       function onMessage(event: MessageEvent) {
         const target = frameRef.current?.contentWindow;
@@ -166,6 +285,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
         if (!data || typeof data !== 'object') return;
         if (data.type === 'htmlit:host-state') {
           setDeck((prev) => readState(prev, data));
+          setStateSeenFor(frameVersionRef.current);
           // The deck's first report proves its host listener runs. This header bar replaces its own toolbar.
           if (!toolbarHidden.current) {
             toolbarHidden.current = true;
@@ -194,11 +314,19 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
         } else if (data.type === 'htmlit:host-where') {
           const next = readWhere(data);
           if (next) setWhere(next);
+        } else if (data.type === 'htmlit:typing') {
+          if (data.version === 1 && typeof data.on === 'boolean') {
+            typing.current = data.on;
+            if (!data.on) releaseHeld();
+          }
+        } else if (data.type === 'htmlit:text-edit') {
+          const edit = readTextEdit(data);
+          if (edit) void saveTextRef.current(edit);
         }
       }
       window.addEventListener('message', onMessage);
       return () => window.removeEventListener('message', onMessage);
-    }, []);
+    }, [releaseHeld]);
 
     useEffect(() => {
       const sync = () => setFull(!!frameRef.current && document.fullscreenElement === frameRef.current);
@@ -265,6 +393,32 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           <span className="font-medium text-foreground">{info.title || 'html-it deck'}</span>
           <span>Version {info.version}</span>
           {info.kit_version && <span>html-it {info.kit_version}</span>}
+          {textStatus && (
+            <span
+              data-testid="htmlit-text-status"
+              role="status"
+              className={
+                'rounded px-1.5 py-0.5 ' +
+                (textStatus.kind === 'failed' || textStatus.kind === 'refused' ? 'text-destructive' : 'bg-muted')
+              }
+            >
+              {textStatus.kind === 'saving'
+                ? 'Saving…'
+                : textStatus.kind === 'saved'
+                  ? 'Saved'
+                  : textStatus.kind === 'refused'
+                    ? textStatus.message
+                    : 'Not saved'}
+              {textStatus.kind === 'failed' && (
+                <>
+                  {' '}
+                  <button type="button" className="underline" onClick={() => void saveText(textStatus.edit)}>
+                    Retry
+                  </button>
+                </>
+              )}
+            </span>
+          )}
           <div role="toolbar" aria-label="Deck toolbar" className="ml-auto flex items-center gap-0.5">
             <BarButton label="Theme" icon={<SunMoon {...ICON} />} pressed={deck.dark}
               title="Switch the deck between light and dark" onClick={() => cmd('theme')} />
