@@ -625,10 +625,12 @@ def test_box_layout_hears_the_parent_s_host_commands_and_posts_only_layout_edits
     # only framed on http(s), never in an ?embed=1 preview
     assert "/^https?:$/" in new or ("'http:'" in new and "'https:'" in new)
     assert "classList.contains('embed')" in new
-    # what it posts, and where: only htmlit:layout-edit, every post to window.parent with target location.origin
+    # what it posts, and where: Task 9's htmlit:layout-edit, Task 16a's htmlit:layout-edits (a gesture that changes 2
+    # to 20 elements) and htmlit:select-limit (the 20 cap), every post to window.parent with target location.origin
     assert "'htmlit:layout-edit'" in new
     posted_types = set(re.findall(r"type\s*:\s*'(htmlit:[a-z-]+)'", new))
-    assert posted_types == {"htmlit:layout-edit"}, f"the only message type it posts: {posted_types}"
+    assert posted_types == {"htmlit:layout-edit", "htmlit:layout-edits", "htmlit:select-limit"}, \
+        f"the only message types it posts: {posted_types}"
     posts = _calls(new, "postMessage")
     assert posts, "the block posts its layout edits"
     for before, args in posts:
@@ -700,6 +702,72 @@ def test_every_inline_script_of_a_deck_with_a_layout_parses(example_story, tmp_p
         f.write_text(body, encoding="utf-8")
         out = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
         assert out.returncode == 0, f"script {i}: {out.stderr}"
+
+
+# --- box_layout.py (Task 16a): select anything, multi-select, move, resize, nudge, snap --------------------------------
+# task-16a-constraints.md rules 1-14. The behaviour is pinned in test_htmlit_hand_layout_browser.py; these keep the
+# source and its docs honest about the names the browser file, the frame and the server rely on.
+
+# #406's INLINE set (frontend/src/services/inlineEdit.ts) plus the tags pointing.ts never points at.
+NOT_SELECTABLE_TAGS = ("a abbr b bdi bdo br cite code data del dfn em font i ins kbd label mark q s samp small span "
+                       "strong sub sup time u var wbr script style template noscript").split()
+HANDLE_NAMES = ("nw", "n", "ne", "e", "se", "s", "sw", "w")
+
+
+def _inline_tags_in_inline_ts() -> set:
+    """#406's own INLINE set, read from its source, so this file follows it."""
+    src = (REPO / "frontend/src/services/inlineEdit.ts").read_text(encoding="utf-8")
+    m = re.search(r"export const INLINE\b[^=]*=\s*new Set\((.*?)\.split\(' '\)", src, re.S)
+    assert m, "inlineEdit.ts defines INLINE as a Set of space-separated tag names"
+    words = "".join(re.findall(r"'([^']*)'", m.group(1))).split()
+    assert words, "INLINE names tags"
+    return set(words)
+
+
+def test_the_not_selectable_tags_are_406_s_inline_set_and_the_tags_it_never_points_at():
+    assert _inline_tags_in_inline_ts() <= set(NOT_SELECTABLE_TAGS), "every #406 inline tag is left out here too"
+
+
+def test_box_layout_names_every_tag_it_never_selects_and_takes_no_box_rule_from_computed_style():
+    """Rule 1: what is selectable is the element's tag, place and id, never its computed look, so boot apply decides
+    the same way in every context. Task 9's visible-background-or-border rule is gone."""
+    new = box_layout.NEW
+    for tag in NOT_SELECTABLE_TAGS:
+        assert re.search(r"""['" ,|(/]""" + tag + r"""['" ,|)/]""", new), f"the patch names {tag!r} as not selectable"
+    for gone in ("backgroundColor", "backgroundImage", "borderTopStyle", "function visible(", "function alpha("):
+        assert gone not in new, f"computed style plays no part in being selectable: {gone!r}"
+    assert "svg" in new, "the inside of an svg is never selected"
+    for part in (".notes", ".toolbar", ".rail", ".dots", ".hint", ".captionbar", ".detail-panel", ".edit-panel"):
+        assert part in new, part
+
+
+def test_box_layout_names_the_16a_parts_messages_and_values():
+    new = box_layout.NEW
+    assert "data-tellr-selected" in new, "rule 2: the selection's attribute"
+    assert "tellr-layout-handle" in new and "data-handle" in new, "rule 6: the handles"
+    for name in HANDLE_NAMES:
+        assert f"'{name}'" in new, f"rule 6: the {name} handle"
+    assert "tellr-layout-guide" in new, "rule 8: the guides"
+    assert "#ec4899" in new.lower(), "rule 8: the guides are #406's pink"
+    assert "altKey" in new, "rule 8: Alt turns snapping off"
+    for key in ("'ArrowLeft'", "'ArrowRight'", "'ArrowUp'", "'ArrowDown'"):
+        assert key in new, f"rule 7: {key} nudges"
+    assert "shiftKey" in new and "metaKey" in new and "ctrlKey" in new, "rules 3 and 7: the modifiers"
+    assert "'contextmenu'" in new, "rule 3: a Ctrl-held context menu is suppressed with Edit on"
+    assert "600" in new, "rule 7: one post 600 ms after a burst of nudges"
+    assert re.search(r"\b20\b", new), "rule 4: the cap"
+    assert "'htmlit:layout-edits'" in new and "'htmlit:select-limit'" in new
+    assert "'Escape'" in new
+
+
+def test_box_layout_s_docstring_and_readme_row_describe_16a_not_task_9_s_box_rule():
+    doc = box_layout.__doc__ or ""
+    readme = (REPO / "scripts/html_it_kit_patches/README.md").read_text(encoding="utf-8")
+    [row] = [ln for ln in readme.splitlines() if ln.startswith("| `box_layout.py` |")]
+    for text, where in ((doc, "the docstring"), (row, "the README row")):
+        assert "visible background" not in text, f"{where} still says a box needs a visible background or border"
+        for name in ("htmlit:layout-edits", "htmlit:select-limit", "data-tellr-selected"):
+            assert name in text, f"{where} names {name}"
 
 
 # --- edit_state.py (Task 12b): Tellr's edit state in html-it's host-state report --------------------------------------
