@@ -969,6 +969,56 @@ export const api = {
     return response.json();
   },
 
+  /** Read an html-it deck's story (without a person's own edits) and the deck version it belongs to. */
+  async getHtmlitStory(sessionId: string): Promise<{ story: Record<string, unknown>; version: number }> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/slides/htmlit/story?session_id=${encodeURIComponent(sessionId)}`
+    );
+    if (!response.ok) {
+      throw new ApiError(response.status, 'Could not load the story.');
+    }
+    return response.json();
+  },
+
+  /** Save an edited story; the server checks it, rebuilds the deck and answers with the new version. */
+  async saveHtmlitStory(
+    sessionId: string,
+    story: Record<string, unknown>,
+    expectedVersion?: number
+  ): Promise<{ version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/story`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, story, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      const fallback = 'Could not save the story.';
+      let message = fallback;
+      if (response.status === 409) message = 'The deck changed. Reload it and try again.';
+      else if (response.status === 423) message = 'Someone else is editing this deck.';
+      else if (response.status === 413) message = 'The story is too long to save.';
+      else if (response.status === 400) {
+        try {
+          const body = await response.json();
+          const detail = body?.detail;
+          if (
+            Array.isArray(detail) &&
+            detail.length > 0 &&
+            detail.every((item: unknown) => typeof item === 'string')
+          ) {
+            message = detail.join('\n');
+          }
+        } catch {
+          // not JSON: keep the fallback
+        }
+      }
+      throw new ApiError(response.status, message);
+    }
+
+    return response.json();
+  },
+
   /**
    * Duplicate a slide
    */

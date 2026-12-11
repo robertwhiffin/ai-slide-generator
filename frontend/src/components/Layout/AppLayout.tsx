@@ -32,6 +32,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useGoogleOAuthPopup } from '../../hooks/useGoogleOAuthPopup';
 import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HtmlitDeckFrame } from '../HtmlitDeck/HtmlitDeckFrame';
+import { HtmlitStoryView } from '../HtmlitDeck/HtmlitStoryView';
 import { openHtmlitPresenter } from '../HtmlitDeck/presentBridge';
 import { configApi } from '../../api/config';
 import { applyFindingRequest, discussFindingRequest } from '../../utils/findingText';
@@ -1043,6 +1044,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     setHtmlit((current) => (current ? { ...current, version } : current));
   }, []);
 
+  // A story edit can change the title and topics as well as the version: read the whole block again.
+  // A failed read keeps the block that is showing.
+  const refreshHtmlitBlock = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      const result = await api.getSlides(sessionId);
+      setHtmlit(result?.htmlit ?? null);
+    } catch {
+      showToast('Could not reload the deck.', 'error');
+    }
+  }, [sessionId, showToast]);
+
   const handlePresent = useCallback(() => {
     if (htmlit) {
       // An html-it deck presents from its own presenter; never fall back to Tellr's presentation mode.
@@ -1465,7 +1478,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     >
                       Slides
                     </Button>
-                    {/* No Spec on an html-it deck: it has no deck spec to show. */}
+                    {/* An html-it deck shows its Story where Spec would be. */}
+                    {isHtmlitDeck && (
+                      <Button
+                        data-testid="view-toggle-story"
+                        size="sm"
+                        variant={showSpec ? 'secondary' : 'ghost'}
+                        aria-pressed={showSpec}
+                        onClick={() => setShowSpec(true)}
+                      >
+                        Story
+                      </Button>
+                    )}
                     {!isHtmlitDeck && (
                       <Button
                         data-testid="view-toggle-spec"
@@ -1550,7 +1574,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     data-testid="spec-view-pane"
                     className={showSpec ? 'min-h-0 flex-1' : 'hidden'}
                   >
-                    <SpecView slideDeck={displayDeck} onDiscuss={handleDiscussSpec} reviewInProgress={reviewInProgress} />
+                    {htmlit && sessionId ? (
+                      <HtmlitStoryView
+                        sessionId={sessionId}
+                        info={htmlit}
+                        readOnly={isReadOnly || isGenerating}
+                        onSaved={refreshHtmlitBlock}
+                      />
+                    ) : (
+                      <SpecView slideDeck={displayDeck} onDiscuss={handleDiscussSpec} reviewInProgress={reviewInProgress} />
+                    )}
                   </div>
                 </div>
               </div>
