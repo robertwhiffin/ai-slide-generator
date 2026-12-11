@@ -162,27 +162,46 @@ export function HtmlitStoryView({ sessionId, info, readOnly, onSaved }: HtmlitSt
   const dirty = loaded != null && edited != null && JSON.stringify(edited) !== JSON.stringify(loaded.story);
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
-  const loadedVersionRef = useRef<number | null>(null);
+  // The session the story on screen belongs to, and the deck versions it already accounts for
+  // (the one it was loaded for, and the one a load or a save answered with).
+  const syncedRef = useRef<{ sessionId: string; versions: number[] } | null>(null);
+  const sessionRef = useRef(sessionId);
+  sessionRef.current = sessionId;
+  const infoVersionRef = useRef(info.version);
+  infoVersionRef.current = info.version;
+  // Bumped by Cancel, so a version that moved on during an edit loads once the edit is put back.
+  const [catchUp, setCatchUp] = useState(0);
 
   useEffect(() => {
-    if (dirtyRef.current) return;
-    // The story on screen already belongs to this version (it is the one just saved).
-    if (loadedVersionRef.current === info.version) return;
+    const synced = syncedRef.current;
+    if (synced && synced.sessionId !== sessionId) {
+      // Another deck: the story on screen, and any edit of it, belong to the one before.
+      syncedRef.current = null;
+      setLoaded(null);
+      setEdited(null);
+      setEditing(false);
+      setSaved(false);
+      setErrors([]);
+    } else {
+      if (dirtyRef.current) return;
+      if (synced?.versions.includes(info.version)) return;
+    }
     let cancelled = false;
+    const version = info.version;
     // Starting inside a promise means any failure, even a synchronous one, shows the load message.
     Promise.resolve()
       .then(() => api.getHtmlitStory(sessionId))
       .then((result) => {
         if (cancelled) return;
         const story = stripHidden(result.story);
-        loadedVersionRef.current = result.version;
+        syncedRef.current = { sessionId, versions: [version, result.version] };
         setLoaded({ story, version: result.version });
         setEdited(story);
         setLoadFailed(false);
       })
       .catch(() => {
         if (cancelled) return;
-        loadedVersionRef.current = null;
+        syncedRef.current = null;
         setLoaded(null);
         setEdited(null);
         setLoadFailed(true);
@@ -190,7 +209,7 @@ export function HtmlitStoryView({ sessionId, info, readOnly, onSaved }: HtmlitSt
     return () => {
       cancelled = true;
     };
-  }, [sessionId, info.version]);
+  }, [sessionId, info.version, catchUp]);
 
   const handleChange = useCallback((path: Path, value: string) => {
     setEdited((current) => (current ? (setAt(current, path, value) as Story) : current));
@@ -206,20 +225,25 @@ export function HtmlitStoryView({ sessionId, info, readOnly, onSaved }: HtmlitSt
     setEdited(loaded ? loaded.story : null);
     setEditing(false);
     setErrors([]);
+    setCatchUp((n) => n + 1);
   };
 
   const save = async () => {
     if (!loaded || !edited || !dirty || readOnly || saving) return;
     setSaving(true);
     setErrors([]);
+    const savedSession = sessionId;
     try {
       const result = await api.saveHtmlitStory(sessionId, edited, loaded.version);
-      loadedVersionRef.current = result.version;
+      // The view moved to another deck while this save ran: nothing here belongs to it any more.
+      if (sessionRef.current !== savedSession) return;
+      syncedRef.current = { sessionId, versions: [infoVersionRef.current, result.version] };
       setLoaded({ story: edited, version: result.version });
       setEditing(false);
       setSaved(true);
       onSaved();
     } catch (err) {
+      if (sessionRef.current !== savedSession) return;
       if (err instanceof ApiError) {
         setErrors(err.status === 400 ? err.message.split('\n') : [err.message]);
       } else {

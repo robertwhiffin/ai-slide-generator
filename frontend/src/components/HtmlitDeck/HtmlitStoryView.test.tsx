@@ -602,3 +602,121 @@ describe('readOnly', () => {
     expect(saveStory).not.toHaveBeenCalled();
   });
 });
+
+describe('catching up with the deck (review of Task 6)', () => {
+  it('the version a save returned, coming back from the block re-read, loads nothing', async () => {
+    saveStory.mockResolvedValue({ version: 8 });
+    const view = await mount();
+    await clickButton('Edit');
+    await type('Title', 'A new title');
+    await clickButton('Save');
+    await within(root()).findByText('Saved');
+    await view.rerenderWith(8, false);
+    expect(getStory).toHaveBeenCalledTimes(1);
+    expect(sectionTexts()['The deck']).toContain('A new title');
+  });
+
+  it('after a dirty edit outlived a new version, Cancel loads that version, and the next Save sends it', async () => {
+    saveStory.mockResolvedValue({ version: 9 });
+    const view = await mount();
+    await clickButton('Edit');
+    await type('Title', 'A new title');
+    getStory.mockImplementation(async () => {
+      const next = servedStory();
+      next.title = 'Title after a turn';
+      return { story: next, version: 8 };
+    });
+    await view.rerenderWith(8, false);
+    expect(getStory).toHaveBeenCalledTimes(1);
+    await clickButton('Cancel');
+    await waitFor(() => expect(sectionTexts()['The deck']).toContain('Title after a turn'));
+    expect(getStory).toHaveBeenCalledTimes(2);
+    await clickButton('Edit');
+    await type('Title', 'Another title');
+    await clickButton('Save');
+    expect(saveStory.mock.calls[0][2]).toBe(8);
+  });
+
+  function sessionView(sessionId: string, version: number) {
+    return <HtmlitStoryView sessionId={sessionId} info={info(version)} readOnly={false} onSaved={vi.fn()} />;
+  }
+
+  function storyOf(sessionId: string): Story {
+    const out = servedStory();
+    out.title = `Title of ${sessionId}`;
+    return out;
+  }
+
+  async function settle() {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+  }
+
+  it('another session at the same version loads its own story, and a save goes to it with its story', async () => {
+    getStory.mockImplementation(async (id: string) => ({ story: storyOf(id), version: 1 }));
+    saveStory.mockResolvedValue({ version: 2 });
+    const utils = render(sessionView('sess-a', 1));
+    await waitFor(() => expect(sectionTexts()['The deck']).toContain('Title of sess-a'));
+    await act(async () => {
+      utils.rerender(sessionView('sess-b', 1));
+    });
+    await settle();
+    expect(getStory).toHaveBeenLastCalledWith('sess-b');
+    await waitFor(() => expect(sectionTexts()['The deck']).toContain('Title of sess-b'));
+    expect(root().textContent).not.toContain('Title of sess-a');
+    await clickButton('Edit');
+    await type('Story / Company', 'B company');
+    await clickButton('Save');
+    expect(saveStory).toHaveBeenCalledTimes(1);
+    const [sentId, sent] = saveStory.mock.calls[0];
+    expect(sentId).toBe('sess-b');
+    expect((sent as Story).title).toBe('Title of sess-b');
+  });
+
+  it('a save that ends after the view moved to another session changes nothing there and calls no onSaved', async () => {
+    getStory.mockImplementation(async (id: string) => ({ story: storyOf(id), version: 1 }));
+    let finish: (value: { version: number }) => void = () => {};
+    saveStory.mockImplementation(() => new Promise((r) => { finish = r; }));
+    const onSavedA = vi.fn();
+    const onSavedB = vi.fn();
+    const utils = render(
+      <HtmlitStoryView sessionId="sess-a" info={info(1)} readOnly={false} onSaved={onSavedA} />
+    );
+    await waitFor(() => expect(sectionTexts()['The deck']).toContain('Title of sess-a'));
+    await clickButton('Edit');
+    await type('Title', 'Typed in A');
+    await clickButton('Save');
+    await act(async () => {
+      utils.rerender(<HtmlitStoryView sessionId="sess-b" info={info(1)} readOnly={false} onSaved={onSavedB} />);
+    });
+    await settle();
+    await waitFor(() => expect(sectionTexts()['The deck']).toContain('Title of sess-b'));
+    await act(async () => {
+      finish({ version: 2 });
+    });
+    await settle();
+    expect(onSavedA).not.toHaveBeenCalled();
+    expect(onSavedB).not.toHaveBeenCalled();
+    expect(within(root()).queryByText('Saved')).toBeNull();
+    expect(root().textContent).not.toContain('Typed in A');
+    expect(sectionTexts()['The deck']).toContain('Title of sess-b');
+  });
+
+  it('a dirty edit in one session is dropped when the view moves to another session', async () => {
+    getStory.mockImplementation(async (id: string) => ({ story: storyOf(id), version: 1 }));
+    const utils = render(sessionView('sess-a', 1));
+    await waitFor(() => expect(sectionTexts()['The deck']).toContain('Title of sess-a'));
+    await clickButton('Edit');
+    await type('Title', 'Typed in A');
+    await act(async () => {
+      utils.rerender(sessionView('sess-b', 5));
+    });
+    await settle();
+    expect(getStory).toHaveBeenLastCalledWith('sess-b');
+    await waitFor(() => expect(sectionTexts()['The deck']).toContain('Title of sess-b'));
+    expect(root().querySelectorAll('textarea')).toHaveLength(0);
+    expect(root().textContent).not.toContain('Typed in A');
+    expect(saveStory).not.toHaveBeenCalled();
+  });
+});
