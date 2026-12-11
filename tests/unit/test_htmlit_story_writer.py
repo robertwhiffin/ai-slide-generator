@@ -1565,6 +1565,19 @@ def test_a_pasted_story_lists_the_names_with_no_docs_page(writer_env):
     assert reply.text == _wrote(pasted) + _docs_gaps_block("Partner identity provider")
 
 
+def test_a_pasted_story_with_a_docs_cloud_other_than_aws_or_azure_fails_at_once(writer_env):
+    """A paste runs the docs checks (links=True): a docs cloud the deck cannot link to fails the turn, no retry."""
+    pasted = copy.deepcopy(GOV)
+    pasted.setdefault("deck", {})["docs_cloud"] = "gcp"
+    assert htmlit_deck.check_story(htmlit_deck.with_product_docs(pasted, keep_from=pasted)).ok, "only links=True"
+    run = writer_env.run(answers=[], intent="build", user_request="```json\n" + json.dumps(pasted) + "\n```",
+                         deck_spec=None, raises=htmlit_deck.HtmlitStoryNotBuiltError)
+    assert run.model_calls == 0
+    assert run.error.errors == ['deck/docs_cloud: must be "aws" or "azure"']
+    assert htmlit_deck.load(run.session_id) is None
+    assert run.replies == []
+
+
 def test_a_pasted_story_s_links_are_set_by_name_and_its_own_links_on_unlisted_names_kept(writer_env):
     own = "https://example.com/our-idp-runbook"
     pasted = copy.deepcopy(GOV)
