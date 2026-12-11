@@ -505,9 +505,11 @@ def test_a_turn_keeps_the_stored_layout_over_the_model_s_and_when_the_model_leav
     """A chat turn rewrites the story; the person's moved and resized boxes survive it (no monkeypatch)."""
     layout = {f"{_first(POV)}/0": {"translate": "12px 34px"}}
     writer_env.store(_with(POV, lines=MY_LINES, layout=layout))
-    revised = _with(dict(copy.deepcopy(POV), title="MK-REVISED"),
+    # Task 15: lower-case marker titles, because "MK-REVISED" reads as unexpanded acronyms and now retries.
+    revised = _with(dict(copy.deepcopy(POV), title="Revised title"),
                     layout={f"{_first(POV)}/0": {"translate": "99px 99px"}})
     run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    assert run.model_calls == 1
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     stored = htmlit_deck.load(run.session_id)
     expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
@@ -515,8 +517,9 @@ def test_a_turn_keeps_the_stored_layout_over_the_model_s_and_when_the_model_leav
     expected["deck"]["lines"] = MY_LINES
     assert stored["version"] == 2 and stored["story"] == expected
 
-    left_out = dict(copy.deepcopy(POV), title="MK-REVISED-AGAIN")
+    left_out = dict(copy.deepcopy(POV), title="Revised title again")
     run = writer_env.run(answers=[{"story": copy.deepcopy(left_out)}], intent="edit")
+    assert run.model_calls == 1
     stored = htmlit_deck.load(run.session_id)
     expected = htmlit_deck.with_product_docs(copy.deepcopy(left_out))
     expected["deck"]["layout"] = layout
