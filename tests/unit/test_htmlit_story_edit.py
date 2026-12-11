@@ -740,6 +740,20 @@ def test_a_story_view_save_refuses_a_bad_link_a_person_put_on_an_unlisted_name(a
     assert _everything(app) == before
 
 
+def test_a_story_view_save_refuses_a_docs_cloud_other_than_aws_or_azure(app_client):
+    """The Story view save runs the docs checks (links=True): a docs cloud the deck cannot link to is refused."""
+    app = app_client
+    v1 = app.store_via_save_story(DEMO)
+    before = _everything(app)
+    edit = copy.deepcopy(DEMO)
+    edit.setdefault("deck", {})["docs_cloud"] = "gcp"
+    assert htmlit_deck.check_story(htmlit_deck.with_product_docs(edit, keep_from=edit)).ok, "only links=True refuses it"
+    with pytest.raises(ValueError) as info:
+        htmlit_deck.save_story_edit(app.sid, copy.deepcopy(edit), expected_version=v1)
+    assert info.value.args[0] == ['deck/docs_cloud: must be "aws" or "azure"']
+    assert _everything(app) == before
+
+
 # --- Task 13, contract C8: a person's edits keep saving on a story stored before the docs rule ----------------------
 
 GOV = json.loads((FIX / "governance_pov.json").read_text())
