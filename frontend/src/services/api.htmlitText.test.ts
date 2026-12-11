@@ -5,8 +5,8 @@
  *   - `api.saveHtmlitText(sessionId, id, old, text, expectedVersion?)` sends `PATCH /api/slides/htmlit/text` with the
  *     JSON body `{session_id, id, old, text, expected_version}`. Ok: the body (`{id, text, version}`) as sent.
  *   - Not ok: `ApiError(status, message)`, the message fixed per status as `saveHtmlitLine`'s: 409 "The deck changed.
- *     Reload it and try again.", 423 "Someone else is editing this deck.", anything else "Could not save the text."
- *     (the server's own `detail` never becomes the message).
+ *     Reload it and try again.", 423 "Someone else is editing this deck.", a 400 the server's string `detail` (review
+ *     M3), anything else "Could not save the text." (the server's own `detail` never becomes the message).
  *
  * Harness: a stubbed global `fetch` answering real `Response` objects, as api.htmlitStory.test.ts does. The API base
  * URL is read from `htmlitFileUrl`, so the URL check is exact in any test mode.
@@ -16,6 +16,7 @@
  *   - `old` left out of the body, or renamed         -> the request test RED.
  *   - the 409 or 423 message swapped                 -> that status's test RED.
  *   - the server's detail used as the message        -> "anything else" RED.
+ *   - a 400's detail dropped                         -> "a 400 with the server's detail" RED.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, htmlitFileUrl } from './api';
@@ -102,7 +103,15 @@ describe('api.saveHtmlitText', () => {
     expect(err.message).toBe(message);
   });
 
-  for (const status of [400, 403, 404, 422, 500]) {
+  // Review M3 (2026-12-11): a 400 is a refusal the person can act on, so it carries the server's reason.
+  it("rejects a 400 with the server's detail string as the message", async () => {
+    stubFetch(() => json({ detail: 'server words' }, 400));
+    const err = await rejection(saveHtmlitText('sess-1', 'title/0.1.0', 'to a plan', 'x', 3));
+    expect(err.status).toBe(400);
+    expect(err.message).toBe('server words');
+  });
+
+  for (const status of [403, 404, 422, 500]) {
     it(`rejects anything else (${status}) with "Could not save the text."`, async () => {
       stubFetch(() => json({ detail: 'server words' }, status));
       const err = await rejection(saveHtmlitText('sess-1', 'title/0.1.0', 'to a plan', 'x', 3));
