@@ -64,6 +64,10 @@ presenter_builds = _patch_module("presenter_builds")
 # Typing on html-it slides (Task 8, the way #402 types on Tellr slides): one block before html-it's boot lines that
 # applies a person's typed text at boot in every context and, framed in Tellr, lets an editor type in place.
 text_edit = _patch_module("text_edit")
+# Moving and resizing boxes on html-it slides (Task 9, the way #406 lays out Tellr slides): one block before html-it's
+# window.HTMLIT_DECK line that applies a person's layout at boot in every context and, framed in Tellr, lets an editor
+# drag a box to move it and drag its handle to resize it.
+box_layout = _patch_module("box_layout")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -76,10 +80,11 @@ PATCHES = [
     pytest.param(builds_toggle, DECK, id="builds_toggle"),
     pytest.param(presenter_builds, PRESENTER, id="presenter_builds"),
     pytest.param(text_edit, DECK, id="text_edit"),
+    pytest.param(box_layout, DECK, id="box_layout"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
-         single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit)
+         single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout)
 
 
 def _upstream(rel: str) -> str:
@@ -164,8 +169,8 @@ def test_the_two_deck_patches_touch_separate_passages(kit_copy):
     removed alone and any order gives the same file. (Named for the first two; it now covers every deck patch.)"""
     deck_patches = _deck_patches()
     assert {host_toolbar, present_via_host, single_file_presenter, single_file_present_open, host_nav,
-            builds_toggle, text_edit} <= set(deck_patches)
-    assert len(deck_patches) >= 7
+            builds_toggle, text_edit, box_layout} <= set(deck_patches)
+    assert len(deck_patches) >= 8
     upstream = (kit_copy / DECK).read_text(encoding="utf-8")
     vendored = (KIT / DECK).read_text(encoding="utf-8")
     spans = {}
@@ -562,6 +567,124 @@ def test_every_inline_script_of_a_deck_with_typed_text_parses(example_story, tmp
         assert out.returncode == 0, f"script {i}: {out.stderr}"
 
 
+# --- box_layout.py (Task 9): moving and resizing boxes on html-it slides ------------------------------------------------
+
+HTMLIT_DECK_ANCHOR = "  window.HTMLIT_DECK={getState:function(){return clone(publicState());},"
+TRANSLATE_RULE = "^(0|-?[1-9][0-9]{0,3})px (0|-?[1-9][0-9]{0,3})px$"
+SIZE_RULE = "^([1-9][0-9]{0,3})px$"
+
+
+def test_box_layout_inserts_one_block_just_before_html_it_s_window_htmlit_deck_line():
+    """box_layout.py is one marked block before html-it's own ``window.HTMLIT_DECK=`` line (the brief's anchor, one
+    occurrence): after html-it's host IIFE, before text_edit.py's block and the first ``render()`` (Correction 21), so
+    it takes each element's path on the sections as built. Its behaviour is in test_htmlit_box_layout_browser.py."""
+    assert box_layout.TARGET == DECK
+    assert box_layout.MARKER == "/* tellr:box_layout */"
+    assert box_layout.OLD == HTMLIT_DECK_ANCHOR
+    assert "(" in box_layout.OLD, "test_a_missing_anchor_fails_and_changes_nothing breaks the anchor at its first ("
+    new = box_layout.NEW
+    assert new.startswith("  " + box_layout.MARKER), "NEW is the marker, the block, then html-it's own line"
+    assert new.endswith("\n" + box_layout.OLD), "the block ends in a newline and html-it's line stays as it wrote it"
+    assert new.count(box_layout.MARKER) == 1
+    assert "__TELLR_PRESENTER_B64__" not in new, "PLAN-CORRECTIONS 2: the placeholder literal appears once, elsewhere"
+    upstream = _upstream(DECK)
+    assert upstream.count(HTMLIT_DECK_ANCHOR) == 1
+    at = upstream.index(HTMLIT_DECK_ANCHOR)
+    assert upstream.count(HOST_BLOCK) == 1 and upstream.index(HOST_BLOCK) < at, "after html-it's host IIFE"
+    assert at < upstream.index(BOOT_LINES), "before html-it's boot lines and their first render()"
+    assert at < upstream.index(text_edit.OLD)
+
+
+def test_box_layout_hears_the_parent_s_host_commands_and_posts_only_layout_edits_to_the_parent():
+    """The source keeps its guards and its fixed names (the browser file proves the behaviour; these keep the source
+    honest)."""
+    new = box_layout.NEW
+    # commands: from the parent, on the deck's own origin, html-it's host command type, the three names it knows
+    assert re.search(r"ev\.source\s*[!=]==\s*window\.parent", new), "commands only from the parent"
+    assert re.search(r"ev\.origin\s*[!=]==\s*location\.origin", new), "commands only from the deck's own origin"
+    assert "'htmlit:host-cmd'" in new
+    for name in ("'state'", "'layout-edit'", "'layout'"):
+        assert name in new, name
+    # only framed on http(s), never in an ?embed=1 preview
+    assert "/^https?:$/" in new or ("'http:'" in new and "'https:'" in new)
+    assert "classList.contains('embed')" in new
+    # what it posts, and where: only htmlit:layout-edit, every post to window.parent with target location.origin
+    assert "'htmlit:layout-edit'" in new
+    posted_types = set(re.findall(r"type\s*:\s*'(htmlit:[a-z-]+)'", new))
+    assert posted_types == {"htmlit:layout-edit"}, f"the only message type it posts: {posted_types}"
+    posts = _calls(new, "postMessage")
+    assert posts, "the block posts its layout edits"
+    for before, args in posts:
+        assert before.rstrip().endswith("window.parent."), f"a post not to window.parent: {before + args!r}"
+        assert args.rstrip().endswith("location.origin"), f"a post not to the deck's own origin: {args!r}"
+    # the stored layout, the three properties set one by one, the shared value rules and the canvas
+    assert re.search(r"""[#'"]tellr-layout['"]""", new), "reads the tellr-layout block"
+    assert "JSON.parse" in new
+    assert "setProperty" in new
+    for prop in ("'translate'", "'width'", "'height'"):
+        assert prop in new, prop
+    assert TRANSLATE_RULE in new and SIZE_RULE in new, "the deck's value rules are the server's"
+    for limit in ("1360", "765"):
+        assert limit in new, limit
+    assert "--fit" in new and "Math.hypot" in new
+    # editing: only with builds off, trusted presses, the class, Escape and the swallowed click
+    assert "builds-off" in new, "layout editing turns on only with builds off"
+    assert "isTrusted" in new
+    assert "tellr-layout-on" in new
+    assert "'Escape'" in new
+    assert "stopImmediatePropagation" in new
+    assert "data-tellr-text" in new, "a click on typed text still goes to text editing"
+    # the hover look is an outline, never a border, so the layout never moves
+    assert "outline" in new
+    assert not re.search(r"\bborder(-[a-z]+)?\s*:", new), "no border in the patch's style"
+    assert "__TELLR_PRESENTER_B64__" not in new
+
+
+def test_the_patched_kit_builds_a_deck_carrying_box_layout_once_before_text_edit(example_story):
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(example_story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert deck.count(box_layout.MARKER) == 1
+    assert deck.count(box_layout.NEW) == 1
+    at = deck.index(box_layout.NEW)
+    assert at + len(box_layout.NEW) - len(HTMLIT_DECK_ANCHOR) == deck.index(HTMLIT_DECK_ANCHOR), \
+        "right before html-it's window.HTMLIT_DECK line"
+    assert at + len(box_layout.NEW) <= deck.index(text_edit.NEW), "box_layout's block runs before text_edit's"
+    host_iife = deck.rindex(HOST_BLOCK, 0, deck.index(host_toolbar.MARKER))
+    assert host_iife < deck.index(host_toolbar.MARKER) < at, "after html-it's host IIFE, which applies tellr-lines"
+    assert at < deck.index(BOOT_LINES)
+    for earlier in (host_nav, builds_toggle):
+        assert deck.index(earlier.MARKER) < at, earlier.__name__
+
+
+def test_every_inline_script_of_a_deck_with_a_layout_parses(example_story, tmp_path):
+    """A deck with a person's layout carries the tellr-layout JSON block; its scripts (the patch's included) still
+    parse, and the block is data, not code."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed here")
+    assert box_layout.MARKER  # the patch is in the build being parsed
+    import copy
+
+    htmlit_deck.clear_build_cache()
+    try:
+        first = htmlit_deck.topics(example_story)[0].id
+        story = copy.deepcopy(example_story)
+        story.setdefault("deck", {})["layout"] = {f"{first}/0": {"translate": "12px -3px", "height": "100px"}}
+        page = htmlit_deck.render(story, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert 'id="tellr-layout"' in page and page.count(box_layout.MARKER) == 1
+    scripts = [s for s in _inline_scripts(page) if s.strip()]
+    for i, body in enumerate(scripts):
+        f = tmp_path / f"script{i}.js"
+        f.write_text(body, encoding="utf-8")
+        out = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
+        assert out.returncode == 0, f"script {i}: {out.stderr}"
+
+
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
     new = present_via_host.NEW
     assert "!asked || !ev.isTrusted" in new
@@ -668,7 +791,8 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
     assert sync.index("host_toolbar.py") < sync.index("present_via_host.py")
     assert (sync.index("presenter_line_edit.py") < sync.index("single_file_presenter.py")
             < sync.index("single_file_present_open.py") < sync.index("host_nav.py")
-            < sync.index("builds_toggle.py") < sync.index("presenter_builds.py") < sync.index("text_edit.py"))
+            < sync.index("builds_toggle.py") < sync.index("presenter_builds.py") < sync.index("text_edit.py")
+            < sync.index("box_layout.py"))
 
 
 def test_the_patches_readme_has_a_row_for_every_patch():
