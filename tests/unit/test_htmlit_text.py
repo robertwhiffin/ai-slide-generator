@@ -114,7 +114,7 @@ def _block_map(html: str) -> dict:
 
 
 def test_text_is_a_person_edit_key_and_the_text_constants_are_the_brief_s():
-    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout")
+    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look")
     assert type(htmlit_deck.PERSON_EDIT_KEYS) is tuple
     assert htmlit_deck.TEXT_MAX == 2000
     assert htmlit_deck.TEXT_BLOCK_ID == "tellr-text"
