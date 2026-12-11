@@ -1184,6 +1184,28 @@ def test_platform_docs_is_one_pair_on_html_it_s_platform_rows():
     compile(vendored, BUILDER, "exec")  # the patched builder is valid Python
 
 
+@pytest.mark.parametrize("change, old, new, says", [
+    ("LAYER_SHORT names", '"Agentic development": "Agent Bricks",',
+     '"Agentic development": "Agent Bricks · Knowledge Assistant",', "LAYER_SHORT or the row markup"),
+    ("quiet-row markup", '<span class="lp">{lp}</span></div>', '<span class="lp names">{lp}</span></div>',
+     "LAYER_SHORT or the row markup"),
+    ("html-it's own NAME_DOCS", "\nLAYER_SHORT = {\n", "\nNAME_DOCS = {}\nLAYER_SHORT = {\n",
+     "already has its own NAME_DOCS"),
+], ids=["layer-short", "row-markup", "own-name-docs"])
+def test_platform_docs_refuses_a_changed_quiet_row_and_changes_nothing(change, old, new, says, kit_copy):
+    """The wrapper rewrites html-it's quiet rows as html-it writes them, so a change to the names, the row markup,
+    or an upstream NAME_DOCS stops the sync with no change, even while the end of the Deck class still matches."""
+    path = kit_copy / BUILDER
+    upstream = path.read_text(encoding="utf-8")
+    assert upstream.count(old) == 1, change
+    changed = upstream.replace(old, new)
+    assert changed.count(platform_docs.OLD) == 1, "the end of the Deck class still matches: only this guard refuses"
+    path.write_text(changed, encoding="utf-8")
+    with pytest.raises(ValueError, match=says):
+        platform_docs.patch(kit_copy)
+    assert path.read_text(encoding="utf-8") == changed
+
+
 def test_the_vendored_builder_still_carries_html_it_s_own_quiet_row_text():
     deck_mod = htmlit_deck.kit()["deck"]
     assert deck_mod.LAYER_SHORT == {
