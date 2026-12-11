@@ -8,8 +8,10 @@
  *     `{type:'htmlit:host-builds', version:1, has:true}` from the frame's window (builds_toggle.py), and hides again on
  *     `has:false`; a malformed report or one from another window changes nothing. It starts `Builds off`, unpressed
  *     (the frame loads `&builds=off`); its label and pressed state follow `host-state`'s `builds`, not the click. The
- *     Present rule is in HtmlitDeckFrame.builds.test.tsx. No
- *     Edit: Tellr handles no htmlit:edit-request. No Print and no Present (Morgan, 2026-12-09: one export and one
+ *     Present rule is in HtmlitDeckFrame.builds.test.tsx. Task 12b (Morgan 2026-12-11) adds Tellr's own Edit toggle
+ *     right after Builds (after Fit when Builds is hidden), for an editor only; it is not html-it's Edit (Tellr still
+ *     handles no htmlit:edit-request, and the bar never posts `edit` until it is pressed; the toggle is pinned in
+ *     HtmlitDeckFrame.editToggle.test.tsx). No Print and no Present (Morgan, 2026-12-09: one export and one
  *     Present, Tellr's): exports are Tellr's Export menu and Present is Tellr's page header
  *     (HtmlitDeckFrame.printMenu.test.tsx, AppLayout.htmlitExport.test.tsx).
  *   - When the frame loads, Tellr asks the deck for its state: `{type:'htmlit:host-cmd', cmd:'state'}` to '*'.
@@ -29,7 +31,7 @@
  * SABOTAGE (for the reviewer):
  *   - drop the source check on host-state       -> "another window" RED.
  *   - drop the source check on htmlit:present   -> "deck's own Present ... another window" RED.
- *   - post 'edit', or add an Edit button        -> "no Edit" RED.
+ *   - post 'edit' unpressed, or put Edit before Builds or after Talk track -> "html-it's buttons" RED.
  *   - show Builds before host-builds has:true   -> "html-it's buttons" and "Builds shows only once" RED.
  *   - put Builds after Talk track or before Fit -> "html-it's buttons" RED.
  *   - flip the label on click                   -> "Builds posts the opposite ... follows host-state" RED.
@@ -90,22 +92,35 @@ afterEach(() => {
 
 describe('the deck toolbar in the header', () => {
   // Task 2b reverses Task 2's "Theme, Notes, Fit only": Builds is back, fourth, once the deck says it has builds.
-  it("has html-it's buttons in html-it's order, Builds once the deck has builds, then Talk track, and no Edit", () => {
-    const { frame } = mount();
+  // Task 12b reverses this test's "no Edit": Tellr's own Edit toggle follows Builds (Fit when Builds is hidden) for an
+  // editor, and a viewer still has no Edit. Replaces "has html-it's buttons in html-it's order, Builds once the deck
+  // has builds, then Talk track, and no Edit".
+  it("has html-it's buttons in html-it's order, Builds once the deck has builds, Tellr's Edit, then Talk track", () => {
+    const { frame, post } = mount();
     const names = () =>
       within(bar())
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label') || b.textContent?.trim());
     const header = screen.getByTestId('htmlit-deck').firstElementChild as HTMLElement;
     const order = () => [...header.querySelectorAll('button, a')].map((el) => el.textContent?.trim());
-    expect(names()).toEqual(['Theme', 'Notes', 'Fit']);
-    expect(order()).toEqual(['Theme', 'Notes', 'Fit', 'Talk track']);
+    expect(names()).toEqual(['Theme', 'Notes', 'Fit', 'Edit']);
+    expect(order()).toEqual(['Theme', 'Notes', 'Fit', 'Edit', 'Talk track']);
 
     hostBuilds(frame.contentWindow, HAS(true));
+    expect(names()).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Edit']);
+    expect(within(bar()).getAllByRole('button', { name: /edit/i })).toHaveLength(1);
+    expect(order()).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Edit', 'Talk track']);
+    expect(header.querySelector('a:last-of-type')?.textContent?.trim()).toBe('Talk track');
+    // the bar posts no edit command until Edit is pressed
+    expect(post.mock.calls.filter(([m]) => (m as { cmd?: unknown } | null)?.cmd === 'edit')).toEqual([]);
+
+    // a viewer has no Edit
+    document.body.innerHTML = '';
+    const viewer = render(<HtmlitDeckFrame sessionId="s1" info={INFO} onPresent={vi.fn()} readOnly />);
+    const viewerFrame = viewer.container.querySelector('iframe') as HTMLIFrameElement;
+    hostBuilds(viewerFrame.contentWindow, HAS(true));
     expect(names()).toEqual(['Theme', 'Notes', 'Fit', 'Builds off']);
     expect(within(bar()).queryByRole('button', { name: /edit/i })).toBeNull();
-    expect(order()).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Talk track']);
-    expect(header.querySelector('a:last-of-type')?.textContent?.trim()).toBe('Talk track');
   });
 
   it('asks the deck for its state when the frame loads', () => {
