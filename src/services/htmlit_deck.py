@@ -1423,7 +1423,7 @@ def story_in_message(message: str) -> Optional[dict]:
 # Each entry: the canonical name, its AWS page, its Azure page, and the other
 # names it goes by. Every page was fetched live on 2026-12-11 with no redirect
 # followed: each answered 200, AWS titles end "| Databricks on AWS", Azure
-# titles end "- Azure Databricks | Microsoft Learn" (Azure Databricks docs live
+# titles end "| Microsoft Learn" and name " - Azure Databricks" (Azure Databricks docs live
 # on Microsoft Learn; docs.databricks.com/azure/en/ redirects to a 404). The
 # title of each page is in the comment above its entry, AWS first. Add a page
 # only after the same check; tests/unit/test_htmlit_product_docs.py's network
@@ -1497,10 +1497,9 @@ _PRODUCT_DOC_ENTRIES: Tuple[Tuple[str, str, Optional[str], Tuple[str, ...]], ...
     ("Delta Lake", _A + "delta/", _Z + "delta/", ("Delta tables", "Delta")),
     # "What is Apache Iceberg in Databricks?" / "What is Apache Iceberg in Azure Databricks?"
     ("Apache Iceberg", _A + "iceberg/", _Z + "iceberg/", ("Iceberg", "Iceberg tables")),
-    # "Data warehousing on Databricks" / "Connect to a SQL warehouse". Learn's own Databricks SQL overview (sql/)
-    # titles itself "... - Azure Databricks - Databricks SQL | Microsoft Learn", outside the Azure title rule, so the
-    # Azure deck links the SQL warehouse page.
-    ("Databricks SQL", _A + "sql/", _Z + "compute/sql-warehouse/", ("DBSQL", "SQL warehouse", "SQL warehouses")),
+    # "Data warehousing on Databricks" / "Data warehousing on Azure Databricks" (Learn's title carries the section
+    # breadcrumb: "... - Azure Databricks - Databricks SQL | Microsoft Learn")
+    ("Databricks SQL", _A + "sql/", _Z + "sql/", ("DBSQL", "SQL warehouse", "SQL warehouses")),
     # "Model Serving" / "Model Serving"
     ("Model Serving", _A + "machine-learning/model-serving/", _Z + "machine-learning/model-serving/",
      ("Mosaic AI Model Serving",)),
