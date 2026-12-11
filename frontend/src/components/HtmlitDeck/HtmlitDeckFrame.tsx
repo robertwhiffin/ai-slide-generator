@@ -39,9 +39,9 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  *
  * An editor can type on a slide (`textEditable`, text_edit.py) and move and resize its boxes (box_layout.py), but only with
  * Edit on. The Edit button (editors only, disabled while a chat turn runs) starts off at every load; with it off neither
- * kit patch acts on a click, key or wheel, so every click reaches html-it's own handlers. After the deck's first state
- * report the frame sends one command, `{cmd: 'edit', value}`, which both patches hear, true only while `editWant` is set
- * and builds are off, and again only when that changes. The button's pressed state follows the deck's report
+ * kit patch acts on a click, key or wheel, so every click reaches html-it's own handlers. Once the deck has sent its
+ * first state report, the frame sends one command, `{cmd: 'edit', value}`, which both patches hear, each time the value
+ * changes (true only while `editWant` is set and builds are off), so a deck whose Edit is never pressed gets none. The button's pressed state follows the deck's report
  * (`tellrEdit`, edit_state.py), not the click. Edit and Builds turn each other off: Edit pressed with builds on sends builds
  * off first (the edit command follows when the deck reports it); Builds pressed with Edit on sends edit off first. Opening
  * Present, a chat turn starting, or builds turning on from anywhere turns Edit off; closing Present leaves it off. Edit
