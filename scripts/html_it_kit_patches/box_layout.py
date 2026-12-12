@@ -40,8 +40,9 @@ before text_edit.py's block and the first render():
   path id or a copy id whose element is still selectable gets its valid properties. Anything else is skipped, so a turn
   that reshaped the topic never moves or hides another element.
 - Derived, never stored or posted: a size on a flex item also sets ``flex: none`` (html-it's cards grow with their row),
-  and a section holding an element with a negative hand ``z-index`` gets ``isolation: isolate``, so that element stays
-  above the slide's own background.
+  and a section holding an element with a negative hand ``z-index``, and that element's parent, get ``isolation:
+  isolate`` (removed once no longer needed), so a sent-back element goes behind its overlapping siblings but never
+  behind its own container's background or the slide's.
 
 Framed in Tellr, the host's ``{cmd:'edit', value:true|false}`` (the Edit button's one switch, which text_edit.py hears
 too) or its own ``{cmd:'layout-edit', value:true|false}`` turns layout editing on or off. Off is the state at boot and
@@ -245,22 +246,33 @@ NEW = "  " + MARKER + r"""
       PROPS.forEach(function(q){ if(s && s[q]) el.style.setProperty(q, s[q]); else putInline(el, q, n[q]); });
       fitFlex(el);
     }
-    // While a section holds an element with a negative hand z-index, the section is isolated (derived, never stored),
-    // so that element stays above the slide's own background.
-    function fitIsolation(sec){
-      if(!sec) return;
-      var below = false;
-      current.forEach(function(s, el){ if(!below && s['z-index'] && Number(s['z-index']) < 0 && el.isConnected && sec.contains(el)) below = true; });
-      if(below && !isolated.has(sec)){
-        isolated.set(sec, [sec.style.getPropertyValue('isolation'), sec.style.getPropertyPriority('isolation')]);
-        sec.style.setProperty('isolation', 'isolate');
-      } else if(!below && isolated.has(sec)){ putInline(sec, 'isolation', isolated.get(sec)); isolated.delete(sec); }
+    // An element with a negative hand z-index isolates its section and its own parent (derived, never stored or
+    // posted, removed once no longer needed): it goes behind its overlapping siblings, never behind its own
+    // container's background or the slide's.
+    function fitIsolation(){
+      var need = new Set();
+      current.forEach(function(s, el){
+        if(!s['z-index'] || Number(s['z-index']) >= 0 || !el.isConnected) return;
+        var sec = el.closest('section.slide');
+        if(sec) need.add(sec);
+        if(el.parentElement) need.add(el.parentElement);
+      });
+      isolated.forEach(function(saved, el){
+        if(need.has(el)) return;
+        putInline(el, 'isolation', saved);
+        isolated.delete(el);
+      });
+      need.forEach(function(el){
+        if(isolated.has(el)) return;
+        isolated.set(el, [el.style.getPropertyValue('isolation'), el.style.getPropertyPriority('isolation')]);
+        el.style.setProperty('isolation', 'isolate');
+      });
     }
     function apply(el, styles){
       var s = clean(styles);
       live(el, s);
       if(s) current.set(el, s); else current.delete(el);
-      fitIsolation(el.closest('section.slide'));
+      fitIsolation();
     }
     // A deleted element renders nothing and keeps its footprint (#406's spacer, which the exports honour).
     var gone = null;
@@ -305,6 +317,7 @@ NEW = "  " + MARKER + r"""
         if(!e) return;
         if(natives.has(s)){ var n = natives.get(s); PROPS.forEach(function(p){ putInline(e, p, n[p]); }); }
         if(flexed.has(s)) e.style.removeProperty('flex');
+        if(isolated.has(s)) putInline(e, 'isolation', isolated.get(s));
         if(hiddenBefore.has(s)){ var was = hiddenBefore.get(s); if(was === null) e.removeAttribute('aria-hidden'); else e.setAttribute('aria-hidden', was); }
         e.removeAttribute('id');
         e.removeAttribute('contenteditable');
@@ -353,11 +366,10 @@ NEW = "  " + MARKER + r"""
     function dropCopy(id){
       var c = copyEl.get(id);
       if(!c) return;
-      var sec = c.closest('section.slide');
       copyEl.delete(id); copyIdOf.delete(c); copyEntry.delete(id);
       current.delete(c); flexed.delete(c); natives.delete(c);
       c.remove();
-      fitIsolation(sec);
+      fitIsolation();
     }
     // A stored copy: a clone of its source (eligible, with the stored tag), else nothing.
     function buildCopy(id, entry){
