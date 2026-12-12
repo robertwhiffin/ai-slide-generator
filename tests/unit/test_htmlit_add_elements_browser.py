@@ -1105,3 +1105,73 @@ def test_a_copy_part_is_typeable_only_when_its_path_is_a_texts_key_and_never_ins
     assert GOAL_ROW2_PATH + ".0" not in marked
     cap_text = deck.evaluate("(c) => document.querySelector(c).children[0].textContent.trim()", copy_sel)
     assert cap_text, "fixture drift: the copy's caption has text (and no texts key)"
+
+
+# --- Task 16c review: the gaps its sabotage found --------------------------------------------------------------------
+
+def test_a_typed_commit_is_one_valid_line_when_the_cut_ends_on_a_space_or_a_control_character_is_pasted(server, context):
+    """Rule 9 and rule 1: a commit posts an entry the deck and the server accept, so the deck never shows a text that
+    was not saved. A cut at 2000 that ends on a space is collapsed again; a pasted control character is removed."""
+    page, deck = _open(server, context, "intro")
+    _add(page, "box")
+    _one_hand_edit(page)
+    sel = _copy_sel("intro/h1")
+    _start_typing(page, deck, sel)
+    page.keyboard.insert_text("a" * 1999 + " " + "b" * 50)
+    page.keyboard.press("Enter")
+    post = _nth_hand_edit(page, 2)
+    assert post == _typed_post("intro/h1", NEW_BOX, {"kind": "box", "text": "a" * 1999}), "the cut never ends on a space"
+    assert _facts(deck, "intro/h1")["text"] == "a" * 1999, "the box shows what was posted"
+    _start_typing(page, deck, sel)
+    _clear_typing(page, deck, sel)
+    page.keyboard.insert_text("Q3\u0001 plan\u007f")
+    page.keyboard.press("Enter")
+    post = _nth_hand_edit(page, 3)
+    assert post == _typed_post("intro/h1", {"kind": "box", "text": "a" * 1999}, {"kind": "box", "text": "Q3 plan"})
+    assert _facts(deck, "intro/h1")["text"] == "Q3 plan", "the box shows what was posted"
+    _round_trip(page)
+    assert len(_hand_edits(page)) == 3 and _text_edits(page) == []
+
+
+MARKUP = '<b>MK-MARKUP</b> <img src="x" onerror="window.__mk_markup = 1">'
+
+
+def test_stored_markup_in_a_text_box_or_box_shows_as_plain_text_at_boot_and_on_a_put_back(server, context):
+    """Named risk: a text box's or a box's stored text reaches the deck only as plain text (``textContent``), at boot
+    and on a ``{cmd:'added'}`` put-back, never as markup."""
+    session = "add-markup"
+    story = copy.deepcopy(STORY)
+    story.setdefault("deck", {}).update({
+        "added": {"intro/h1": {"kind": "text", "text": MARKUP}},
+        "layout": {"intro/h1": {"position": "absolute", "left": "900px", "top": "40px", "width": "400px",
+                                "height": "64px"}}})
+    _store(session, story)
+    page, deck = _open(server, context, "intro", f"?session={session}")
+    page.evaluate("(t) => window.__cmd({cmd: 'added', id: 'intro/h2', entry: {kind: 'box', text: t}})", MARKUP)
+    deck.wait_for_function("() => !!document.querySelector('[data-tellr-added=\"intro/h2\"]')")
+    _round_trip(page)
+    for added_id in ("intro/h1", "intro/h2"):
+        facts = _facts(deck, added_id)
+        assert facts["text"] == MARKUP and facts["kids"] == 0 and facts["nodes"] == [3], facts
+    assert deck.evaluate("() => window.__mk_markup === undefined"), "no stored markup ran"
+
+
+@pytest.mark.parametrize("detail", [
+    None,
+    {"id": "intro/h9", "before": {"kind": "text", "text": "Text"}, "entry": {"kind": "text", "text": "MK-FORGED"}},
+    {"id": "intro/h1", "before": {"kind": "text", "text": "Text"}, "entry": {"kind": "text", "text": "MK\u0001FORGED"}},
+    {"id": "intro/h1", "before": {"kind": "text", "text": "Text"}, "entry": {"kind": "text", "text": "MK-FORGED "}},
+    {"id": "intro/h1", "before": {"kind": "text", "text": "Text"}, "entry": {"kind": "text", "text": "x" * 2001}},
+    {"id": "intro/h1", "before": {"kind": "text", "text": "Text"},
+     "entry": {"kind": "text", "text": "MK-FORGED", "class": "icard"}},
+    {"id": "intro/h1", "before": {"kind": "image", "text": ""}, "entry": {"kind": "text", "text": "MK-FORGED"}},
+], ids=["no-detail", "unknown-id", "control-character", "not-collapsed", "2001", "extra-field", "bad-before"])
+def test_a_forged_added_typed_event_never_makes_the_deck_post_an_entry_that_fails_validation(detail, server, context):
+    """Named risk: ``tellr:added-typed`` is a page event between text_edit.py and box_layout.py. One that names no
+    added element, or whose entry or before fails the stored-entry rule, posts nothing."""
+    page, deck = _open(server, context, "intro")
+    _add(page, "text")
+    _one_hand_edit(page)
+    deck.evaluate("(d) => document.dispatchEvent(new CustomEvent('tellr:added-typed', {detail: d}))", detail)
+    _round_trip(page)
+    assert len(_hand_edits(page)) == 1, "a forged event posts nothing"
