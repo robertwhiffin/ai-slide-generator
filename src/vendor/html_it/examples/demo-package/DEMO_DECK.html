@@ -2704,26 +2704,40 @@ That next step is a one-day AI transformation workshop to map your highest-value
     return out;
   }
   /* tellr:box_layout */
-  // A person's hand layout (Tellr's tellr-layout block), applied at boot in every context, and, framed in Tellr, made by
-  // hand at #406's level: select anything, multi-select, move, resize, nudge and snap. Ids are <topic id>/<child-index
-  // path>, taken here once, on the sections as built, before the first render(). Heard and posted as host_nav.py's
-  // commands are: window.parent only, this deck's origin only, and only after the host's state ask. Nothing is ever
-  // added inside a section.
+  // A person's hand layout (Tellr's tellr-layout, tellr-added and tellr-deleted blocks), applied at boot in every
+  // context, and, framed in Tellr, made by hand at #406's level: select anything, multi-select, move, resize, nudge,
+  // snap, fill, line, front and back, duplicate and delete. Ids are <topic id>/<child-index path>, taken here once, on
+  // the sections as built, before the first render(); a copy is <topic id>/h<n>. Heard and posted as host_nav.py's
+  // commands are: window.parent only, this deck's origin only, and only after the host's state ask. Nothing but a
+  // person's copies is ever added inside a section, each the last child of its source's parent.
   (function(){
     var root = document.documentElement;
     var BOX_ID = /^([A-Za-z0-9][A-Za-z0-9_-]{0,79})\/(\d{1,3}(?:\.\d{1,3}){0,15})$/;
+    var ADDED_ID = /^([A-Za-z0-9][A-Za-z0-9_-]{0,79})\/h([1-9][0-9]{0,2})$/;
+    var REL_PATH = /^\d{1,3}(?:\.\d{1,3}){0,15}$/, TAG_NAME = /^[a-z][a-z0-9-]{0,31}$/;
     var TRANSLATE = /^(0|-?[1-9][0-9]{0,3})px (0|-?[1-9][0-9]{0,3})px$/, SIZE = /^([1-9][0-9]{0,3})px$/;
-    var PROPS = ['translate', 'width', 'height'], CANVAS_W = 1360, CANVAS_H = 765;
+    var WHOLE_PX = /^(0|-?[1-9][0-9]{0,3})px$/, WHOLE = /^(0|-?[1-9][0-9]{0,3})$/, HEX = /^#[0-9a-f]{6}([0-9a-f]{2})?$/;
+    // The stored and posted properties, in the server's order (htmlit_deck.LAYOUT_PROPERTIES). flex and isolation are
+    // derived here and never stored or posted.
+    var PROPS = ['translate', 'width', 'height', 'background-color', 'border-color', 'border-width', 'border-style', 'position', 'left', 'top', 'z-index'];
+    var CANVAS_W = 1360, CANVAS_H = 765, Z_LIMIT = 1000, LINE_MAX_PX = 20;
     // #406's INLINE set (inlineEdit.ts) and the tags its pointing.ts never points at: never selected.
     var NOT_TAGS = ('a abbr b bdi bdo br cite code data del dfn em font i ins kbd label mark q s samp small span'
       + ' strong sub sup time u var wbr script style template noscript').split(' ');
     var NOT_IN = '.notes, .toolbar, .rail, .dots, .hint, .captionbar, .detail-panel, .edit-panel';
     var MAX_SELECTED = 20, NUDGE_IDLE_MS = 600, SNAP = 6, MIN_W = 24, MIN_H = 16, DRAG_PX = 4;
+    // #406's duplicate offset (canvas px) and a copy's text snapshot limits (the server's TEXT_MAX and its 200 texts).
+    var COPY_OFFSET = 16, TEXT_MAX = 2000, TEXTS_MAX = 200, COPY_MAX = 999;
     var HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
     var CURSORS = {nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-resize', n:'ns-resize', s:'ns-resize',
                    e:'ew-resize', w:'ew-resize'};
     var ARROWS = {'ArrowLeft':[-1, 0], 'ArrowRight':[1, 0], 'ArrowUp':[0, -1], 'ArrowDown':[0, 1]};
     var idOf = new Map(), byId = new Map(), topics = new Set(), current = new Map(), flexed = new Set();
+    var natives = new Map(), isolated = new Map(), hiddenBefore = new Map();
+    // Copies: id -> root, root -> id, id -> its stored entry.
+    var copyEl = new Map(), copyIdOf = new Map(), copyEntry = new Map();
+    // The deck's own style text as built, before any patch adds its look: the swatches' css.
+    var deckCss = Array.prototype.map.call(document.querySelectorAll('style'), function(st){ return st.textContent; }).join('\n');
     function take(node, topic, path){
       for(var i = 0; i < node.children.length; i++){
         var el = node.children[i], p = path === '' ? String(i) : path + '.' + i, id = topic + '/' + p;
@@ -2738,23 +2752,45 @@ That next step is a one-day AI transformation workshop to map your highest-value
       topics.add(topic);
       take(sec, topic, '');
     });
-    // #406's rule: anything with an id that is not inline, not in the deck's controls or notes, not inside an svg.
-    function selectable(el){
-      if(!el || el.nodeType !== 1 || !idOf.has(el)) return false;
+    function plain(v){ return !!v && typeof v === 'object' && !Array.isArray(v); }
+    function hid(el){ return copyIdOf.get(el) || idOf.get(el); }
+    function topicOf(el){ var id = hid(el); return id ? id.split('/')[0] : null; }
+    // #406's rule: anything with an id that is not inline, not in the deck's controls or notes, not inside an svg; a
+    // copy's root by its copy id (nothing inside a copy has an id). Deleted or not: what boot apply and put-backs use.
+    function eligible(el){
+      if(!el || el.nodeType !== 1) return false;
+      if(copyIdOf.has(el)) return el.isConnected && !!el.parentElement && !!el.parentElement.closest('section.slide');
+      if(!idOf.has(el)) return false;
       if(NOT_TAGS.indexOf(el.localName) >= 0 || el.closest(NOT_IN)) return false;
       return !(el.parentElement && el.parentElement.closest('svg'));
     }
+    // What a person can point at: eligible, and not deleted nor inside a deleted element.
+    function selectable(el){ return eligible(el) && !el.closest('[data-tellr-deleted]'); }
+    function hexOk(v){ var m = HEX.exec(v); return !!m && m[1] !== 'ff'; }   // canonical lower-case hex, opaque as 6
+    // The server's canonical values only (htmlit_deck.canonical_layout_value(p, v) == v).
     function valid(prop, v){
       if(PROPS.indexOf(prop) < 0 || typeof v !== 'string') return false;
-      var m = (prop === 'translate' ? TRANSLATE : SIZE).exec(v);
-      if(!m) return false;
-      if(prop === 'translate') return Math.abs(Number(m[1])) <= CANVAS_W && Math.abs(Number(m[2])) <= CANVAS_H;
-      return Number(m[1]) >= 8 && Number(m[1]) <= (prop === 'width' ? CANVAS_W : CANVAS_H);
+      if(prop === 'translate'){
+        var t = TRANSLATE.exec(v);
+        return !!t && Math.abs(Number(t[1])) <= CANVAS_W && Math.abs(Number(t[2])) <= CANVAS_H;
+      }
+      if(prop === 'width' || prop === 'height'){
+        var m = SIZE.exec(v);
+        return !!m && Number(m[1]) >= 8 && Number(m[1]) <= (prop === 'width' ? CANVAS_W : CANVAS_H);
+      }
+      if(prop === 'background-color' || prop === 'border-color') return v === 'transparent' || hexOk(v);
+      if(prop === 'border-style') return v === 'solid' || v === 'none';
+      if(prop === 'position') return v === 'relative' || v === 'absolute';
+      if(prop === 'z-index') return WHOLE.test(v) && Math.abs(Number(v)) <= Z_LIMIT;
+      var px = WHOLE_PX.exec(v);
+      if(!px) return false;
+      var n = Number(px[1]);
+      return prop === 'border-width' ? n >= 0 && n <= LINE_MAX_PX : Math.abs(n) <= CANVAS_W;
     }
-    // The three properties with valid values, or null when none.
+    // The properties with valid values, or null when none.
     function clean(styles){
       var out = {}, any = false;
-      if(styles && typeof styles === 'object' && !Array.isArray(styles)){
+      if(plain(styles)){
         PROPS.forEach(function(p){
           if(Object.prototype.hasOwnProperty.call(styles, p) && valid(p, styles[p])){ out[p] = styles[p]; any = true; }
         });
@@ -2772,21 +2808,164 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(main && el.style.getPropertyValue(main) !== ''){ el.style.setProperty('flex', 'none'); flexed.add(el); }
       else if(flexed.has(el)){ el.style.removeProperty('flex'); flexed.delete(el); }
     }
-    function apply(el, styles){
-      var s = clean(styles);
-      PROPS.forEach(function(p){ el.style.removeProperty(p); });
-      if(s){ PROPS.forEach(function(p){ if(s[p]) el.style.setProperty(p, s[p]); }); current.set(el, s); }
-      else current.delete(el);
+    function putInline(el, p, saved){
+      if(saved[0] === '') el.style.removeProperty(p); else el.style.setProperty(p, saved[0], saved[1]);
+    }
+    // An element's own inline values of the stored properties, as built, kept the first time a hand value is written,
+    // so a property the person clears shows the deck's own again.
+    function nativeOf(el){
+      var n = natives.get(el);
+      if(!n){
+        n = {};
+        PROPS.forEach(function(p){ n[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]; });
+        natives.set(el, n);
+      }
+      return n;
+    }
+    function live(el, s){
+      var n = nativeOf(el);
+      PROPS.forEach(function(q){ if(s && s[q]) el.style.setProperty(q, s[q]); else putInline(el, q, n[q]); });
       fitFlex(el);
     }
-    // Boot apply: a stored layout shows only where its element is still selectable.
-    (function(){
-      var block = document.getElementById('tellr-layout'), found = null;
+    // While a section holds an element with a negative hand z-index, the section is isolated (derived, never stored),
+    // so that element stays above the slide's own background.
+    function fitIsolation(sec){
+      if(!sec) return;
+      var below = false;
+      current.forEach(function(s, el){ if(!below && s['z-index'] && Number(s['z-index']) < 0 && el.isConnected && sec.contains(el)) below = true; });
+      if(below && !isolated.has(sec)){
+        isolated.set(sec, [sec.style.getPropertyValue('isolation'), sec.style.getPropertyPriority('isolation')]);
+        sec.style.setProperty('isolation', 'isolate');
+      } else if(!below && isolated.has(sec)){ putInline(sec, 'isolation', isolated.get(sec)); isolated.delete(sec); }
+    }
+    function apply(el, styles){
+      var s = clean(styles);
+      live(el, s);
+      if(s) current.set(el, s); else current.delete(el);
+      fitIsolation(el.closest('section.slide'));
+    }
+    // A deleted element renders nothing and keeps its footprint (#406's spacer, which the exports honour).
+    var gone = null;
+    function addGone(){
+      if(gone) return;
+      gone = document.createElement('style');
+      gone.textContent = '[data-tellr-deleted], [data-tellr-deleted] *{visibility:hidden !important}';
+      document.head.appendChild(gone);
+    }
+    function setDeleted(el, value){
+      if(value === el.hasAttribute('data-tellr-deleted')) return;
+      if(value){
+        hiddenBefore.set(el, el.getAttribute('aria-hidden'));
+        addGone();
+        el.setAttribute('data-tellr-deleted', '');
+        el.setAttribute('aria-hidden', 'true');
+      } else {
+        var was = hiddenBefore.get(el);
+        hiddenBefore.delete(el);
+        el.removeAttribute('data-tellr-deleted');
+        if(was === null || was === undefined) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', was);
+      }
+    }
+    function collapse(v){ return String(v).replace(/\s+/g, ' ').trim(); }
+    function textOk(v){ return typeof v === 'string' && collapse(v) !== '' && v.length <= TEXT_MAX && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v); }
+    // A copy entry as the server stores it: {kind:'copy', of, tag, texts}, of a path id on the copy's own topic.
+    function copyOk(id, e){
+      var m = typeof id === 'string' ? ADDED_ID.exec(id) : null;
+      if(!m || !plain(e) || Object.keys(e).sort().join(' ') !== 'kind of tag texts' || e.kind !== 'copy') return false;
+      var of = typeof e.of === 'string' ? BOX_ID.exec(e.of) : null;
+      if(!of || of[1] !== m[1] || typeof e.tag !== 'string' || !TAG_NAME.test(e.tag) || !plain(e.texts)) return false;
+      var keys = Object.keys(e.texts);
+      return keys.length <= TEXTS_MAX && keys.every(function(k){ return (k === '' || REL_PATH.test(k)) && textOk(e.texts[k]); });
+    }
+    function lineage(el){ return [el].concat(Array.prototype.slice.call(el.querySelectorAll('*'))); }
+    // A deep clone of an element as it is now, with every id, contenteditable and data-tellr-* attribute removed and
+    // the hand values and deletes this patch wrote put back to the element's own.
+    function cleanClone(src){
+      var c = src.cloneNode(true), from = lineage(src), to = lineage(c), inner = [];
+      from.forEach(function(s, i){
+        var e = to[i];
+        if(!e) return;
+        if(natives.has(s)){ var n = natives.get(s); PROPS.forEach(function(p){ putInline(e, p, n[p]); }); }
+        if(flexed.has(s)) e.style.removeProperty('flex');
+        if(hiddenBefore.has(s)){ var was = hiddenBefore.get(s); if(was === null) e.removeAttribute('aria-hidden'); else e.setAttribute('aria-hidden', was); }
+        e.removeAttribute('id');
+        e.removeAttribute('contenteditable');
+        Array.prototype.slice.call(e.attributes).forEach(function(at){ if(at.name.indexOf('data-tellr-') === 0) e.removeAttribute(at.name); });
+        if(s !== src && copyIdOf.has(s)) inner.push(e);   // a copy never holds another copy: the element as built
+      });
+      inner.forEach(function(e){ e.remove(); });
+      return c;
+    }
+    function atPath(rootEl, path){
+      var el = rootEl;
+      if(path === '') return el;
+      var steps = path.split('.');
+      for(var i = 0; i < steps.length && el; i++) el = el.children[Number(steps[i])] || null;
+      return el;
+    }
+    // Rule 3's texts: each element of the copy with no element children, not inside an svg, with text, by its path.
+    function textsOf(c){
+      var out = {}, n = 0;
+      (function walk(e, path){
+        if(n >= TEXTS_MAX || (e !== c && e.parentElement && e.parentElement.closest('svg'))) return;
+        if(path !== '' && !REL_PATH.test(path)) return;
+        if(e.children.length === 0){
+          var t = collapse(e.textContent).slice(0, TEXT_MAX);
+          if(textOk(t)){ out[path] = t; n++; }
+          return;
+        }
+        for(var i = 0; i < e.children.length; i++) walk(e.children[i], path === '' ? String(i) : path + '.' + i);
+      })(c, '');
+      return out;
+    }
+    // A copy root goes in as the last child of its source's parent, so no built element's id moves.
+    function insertCopy(id, entry, c, parent){
+      dropCopy(id);
+      c.setAttribute('data-tellr-added', id);
+      c.style.setProperty('box-sizing', 'border-box');   // #406's fixed declarations on a copy, never stored or posted
+      c.style.setProperty('margin', '0px');
+      Object.keys(entry.texts).forEach(function(k){
+        var at = atPath(c, k);
+        if(at && at.children.length === 0) at.textContent = entry.texts[k];
+      });
+      parent.appendChild(c);
+      copyEl.set(id, c); copyIdOf.set(c, id); copyEntry.set(id, JSON.parse(JSON.stringify(entry)));
+      return c;
+    }
+    function dropCopy(id){
+      var c = copyEl.get(id);
+      if(!c) return;
+      var sec = c.closest('section.slide');
+      copyEl.delete(id); copyIdOf.delete(c); copyEntry.delete(id);
+      current.delete(c); flexed.delete(c); natives.delete(c);
+      c.remove();
+      fitIsolation(sec);
+    }
+    // A stored copy: a clone of its source (eligible, with the stored tag), else nothing.
+    function buildCopy(id, entry){
+      if(!copyOk(id, entry)) return null;
+      var src = byId.get(entry.of);
+      if(!eligible(src) || src.localName !== entry.tag || !src.parentElement) return null;
+      return insertCopy(id, entry, cleanClone(src), src.parentElement);
+    }
+    function readBlock(name){
+      var block = document.getElementById(name), found = null;
       try{ found = block ? JSON.parse(block.textContent) : null; }catch(e){ found = null; }
-      if(!found || typeof found !== 'object' || Array.isArray(found)) return;
-      Object.keys(found).forEach(function(id){
-        var v = found[id], el = byId.get(id);
-        if(!v || typeof v !== 'object' || Array.isArray(v) || !clean(v) || !selectable(el)) return;
+      return plain(found) ? found : null;
+    }
+    // Boot apply, in order: copies, then deletes, then layout (over path ids and copy ids). What does not apply (an
+    // element no longer eligible, another tag, a bad value) is skipped.
+    (function(){
+      var added = readBlock('tellr-added'), deleted = readBlock('tellr-deleted'), found = readBlock('tellr-layout');
+      if(added) Object.keys(added).forEach(function(id){ buildCopy(id, added[id]); });
+      if(deleted) Object.keys(deleted).forEach(function(id){
+        var v = deleted[id], el = byId.get(id);
+        if(!plain(v) || Object.keys(v).join(' ') !== 'tag' || !eligible(el) || el.localName !== v.tag) return;
+        setDeleted(el, true);
+      });
+      if(found) Object.keys(found).forEach(function(id){
+        var v = found[id], el = byId.get(id) || copyEl.get(id);
+        if(!plain(v) || !clean(v) || !eligible(el)) return;
         apply(el, v);
       });
     })();
@@ -2795,6 +2974,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
     if(!framed || !/^https?:$/.test(location.protocol)) return;
     var asked = false, on = false, marked = [], sel = [], armed = false, shownTopic = -1;
     var handles = [], guides = [], raf = 0, press = null, swallow = false, hover = null, look = null, nudge = null;
+    var lastSelection = '';
     function buildsOff(){ return document.body.classList.contains('builds-off'); }
     function post(m){
       if(!asked) return;
@@ -2851,9 +3031,6 @@ That next step is a one-day AI transformation workshop to map your highest-value
       PROPS.concat(['flex']).forEach(function(p){ o[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]; });
       return o;
     }
-    function putInline(el, p, saved){
-      if(saved[0] === '') el.style.removeProperty(p); else el.style.setProperty(p, saved[0], saved[1]);
-    }
     // Screen px per canvas px of the element's own translate (the deck's --fit, the settled stage's scale, a topic's
     // zoom): one write and one read, put back at once.
     function kOf(el){
@@ -2867,7 +3044,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
     }
     function snapshot(el){
       var t = translateOf(el), cs = getComputedStyle(el);
-      return {el:el, id:idOf.get(el), before:stylesOf(el), inline:inlineOf(el), flexed:flexed.has(el), tx:t[0], ty:t[1],
+      return {el:el, id:hid(el), before:stylesOf(el), inline:inlineOf(el), flexed:flexed.has(el), tx:t[0], ty:t[1],
               w:parseFloat(cs.width) || 0, h:parseFloat(cs.height) || 0, rect:rectOf(el), k:kOf(el)};
     }
     // Back exactly as at the press.
@@ -2880,10 +3057,6 @@ That next step is a one-day AI transformation workshop to map your highest-value
     function withTranslate(s, x, y){
       if(x === 0 && y === 0) delete s.translate; else s.translate = x + 'px ' + y + 'px';
       return s;
-    }
-    function live(el, s){
-      PROPS.forEach(function(q){ if(s[q]) el.style.setProperty(q, s[q]); else el.style.removeProperty(q); });
-      fitFlex(el);
     }
     // One post per gesture: Task 9's single edit for one element, one batch for 2 to 20.
     function postItems(items){
@@ -2973,6 +3146,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       armed = !!arm && sel.length > 0;
       sel.forEach(function(el){ el.setAttribute('data-tellr-selected', ''); });
       showHandles();
+      postSelection();
     }
     function clearSelection(){ flushNudge(); setSelection([], false); }
     // Cmd, Ctrl or Shift and a click: in or out, never past the cap.
@@ -3190,7 +3364,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       var c = canvasRect(), u = union(moving);
       var list = moving.map(function(el){
         var found = nudge.items.filter(function(it){ return it.el === el; })[0];
-        if(!found){ found = {el:el, id:idOf.get(el), before:stylesOf(el)}; nudge.items.push(found); }
+        if(!found){ found = {el:el, id:hid(el), before:stylesOf(el)}; nudge.items.push(found); }
         return {el:el, k:kOf(el)};
       });
       if(c && u){
@@ -3208,6 +3382,192 @@ That next step is a one-day AI transformation workshop to map your highest-value
       nudge.timer = setTimeout(flushNudge, NUDGE_IDLE_MS);
       place();
     }
+    // The selection bar (#406's SelectionBar), heard as {cmd:'hand', op, value?}: fill, border, front, back, duplicate and
+    // delete, each one gesture. Fill, border, front and back change every selected element and post as a move does;
+    // duplicate and delete act on the outermost selected elements and post one htmlit:hand-edit.
+    var COLOUR_LITERAL = /(?<!&)#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi;
+    var NUM = '(\\d{1,3}(?:\\.\\d+)?)', ALPHA_NUM = '(\\d*\\.?\\d+%?)';
+    var RGB_COMMA = new RegExp('^rgba?\\(\\s*' + NUM + '\\s*,\\s*' + NUM + '\\s*,\\s*' + NUM + '\\s*(?:,\\s*' + ALPHA_NUM + '\\s*)?\\)$', 'i');
+    var RGB_SPACE = new RegExp('^rgba?\\(\\s*' + NUM + '\\s+' + NUM + '\\s+' + NUM + '\\s*(?:\\/\\s*' + ALPHA_NUM + '\\s*)?\\)$', 'i');
+    function channelOf(v){ var n = Number(v); return isFinite(n) && n >= 0 && n <= 255 ? Math.round(n) : null; }
+    function alphaOf(v){
+      if(v === undefined) return 1;
+      var pct = v.slice(-1) === '%', n = Number(pct ? v.slice(0, -1) : v);
+      if(!isFinite(n)) return null;
+      var a = pct ? n / 100 : n;
+      return a >= 0 && a <= 1 ? a : null;
+    }
+    // textStyle.ts parseColor and toHex: a literal hex, rgb() or rgba() colour, as lower-case hex.
+    function parseColour(v){
+      v = v.trim();
+      var hex = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(v);
+      if(hex){
+        var h = hex[1].toLowerCase();
+        if(h.length <= 4) h = h.split('').map(function(c){ return c + c; }).join('');
+        var at = function(i){ return parseInt(h.slice(i, i + 2), 16); };
+        return {r:at(0), g:at(2), b:at(4), a:h.length === 8 ? at(6) / 255 : 1};
+      }
+      var m = RGB_COMMA.exec(v) || RGB_SPACE.exec(v);
+      if(!m) return null;
+      var r = channelOf(m[1]), g = channelOf(m[2]), b = channelOf(m[3]), a = alphaOf(m[4]);
+      return r === null || g === null || b === null || a === null ? null : {r:r, g:g, b:b, a:a};
+    }
+    function hex2(n){ return Math.round(n).toString(16).padStart(2, '0'); }
+    function hexOf(c){ var a = Math.round(c.a * 255); return '#' + hex2(c.r) + hex2(c.g) + hex2(c.b) + (a < 255 ? hex2(a) : ''); }
+    // textStyle.ts deckSwatches: the colours the deck's css and the topic on screen use, most used first, black and
+    // white last, at most 10.
+    function swatches(){
+      var counts = new Map(), sec = activeSection(), max = 10;
+      ((deckCss + '\n' + (sec ? sec.outerHTML : '')).match(COLOUR_LITERAL) || []).forEach(function(l){
+        var c = parseColour(l);
+        if(!c || c.a === 0) return;
+        var h = hexOf(c);
+        counts.set(h, (counts.get(h) || 0) + 1);
+      });
+      var ranked = Array.from(counts.entries()).sort(function(x, y){ return y[1] - x[1]; }).map(function(e){ return e[0]; });
+      var basics = ['#000000', '#ffffff'].filter(function(h){ return ranked.slice(0, max).indexOf(h) < 0; });
+      return ranked.filter(function(h){ return basics.indexOf(h) < 0; }).slice(0, max - basics.length).concat(basics);
+    }
+    function holdsCanvas(el){ return el.localName === 'canvas' || !!el.querySelector('canvas'); }
+    // The hand value every element of the list carries, else null.
+    function shared(list, p){
+      var v = null;
+      for(var i = 0; i < list.length; i++){
+        var s = current.get(list[i]), x = s && s[p] ? s[p] : null;
+        if(!x || (v !== null && x !== v)) return null;
+        v = x;
+      }
+      return v;
+    }
+    // What the bar shows: posted whenever the selection, its elements' hand fill or border, or editing changes.
+    function postSelection(){
+      if(!asked) return;
+      var list = on ? sel.filter(function(el){ return el.isConnected; }) : [];
+      var m = {type:'htmlit:selection', version:1, count:list.length, fill:shared(list, 'background-color'),
+               'border':shared(list, 'border-color'), canDuplicate:!list.some(holdsCanvas),
+               swatches:list.length ? swatches() : []};
+      var key = JSON.stringify(m);
+      if(key === lastSelection) return;
+      lastSelection = key;
+      post(m);
+    }
+    function restyle(list, change){
+      var items = [];
+      list.forEach(function(el){
+        var before = stylesOf(el);
+        apply(el, change(el, copyOf(before) || {}));
+        var after = stylesOf(el);
+        if(norm(after) !== norm(before)) items.push({id:hid(el), before:before, styles:after});
+      });
+      place();
+      postItems(items);
+      postSelection();
+    }
+    // A visible top line, by the computed style (a line of none, hidden or 0 width shows nothing).
+    function showsLine(el){
+      var cs = getComputedStyle(el), st = cs.getPropertyValue('border-top-style');
+      return st !== 'none' && st !== 'hidden' && parseFloat(cs.getPropertyValue('border-top-width')) > 0;
+    }
+    // #406's stackingStyles: one z-index above (front) or below (back) every hand z-index on the topic, at least 1 or at
+    // most -1, the same for every target; a static target also gets position: relative.
+    function stack(list, to){
+      var topic = topicOf(list[0]), top = 0, bottom = 0;
+      current.forEach(function(s, el){
+        if(!s['z-index'] || !el.isConnected || topicOf(el) !== topic) return;
+        top = Math.max(top, Number(s['z-index'])); bottom = Math.min(bottom, Number(s['z-index']));
+      });
+      var z = String(Math.min(Z_LIMIT, Math.max(-Z_LIMIT, to === 'front' ? top + 1 : bottom - 1)));
+      var statics = list.map(function(el){ return getComputedStyle(el).position === 'static'; });
+      restyle(list, function(el, s){
+        s['z-index'] = z;
+        if(statics[list.indexOf(el)]) s.position = 'relative';
+        return s;
+      });
+    }
+    function nextCopyId(topic){
+      for(var n = 1; n <= COPY_MAX; n++){ var id = topic + '/h' + n; if(!copyEl.has(id)) return id; }
+      return null;
+    }
+    // Duplicate (#406's duplicateElements): a copy of each target, absolutely placed so it shows 16 canvas px right of
+    // and below the target at its rendered size (measured after it is in, so a transformed ancestor never misplaces it),
+    // with the target's own hand fill, line and z-index. Copies push nothing aside; the selection becomes the copies.
+    function duplicate(list){
+      var targets = outermost(list);
+      if(!targets.length || targets.some(holdsCanvas)) return;
+      var made = [], layoutItems = [], addedItems = [];
+      targets.forEach(function(t){
+        var topic = topicOf(t), id = topic ? nextCopyId(topic) : null, parent = t.parentElement;
+        var of = copyIdOf.has(t) ? copyEntry.get(copyIdOf.get(t)).of : idOf.get(t);
+        if(!id || !of || !parent) return;
+        var c = cleanClone(t), entry = {kind:'copy', of:of, tag:t.localName, texts:textsOf(c)};
+        var k = kOf(t), r = t.getBoundingClientRect(), own = current.get(t) || {};
+        insertCopy(id, entry, c, parent);
+        var s = {position:'absolute', left:'0px', top:'0px', width:clamp(Math.round(r.width / k), 8, CANVAS_W) + 'px',
+                 height:clamp(Math.round(r.height / k), 8, CANVAS_H) + 'px'};
+        ['background-color', 'border-color', 'border-width', 'border-style', 'z-index'].forEach(function(p){ if(own[p]) s[p] = own[p]; });
+        apply(c, s);
+        var kc = kOf(c), at = c.getBoundingClientRect();
+        s.left = whole(Math.round((r.left + COPY_OFFSET * k - at.left) / kc), CANVAS_W) + 'px';
+        s.top = whole(Math.round((r.top + COPY_OFFSET * k - at.top) / kc), CANVAS_W) + 'px';
+        apply(c, s);
+        made.push(c);
+        addedItems.push({id:id, before:null, entry:copyOf(entry)});
+        layoutItems.push({id:id, before:null, styles:stylesOf(c)});
+      });
+      if(!made.length) return;
+      mark();
+      setSelection(made, true);
+      post({type:'htmlit:hand-edit', version:1, layout:layoutItems, added:addedItems, deleted:[]});
+    }
+    // Delete (#406's deleteElements): a built element is hidden in place and keeps its footprint; a copy goes.
+    function erase(list){
+      var layoutItems = [], addedItems = [], deletedItems = [];
+      outermost(list).forEach(function(t){
+        var cid = copyIdOf.get(t);
+        if(cid){
+          var before = stylesOf(t);
+          if(before) layoutItems.push({id:cid, before:before, styles:null});
+          addedItems.push({id:cid, before:copyOf(copyEntry.get(cid)), entry:null});
+          dropCopy(cid);
+        } else {
+          setDeleted(t, true);
+          deletedItems.push({id:idOf.get(t), before:null, entry:{tag:t.localName}});
+        }
+      });
+      if(!layoutItems.length && !addedItems.length && !deletedItems.length) return;
+      setHover(null);
+      setSelection([], false);
+      mark();
+      place();
+      post({type:'htmlit:hand-edit', version:1, layout:layoutItems, added:addedItems, deleted:deletedItems});
+    }
+    function hand(op, value){
+      if(!on || !buildsOff() || typingEl() || !sel.length) return;
+      if(press && !press.done){
+        if(press.drag) return;
+        press.done = true; press.cancelled = true;
+      }
+      var list = sel.filter(function(el){ return el.isConnected && selectable(el); });
+      if(!list.length) return;
+      var colour = typeof value === 'string' && hexOk(value);
+      if(op === 'fill'){
+        if(!(colour || value === 'transparent')) return;
+        flushNudge();
+        restyle(list, function(el, s){ s['background-color'] = value; return s; });
+      } else if(op === 'border'){
+        if(!(colour || value === 'none')) return;
+        flushNudge();
+        var lined = list.map(showsLine);
+        restyle(list, function(el, s){
+          if(value === 'none'){ s['border-style'] = 'none'; return s; }
+          s['border-color'] = value;
+          if(!lined[list.indexOf(el)]){ s['border-width'] = '1px'; s['border-style'] = 'solid'; }
+          return s;
+        });
+      } else if(op === 'front' || op === 'back'){ flushNudge(); stack(list, op); }
+      else if(op === 'duplicate'){ flushNudge(); duplicate(list); }
+      else if(op === 'delete'){ flushNudge(); erase(list); }
+    }
     function setOn(value){
       if(value){
         if(!asked || !buildsOff()) return;   // a hand layout is for the whole slide, so it waits for builds off
@@ -3217,13 +3577,40 @@ That next step is a one-day AI transformation workshop to map your highest-value
         on = false; root.classList.remove('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); unmark();
       }
     }
+    function pressHolds(el){
+      return !!press && !press.done && ((press.items || []).some(function(it){ return it.el === el || el.contains(it.el); })
+                                        || (!!press.item && (press.item.el === el || el.contains(press.item.el))));
+    }
     function setLayout(id, styles){
-      var el = byId.get(id);
-      if(!selectable(el)) return;
-      if(press && !press.done && ((press.items || []).some(function(it){ return it.el === el; })
-                                 || (press.item && press.item.el === el))) cancel();
+      var el = byId.get(id) || copyEl.get(id);
+      if(!eligible(el)) return;
+      if(pressHolds(el)) cancel();
       apply(el, styles);
       place();
+      postSelection();
+    }
+    // The frame's put-backs of a refused Duplicate or Delete: one copy, or one delete, set in place. They post no edit.
+    function setAdded(id, entry){
+      if(typeof id !== 'string' || !ADDED_ID.test(id)) return;
+      var old = copyEl.get(id);
+      if(old && pressHolds(old)) cancel();
+      if(entry === null) dropCopy(id);
+      else if(!buildCopy(id, entry)) return;
+      afterPutBack();
+    }
+    function setGone(id, entry){
+      var el = byId.get(id);
+      if(!eligible(el) || (entry !== null && entry.tag !== el.localName)) return;
+      if(pressHolds(el)) cancel();
+      setDeleted(el, entry !== null);
+      afterPutBack();
+    }
+    function afterPutBack(){
+      var kept = sel.filter(function(el){ return el.isConnected && selectable(el); });
+      if(kept.length !== sel.length) setSelection(kept, armed);
+      if(on) mark();
+      place();
+      postSelection();
     }
     window.addEventListener('message', function(ev){
       if(ev.source !== window.parent || ev.origin !== location.origin) return;
@@ -3234,6 +3621,9 @@ That next step is a one-day AI transformation workshop to map your highest-value
       else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'layout' && typeof d.id === 'string'
               && (d.styles === null || (typeof d.styles === 'object' && !Array.isArray(d.styles)))) setLayout(d.id, d.styles);
+      else if(d.cmd === 'hand' && typeof d.op === 'string') hand(d.op, d.value);
+      else if(d.cmd === 'added' && typeof d.id === 'string' && (d.entry === null || plain(d.entry))) setAdded(d.id, d.entry);
+      else if(d.cmd === 'deleted' && typeof d.id === 'string' && (d.entry === null || (plain(d.entry) && typeof d.entry.tag === 'string'))) setGone(d.id, d.entry);
     });
     // Every render: builds turning on ends layout editing; a new topic clears the selection and moves the marks.
     document.addEventListener('htmlit:statechange', function(){
@@ -3354,6 +3744,15 @@ That next step is a one-day AI transformation workshop to map your highest-value
         ev.stopImmediatePropagation(); ev.preventDefault();
         return;
       }
+      // Delete, Backspace and Cmd or Ctrl+D act on an armed selection only, never while typing (#406's handKey).
+      var erase = ev.key === 'Delete' || ev.key === 'Backspace';
+      var twin = !ev.altKey && (ev.metaKey || ev.ctrlKey) && (ev.key === 'd' || ev.key === 'D');
+      if(erase || twin){
+        if(!armed || !sel.length || typingEl() || (press && press.drag && !press.done)) return;
+        ev.stopImmediatePropagation(); ev.preventDefault();
+        hand(erase ? 'delete' : 'duplicate');
+        return;
+      }
       var arrow = ARROWS[ev.key];
       if(!arrow || !armed || !sel.length || typingEl() || (press && press.drag && !press.done)) return;
       if(ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -3382,6 +3781,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       for(var i = 0; i < node.children.length; i++){
         var el = node.children[i], p = path === '' ? String(i) : path + '.' + i, id = topic + '/' + p;
         if(!TEXT_ID.test(id)) continue;   // too deep or too wide: no id here, nor below
+        if(el.hasAttribute('data-tellr-added')) continue;   // a person's copy (box_layout.py): never typed in
         if(leaf(el)){ idOf.set(el, id); byId.set(id, el); own.set(id, collapse(el.textContent)); ownRaw.set(id, el.textContent); }
         else take(el, topic, p);
       }
@@ -3413,7 +3813,8 @@ That next step is a one-day AI transformation workshop to map your highest-value
       try{ window.parent.postMessage(m, location.origin); }catch(e){}
     }
     function eligible(el){
-      return leaf(el) && collapse(el.textContent) !== '' && !el.closest(NOT_TEXT) && !el.matches('.pnum');
+      return leaf(el) && collapse(el.textContent) !== '' && !el.closest(NOT_TEXT) && !el.matches('.pnum')
+        && !el.closest('[data-tellr-deleted], [data-tellr-added]');
     }
     function unmark(){ marked.forEach(function(el){ el.removeAttribute('data-tellr-text'); }); marked = []; }
     function mark(){

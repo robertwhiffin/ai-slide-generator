@@ -9,7 +9,9 @@ block (src/services/htmlit_deck.py). This patch adds one self-contained block be
   0-based index of each element among its parent's element children, from the section's child down to the element,
   joined by ``.``. The block takes every path once, at boot, on the sections as built, and reuses it, so a node html-it
   or another patch adds later shifts no id. An id of another shape than Tellr's ``_TEXT_ID`` (depth above 16, an index
-  above 999) has none, so that element is never typed in.
+  above 999) has none, so that element is never typed in. A person's copy (box_layout.py's ``data-tellr-added``, put in
+  before this block takes its paths, as the last child of its source's parent) and everything inside it has none, so no
+  built element's id moves and a copy is never typed in; a deleted element (``data-tellr-deleted``) is never typed in.
 - Boot apply, in every context (Tellr's frame, the deck on its own, an ``?embed=1`` preview, a topic preview, the
   single file on ``file://``, the export's capture). Each stored entry shows its text only where the element still
   has no element children and still holds, once collapsed, the text it was typed over (``old``). Otherwise html-it's
@@ -66,6 +68,7 @@ NEW = "  " + MARKER + r"""
       for(var i = 0; i < node.children.length; i++){
         var el = node.children[i], p = path === '' ? String(i) : path + '.' + i, id = topic + '/' + p;
         if(!TEXT_ID.test(id)) continue;   // too deep or too wide: no id here, nor below
+        if(el.hasAttribute('data-tellr-added')) continue;   // a person's copy (box_layout.py): never typed in
         if(leaf(el)){ idOf.set(el, id); byId.set(id, el); own.set(id, collapse(el.textContent)); ownRaw.set(id, el.textContent); }
         else take(el, topic, p);
       }
@@ -97,7 +100,8 @@ NEW = "  " + MARKER + r"""
       try{ window.parent.postMessage(m, location.origin); }catch(e){}
     }
     function eligible(el){
-      return leaf(el) && collapse(el.textContent) !== '' && !el.closest(NOT_TEXT) && !el.matches('.pnum');
+      return leaf(el) && collapse(el.textContent) !== '' && !el.closest(NOT_TEXT) && !el.matches('.pnum')
+        && !el.closest('[data-tellr-deleted], [data-tellr-added]');
     }
     function unmark(){ marked.forEach(function(el){ el.removeAttribute('data-tellr-text'); }); marked = []; }
     function mark(){
