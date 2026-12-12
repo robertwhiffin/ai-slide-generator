@@ -1212,7 +1212,7 @@ def test_the_cache_holds_thirty_two_brands_least_recently_used_out_first(env, st
 # Look storage: look_id, with_look, keep_person_edits
 # ---------------------------------------------------------------------------
 def test_look_is_a_person_edit_key():
-    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look")
+    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look", "added", "deleted")  # Task 16b
 
 
 @pytest.mark.parametrize("story, expected", [
