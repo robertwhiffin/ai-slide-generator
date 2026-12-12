@@ -830,6 +830,64 @@ def test_box_layout_s_docstring_and_readme_row_describe_16b():
             f"{where}: copies are added inside a section now (rule 10)"
 
 
+# --- box_layout.py and text_edit.py (Task 16c): Add text box, Add box, and typing inside added elements --------------
+# task-16c-constraints.md rules 5 to 11. The behaviour is pinned in test_htmlit_add_elements_browser.py; these keep the
+# source honest about the names the browser file, the frame and the server rely on.
+
+HAND_OPS_16B = ("fill", "border", "front", "back", "duplicate", "delete")
+
+
+def test_box_layout_s_hand_command_gains_the_add_text_and_add_box_ops():
+    """Rule 10: ``{cmd:'hand', op}`` gains ``add-text`` and ``add-box`` beside 16b's six ops, and the commands heard
+    stay exactly 16b's (an op is a value of ``hand``, never a new ``cmd``)."""
+    new = box_layout.NEW
+    for op in HAND_OPS_16B + ("add-text", "add-box"):
+        assert f"'{op}'" in new, f"rule 10: the {op} op"
+    compared = set(re.findall(r"\bop\s*===\s*'([a-z-]+)'", new))
+    assert compared <= set(HAND_OPS_16B) | {"add-text", "add-box"}, f"no other op is acted on: {compared}"
+    heard = set(re.findall(r"d\.cmd\s*===\s*'([a-z-]+)'", new))
+    assert heard == {"state", "edit", "layout-edit", "layout", "hand", "added", "deleted"}, \
+        f"no new command: {heard}"
+
+
+def test_box_layout_names_the_16c_kinds_sizes_and_look():
+    """Rules 1, 5 and 6: the two kinds, #406's new sizes (400 x 64 and 320 x 200 canvas px) and placeholder, the
+    ``icard`` class, #406's card and text class rules, and its fallback look (white fill, a 1 px line, ``#e5e7eb``)."""
+    new = box_layout.NEW
+    for kind in ("'text'", "'box'", "'copy'"):
+        assert kind in new, f"rule 1: the {kind} kind"
+    for size in ("400", "64", "320", "200"):
+        assert re.search(r"\b" + size + r"\b", new), f"rule 6: #406's new-element size {size}"
+    assert "'Text'" in new, "rule 6: a new text box holds the text node Text"
+    assert "icard" in new, "rule 5: a box takes html-it's plain card class"
+    assert "(?:[a-z0-9]+-)?card$" in new, "rule 5: #406's deckLook card class rule"
+    assert "(?:[a-z0-9]+-)?(?:body|text)$" in new, "rule 5: #406's deckLook text class rule"
+    assert "#e5e7eb" in new.lower() and "#ffffff" in new.lower(), "rule 5: #406's fallback line and fill"
+    assert "'htmlit:hand-edit'" in new, "rule 11: an Add posts one htmlit:hand-edit"
+
+
+def test_typing_inside_added_elements_uses_task_8_s_plain_text_editing_and_posts_no_text_edit_for_them():
+    """Rule 9: typing in an added element is Task 8's (``plaintext-only``, the one collapse rule, the 2000 cut), marked
+    with text_edit.py's ``data-tellr-text``, and its commit is a ``htmlit:hand-edit``. Only box_layout.py and
+    text_edit.py post, each only to the parent on the deck's own origin (the post-rule checks above cover both)."""
+    both = box_layout.NEW + text_edit.NEW
+    assert "plaintext-only" in text_edit.NEW
+    assert "data-tellr-added" in text_edit.NEW, "text_edit.py knows the added elements"
+    assert "data-tellr-text" in box_layout.NEW
+    assert "'htmlit:hand-edit'" in both
+    assert re.search(r"replace\(/\\s\+/g,\s*' '\)\.trim\(\)", both), "collapse(s) = s.replace(/\\s+/g, ' ').trim()"
+    for mod in (box_layout, text_edit):
+        for before, args in _calls(mod.NEW, "postMessage"):
+            assert before.rstrip().endswith("window.parent."), f"a post not to window.parent: {before + args!r}"
+            assert args.rstrip().endswith("location.origin"), f"a post not to the deck's own origin: {args!r}"
+
+
+def test_box_layout_s_docstring_describes_16c():
+    doc = box_layout.__doc__ or ""
+    for name in ("add-text", "add-box", "Add text box", "Add box", "icard"):
+        assert name in doc, f"the docstring names {name}"
+
+
 # --- edit_state.py (Task 12b): Tellr's edit state in html-it's host-state report --------------------------------------
 
 HOST_STATE_LINE = ("        builds:!BUILDS_OFF, frame:window.name, presenter:presenterLink()}, HOST_TARGET); }catch(e){}")
