@@ -1191,3 +1191,36 @@ def test_an_undo_and_redo_of_a_typed_commit_in_a_moved_text_box_and_copy_part_ke
     got = _placed(page, deck, H2)
     _assert_same_place(got, want, "the copy after the undo")
     assert deck.evaluate("(s) => document.querySelector(s).textContent", H2 + " > .qt") == OWN
+
+
+def test_an_element_an_undo_or_put_back_rebuilds_stays_selected_with_its_arming(server, context):
+    """Rule 9: an undo of a typed commit in an added element (and the ``{cmd:'added'}`` put-back it reuses) rebuilds the
+    element under the same id; it is still on the topic, so it stays in the selection with its arming unchanged, and
+    ``htmlit:selection`` still counts it."""
+    page, deck = _kopen(server, context, "intro")
+    _hand(page, "add-text")
+    _wait_edits(page, 1)
+    _settle(deck)
+    assert _sel_ids(deck) == ["intro/h1"]
+    _assert_handles_on(deck, H1)                        # Add selects and arms
+    page.evaluate("(e) => window.__cmd({cmd: 'added', id: 'intro/h1', entry: e})", NEW_TEXT)
+    _quiet(page, 1)
+    _settle(deck)
+    assert _sel_ids(deck) == ["intro/h1"], "the put-back keeps the rebuilt element selected"
+    _assert_handles_on(deck, H1)
+    _type_end(page, deck, H1, " MK")                    # a click on its text types: the selection stays, unarmed
+    typed = _wait_edits(page, 2)[1]
+    _settle(deck)
+    assert _sel_ids(deck) == ["intro/h1"] and _handles(deck) == []
+    _consumed(_press(page, deck, UNDO))
+    assert _wait_edits(page, 3)[2] == undo_of(typed)
+    _round_trip(page)
+    _settle(deck)
+    assert _sel_ids(deck) == ["intro/h1"] and _handles(deck) == [], "still selected, still unarmed"
+    assert _selections(page)[-1]["count"] == 1
+    _consumed(_press(page, deck, REDO))
+    assert _wait_edits(page, 4)[3] == typed
+    _round_trip(page)
+    _settle(deck)
+    assert _sel_ids(deck) == ["intro/h1"] and _handles(deck) == []
+    assert _selections(page)[-1]["count"] == 1
