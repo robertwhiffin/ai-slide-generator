@@ -56,6 +56,7 @@ import html as _html
 import importlib.util
 import json
 import logging
+import math
 import pathlib
 import re
 import sys
@@ -196,7 +197,9 @@ def _build_all(story: dict) -> dict:
     try:
         deck_html = _with_lines_block(k["deck"].build(story, PRESENTER_NAME), lines(story))
         deck_html = _with_text_block(deck_html, texts(story))
-        return {"deck.html": _with_layout_block(deck_html, layouts(story)),
+        deck_html = _with_layout_block(deck_html, layouts(story))
+        deck_html = _with_hand_blocks(deck_html, added(story), deleted(story))
+        return {"deck.html": deck_html,
                 "runbook.html": k["runbook"].render(story, "deck.html")}
     except SystemExit as exc:  # the builders report a bad story this way
         raise ValueError(str(exc)) from None
@@ -1083,7 +1086,7 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
 
 # Keys under the story's ``deck`` object that hold a person's own edits. A model turn never writes, drops or
 # changes them, and the Story view never shows or writes them.
-PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout", "look")
+PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout", "look", "added", "deleted")
 
 # The most JSON a saved story edit may carry (bytes).
 STORY_EDIT_MAX_BYTES = 262144
@@ -1252,16 +1255,104 @@ def save_text(session_id: str, text_id: str, old: str, text: str, *, expected_ve
 # A person's own moved and resized boxes (deck.layout)
 # ---------------------------------------------------------------------------
 LAYOUT_BLOCK_ID = "tellr-layout"
-#: The properties a layout entry may hold, each a whole number of canvas px (the 1360x765 canvas).
-LAYOUT_PROPERTIES = ("translate", "width", "height")
+ADDED_BLOCK_ID = "tellr-added"
+DELETED_BLOCK_ID = "tellr-deleted"
+#: The properties a layout entry may hold (Task 16b grows Task 9's three with #406's fill, border, stacking and
+#: position properties). The derived ones (``margin-right``, ``margin-bottom``, ``max-width``, ``flex``,
+#: ``isolation``) are never stored.
+LAYOUT_PROPERTIES = ("translate", "width", "height", "background-color", "border-color", "border-width",
+                     "border-style", "position", "left", "top", "z-index")
 # The deck's own value rules (box_layout.py): canonical whole numbers, no "+", no leading zero, never "-0".
 _LAYOUT_TRANSLATE = re.compile(r"^(0|-?[1-9][0-9]{0,3})px (0|-?[1-9][0-9]{0,3})px$")
 _LAYOUT_SIZE = re.compile(r"^([1-9][0-9]{0,3})px$")
+# #406's value rules (handLayout.ts CANONICAL, textStyle.ts parseColor): ASCII digits only, as JavaScript's \d.
+_PX = re.compile(r"^(-?[0-9]+(?:\.[0-9]+)?)px$", re.I)
+_INTEGER = re.compile(r"^-?[0-9]+$")
+_HEX = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$", re.I)
+_NUM = r"([0-9]{1,3}(?:\.[0-9]+)?)"
+_ALPHA = r"([0-9]*\.?[0-9]+%?)"
+_RGB_COMMA = re.compile(rf"^rgba?\(\s*{_NUM}\s*,\s*{_NUM}\s*,\s*{_NUM}\s*(?:,\s*{_ALPHA}\s*)?\)$", re.I)
+_RGB_SPACE = re.compile(rf"^rgba?\(\s*{_NUM}\s+{_NUM}\s+{_NUM}\s*(?:/\s*{_ALPHA}\s*)?\)$", re.I)
+#: The canvas range of a hand ``left``/``top`` (#406 uses its 1280 slide; html-it's canvas is 1360).
+_POSITION_LIMIT = 1360
+_Z_INDEX_LIMIT = 1000
+_BORDER_WIDTH_MAX = 20
+
+
+def _js_round(x: float) -> int:
+    """JavaScript's ``Math.round``: the nearest integer, a half rounding up (never Python's half-even). ``x - floor(x)``
+    is exact for a double, so the largest double below 0.5 rounds to 0 as in JavaScript."""
+    f = math.floor(x)
+    return int(f) + 1 if x - f >= 0.5 else int(f)
+
+
+def _ascii_lower(s: str) -> str:
+    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in s)
+
+
+def _px_value(value: str, low: int, high: int) -> Optional[str]:
+    m = _PX.fullmatch(value)
+    if not m:
+        return None
+    n = _js_round(float(m.group(1)))
+    return f"{n}px" if low <= n <= high else None
+
+
+def _keyword(value: str, allowed: tuple) -> Optional[str]:
+    v = _ascii_lower(value)
+    return v if v in allowed else None
+
+
+def _channel(s: str) -> Optional[int]:
+    n = float(s)
+    return _js_round(n) if 0 <= n <= 255 else None
+
+
+def _alpha(s: Optional[str]) -> Optional[float]:
+    if s is None:
+        return 1.0
+    pct = s.endswith("%")
+    n = float(s[:-1] if pct else s)
+    a = n / 100 if pct else n
+    return a if 0 <= a <= 1 else None
+
+
+def _color(value: str) -> Optional[str]:
+    """``transparent``, or a literal hex / ``rgb()`` / ``rgba()`` colour as lower-case ``#rrggbb`` (``#rrggbbaa`` when not
+    opaque), as ``textStyle.ts`` ``normaliseColor`` writes it; else None."""
+    if _ascii_lower(value) == "transparent":
+        return "transparent"
+    v = value.strip()
+    hex_match = _HEX.fullmatch(v)
+    if hex_match:
+        h = hex_match.group(1).lower()
+        if len(h) <= 4:
+            h = "".join(c + c for c in h)
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        a = int(h[6:8], 16) / 255 if len(h) == 8 else 1.0
+    else:
+        m = _RGB_COMMA.fullmatch(v) or _RGB_SPACE.fullmatch(v)
+        if not m:
+            return None
+        r, g, b = (_channel(m.group(i)) for i in (1, 2, 3))
+        a = _alpha(m.group(4))
+        if r is None or g is None or b is None or a is None:
+            return None
+    alpha_byte = _js_round(a * 255)
+    tail = f"{alpha_byte:02x}" if alpha_byte < 255 else ""
+    return f"#{r:02x}{g:02x}{b:02x}{tail}"
+
+
+def _z_index(value: str) -> Optional[str]:
+    if not _INTEGER.fullmatch(value):
+        return None
+    n = int(value)
+    return str(n) if -_Z_INDEX_LIMIT <= n <= _Z_INDEX_LIMIT else None
 
 
 def _layout_value_ok(prop: Any, value: Any) -> bool:
-    """Whether *value* is a valid layout value for *prop*: a translate within +-1360 by +-765 canvas px, a width of 8
-    to 1360 px or a height of 8 to 765 px."""
+    """Whether *value* is a valid Task 9 canvas value for *prop*: a translate within +-1360 by +-765 canvas px, a width
+    of 8 to 1360 px or a height of 8 to 765 px, each already canonical."""
     if not isinstance(value, str):
         return False
     if prop == "translate":
@@ -1273,19 +1364,50 @@ def _layout_value_ok(prop: Any, value: Any) -> bool:
     return False
 
 
+def canonical_layout_value(prop: Any, value: Any) -> Optional[str]:
+    """The value a layout entry stores for *prop*, or None to refuse it: the server's one rule, mirroring #406's
+    ``handLayout.ts`` ``CANONICAL`` (after its trim) and ``textStyle.ts`` ``parseColor``/``toHex``.
+
+    ``translate``, ``width`` and ``height`` keep Task 9's rule (only an already canonical whole px, which comes back as
+    given). Colours are ``transparent`` or a literal hex / ``rgb()`` / ``rgba()`` as lower-case hex; ``border-width``
+    px 0 to 20; ``border-style`` ``solid`` | ``none``; ``position`` ``relative`` | ``absolute``; ``left``/``top`` px
+    -1360 to 1360; ``z-index`` an integer -1000 to 1000. Px are rounded as JavaScript's ``Math.round``, ``-0`` is
+    ``0`` and ASCII keywords are lower-cased."""
+    if not isinstance(prop, str) or not isinstance(value, str) or prop not in LAYOUT_PROPERTIES:
+        return None
+    if prop in ("translate", "width", "height"):
+        return value if _layout_value_ok(prop, value) else None
+    v = value.strip()
+    if prop in ("background-color", "border-color"):
+        return _color(v)
+    if prop == "border-width":
+        return _px_value(v, 0, _BORDER_WIDTH_MAX)
+    if prop == "border-style":
+        return _keyword(v, ("solid", "none"))
+    if prop == "position":
+        return _keyword(v, ("relative", "absolute"))
+    if prop in ("left", "top"):
+        return _px_value(v, -_POSITION_LIMIT, _POSITION_LIMIT)
+    return _z_index(v)
+
+
 def layouts(story: Any) -> Dict[str, Dict[str, str]]:
     """The story's ``deck.layout``: ``{id: {prop: value}}``, keeping only string ids with object values, and in each
-    only ``translate``, ``width`` and ``height`` holding a valid value. An entry left empty is dropped; ``{}`` when
-    none. The entries are fresh dicts."""
+    only the ``LAYOUT_PROPERTIES`` holding a value that is already canonical (``canonical_layout_value(p, v) == v``).
+    A copy's id (``<topic>/h<n>``) is kept only while ``deck.added`` holds its copy. An entry left empty is dropped;
+    ``{}`` when none. The entries are fresh dicts."""
     deck = story.get("deck") if isinstance(story, dict) else None
     found = deck.get("layout") if isinstance(deck, dict) else None
     if not isinstance(found, dict):
         return {}
+    copies = added(story)
     out: Dict[str, Dict[str, str]] = {}
     for k, v in found.items():
         if not isinstance(k, str) or not isinstance(v, dict):
             continue
-        entry = {p: v[p] for p in LAYOUT_PROPERTIES if p in v and _layout_value_ok(p, v[p])}
+        if _ADDED_ID.fullmatch(k) and k not in copies:
+            continue
+        entry = {p: v[p] for p in LAYOUT_PROPERTIES if p in v and canonical_layout_value(p, v[p]) == v[p]}
         if entry:
             out[k] = entry
     return out
@@ -1298,44 +1420,191 @@ def _with_layout_block(deck_html: str, found: Dict[str, Dict[str, str]]) -> str:
     return _with_json_block(deck_html, LAYOUT_BLOCK_ID, found)
 
 
-def with_layout(story: dict, layout_id: Any, styles: Optional[dict]) -> dict:
-    """A copy of *story* with one box's layout set in ``deck.layout``: a dict replaces the whole entry, ``None``
-    deletes it (and the last delete removes the map), so the box shows where html-it put it.
+def _with_hand_blocks(deck_html: str, copies: Dict[str, Any], gone: Dict[str, Any]) -> str:
+    """The built deck with its copies (``tellr-added``) and deleted elements (``tellr-deleted``) as JSON blocks in
+    ``<head>``, each only when not empty, escaped as the lines block is. box_layout.py's patch applies them at boot."""
+    if copies:
+        deck_html = _with_json_block(deck_html, ADDED_BLOCK_ID, copies)
+    if gone:
+        deck_html = _with_json_block(deck_html, DELETED_BLOCK_ID, gone)
+    return deck_html
 
-    Raises ValueError, in this order, for an id of the wrong shape, ``styles`` neither ``None`` nor a dict, an empty
-    dict, a property other than ``translate``, ``width`` and ``height``, a value that is not a valid whole-px string in
-    range, and only then (building the deck) a topic the deck lacks."""
-    match = _TEXT_ID.fullmatch(layout_id) if isinstance(layout_id, str) else None
+
+def with_layout(story: dict, layout_id: Any, styles: Optional[dict], *, _topic_ids: Optional[set] = None) -> dict:
+    """A copy of *story* with one element's layout set in ``deck.layout``: a dict replaces the whole entry with its
+    canonical values (``canonical_layout_value``), ``None`` deletes it (and the last delete removes the map), so the
+    element shows where html-it put it.
+
+    The id is a path id (``<topic>/<child path>``) or a copy's id (``<topic>/h<n>``); a dict for a copy's id needs its
+    ``deck.added`` entry, while ``None`` deletes with or without it. Raises ValueError, in this order, for an id of the
+    wrong shape, ``styles`` neither ``None`` nor a dict, an empty dict, a property outside ``LAYOUT_PROPERTIES``, a
+    value the property's rule refuses, a copy that does not exist, and only then (building the deck) a topic the deck
+    lacks."""
+    match = None
+    if isinstance(layout_id, str):
+        match = _TEXT_ID.fullmatch(layout_id) or _ADDED_ID.fullmatch(layout_id)
     if match is None:
         raise ValueError("That is not a box of this deck.")
     if styles is not None and not isinstance(styles, dict):
         raise ValueError("A box's layout is a set of properties, or none.")
+    canonical: Dict[str, str] = {}
     if styles is not None:
         if not styles:
-            raise ValueError("A box's layout names at least one of translate, width and height.")
+            raise ValueError("A box's layout names at least one property.")
         if any(k not in LAYOUT_PROPERTIES for k in styles):
-            raise ValueError("A box's layout holds only translate, width and height.")
+            raise ValueError("A box's layout holds only " + ", ".join(LAYOUT_PROPERTIES) + ".")
         for prop, value in styles.items():
-            if not _layout_value_ok(prop, value):
+            value = canonical_layout_value(prop, value)
+            if value is None:
                 raise ValueError(
-                    "A box moves by whole px within the 1360 by 765 canvas, and its width is 8 to 1360 px and its "
-                    "height 8 to 765 px.")
-    if match.group(1) not in {t.id for t in topics(story)}:
+                    "A box moves by whole px within the 1360 by 765 canvas, its width is 8 to 1360 px and its height 8 "
+                    "to 765 px, its fill and border colour are a hex, rgb() or rgba() colour or transparent, its border "
+                    "is 0 to 20 px, solid or none, and its stacking is -1000 to 1000.")
+            canonical[prop] = value
+        if _ADDED_ID.fullmatch(layout_id) and layout_id not in added(story):
+            raise ValueError("That copy is not on this deck.")
+    topic_ids = _topic_ids if _topic_ids is not None else {t.id for t in topics(story)}
+    if match.group(1) not in topic_ids:
         raise ValueError("That is not a box of this deck.")
     out = copy.deepcopy(story)
     found = layouts(out)
     if styles is None:
-        if layout_id not in found:
+        raw = out.get("deck", {}).get("layout") if isinstance(out.get("deck"), dict) else None
+        if layout_id not in found and not (isinstance(raw, dict) and layout_id in raw):
             return out
-        found.pop(layout_id)
+        found.pop(layout_id, None)
     else:
-        found[layout_id] = {p: styles[p] for p in LAYOUT_PROPERTIES if p in styles}
+        found[layout_id] = {p: canonical[p] for p in LAYOUT_PROPERTIES if p in canonical}
     deck = out.setdefault("deck", {})
     if found:
         deck["layout"] = found
     else:
         deck.pop("layout", None)
     return out
+
+
+# ---------------------------------------------------------------------------
+# A person's own copies and deleted elements (deck.added, deck.deleted)
+# ---------------------------------------------------------------------------
+#: A copy's id: its topic, then ``h<n>`` (1 to 999).
+_ADDED_ID = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,79})/h([1-9][0-9]{0,2})$")
+_PATH_ID = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,79})/([0-9]{1,3}(?:\.[0-9]{1,3}){0,15})$")
+_REL_PATH = re.compile(r"^[0-9]{1,3}(?:\.[0-9]{1,3}){0,15}$")
+_TAG_NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+#: The most text entries one copy carries.
+COPY_TEXTS_MAX = 200
+
+
+def _copy_text_ok(value: Any) -> bool:
+    return (isinstance(value, str) and value.strip() != "" and len(value) <= TEXT_MAX
+            and not any(unicodedata.category(c) == "Cc" or c in "\u2028\u2029" for c in value))
+
+
+def _added_entry_error(added_id: Any, entry: Any) -> Optional[str]:
+    """Why *entry* is not a valid ``deck.added`` entry under *added_id*, or None. In Task 16b the only entry is a copy:
+    exactly ``{"kind": "copy", "of", "tag", "texts"}``, ``of`` a path id on the copy's own topic."""
+    m = _ADDED_ID.fullmatch(added_id) if isinstance(added_id, str) else None
+    if m is None:
+        return "That is not a copy of this deck."
+    if not isinstance(entry, dict) or set(entry) != {"kind", "of", "tag", "texts"} or entry["kind"] != "copy":
+        return "A copy names its kind, the element it copies, its tag and its text."
+    of = entry["of"]
+    of_match = _PATH_ID.fullmatch(of) if isinstance(of, str) else None
+    if of_match is None or of_match.group(1) != m.group(1):
+        return "A copy copies an element of its own topic."
+    if not isinstance(entry["tag"], str) or not _TAG_NAME.fullmatch(entry["tag"]):
+        return "A copy names the lower-case tag of the element it copies."
+    found = entry["texts"]
+    if not isinstance(found, dict) or len(found) > COPY_TEXTS_MAX:
+        return f"A copy carries at most {COPY_TEXTS_MAX} texts."
+    for key, value in found.items():
+        if not isinstance(key, str) or not (key == "" or _REL_PATH.fullmatch(key)):
+            return "A copy's text is named by its path inside the copy."
+        if not _copy_text_ok(value):
+            return f"A copy's text is one line of at most {TEXT_MAX} characters, with no control character."
+    return None
+
+
+def _deleted_entry_error(path_id: Any, entry: Any) -> Optional[str]:
+    """Why *entry* is not a valid ``deck.deleted`` entry under *path_id*, or None: exactly ``{"tag"}`` on a path id."""
+    if not isinstance(path_id, str) or _PATH_ID.fullmatch(path_id) is None:
+        return "That is not an element of this deck."
+    if not isinstance(entry, dict) or set(entry) != {"tag"} or not isinstance(entry["tag"], str) \
+            or not _TAG_NAME.fullmatch(entry["tag"]):
+        return "A deleted element names its lower-case tag."
+    return None
+
+
+def added(story: Any) -> Dict[str, Dict[str, Any]]:
+    """The story's ``deck.added``: ``{added_id: entry}``, keeping only valid copies (the deck is not built here), as
+    fresh copies. ``{}`` when none."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    found = deck.get("added") if isinstance(deck, dict) else None
+    if not isinstance(found, dict):
+        return {}
+    return {k: copy.deepcopy(v) for k, v in found.items() if _added_entry_error(k, v) is None}
+
+
+def deleted(story: Any) -> Dict[str, Dict[str, str]]:
+    """The story's ``deck.deleted``: ``{path_id: {"tag"}}``, keeping only valid entries, as fresh copies. ``{}`` when
+    none."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    found = deck.get("deleted") if isinstance(deck, dict) else None
+    if not isinstance(found, dict):
+        return {}
+    return {k: {"tag": v["tag"]} for k, v in found.items() if _deleted_entry_error(k, v) is None}
+
+
+# save_hand_edits takes keyword arguments named ``added`` and ``deleted``, which shadow these two readers there.
+_added_of = added
+_deleted_of = deleted
+
+
+def _with_person_map(story: dict, key: str, item_id: str, entry: Optional[dict], current: Dict[str, Any]) -> dict:
+    out = copy.deepcopy(story)
+    if entry is None:
+        current.pop(item_id, None)
+    else:
+        current[item_id] = copy.deepcopy(entry)
+    deck = out.setdefault("deck", {})
+    if current:
+        deck[key] = current
+    else:
+        deck.pop(key, None)
+    return out
+
+
+def with_added(story: dict, added_id: Any, entry: Optional[dict], *, _topic_ids: Optional[set] = None) -> dict:
+    """A copy of *story* with one copy set in ``deck.added`` (``None`` deletes it, and the last delete removes the key).
+    Raises ValueError for a bad id, a bad entry or a topic the deck lacks."""
+    if entry is None:
+        if not isinstance(added_id, str) or _ADDED_ID.fullmatch(added_id) is None:
+            raise ValueError("That is not a copy of this deck.")
+    else:
+        error = _added_entry_error(added_id, entry)
+        if error:
+            raise ValueError(error)
+    topic_ids = _topic_ids if _topic_ids is not None else {t.id for t in topics(story)}
+    if added_id.split("/", 1)[0] not in topic_ids:
+        raise ValueError("That is not a copy of this deck.")
+    return _with_person_map(story, "added", added_id, entry, added(story))
+
+
+def with_deleted(story: dict, path_id: Any, entry: Optional[dict], *, _topic_ids: Optional[set] = None) -> dict:
+    """A copy of *story* with one built element deleted in ``deck.deleted`` (``None`` shows it again, and the last one
+    removes the key). A copy is never deleted here (its ``deck.added`` entry goes instead). Raises ValueError for a bad
+    id, a bad entry or a topic the deck lacks."""
+    if entry is None:
+        if not isinstance(path_id, str) or _PATH_ID.fullmatch(path_id) is None:
+            raise ValueError("That is not an element of this deck.")
+    else:
+        error = _deleted_entry_error(path_id, entry)
+        if error:
+            raise ValueError(error)
+    topic_ids = _topic_ids if _topic_ids is not None else {t.id for t in topics(story)}
+    if path_id.split("/", 1)[0] not in topic_ids:
+        raise ValueError("That is not an element of this deck.")
+    return _with_person_map(story, "deleted", path_id, entry, deleted(story))
 
 
 def save_layout(session_id: str, layout_id: str, styles: Optional[dict], *,
@@ -1396,9 +1665,10 @@ def _with_layouts(story: dict, items: Any) -> dict:
     ids = [item["id"] for item in items if isinstance(item["id"], str)]
     if len(set(ids)) != len(ids):
         raise ValueError("A batch of layouts names each box once.")
+    topic_ids = {t.id for t in topics(story)}
     out = story
     for item in items:
-        out = with_layout(out, item["id"], item["styles"])
+        out = with_layout(out, item["id"], item["styles"], _topic_ids=topic_ids)
     return out
 
 
@@ -1444,6 +1714,94 @@ def save_layouts(session_id: str, items: Any, *, expected_version: Optional[int]
             )
         found = layouts(story)
         return {"items": [{"id": item["id"], "styles": found.get(item["id"])} for item in items], "version": version}
+
+
+def _hand_list(items: Any, value_key: str, what: str) -> list:
+    """*items* checked as one list of a hand gesture: a list of at most ``LAYOUTS_MAX`` ``{id, <value_key>}`` with
+    string ids, each id once. Raises ValueError."""
+    if not isinstance(items, list):
+        raise ValueError(f"A hand edit's {what} is a list.")
+    if len(items) > LAYOUTS_MAX:
+        raise ValueError(f"A hand edit changes at most {LAYOUTS_MAX} elements in its {what}.")
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"id", value_key} or not isinstance(item["id"], str):
+            raise ValueError(f"Each item of a hand edit's {what} names its id and its {value_key}.")
+    ids = [item["id"] for item in items]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"A hand edit's {what} names each element once.")
+    return items
+
+
+def _with_hand_edits(story: dict, layout: Any, added_items: Any, deleted_items: Any) -> dict:
+    """A copy of *story* with one Duplicate or Delete gesture applied: ``added`` first (``with_added``), then ``layout``
+    (``with_layout``), then ``deleted`` (``with_deleted``). Raises ValueError for the whole gesture, with the refusing
+    function's own message for an item it refuses."""
+    _hand_list(layout, "styles", "layout")
+    _hand_list(added_items, "entry", "copies")
+    _hand_list(deleted_items, "entry", "deletes")
+    if not (layout or added_items or deleted_items):
+        raise ValueError("A hand edit changes at least one element.")
+    topic_ids = {t.id for t in topics(story)}
+    out = story
+    for item in added_items:
+        out = with_added(out, item["id"], item["entry"], _topic_ids=topic_ids)
+    for item in layout:
+        out = with_layout(out, item["id"], item["styles"], _topic_ids=topic_ids)
+    for item in deleted_items:
+        out = with_deleted(out, item["id"], item["entry"], _topic_ids=topic_ids)
+    return out
+
+
+def save_hand_edits(session_id: str, *, layout: Any, added: Any, deleted: Any,
+                    expected_version: Optional[int]) -> dict:
+    """Save one hand gesture (a Duplicate or a Delete: its copies, layouts and deletes) in ONE story save, outside any
+    turn, with no model call. Mirrors ``save_layouts``: one version bump, one ``update_slide`` event per topic touched,
+    no save point, the same refusals; any invalid item refuses the whole gesture with nothing written. Each list holds
+    at most ``LAYOUTS_MAX`` items with unique ids, and the gesture at least one item. Answers ``{"layout": [{id,
+    styles}], "added": [{id, entry}], "deleted": [{id, entry}], "version"}``, each value the stored one or ``None``."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    added_items, deleted_items = added, deleted
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        story = _with_hand_edits(json.loads(row.story_json), layout, added_items, deleted_items)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError("The deck could not be built with that hand edit.")
+        version = _write(db, owner.id, story)
+        touched: List[str] = []
+        for item in [*added_items, *layout, *deleted_items]:
+            topic = item["id"].split("/", 1)[0]
+            if topic not in touched:
+                touched.append(topic)
+        for topic in touched:
+            record_shared_deck_mutation(
+                db,
+                requesting_session=session,
+                deck_owner=owner,
+                deck=owner.slide_deck,
+                actor=MutationActor(session.session_id, session.graph_release_id),
+                operation="update_slide",
+                object_type="deck",
+                object_id=topic,
+            )
+        stored_layout, stored_added, stored_deleted = layouts(story), _added_of(story), _deleted_of(story)
+        return {
+            "layout": [{"id": item["id"], "styles": stored_layout.get(item["id"])} for item in layout],
+            "added": [{"id": item["id"], "entry": stored_added.get(item["id"])} for item in added_items],
+            "deleted": [{"id": item["id"], "entry": stored_deleted.get(item["id"])} for item in deleted_items],
+            "version": version,
+        }
 
 
 # ---------------------------------------------------------------------------
