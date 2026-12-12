@@ -273,16 +273,21 @@ def _one_hand_edit(page) -> dict:
     return post
 
 
-def _assert_copy_root_clean(deck, added_id: str) -> None:
+def _assert_copy_root_clean(deck, added_id: str, typeable=()) -> None:
     """Rule 7a: no id, contenteditable or data-tellr-* attribute in the copy, its root's data-tellr-added (and the live
-    selection marks on the root) aside."""
+    selection marks on the root) aside. Task 16c (task-16c-constraints.md rule 9) makes a copy's parts typeable with
+    Edit on: the live ``data-tellr-text`` mark is allowed only on the parts whose relative path is in ``typeable`` (the
+    copy's ``texts`` keys, ``""`` for the root); nothing else changes."""
     found = deck.evaluate(
-        "(s) => { var root = document.querySelector(s), bad = [];"
+        "([s, typeable]) => { var root = document.querySelector(s), bad = [];"
+        " function rel(el) { var p = []; for (var e = el; e !== root; e = e.parentElement)"
+        " p.unshift(Array.prototype.indexOf.call(e.parentElement.children, e)); return p.join('.'); }"
         " [root].concat(Array.prototype.slice.call(root.querySelectorAll('*'))).forEach(function (el) {"
         " Array.prototype.forEach.call(el.attributes, function (a) { var n = a.name;"
         " if (el === root && /^data-tellr-(added|box|selected|hover)$/.test(n)) return;"
+        " if (n === 'data-tellr-text' && typeable.indexOf(rel(el)) >= 0) return;"
         " if (n === 'id' || n === 'contenteditable' || n.indexOf('data-tellr-') === 0) bad.push(el.tagName + ' ' + n); }); });"
-        " return bad; }", _copy_sel(added_id))
+        " return bad; }", [_copy_sel(added_id), list(typeable)])
     assert found == [], f"the copy carries {found}"
 
 
@@ -605,7 +610,7 @@ def test_duplicate_places_a_copy_16_canvas_px_right_and_down_at_the_same_size_pu
         " tag: el.localName, sizing: el.style.getPropertyValue('box-sizing'), margin: el.style.getPropertyValue('margin')}; }",
         [copy_sel, parent_kids])
     assert placed == {"n": 1, "last": True, "tag": tag, "sizing": "border-box", "margin": "0px"}, placed
-    _assert_copy_root_clean(deck, added_id)
+    _assert_copy_root_clean(deck, added_id, typeable=texts)   # Task 16c rule 9: its texts parts are typeable
     _assert_placed(deck, src, copy_sel, k)
     assert _same_rects(_rects(deck, kid_sels + [parent_kids]), around), "a copy pushes nothing aside"
     # the selection is the copy, armed: its handles show, and an arrow nudges it (not the deck)
@@ -743,7 +748,7 @@ def test_a_copy_keeps_the_text_it_had_when_it_was_made_after_its_source_is_retyp
 
 def test_with_a_copy_present_built_ids_stay_put_for_typing_layout_and_a_drag(server, context):
     page, deck = _open(server, context, "intro")
-    _duplicate(page, deck, ROW)
+    texts = _duplicate(page, deck, ROW)["added"][0]["entry"]["texts"]
     page.keyboard.press("Escape")
     # typing on a later sibling's text posts that text's as-built id
     _click(page, _text_point(page, deck, ROW3_TEXT))
@@ -763,12 +768,21 @@ def test_with_a_copy_present_built_ids_stay_put_for_typing_layout_and_a_drag(ser
     _drag(page, _own_point(page, deck, ROW2), (0, -3 - round(4 * k)), keys=("Alt",))
     _round_trip(page)
     assert _layout_posts(page)[-1]["id"] == ROW2_ID
-    # nothing inside the copy carries a text id, and a click on its text types nothing
-    assert deck.evaluate("document.querySelectorAll('[data-tellr-added] [data-tellr-text]').length") == 0
-    n_typing = len(_typing(page))
-    _click(page, _text_point(page, deck, _copy_sel("intro/h1") + " > .qs"))
+    # Task 16c rule 9 replaces "nothing inside the copy carries a text id, and a click on its text types nothing": the
+    # copy's typeable parts are exactly its texts keys, none marked with a built path id, and a click on one types in
+    # the copy's own part, never in its source's, posting no text edit
+    marks = deck.evaluate("() => Array.prototype.map.call(document.querySelectorAll('[data-tellr-added] [data-tellr-text]'),"
+                          " function (e) { return e.getAttribute('data-tellr-text'); })")
+    assert len(marks) == len(texts), (marks, texts)
+    assert not any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}/\d{1,3}(?:\.\d{1,3}){0,15}", m) for m in marks), marks
+    copy_qs = _copy_sel("intro/h1") + " > .qs"
+    _click(page, _text_point(page, deck, copy_qs))
+    deck.wait_for_function("(s) => document.querySelector(s).isContentEditable", arg=copy_qs)
+    assert _editable(deck) == 1 and not deck.evaluate("(s) => document.querySelector(s).isContentEditable", ROW + " > .qs")
+    page.keyboard.press("Escape")
+    deck.wait_for_function("(s) => !document.querySelector(s).isContentEditable", arg=copy_qs)
     _round_trip(page)
-    assert _editable(deck) == 0 and len(_typing(page)) == n_typing
+    assert [e["id"] for e in _posted(page, "htmlit:text-edit")] == [ROW3_TEXT_ID], "the copy's typing posts no text edit"
 
 
 def test_a_copy_is_selectable_movable_and_recolourable_by_its_id_and_its_insides_are_not_selectable(server, context):
@@ -1156,7 +1170,7 @@ def test_the_added_and_deleted_commands_put_a_copy_and_a_delete_back_and_post_no
     page.evaluate("([s]) => window.__cmd({cmd: 'layout', id: 'intro/h1', styles: s})", [layout])
     _round_trip(page)
     _settle(deck)
-    _assert_copy_root_clean(deck, "intro/h1")
+    _assert_copy_root_clean(deck, "intro/h1", typeable=entry["texts"])   # Task 16c rule 9
     back = _box(deck, copy_sel)
     assert all(abs(back[k] - placed[k]) <= 0.5 for k in ("left", "top", "w", "h")), (placed, back)
     assert _texts_of(deck, copy_sel) == entry["texts"]
@@ -1300,8 +1314,15 @@ def test_in_tellr_s_frame_a_stored_copy_is_selectable_and_a_stored_delete_is_not
     assert deck.evaluate("(c) => !!document.querySelector(c)", c), "the stored copy is inserted at boot"
     assert deck.evaluate("(c) => document.querySelector(c).hasAttribute('data-tellr-box')", c)
     assert not deck.evaluate("(s) => document.querySelector(s).hasAttribute('data-tellr-box')", ROW2)
-    assert deck.evaluate("(c) => document.querySelectorAll(c + ' [data-tellr-box], ' + c + ' [data-tellr-text]').length",
-                         c) == 0
+    assert deck.evaluate("(c) => document.querySelectorAll(c + ' [data-tellr-box]').length", c) == 0
+    # Task 16c rule 9 replaces "nor a [data-tellr-text] inside it": the stored copy's typeable parts are exactly its
+    # texts keys ("0" and "1", the row's two lines)
+    marked = deck.evaluate(
+        "(c) => { var root = document.querySelector(c), out = [];"
+        " Array.prototype.forEach.call(root.querySelectorAll('[data-tellr-text]'), function (el) { var p = [];"
+        " for (var e = el; e !== root; e = e.parentElement) p.unshift(Array.prototype.indexOf.call(e.parentElement.children, e));"
+        " out.push(p.join('.')); }); return out.sort(); }", c)
+    assert marked == sorted(COPY_TEXTS), marked
     _click(page, _own_point(page, deck, c))
     assert _sel_ids(deck) == ["intro/h1"]
     _hand(page, "fill", RED)
