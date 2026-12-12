@@ -146,7 +146,7 @@ BAD_HEIGHTS = ["7px", "0px", "766px", "1361px", "12.5px", "+10px", "010px", "10"
 def test_layouts_keeps_only_the_three_properties_with_valid_values_as_fresh_dicts():
     story = {"deck": {"layout": {
         "title/0": {"translate": "40px -20px", "width": "300px", "height": "200px"},
-        "title/1": {"translate": "0px 0px", "color": "red", "left": "5px"},
+        "title/1": {"translate": "0px 0px", "color": "red", "margin-right": "5px"},  # Task 16b: left is now kept
         "title/2": {"translate": "12.5px 0px", "height": "8px"},
         "title/3": {"width": "1361px", "height": 300},
         "title/4": {"color": "red"},
@@ -282,7 +282,7 @@ REFUSED_BEFORE_THE_BUILD = [
     ("3-empty-dict", "{T}/0", {}),
     ("3-unknown-property", "{T}/0", {"color": "red"}),
     ("3-unknown-with-known", "{T}/0", {"translate": "40px 0px", "transform": "none"}),
-    ("3-left", "{T}/0", {"left": "10px"}),
+    ("3-margin-right", "{T}/0", {"margin-right": "10px"}),  # Task 16b: left is accepted now; margins stay derived
     ("3-non-string-int", "{T}/0", {"width": 300}),
     ("3-non-string-none", "{T}/0", {"translate": None}),
     ("3-non-string-list", "{T}/0", {"translate": ["40px", "0px"]}),
@@ -370,7 +370,9 @@ def test_the_built_deck_is_the_plain_deck_with_the_block_just_before_head_end():
 
 
 def test_the_block_carries_what_layouts_keeps_not_the_raw_map():
-    raw = {CARD: {"translate": "40px 0px", "color": "red", "width": "12.5px"}, "x/1": {"left": "1px"}, "x/2": "no"}
+    # Task 16b: "left" is a layout property now, so the dropped one is a derived property, never stored
+    raw = {CARD: {"translate": "40px 0px", "color": "red", "width": "12.5px"}, "x/1": {"margin-right": "1px"},
+           "x/2": "no"}
     built = htmlit_deck.render(_with(DEMO, layout=raw), "deck.html")
     assert _block_map(built) == {CARD: {"translate": "40px 0px"}}
 
