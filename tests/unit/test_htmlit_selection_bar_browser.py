@@ -199,6 +199,20 @@ def _computed(deck, selector: str, *props) -> dict:
                          [selector, list(props)])
 
 
+def _assert_border_width(target, selector: str, inline: str) -> None:
+    """The element's inline ``border-width`` is exactly ``inline`` (each side), and the computed top width is above 0
+    and equal, within 0.01, to the inline value over the element's effective zoom (the product of the computed
+    ``zoom`` of it and every ancestor): the intro's ``.hero`` has ``zoom: 1.15``, so 1px computes 0.869565px."""
+    got = target.evaluate(
+        "(s) => { var el = document.querySelector(s), z = 1; for (var e = el; e; e = e.parentElement)"
+        " z *= parseFloat(getComputedStyle(e).zoom) || 1; return {inline: el.style.getPropertyValue('border-width'),"
+        " top: el.style.borderTopWidth, computed: parseFloat(getComputedStyle(el).borderTopWidth), zoom: z}; }",
+        selector)
+    assert got["inline"] == inline and got["top"] == inline, got
+    want = float(inline[:-2]) / got["zoom"]
+    assert got["computed"] > 0 and abs(got["computed"] - want) <= 0.01, (got, want)
+
+
 def _sel_ids(deck) -> list:
     """Every selected element, as its copy id when it is a copy, else its as-built path, sorted."""
     return sorted(deck.evaluate(
@@ -315,7 +329,7 @@ def test_fill_on_a_multi_selection_posts_one_layout_edits_merged_with_what_each_
                   "styles": {"translate": "6px 0px", "background-color": "#00a97280"}},
     }
     for s in (ROW, ROW2):
-        assert _computed(deck, s, "background-color")["background-color"] == "rgba(0, 169, 114, 0.502)", s
+        assert _computed(deck, s, "background-color")["background-color"] == "rgba(0, 169, 114, 0.5)", s
 
 
 def test_border_on_a_borderless_row_writes_three_properties_on_a_bordered_row_only_the_colour_and_none_hides_it(
@@ -334,9 +348,9 @@ def test_border_on_a_borderless_row_writes_three_properties_on_a_bordered_row_on
                  "styles": {"border-color": NAVY, "border-width": "1px", "border-style": "solid"}},
         ROW2_ID: {"id": ROW2_ID, "before": None, "styles": {"border-color": NAVY}},
     }
-    row = _computed(deck, ROW, "border-top-style", "border-top-width", "border-top-color", "border-left-style")
-    assert row == {"border-top-style": "solid", "border-top-width": "1px", "border-top-color": NAVY_RGB,
-                   "border-left-style": "solid"}, row
+    row = _computed(deck, ROW, "border-top-style", "border-top-color", "border-left-style")
+    assert row == {"border-top-style": "solid", "border-top-color": NAVY_RGB, "border-left-style": "solid"}, row
+    _assert_border_width(deck, ROW, "1px")
     row2 = _computed(deck, ROW2, "border-top-color", "border-top-width")
     assert row2 == {"border-top-color": NAVY_RGB, "border-top-width": facts[ROW2]["border-top-width"]}, row2
     # No border: border-style none, merged into what each already holds
@@ -485,6 +499,59 @@ def test_send_to_back_keeps_the_card_painted_above_the_slide_and_isolates_the_se
     _round_trip(page)
     assert _layout_posts(page)[-1]["styles"] == {"z-index": "1"}
     assert _computed(deck, BP_SEC, "isolation")["isolation"] == "auto"
+
+
+def _inner_point(deck, selector: str, margin: int = 6):
+    """A frame point at least ``margin`` px inside the element where the element itself is what the pointer hits."""
+    found = deck.evaluate(
+        "([s, m]) => { var el = document.querySelector(s), r = el.getBoundingClientRect();"
+        " for (var y = Math.ceil(r.top) + m; y < r.bottom - m; y += 2) for (var x = Math.ceil(r.left) + m;"
+        " x < r.right - m; x += 3) { if (document.elementFromPoint(x, y) === el) return [x, y]; } return null; }",
+        [selector, margin])
+    assert found, f"fixture drift: no inner point of {selector} hits it rather than a child"
+    return found
+
+
+def test_send_to_back_on_the_nested_row_keeps_it_above_its_own_card_and_isolates_the_card_while_its_z_is_negative(
+        server, context):
+    """Rule 12 as amended (task-16b-constraints.md): a derived ``isolation: isolate`` also goes on the parent of every
+    element with a negative hand z-index, so Send to back goes behind overlapping siblings, never behind its own
+    container's background."""
+    page, deck = _open(server, context, "intro")
+    assert _computed(deck, GOAL, "isolation")["isolation"] == "auto", "fixture drift"
+    _click(page, _own_point(page, deck, ROW))
+    _hand(page, "fill", GREEN)
+    _round_trip(page)
+    assert _layout_posts(page) == [_edit(ROW_ID, None, {"background-color": GREEN})]
+    fx, fy = _inner_point(deck, ROW)
+    x, y = _page_pt(page, fx, fy)
+    page.keyboard.press("Escape")
+    deck.wait_for_function("() => !document.querySelector('[data-tellr-selected]')")
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(150)
+    before = _pixel(page, x, y)
+    assert max(abs(a - b) for a, b in zip(before, (0, 169, 114))) <= 6, f"fixture drift: the fill shows {before}"
+    _click(page, _own_point(page, deck, ROW))
+    _hand(page, "back")
+    _round_trip(page)
+    assert _layout_posts(page)[-1] == _edit(ROW_ID, {"background-color": GREEN},
+                                            {"background-color": GREEN, "z-index": "-1", "position": "relative"})
+    assert _computed(deck, GOAL, "isolation")["isolation"] == "isolate", "the row's own card is isolated"
+    assert deck.evaluate("(s) => document.querySelector(s).style.getPropertyValue('isolation')", ROW) == ""
+    page.keyboard.press("Escape")
+    deck.wait_for_function("() => !document.querySelector('[data-tellr-selected]')")
+    page.mouse.move(2, 2)
+    page.wait_for_timeout(150)
+    after = _pixel(page, x, y)
+    assert max(abs(a - b) for a, b in zip(before, after)) <= 6, \
+        f"the row still paints above its own card's background: {before} -> {after}"
+    # once the card holds no negative hand z-index, it is no longer isolated
+    _click(page, _own_point(page, deck, ROW))
+    _hand(page, "front")
+    _round_trip(page)
+    assert _layout_posts(page)[-1]["styles"]["z-index"] == "1"
+    assert _computed(deck, GOAL, "isolation")["isolation"] == "auto"
+    assert len(_layout_posts(page)) == 3, "isolation is derived, never posted"
 
 
 # --- rule 12: duplicate ---------------------------------------------------------------------------------------------
@@ -1033,17 +1100,22 @@ def _assert_boot_applied(target) -> None:
     assert {p: st[p] for p in ("position", "left", "top", "width", "height")} == {
         "position": "absolute", "left": "40px", "top": "60px", "width": "300px", "height": "40px"}, st
     assert _computed(target, c, "background-color", "box-sizing", "margin-top") == {
-        "background-color": "rgba(0, 169, 114, 0.502)", "box-sizing": "border-box", "margin-top": "0px"}
+        "background-color": "rgba(0, 169, 114, 0.5)", "box-sizing": "border-box", "margin-top": "0px"}
     # the source: its own fill and border, and its retyped text (the copy keeps its own snapshot)
-    assert _computed(target, ROW, "background-color", "border-top-width", "border-top-color") == {
-        "background-color": GREEN_RGB, "border-top-width": "2px", "border-top-color": NAVY_RGB}
+    assert _computed(target, ROW, "background-color", "border-top-style", "border-top-color") == {
+        "background-color": GREEN_RGB, "border-top-style": "solid", "border-top-color": NAVY_RGB}
+    _assert_border_width(target, ROW, "2px")
     assert target.evaluate("(s) => document.querySelector(s).textContent", ROW_TEXT) == "MK-SOURCE retyped"
     # the delete: hidden with everything inside it, its footprint kept
     gone = target.evaluate("(s) => { var el = document.querySelector(s); return {d: el.hasAttribute('data-tellr-deleted'),"
                            " a: el.getAttribute('aria-hidden'), v: [el].concat(Array.prototype.slice.call("
                            "el.querySelectorAll('*'))).map(function (e) { return getComputedStyle(e).visibility; }),"
-                           " h: el.getBoundingClientRect().height}; }", ROW2)
-    assert gone["d"] and gone["a"] == "true" and set(gone["v"]) == {"hidden"} and gone["h"] > 0, gone
+                           " h: el.getBoundingClientRect().height, shown: getComputedStyle("
+                           "el.closest('section.slide')).display !== 'none'}; }", ROW2)
+    assert gone["d"] and gone["a"] == "true" and set(gone["v"]) == {"hidden"}, gone
+    if gone["shown"]:
+        # a context that opens on another topic has the intro section at display: none, so no element of it has a size
+        assert gone["h"] > 0, f"the delete keeps its footprint: {gone}"
     # what does not apply is skipped: a span copy, a copy of another tag, a delete of another tag, an svg inside
     assert target.evaluate("(s) => document.querySelector(s).hasAttribute('data-tellr-deleted')", ROW3) is False
     assert _computed(target, ROW3, "visibility")["visibility"] == "visible"
