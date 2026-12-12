@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Layers, Maximize2, Pencil, StickyNote, SunMoon } from 'lucide-react';
+import { Layers, Maximize2, Pencil, Square, StickyNote, SunMoon, Type } from 'lucide-react';
 import { configApi } from '../../api/config';
 import { api, ApiError, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
@@ -56,6 +56,11 @@ import { SelectionBar } from '../SlideViewer/SelectionBar';
  * element back (`{cmd: 'layout', styles: before}`). One that changed 2 to 20 elements is posted as `htmlit:layout-edits`
  * and saved in one request with `api.saveHtmlitLayouts`, all or nothing; a refusal puts every item back. A click that
  * would select a 21st element posts `htmlit:select-limit`, and the bar shows "Select at most 20 things at once." for 3 s.
+ *
+ * Add text box and Add box (Task 16c) sit after the select hint and before the selection bar, shown while Edit is on and
+ * never for a viewer, disabled while someone types. A click posts `{cmd: 'hand', op: 'add-text' | 'add-box'}` and gives
+ * the deck the focus, so an arrow nudges the new element. The Add and a typed commit inside an added element come back
+ * as `htmlit:hand-edit` and are saved like a Duplicate.
  *
  * The selection bar (#406's `SelectionBar`, inline in this bar between the select hint and the toolbar group) shows
  * while Edit is on, the deck's last `htmlit:selection` of this frame version had a count above 0, and no one is typing;
@@ -886,8 +891,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       return () => setHtmlitLineSaver(null);
     }, [readOnly, saveLine]);
 
-    // The selection bar's actions: one hand command each. Duplicate, front, back and delete hand the keys back to the
-    // deck, so an arrow, Delete or Cmd+D goes on acting there.
+    // The selection bar's actions, and the Add text box and Add box buttons: one hand command each. Each hands the keys
+    // back to the deck, so an arrow, Delete or Cmd+D goes on acting there (an added element is selected, armed).
     const showBar = !readOnly && deck.edit && !typingNow && selection !== null && selection.count > 0;
     const handCmd = (op: string, value?: string, focusDeck = false) => {
       send(value === undefined ? { cmd: 'hand', op } : { cmd: 'hand', op, value });
@@ -949,6 +954,34 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             <span data-testid="htmlit-select-hint" role="status" className="rounded bg-muted px-1.5 py-0.5">
               {SELECT_HINT}
             </span>
+          )}
+          {!readOnly && deck.edit && (
+            <>
+              <button
+                type="button"
+                data-testid="htmlit-add-text"
+                aria-label="Add text box"
+                title="Add a text box to this slide"
+                className={BAR_BUTTON}
+                disabled={typingNow}
+                onClick={() => handCmd('add-text', undefined, true)}
+              >
+                <Type {...ICON} />
+                <span>Add text box</span>
+              </button>
+              <button
+                type="button"
+                data-testid="htmlit-add-box"
+                aria-label="Add box"
+                title="Add a box to this slide"
+                className={BAR_BUTTON}
+                disabled={typingNow}
+                onClick={() => handCmd('add-box', undefined, true)}
+              >
+                <Square {...ICON} />
+                <span>Add box</span>
+              </button>
+            </>
           )}
           {showBar && selection && (
             <SelectionBar
