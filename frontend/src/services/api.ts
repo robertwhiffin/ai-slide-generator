@@ -1050,6 +1050,29 @@ export const api = {
   },
 
   /**
+   * Save one hand layout gesture that changed several elements (2 to 20) of an html-it deck in one request: each item
+   * is `{id, styles}`, `styles` the element's `translate`, `width` and `height`, or `null` to put it back. The server
+   * saves all of them or none. Answers the saved `{items, version}`.
+   */
+  async saveHtmlitLayouts(
+    sessionId: string,
+    items: { id: string; styles: Record<string, string> | null }[],
+    expectedVersion?: number
+  ): Promise<{ items: { id: string; styles: Record<string, string> | null }[]; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/layouts`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, items, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the layout.');
+    }
+
+    return response.json();
+  },
+
+  /**
    * Give an html-it deck a design system's look (`designSystemId`), or html-it's own look (`null`). Answers the saved
    * `{design_system_id, version}`.
    */

@@ -50,9 +50,11 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * conflict, a lock or a refusal (a 400, with the server's reason) tells the person (`onNotice`) and puts the slide's text
  * back, with no Retry. While someone types (`htmlit:typing`), a new version from elsewhere waits, and the frame reloads
  * once typing and saving end. An edit the deck posts while the person may not edit (`textEditable` false, or `readOnly`) is
- * not saved and is put back. Each moved or resized box is posted as `htmlit:layout-edit`, saved with
- * `api.saveHtmlitLayout` in the same way and with the same status; a conflict, a lock or a refusal puts the box back
- * (`{cmd: 'layout', styles: before}`).
+ * not saved and is put back. A move, resize or nudge burst that changed one element is posted as `htmlit:layout-edit`,
+ * saved with `api.saveHtmlitLayout` in the same way and with the same status; a conflict, a lock or a refusal puts the
+ * element back (`{cmd: 'layout', styles: before}`). One that changed 2 to 20 elements is posted as `htmlit:layout-edits`
+ * and saved in one request with `api.saveHtmlitLayouts`, all or nothing; a refusal puts every item back. A click that
+ * would select a 21st element posts `htmlit:select-limit`, and the bar shows "Select at most 20 things at once." for 3 s.
  *
  * Every person-edit save here (text, box, line, look) waits for the one before it and then sends the latest version,
  * so two quick edits both save. A text, box or line save also reloads its topic's ribbon thumbnail.
@@ -148,8 +150,32 @@ function readLayoutEdit(data: Record<string, unknown>): LayoutEdit | null {
   return { id: data.id, before, styles };
 }
 
+/** The most elements one hand layout gesture changes (the deck's selection cap). */
+const LAYOUTS_MAX = 20;
+
+/** A gesture that changed 2 to 20 elements (`htmlit:layout-edits`), or null for anything else. */
+function readLayoutEdits(data: Record<string, unknown>): LayoutEdit[] | null {
+  if (data.version !== 1 || !Array.isArray(data.items)) return null;
+  const items = data.items as unknown[];
+  if (items.length < 2 || items.length > LAYOUTS_MAX) return null;
+  const edits: LayoutEdit[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const edit = readLayoutEdit({ ...(item as Record<string, unknown>), version: 1 });
+    if (!edit) return null;
+    edits.push(edit);
+  }
+  return edits;
+}
+
+const SELECT_HINT = 'Select at most 20 things at once.';
+const SELECT_HINT_MS = 3000;
+
 /** A save that failed, kept so Retry can repeat it. */
-type FailedSave = { what: 'text'; edit: TextEdit } | { what: 'layout'; edit: LayoutEdit };
+type FailedSave =
+  | { what: 'text'; edit: TextEdit }
+  | { what: 'layout'; edit: LayoutEdit }
+  | { what: 'layouts'; edits: LayoutEdit[] };
 
 type TextStatus =
   | { kind: 'saving' }
@@ -405,10 +431,62 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     );
     const saveLayoutRef = useRef(saveLayout);
     saveLayoutRef.current = saveLayout;
+    // A gesture that changed several elements, saved in one request the same way: a refusal puts every item back.
+    const saveLayouts = useCallback(
+      (edits: LayoutEdit[]) => {
+        showTextStatus({ kind: 'saving' });
+        saving.current += 1;
+        return enqueue(async () => {
+          showTextStatus({ kind: 'saving' });
+          try {
+            const saved = await api.saveHtmlitLayouts(
+              sessionId,
+              edits.map((edit) => ({ id: edit.id, styles: edit.styles })),
+              latestVersion.current,
+            );
+            ownVersions.current.add(saved.version);
+            latestVersion.current = saved.version;
+            onVersionRef.current?.(saved.version);
+            for (const edit of edits) ownSaved(edit.id, saved.version);
+            showTextStatus({ kind: 'saved' });
+          } catch (err) {
+            if (refusal(err)) {
+              onNoticeRef.current?.(err.message, 'error');
+              for (const edit of edits) send({ cmd: 'layout', id: edit.id, styles: edit.before });
+              showTextStatus({ kind: 'refused', message: err.message });
+            } else {
+              showTextStatus({ kind: 'failed', save: { what: 'layouts', edits } });
+            }
+          } finally {
+            saving.current -= 1;
+            releaseHeld();
+          }
+        });
+      },
+      [sessionId, send, showTextStatus, releaseHeld, enqueue, ownSaved],
+    );
+    const saveLayoutsRef = useRef(saveLayouts);
+    saveLayoutsRef.current = saveLayouts;
     const retry = (save: FailedSave) => {
       if (save.what === 'text') void saveText(save.edit);
-      else void saveLayout(save.edit);
+      else if (save.what === 'layout') void saveLayout(save.edit);
+      else void saveLayouts(save.edits);
     };
+
+    // The deck asked for a 21st selected element: the bar says so for a few seconds.
+    const [selectHint, setSelectHint] = useState(false);
+    const selectHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const showSelectHint = useCallback(() => {
+      if (selectHintTimer.current) clearTimeout(selectHintTimer.current);
+      setSelectHint(true);
+      selectHintTimer.current = setTimeout(() => {
+        selectHintTimer.current = null;
+        setSelectHint(false);
+      }, SELECT_HINT_MS);
+    }, []);
+    useEffect(() => () => {
+      if (selectHintTimer.current) clearTimeout(selectHintTimer.current);
+    }, []);
 
     // Typing and moving boxes work only with Edit on, and Edit needs builds off: the deck is told after its first report
     // with the one command {cmd:'edit'}, and again only when this changes. A chat turn turns Edit off for good.
@@ -495,11 +573,23 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             target.postMessage({ type: 'htmlit:host-cmd', cmd: 'layout', id: edit.id, styles: edit.before }, '*');
             showTextStatusRef.current({ kind: 'refused', message: EDITING_OFF });
           }
+        } else if (data.type === 'htmlit:layout-edits') {
+          const edits = readLayoutEdits(data);
+          if (!edits) return;
+          if (mayEdit.current) void saveLayoutsRef.current(edits);
+          else {
+            for (const edit of edits) {
+              target.postMessage({ type: 'htmlit:host-cmd', cmd: 'layout', id: edit.id, styles: edit.before }, '*');
+            }
+            showTextStatusRef.current({ kind: 'refused', message: EDITING_OFF });
+          }
+        } else if (data.type === 'htmlit:select-limit') {
+          if (data.version === 1) showSelectHint();
         }
       }
       window.addEventListener('message', onMessage);
       return () => window.removeEventListener('message', onMessage);
-    }, [releaseHeld]);
+    }, [releaseHeld, showSelectHint]);
 
     useEffect(() => {
       const sync = () => setFull(!!frameRef.current && document.fullscreenElement === frameRef.current);
@@ -673,6 +763,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
                   </button>
                 </>
               )}
+            </span>
+          )}
+          {selectHint && (
+            <span data-testid="htmlit-select-hint" role="status" className="rounded bg-muted px-1.5 py-0.5">
+              {SELECT_HINT}
             </span>
           )}
           <div role="toolbar" aria-label="Deck toolbar" className="ml-auto flex items-center gap-0.5">
