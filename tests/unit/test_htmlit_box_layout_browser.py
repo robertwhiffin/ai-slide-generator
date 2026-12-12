@@ -1111,10 +1111,10 @@ def test_the_layout_command_sets_and_clears_styles_and_is_what_the_next_before_r
     deck.wait_for_function("(s) => document.querySelector(s).style.width === '300px'", arg=CARD)
     page.evaluate("([id, st]) => window.__cmd({cmd: 'layout', id: id, styles: st})",
                   [CARD_ID, {"translate": "12.5px 0px", "height": "260px", "width": "9999px", "color": "red",
-                             "left": "5px"}])
+                             "margin-right": "5px"}])
     deck.wait_for_function("(s) => document.querySelector(s).style.height === '260px'", arg=CARD)
     assert _inline(deck, CARD) == {"translate": "", "width": "", "height": "260px"}
-    assert deck.evaluate("(s) => { var st = document.querySelector(s).style; return st.color + st.left; }", CARD) == ""
+    assert deck.evaluate("(s) => { var st = document.querySelector(s).style; return st.color + st.marginRight; }", CARD) == ""
 
     # a box on another topic is set too; an element that is not selectable (Task 16a rule 13: an inline span, a shape
     # inside an svg, a heading inside the notes), a path that is not there, and a stray field change nothing
@@ -1215,7 +1215,7 @@ def test_a_stored_layout_shows_at_boot_in_every_context(where, server, context, 
 
 def test_the_boot_apply_skips_a_bad_value_another_property_and_an_element_that_is_not_selectable(server, context):
     raw = json.dumps({
-        CARD_ID: {"translate": "12.5px 0px", "height": "300px", "width": "9999px", "color": "red", "left": "4px"},
+        CARD_ID: {"translate": "12.5px 0px", "height": "300px", "width": "9999px", "color": "red", "margin-right": "4px"},
         FIRST_CARD_ID: {"translate": "05px 0px", "width": "200px", "height": 300},
         STORY_CARD_ID: "translate: 5px 5px",
         CHART_DOT_ID: {"height": "100px"},     # Task 16a: the hero and eyebrow are selectable now, so these two
@@ -1226,7 +1226,7 @@ def test_the_boot_apply_skips_a_bad_value_another_property_and_an_element_that_i
     page, deck = _host(server, context, "?session=layout-raw")
     deck.wait_for_function("(s) => document.querySelector(s).style.height === '300px'", arg=CARD)
     assert _inline(deck, CARD) == {"translate": "", "width": "", "height": "300px"}
-    assert deck.evaluate("(s) => { var st = document.querySelector(s).style; return st.color + st.left; }", CARD) == ""
+    assert deck.evaluate("(s) => { var st = document.querySelector(s).style; return st.color + st.marginRight; }", CARD) == ""
     assert _inline(deck, FIRST_CARD) == {"translate": "", "width": "200px", "height": ""}
     for selector in (STORY_CARD, CHART_DOT, NOTES_HEAD, BP + ' [data-build-id="bp-stakes"]'):
         assert _inline(deck, selector) == {"translate": "", "width": "", "height": ""}, selector
