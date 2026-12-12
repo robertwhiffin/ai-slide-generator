@@ -1502,12 +1502,14 @@ def _copy_text_ok(value: Any) -> bool:
 
 def _added_entry_error(added_id: Any, entry: Any) -> Optional[str]:
     """Why *entry* is not a valid ``deck.added`` entry under *added_id*, or None. In Task 16b the only entry is a copy:
-    exactly ``{"kind": "copy", "of", "tag", "texts"}``, ``of`` a path id on the copy's own topic."""
+    exactly ``{"kind": "copy", "of", "tag", "texts", "hidden"}``, ``of`` a path id on the copy's own topic, ``hidden``
+    the unique relative paths (``texts`` key syntax, never ``""``, at most ``COPY_TEXTS_MAX``) of the elements that were
+    deleted in the source when it was duplicated."""
     m = _ADDED_ID.fullmatch(added_id) if isinstance(added_id, str) else None
     if m is None:
         return "That is not a copy of this deck."
-    if not isinstance(entry, dict) or set(entry) != {"kind", "of", "tag", "texts"} or entry["kind"] != "copy":
-        return "A copy names its kind, the element it copies, its tag and its text."
+    if not isinstance(entry, dict) or set(entry) != {"kind", "of", "tag", "texts", "hidden"} or entry["kind"] != "copy":
+        return "A copy names its kind, the element it copies, its tag, its text and its hidden parts."
     of = entry["of"]
     of_match = _PATH_ID.fullmatch(of) if isinstance(of, str) else None
     if of_match is None or of_match.group(1) != m.group(1):
@@ -1522,6 +1524,11 @@ def _added_entry_error(added_id: Any, entry: Any) -> Optional[str]:
             return "A copy's text is named by its path inside the copy."
         if not _copy_text_ok(value):
             return f"A copy's text is one line of at most {TEXT_MAX} characters, with no control character."
+    hidden = entry["hidden"]
+    if not isinstance(hidden, list) or len(hidden) > COPY_TEXTS_MAX:
+        return f"A copy hides at most {COPY_TEXTS_MAX} of its parts, as a list."
+    if not all(isinstance(path, str) and _REL_PATH.fullmatch(path) for path in hidden) or len(set(hidden)) != len(hidden):
+        return "A copy names each hidden part once, by its path inside the copy."
     return None
 
 
