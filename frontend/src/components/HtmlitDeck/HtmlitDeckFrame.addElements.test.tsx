@@ -4,8 +4,8 @@
  *
  * Contract (task-16c-constraints.md rules 13 and 14; the brief's Task 16c rule 1, approved by Morgan):
  *   - Two buttons in the html-it deck bar, as #406's stage toolbar has them (SlideViewer.tsx `stage-add-text` and
- *     `stage-add-box`): `data-testid` `htmlit-add-text` and `htmlit-add-box`, `aria-label` and visible label "Add text
- *     box" and "Add box", title tooltips "Add a text box to this slide" and "Add a box to this slide", lucide icons
+ *     `stage-add-box`): `data-testid` `htmlit-add-text` and `htmlit-add-box`, `aria-label` "Add text box" and "Add
+ *     box" as the accessible name with no visible text (rule 13a, after review I-2), title tooltips "Add a text box to this slide" and "Add a box to this slide", lucide icons
  *     `Type` and `Square`. Text box first, then box.
  *   - They sit in the deck bar row after the select hint and before the selection bar slot, outside the
  *     `role="toolbar"` group.
@@ -158,8 +158,10 @@ describe('the Add text box and Add box buttons', () => {
     ] as const) {
       expect(button.tagName).toBe('BUTTON');
       expect(button.getAttribute('type')).toBe('button');
+      // Rule 13a (review I-2): icon-only, so the label is the accessible name and nothing shows as text.
       expect(button.getAttribute('aria-label')).toBe(label);
-      expect(button.textContent?.trim()).toBe(label);
+      expect(button.textContent?.trim()).toBe('');
+      expect(button.querySelectorAll('svg')).toHaveLength(1);
       expect(button.getAttribute('title')).toBe(title);
       const svg = button.querySelector('svg');
       expect(svg).not.toBeNull();
