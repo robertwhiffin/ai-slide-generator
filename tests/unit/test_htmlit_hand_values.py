@@ -55,7 +55,8 @@ ROW = "intro/1.0.0.0.0.1"        # "Cause in minutes", the goal card's first row
 ROW2 = "intro/1.0.0.0.0.2"
 CARD = "big-picture/1.0.1"
 COPY_ID = "intro/h1"
-COPY = {"kind": "copy", "of": ROW, "tag": "div", "texts": {"0": "Cause in minutes", "1": "Data and documents together"}}
+COPY = {"kind": "copy", "of": ROW, "tag": "div", "texts": {"0": "Cause in minutes", "1": "Data and documents together"},
+        "hidden": []}   # hidden: required since the I-1 amendment (rule 3), [] when nothing was deleted
 COPY_LAYOUT = {"position": "absolute", "left": "37px", "top": "59px", "width": "420px", "height": "48px"}
 MY_LINES = {"title/settled": "Mine."}
 
@@ -334,10 +335,24 @@ def test_a_copy_entry_s_limits_are_accepted():
     texts = {"": "Root text", "0": "a", "0.1": "b", ".".join(["999"] * 16): "deep"}
     texts.update({str(i + 1): "x" * htmlit_deck.TEXT_MAX for i in range(196)})
     assert len(texts) == 200
-    entry = {"kind": "copy", "of": "intro/" + ".".join(["999"] * 16), "tag": "a" + "-" * 31, "texts": texts}
+    hidden = [".".join(["998"] * 16)] + [f"300.{i}" for i in range(199)]   # 200, the most; none holds a texts key
+    assert len(hidden) == 200
+    entry = {"kind": "copy", "of": "intro/" + ".".join(["999"] * 16), "tag": "a" + "-" * 31, "texts": texts,
+             "hidden": hidden}
     out = _fn("with_added")(DEMO, "intro/h999", copy.deepcopy(entry))
     assert _fn("added")(out) == {"intro/h999": entry}
     assert _fn("with_added")(DEMO, COPY_ID, {**COPY, "texts": {}})["deck"]["added"][COPY_ID]["texts"] == {}
+
+
+@pytest.mark.parametrize("hidden", [[], ["1"], ["1", "0.2"], ["2", "0", "1.0.3"], [".".join(["999"] * 16)]],
+                         ids=repr)
+def test_a_copy_entry_s_hidden_list_is_stored_as_given(hidden):
+    """I-1 amendment (rule 3): ``hidden`` holds relative paths of the source's deleted elements, kept in its order."""
+    entry = {**COPY, "texts": {"5": "Kept"}, "hidden": list(hidden)}   # "5" lies in no hidden path
+    out = _fn("with_added")(DEMO, COPY_ID, copy.deepcopy(entry))
+    assert out["deck"]["added"][COPY_ID] == entry
+    assert _fn("added")(out) == {COPY_ID: entry}
+    assert _fn("added")(_with(DEMO, added={COPY_ID: copy.deepcopy(entry)})) == {COPY_ID: entry}, "a stored one is kept"
 
 
 _TEXTS_201 = {str(i): "x" for i in range(201)}
@@ -377,6 +392,24 @@ BAD_COPIES = [
     ("texts-value-line-break", {**COPY, "texts": {"0": "two\nlines"}}),
     ("texts-value-control", {**COPY, "texts": {"0": "bell\x07"}}),
     ("texts-value-line-separator", {**COPY, "texts": {"0": "a b"}}),
+    # I-1 amendment (rule 3): hidden is required, a list of unique relative paths (texts-key syntax, never ""), <= 200
+    ("hidden-missing", {k: v for k, v in COPY.items() if k != "hidden"}),
+    ("hidden-null", {**COPY, "hidden": None}),
+    ("hidden-a-string", {**COPY, "hidden": "1"}),
+    ("hidden-a-dict", {**COPY, "hidden": {"1": True}}),
+    ("hidden-the-root", {**COPY, "hidden": [""]}),
+    ("hidden-word", {**COPY, "hidden": ["a"]}),
+    ("hidden-trailing-dot", {**COPY, "hidden": ["0."]}),
+    ("hidden-leading-dot", {**COPY, "hidden": [".0"]}),
+    ("hidden-four-digits", {**COPY, "hidden": ["1000"]}),
+    ("hidden-17-steps", {**COPY, "hidden": [".".join(["0"] * 17)]}),
+    ("hidden-slash", {**COPY, "hidden": ["0/1"]}),
+    ("hidden-a-path-id", {**COPY, "hidden": [ROW2]}),
+    ("hidden-duplicate", {**COPY, "hidden": ["2", "2"]}),
+    ("hidden-201", {**COPY, "hidden": [f"300.{i}" for i in range(201)]}),
+    ("hidden-a-number", {**COPY, "hidden": [1]}),
+    ("hidden-a-null-item", {**COPY, "hidden": [None]}),
+    ("hidden-a-list-item", {**COPY, "hidden": [["1"]]}),
 ]
 BAD_ADDED_IDS = ["intro/h0", "intro/h1000", "intro/h01", "intro/H1", "intro/h", "intro/1", "intro/h1\n", "nope/h1",
                  "INTRO/h1", "intro", "", 7, None]
