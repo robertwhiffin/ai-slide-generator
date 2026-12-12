@@ -57,8 +57,9 @@ import { SelectionBar } from '../SlideViewer/SelectionBar';
  * and saved in one request with `api.saveHtmlitLayouts`, all or nothing; a refusal puts every item back. A click that
  * would select a 21st element posts `htmlit:select-limit`, and the bar shows "Select at most 20 things at once." for 3 s.
  *
- * Add text box and Add box (Task 16c) sit after the select hint and before the selection bar, shown while Edit is on and
- * never for a viewer, disabled while someone types. A click posts `{cmd: 'hand', op: 'add-text' | 'add-box'}` and gives
+ * Add text box and Add box (Task 16c) are icon-only buttons (their labels are the accessible names and the tooltips say
+ * more), after the select hint and before the selection bar, shown while Edit is on and never for a viewer, disabled
+ * while someone types. The bar row stays one line: the title, version and kit truncate first. A click posts `{cmd: 'hand', op: 'add-text' | 'add-box'}` and gives
  * the deck the focus, so an arrow nudges the new element. The Add and a typed commit inside an added element come back
  * as `htmlit:hand-edit` and are saved like a Duplicate.
  *
@@ -920,10 +921,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           />
         )}
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col" data-testid="htmlit-deck">
-        <div className="flex items-center gap-3 border-b px-3 py-1.5 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{info.title || 'html-it deck'}</span>
-          <span>Version {info.version}</span>
-          {info.kit_version && <span>html-it {info.kit_version}</span>}
+        {/* One line at any width (rule 13a): the title, version and kit truncate first; nothing else wraps. */}
+        <div className="flex min-w-0 items-center gap-3 whitespace-nowrap border-b px-3 py-1.5 text-xs text-muted-foreground">
+          <span className="min-w-0 truncate font-medium text-foreground">{info.title || 'html-it deck'}</span>
+          <span className="min-w-0 truncate">Version {info.version}</span>
+          {info.kit_version && <span className="min-w-0 truncate">html-it {info.kit_version}</span>}
           {textStatus && (
             <span
               data-testid="htmlit-text-status"
@@ -962,24 +964,22 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
                 data-testid="htmlit-add-text"
                 aria-label="Add text box"
                 title="Add a text box to this slide"
-                className={BAR_BUTTON}
+                className={`${BAR_BUTTON} shrink-0`}
                 disabled={typingNow}
                 onClick={() => handCmd('add-text', undefined, true)}
               >
                 <Type {...ICON} />
-                <span>Add text box</span>
               </button>
               <button
                 type="button"
                 data-testid="htmlit-add-box"
                 aria-label="Add box"
                 title="Add a box to this slide"
-                className={BAR_BUTTON}
+                className={`${BAR_BUTTON} shrink-0`}
                 disabled={typingNow}
                 onClick={() => handCmd('add-box', undefined, true)}
               >
                 <Square {...ICON} />
-                <span>Add box</span>
               </button>
             </>
           )}
@@ -998,7 +998,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
               onDelete={() => handCmd('delete', undefined, true)}
             />
           )}
-          <div role="toolbar" aria-label="Deck toolbar" className="ml-auto flex items-center gap-0.5">
+          <div role="toolbar" aria-label="Deck toolbar" className="ml-auto flex shrink-0 items-center gap-0.5">
             <BarButton label="Theme" icon={<SunMoon {...ICON} />} pressed={deck.dark}
               title="Switch the deck between light and dark" onClick={() => cmd('theme')} />
             <BarButton label="Notes" icon={<StickyNote {...ICON} />} pressed={deck.notes}
@@ -1038,7 +1038,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             )}
           </div>
           <a
-            className="underline"
+            className="shrink-0 underline"
             href={htmlitFileUrl(sessionId, 'runbook.html')}
             target="_blank"
             rel="noopener"
