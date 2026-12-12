@@ -888,6 +888,63 @@ def test_box_layout_s_docstring_describes_16c():
         assert name in doc, f"the docstring names {name}"
 
 
+# --- box_layout.py and text_edit.py (Task 16d): undo and redo ----------------------------------------------------------
+# task-16d-constraints.md rules 1 to 10 and 14. The behaviour is pinned in test_htmlit_undo_browser.py (and the saves in
+# test_htmlit_undo_roundtrip.py); these keep the source and its docs honest: no new host command, no new message type,
+# page events kept inside the deck, and the history only in the deck document. Where the history lives (one block or
+# both, shared by page events) is the implementer's (rule 10), so the checks read the two blocks together.
+
+COMMANDS_16C = {"box_layout": {"state", "edit", "layout-edit", "layout", "hand", "added", "deleted"},
+                "text_edit": {"state", "edit", "text-edit", "text"}}
+POSTED_16C = {"htmlit:layout-edit", "htmlit:layout-edits", "htmlit:select-limit", "htmlit:selection", "htmlit:hand-edit",
+              "htmlit:text-edit", "htmlit:typing"}
+
+
+def test_undo_and_redo_add_no_host_command_and_no_message_type():
+    """Rule 10: an undo or a redo posts one of the messages a gesture posts, and the frame sends nothing new: each
+    block hears exactly the commands it heard in 16c, and the two together post no type beyond 16c's."""
+    for mod, name in ((box_layout, "box_layout"), (text_edit, "text_edit")):
+        heard = set(re.findall(r"d\.cmd\s*===\s*'([a-z-]+)'", mod.NEW))
+        assert heard == COMMANDS_16C[name], f"{name} hears no new command: {heard}"
+    posted = set(re.findall(r"type\s*:\s*'(htmlit:[a-z-]+)'", box_layout.NEW + text_edit.NEW))
+    assert posted <= POSTED_16C, f"no new message type: {posted - POSTED_16C}"
+    compared = set(re.findall(r"\bop\s*===\s*'([a-z-]+)'", box_layout.NEW))
+    assert compared <= set(HAND_OPS_16B) | {"add-text", "add-box"}, f"no new hand op (no Undo button): {compared}"
+
+
+def test_the_patches_share_only_tellr_page_events_on_the_document_and_hear_every_one_they_raise():
+    """Rule 10: if the two blocks share the history by page events (as 16c shares a typed commit), each event is a
+    ``tellr:`` CustomEvent dispatched on ``document`` and heard there by one of the two blocks."""
+    both = box_layout.NEW + text_edit.NEW
+    raised = set(re.findall(r"new CustomEvent\(\s*'([^']+)'", both))
+    heard = set(re.findall(r"document\.addEventListener\(\s*'([^']+)'", both))
+    assert raised, "16c's tellr:added-typed and tellr:added-entry at least"
+    for name in raised:
+        assert name.startswith("tellr:"), f"a page event of Tellr's own: {name}"
+        assert name in heard, f"{name} is heard on document by one of the blocks"
+    for call in re.findall(r"(\w+(?:\.\w+)*)\.dispatchEvent\(", both):
+        assert call == "document", f"page events go on document only: {call}.dispatchEvent"
+
+
+def test_the_history_lives_only_in_the_deck_document():
+    """Rule 3: the history starts empty whenever the document loads, so neither block keeps anything across a load."""
+    both = box_layout.NEW + text_edit.NEW
+    for store in ("localStorage", "sessionStorage", "indexedDB", "window.name", "document.cookie", "BroadcastChannel"):
+        assert store not in both, f"nothing of the history outlives the document: {store}"
+
+
+def test_the_docstrings_and_readme_rows_describe_16d_undo_and_redo():
+    doc = (box_layout.__doc__ or "") + (text_edit.__doc__ or "")
+    readme = (REPO / "scripts/html_it_kit_patches/README.md").read_text(encoding="utf-8")
+    rows = " ".join(ln for ln in readme.splitlines()
+                    if ln.startswith("| `box_layout.py` |") or ln.startswith("| `text_edit.py` |"))
+    for text, where in ((doc, "the docstrings"), (rows, "the README rows")):
+        low = text.lower()
+        assert "undo" in low and "redo" in low, f"{where} describe undo and redo"
+    assert "Ctrl+Y" in doc, "the docstrings name the keys, Ctrl+Y among them (rule 1)"
+    assert re.search(r"per topic|each topic|one undo", doc, re.I), "the docstrings say the history is per topic (rule 3)"
+
+
 # --- edit_state.py (Task 12b): Tellr's edit state in html-it's host-state report --------------------------------------
 
 HOST_STATE_LINE = ("        builds:!BUILDS_OFF, frame:window.name, presenter:presenterLink()}, HOST_TARGET); }catch(e){}")
