@@ -42,7 +42,7 @@ GAP RULINGS (test author, flagged in the report):
   - The section's derived isolation is pinned both ways: set while the topic holds a negative hand z-index, gone once it
     holds none.
   - The hand ``h<n>`` ids are checked on sequences with no gap (h1, h2, h3), where "the next free" and "one above the
-    highest" agree.
+    highest" agree, plus one gap (h1 deleted, h2 kept: the next is h1), added by the Task 16b review.
   - A duplicate of a copy is not pinned (rule 3 names ``of`` as a path id, so its shape is the implementer's to rule).
 
 Same rules as test_htmlit_hand_layout_browser.py, whose host page, server and helpers this file uses: the module skips
@@ -652,6 +652,32 @@ def test_duplicate_carries_the_source_s_own_fill_border_and_z_index_and_numbers_
     page.wait_for_function("() => window.__log.some(function (m) { return m.type === 'htmlit:layout-edits'; })",
                            timeout=4000)
     assert set(_by_id(_layout_posts(page)[-1])) == {"intro/h2", "intro/h3"}
+
+
+def test_duplicate_takes_the_next_free_copy_id_after_a_copy_is_deleted_and_never_replaces_another_copy(server, context):
+    """Rule 12: "the next free h<n> of its topic". With h1 deleted and h2 kept, the next copy is h1; a rule that counts
+    the copies (h2) would replace the copy already there (Task 16b review, sabotage R4)."""
+    page, deck = _open(server, context, "intro")
+    _duplicate(page, deck, ROW)
+    _hand(page, "duplicate")   # a copy of the copy, selected: intro/h2
+    posts = _wait_type(page, HAND_EDIT, 2)
+    assert [it["id"] for it in posts[1]["added"]] == ["intro/h2"]
+    b1 = _box(deck, _copy_sel("intro/h1"))
+    page.keyboard.press("Escape")
+    _click(page, _page_pt(page, b1["left"] + 3, b1["top"] + 3))   # h1's corner, clear of h2 (16 px right and down)
+    assert _sel_ids(deck) == ["intro/h1"]
+    _hand(page, "delete")
+    posts = _wait_type(page, HAND_EDIT, 3)
+    assert [(it["id"], it["entry"]) for it in posts[2]["added"]] == [("intro/h1", None)]
+    _click(page, _own_point(page, deck, _copy_sel("intro/h2")))
+    assert _sel_ids(deck) == ["intro/h2"]
+    _hand(page, "duplicate")
+    posts = _wait_type(page, HAND_EDIT, 4)
+    assert [it["id"] for it in posts[3]["added"]] == ["intro/h1"], posts[3]["added"]
+    assert posts[3]["added"][0]["entry"]["of"] == ROW_ID
+    assert sorted(deck.evaluate("() => Array.prototype.map.call(document.querySelectorAll('[data-tellr-added]'),"
+                                " function (e) { return e.getAttribute('data-tellr-added'); })")) == ["intro/h1",
+                                                                                                    "intro/h2"]
 
 
 def test_duplicate_of_an_element_inside_a_selected_one_copies_only_the_outer_one(server, context):
