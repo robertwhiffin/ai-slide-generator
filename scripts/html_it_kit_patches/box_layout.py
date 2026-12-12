@@ -32,7 +32,8 @@ before text_edit.py's block and the first render():
 - Boot apply, in every context (Tellr's frame, the deck on its own, an ``?embed=1`` preview, the presenter's previews, a
   topic preview, the single file on ``file://``, the export's capture), in order: (a) each ``tellr-added`` copy whose
   source (``of``) is still selectable and still has the stored tag: a deep clone of the source as built, with every
-  ``id``, ``contenteditable`` and ``data-tellr-*`` attribute removed, its stored ``texts`` set as plain text, appended as
+  ``id``, ``contenteditable`` and ``data-tellr-*`` attribute removed, its stored ``texts`` set as plain text and each
+  stored ``hidden`` path (what was deleted in the source when it was copied) marked deleted as in (b), appended as
   the last child of the source's parent, with the derived ``box-sizing: border-box`` and ``margin: 0px`` (#406's fixed
   declarations, never stored or posted); (b) each ``tellr-deleted`` element still selectable with the stored tag gets
   ``data-tellr-deleted`` and ``aria-hidden="true"``, and it and everything inside it render nothing (``visibility:
@@ -86,7 +87,9 @@ while builds are on; builds turning on turns it off). With it on (#406's ``layou
   ``front`` and ``back`` give every selected element one ``z-index`` above (at least 1) or below (at most -1) every hand
   z-index on the topic, and ``position: relative`` to a static one. ``duplicate`` (also Cmd or Ctrl+D on an armed
   selection) copies each outermost selected element, refused when one is or holds a ``<canvas>`` (an svg chart
-  copies): the copy is absolutely placed 16 canvas px right of and below its source at its rendered size, measured
+  copies): the copy keeps the source's deleted parts hidden (its entry's ``hidden`` paths, outermost only, which give
+  no ``texts``), even once the source shows them again; it is absolutely placed 16 canvas px right of and below its
+  source at its rendered size, measured
   after it is in, with the source's own hand fill, line and z-index, pushes nothing aside, and becomes the selection,
   armed. ``delete`` (also Delete or Backspace on an armed selection) deletes each outermost selected element, as boot
   apply's (b), or removes a copy; the selection clears. The keys are stopped before html-it's own handlers.
@@ -298,34 +301,55 @@ NEW = "  " + MARKER + r"""
     }
     function collapse(v){ return String(v).replace(/\s+/g, ' ').trim(); }
     function textOk(v){ return typeof v === 'string' && collapse(v) !== '' && v.length <= TEXT_MAX && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v); }
-    // A copy entry as the server stores it: {kind:'copy', of, tag, texts}, of a path id on the copy's own topic.
+    // A copy entry as the server stores it: {kind:'copy', of, tag, texts, hidden}, of a path id on the copy's own topic,
+    // hidden the unique paths inside the copy (never its root) of what was deleted in the source when it was copied.
     function copyOk(id, e){
       var m = typeof id === 'string' ? ADDED_ID.exec(id) : null;
-      if(!m || !plain(e) || Object.keys(e).sort().join(' ') !== 'kind of tag texts' || e.kind !== 'copy') return false;
+      if(!m || !plain(e) || Object.keys(e).sort().join(' ') !== 'hidden kind of tag texts' || e.kind !== 'copy') return false;
       var of = typeof e.of === 'string' ? BOX_ID.exec(e.of) : null;
       if(!of || of[1] !== m[1] || typeof e.tag !== 'string' || !TAG_NAME.test(e.tag) || !plain(e.texts)) return false;
-      var keys = Object.keys(e.texts);
+      var keys = Object.keys(e.texts), hid = e.hidden;
+      if(!Array.isArray(hid) || hid.length > TEXTS_MAX || new Set(hid).size !== hid.length) return false;
+      if(!hid.every(function(k){ return typeof k === 'string' && REL_PATH.test(k); })) return false;
       return keys.length <= TEXTS_MAX && keys.every(function(k){ return (k === '' || REL_PATH.test(k)) && textOk(e.texts[k]); });
     }
     function lineage(el){ return [el].concat(Array.prototype.slice.call(el.querySelectorAll('*'))); }
     // A deep clone of an element as it is now, with every id, contenteditable and data-tellr-* attribute removed and
     // the hand values and deletes this patch wrote put back to the element's own.
+    // The clone's elements whose source was deleted at the moment of the clone (a copy keeps them hidden).
+    var cloneGone = new WeakMap();
     function cleanClone(src){
-      var c = src.cloneNode(true), from = lineage(src), to = lineage(c), inner = [];
+      var c = src.cloneNode(true), from = lineage(src), to = lineage(c), inner = [], gone = [];
       from.forEach(function(s, i){
         var e = to[i];
         if(!e) return;
         if(natives.has(s)){ var n = natives.get(s); PROPS.forEach(function(p){ putInline(e, p, n[p]); }); }
         if(flexed.has(s)) e.style.removeProperty('flex');
         if(isolated.has(s)) putInline(e, 'isolation', isolated.get(s));
-        if(hiddenBefore.has(s)){ var was = hiddenBefore.get(s); if(was === null) e.removeAttribute('aria-hidden'); else e.setAttribute('aria-hidden', was); }
+        if(hiddenBefore.has(s)){
+          var was = hiddenBefore.get(s);
+          if(was === null) e.removeAttribute('aria-hidden'); else e.setAttribute('aria-hidden', was);
+          if(s !== src) gone.push(e);
+        }
         e.removeAttribute('id');
         e.removeAttribute('contenteditable');
         Array.prototype.slice.call(e.attributes).forEach(function(at){ if(at.name.indexOf('data-tellr-') === 0) e.removeAttribute(at.name); });
         if(s !== src && copyIdOf.has(s)) inner.push(e);   // a copy never holds another copy: the element as built
       });
       inner.forEach(function(e){ e.remove(); });
+      cloneGone.set(c, gone.filter(function(e){ return c.contains(e); }));
       return c;
+    }
+    function pathIn(rootEl, el){
+      var steps = [];
+      for(var e = el; e && e !== rootEl; e = e.parentElement) steps.unshift(Array.prototype.indexOf.call(e.parentElement.children, e));
+      return steps.join('.');
+    }
+    // Rule 3's hidden: the outermost deleted elements of the clone, by their paths inside it, in document order.
+    function hiddenOf(c){
+      var gone = cloneGone.get(c) || [];
+      return gone.filter(function(e){ return !gone.some(function(o){ return o !== e && o.contains(e); }); })
+        .map(function(e){ return pathIn(c, e); }).filter(function(k){ return REL_PATH.test(k); }).slice(0, TEXTS_MAX);
     }
     function atPath(rootEl, path){
       var el = rootEl;
@@ -336,9 +360,10 @@ NEW = "  " + MARKER + r"""
     }
     // Rule 3's texts: each element of the copy with no element children, not inside an svg, with text, by its path.
     function textsOf(c){
-      var out = {}, n = 0;
+      var out = {}, n = 0, gone = cloneGone.get(c) || [];
       (function walk(e, path){
         if(n >= TEXTS_MAX || (e !== c && e.parentElement && e.parentElement.closest('svg'))) return;
+        if(gone.indexOf(e) >= 0) return;   // a hidden part holds no text
         if(path !== '' && !REL_PATH.test(path)) return;
         if(e.children.length === 0){
           var t = collapse(e.textContent).slice(0, TEXT_MAX);
@@ -359,6 +384,11 @@ NEW = "  " + MARKER + r"""
         var at = atPath(c, k);
         if(at && at.children.length === 0) at.textContent = entry.texts[k];
       });
+      // What was deleted in the source when it was copied stays hidden in the copy, whatever the source does later.
+      entry.hidden.forEach(function(k){
+        var at = atPath(c, k);
+        if(at && at !== c) setDeleted(at, true);
+      });
       parent.appendChild(c);
       copyEl.set(id, c); copyIdOf.set(c, id); copyEntry.set(id, JSON.parse(JSON.stringify(entry)));
       return c;
@@ -368,6 +398,7 @@ NEW = "  " + MARKER + r"""
       if(!c) return;
       copyEl.delete(id); copyIdOf.delete(c); copyEntry.delete(id);
       current.delete(c); flexed.delete(c); natives.delete(c);
+      hiddenBefore.forEach(function(was, el){ if(c.contains(el)) hiddenBefore.delete(el); });
       c.remove();
       fitIsolation();
     }
@@ -929,7 +960,7 @@ NEW = "  " + MARKER + r"""
         var topic = topicOf(t), id = topic ? nextCopyId(topic) : null, parent = t.parentElement;
         var of = copyIdOf.has(t) ? copyEntry.get(copyIdOf.get(t)).of : idOf.get(t);
         if(!id || !of || !parent) return;
-        var c = cleanClone(t), entry = {kind:'copy', of:of, tag:t.localName, texts:textsOf(c)};
+        var c = cleanClone(t), entry = {kind:'copy', of:of, tag:t.localName, texts:textsOf(c), hidden:hiddenOf(c)};
         var k = kOf(t), r = t.getBoundingClientRect(), own = current.get(t) || {};
         insertCopy(id, entry, c, parent);
         var s = {position:'absolute', left:'0px', top:'0px', width:clamp(Math.round(r.width / k), 8, CANVAS_W) + 'px',
