@@ -63,7 +63,11 @@ ROW2 = "intro/1.0.0.0.0.2"
 CARD = "big-picture/1.0.1"
 STAKES = "big-picture/1.0.2"
 COPY_ID = "intro/h1"
-COPY = {"kind": "copy", "of": ROW, "tag": "div", "texts": {"0": "Cause in minutes", "1": "Data and documents together"}}
+COPY = {"kind": "copy", "of": ROW, "tag": "div", "texts": {"0": "Cause in minutes", "1": "Data and documents together"},
+        "hidden": []}   # hidden: required since the I-1 amendment (rule 3)
+# a copy of the goal card made while its row 2 (intro/1.0.0.0.0.2) was deleted: that row's path is hidden
+HIDDEN_COPY = {"kind": "copy", "of": "intro/1.0.0.0.0", "tag": "div", "texts": {"0": "Cause in minutes"},
+               "hidden": ["2"]}
 COPY_LAYOUT = {"position": "absolute", "left": "37px", "top": "59px", "width": "420px", "height": "48px"}
 
 
@@ -111,6 +115,32 @@ def _with_copy(story=DEMO, **more):
 
 
 # --- save_hand_edits ------------------------------------------------------------------------------------------------
+
+
+def test_a_copy_with_a_hidden_list_is_saved_and_answered_as_given(app_client):
+    """I-1 amendment (rule 3): Duplicate of a card whose row was deleted posts the row's path in ``hidden``; the server
+    keeps it as given, beside the delete it came from."""
+    app = app_client
+    v1 = app.store_via_save_story(_with(DEMO, lines=MY_LINES, deleted={ROW2: {"tag": "div"}}))
+    out = _save()(app.sid, **_hand(layout=[(COPY_ID, COPY_LAYOUT)], added=[(COPY_ID, HIDDEN_COPY)]), expected_version=v1)
+    assert out["added"] == [{"id": COPY_ID, "entry": HIDDEN_COPY}] and out["version"] == v1 + 1
+    story = htmlit_deck.load(app.sid)["story"]
+    assert _fn("added")(story) == {COPY_ID: HIDDEN_COPY}
+    assert _fn("deleted")(story) == {ROW2: {"tag": "div"}}
+    # showing the source's row again (its delete removed) leaves the copy's hidden list as it was
+    out2 = _save()(app.sid, **_hand(deleted=[(ROW2, None)]), expected_version=v1 + 1)
+    story = htmlit_deck.load(app.sid)["story"]
+    assert out2["version"] == v1 + 2 and _fn("deleted")(story) == {}
+    assert _fn("added")(story) == {COPY_ID: HIDDEN_COPY}
+
+
+def test_the_route_saves_a_copy_with_a_hidden_list(app_client):
+    app = app_client
+    v1 = app.store_via_save_story(_with(DEMO, lines=MY_LINES, deleted={ROW2: {"tag": "div"}}))
+    r = _patch(app, {**_hand(layout=[(COPY_ID, COPY_LAYOUT)], added=[(COPY_ID, HIDDEN_COPY)]), "expected_version": v1})
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == [{"id": COPY_ID, "entry": HIDDEN_COPY}]
+    assert _fn("added")(htmlit_deck.load(app.sid)["story"]) == {COPY_ID: HIDDEN_COPY}
 
 
 def test_a_duplicate_is_one_save_one_version_one_event_and_answers_the_stored_values(app_client):
@@ -235,6 +265,14 @@ REFUSED = [
     ("deleted-bad-entry", _hand(added=[_GOOD_ADD], deleted=[_GOOD_DELETE, (ROW, {"tag": "DIV"})])),
     ("deleted-a-copy-id", _hand(added=[_GOOD_ADD], deleted=[_GOOD_DELETE, (COPY_ID, {"tag": "div"})])),
     ("deleted-unknown-topic", _hand(deleted=[_GOOD_DELETE, ("nope/0", {"tag": "div"})])),
+    # I-1 amendment (rule 3): a copy entry's hidden list
+    ("added-hidden-missing", _hand(added=[_GOOD_ADD, ("intro/h2", {k: v for k, v in COPY.items() if k != "hidden"})])),
+    ("added-hidden-not-a-list", _hand(added=[_GOOD_ADD, ("intro/h2", {**COPY, "hidden": "2"})])),
+    ("added-hidden-the-root", _hand(added=[_GOOD_ADD, ("intro/h2", {**COPY, "hidden": [""]})])),
+    ("added-hidden-bad-path", _hand(added=[_GOOD_ADD, ("intro/h2", {**COPY, "hidden": ["0."]})])),
+    ("added-hidden-duplicate", _hand(added=[_GOOD_ADD, ("intro/h2", {**COPY, "hidden": ["2", "2"]})])),
+    ("added-hidden-201", _hand(added=[_GOOD_ADD, ("intro/h2", {**COPY, "hidden": [f"300.{i}" for i in range(201)]})])),
+    ("added-hidden-not-a-string", _hand(added=[_GOOD_ADD, ("intro/h2", {**COPY, "hidden": [2]})])),
 ]
 
 
@@ -451,7 +489,9 @@ def test_the_route_on_an_html_it_deck_with_no_story_is_a_409(app_client):
 _ROUTE_REFUSED = [c for c in REFUSED if c[0] in (
     "nothing", "duplicate-added-id", "duplicate-deleted-id", "bad-added-entry", "added-of-another-topic",
     "added-bad-id", "layout-bad-value", "layout-derived-property", "layout-on-a-copy-that-does-not-exist",
-    "deleted-bad-entry", "deleted-a-copy-id", "deleted-unknown-topic")]
+    "deleted-bad-entry", "deleted-a-copy-id", "deleted-unknown-topic", "added-hidden-missing", "added-hidden-not-a-list",
+    "added-hidden-the-root", "added-hidden-bad-path", "added-hidden-duplicate", "added-hidden-201",
+    "added-hidden-not-a-string")]
 
 
 @pytest.mark.parametrize("label, hand", _ROUTE_REFUSED, ids=[c[0] for c in _ROUTE_REFUSED])
