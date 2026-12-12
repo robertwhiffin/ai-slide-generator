@@ -1073,6 +1073,43 @@ export const api = {
   },
 
   /**
+   * Save one hand gesture on an html-it deck (a Duplicate or a Delete: its layouts, copies and deletes) in one request.
+   * Answers the stored `{layout, added, deleted, version}`. Errors as `saveHtmlitLayouts`.
+   */
+  async saveHtmlitHand(
+    sessionId: string,
+    hand: {
+      layout: { id: string; styles: Record<string, string> | null }[];
+      added: { id: string; entry: Record<string, unknown> | null }[];
+      deleted: { id: string; entry: Record<string, unknown> | null }[];
+    },
+    expectedVersion?: number
+  ): Promise<{
+    layout: { id: string; styles: Record<string, string> | null }[];
+    added: { id: string; entry: Record<string, unknown> | null }[];
+    deleted: { id: string; entry: Record<string, unknown> | null }[];
+    version: number;
+  }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/hand`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: sessionId,
+        layout: hand.layout,
+        added: hand.added,
+        deleted: hand.deleted,
+        expected_version: expectedVersion,
+      }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the layout.');
+    }
+
+    return response.json();
+  },
+
+  /**
    * Give an html-it deck a design system's look (`designSystemId`), or html-it's own look (`null`). Answers the saved
    * `{design_system_id, version}`.
    */

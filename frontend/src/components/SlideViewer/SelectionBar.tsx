@@ -5,9 +5,14 @@ import { Button } from '@/ui/button';
 import { ColorPicker } from './ColorPicker';
 
 export interface SelectionBarProps {
-  /** px in the stage root, app scale. */
-  top: number;
-  left: number;
+  /** px in the stage root, app scale. Ignored when `inline`. */
+  top?: number;
+  left?: number;
+  /**
+   * Sit in the flow of a toolbar row (the html-it deck bar) instead of floating over the stage: no absolute position,
+   * no top or left, no shadow.
+   */
+  inline?: boolean;
   swatches: readonly string[];
   /** The hand value every selected element carries, else null. */
   fill: string | null;
@@ -48,6 +53,8 @@ interface PickerProps {
   noneTestId: string;
   onPick: (hex: string) => void;
   onNone: () => void;
+  /** Render the panel in place (still fixed below its trigger) instead of portalled to <body>. */
+  inPlace?: boolean;
 }
 
 /**
@@ -69,6 +76,7 @@ const Picker: React.FC<PickerProps> = ({
   noneTestId,
   onPick,
   onNone,
+  inPlace = false,
 }) => {
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -136,7 +144,7 @@ const Picker: React.FC<PickerProps> = ({
         <BarIcon icon={icon} />
       </Button>
       {open &&
-        createPortal(
+        (inPlace ? (panel: React.ReactElement) => panel : (panel: React.ReactElement) => createPortal(panel, document.body))(
           <div
             ref={panelRef}
             role="dialog"
@@ -159,7 +167,6 @@ const Picker: React.FC<PickerProps> = ({
               {noneLabel}
             </Button>
           </div>,
-          document.body,
         )}
     </span>
   );
@@ -169,6 +176,7 @@ const Picker: React.FC<PickerProps> = ({
 export const SelectionBar: React.FC<SelectionBarProps> = ({
   top,
   left,
+  inline = false,
   swatches,
   fill,
   border,
@@ -186,8 +194,12 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
   return (
     <div
       data-testid="selection-bar"
-      className="absolute z-20 flex items-center gap-0.5 rounded-md border bg-background p-0.5 shadow-md"
-      style={{ top, left }}
+      className={
+        inline
+          ? 'flex items-center gap-0.5 rounded-md border bg-background p-0.5'
+          : 'absolute z-20 flex items-center gap-0.5 rounded-md border bg-background p-0.5 shadow-md'
+      }
+      style={inline ? undefined : { top, left }}
     >
       <Picker
         open={open === 'fill'}
@@ -202,6 +214,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
         noneTestId="selection-no-fill"
         onPick={onFill}
         onNone={() => onFill('transparent')}
+        inPlace={inline}
       />
       <Picker
         open={open === 'border'}
@@ -216,6 +229,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
         noneTestId="selection-no-border"
         onPick={onBorder}
         onNone={() => onBorder('none')}
+        inPlace={inline}
       />
       <Button
         {...ICON_BUTTON}

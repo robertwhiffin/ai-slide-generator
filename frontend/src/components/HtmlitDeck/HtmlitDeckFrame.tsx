@@ -6,6 +6,7 @@ import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './p
 import { createWheelPager } from '../../services/wheelPaging';
 import { HtmlitTopicRibbon } from './HtmlitTopicRibbon';
 import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDrawer';
+import { SelectionBar } from '../SlideViewer/SelectionBar';
 
 /**
  * An html-it deck, shown whole in one frame, under a header bar that runs the deck's toolbar.
@@ -56,6 +57,15 @@ import { HtmlitLinesDrawer, readWhere, type HtmlitWhere } from './HtmlitLinesDra
  * and saved in one request with `api.saveHtmlitLayouts`, all or nothing; a refusal puts every item back. A click that
  * would select a 21st element posts `htmlit:select-limit`, and the bar shows "Select at most 20 things at once." for 3 s.
  *
+ * The selection bar (#406's `SelectionBar`, inline in this bar between the select hint and the toolbar group) shows
+ * while Edit is on, the deck's last `htmlit:selection` of this frame version had a count above 0, and no one is typing;
+ * never for a viewer. Its Fill, Border, Duplicate, Bring to front, Send to back and Delete each post `{cmd: 'hand', op,
+ * value?}` to the deck (Fill a colour or `transparent`, Border a colour or `none`), and the last four give the deck the
+ * focus back so it keeps the keys. Fill, border and stacking come back as `htmlit:layout-edit(s)`. A Duplicate or a
+ * Delete comes back as one `htmlit:hand-edit` (its layout, added and deleted items), saved in one request with
+ * `api.saveHtmlitHand`; a refusal puts every item back: the copies (`{cmd: 'added', entry: before}`), then the deletes
+ * (`{cmd: 'deleted', entry: before}`), then the layouts.
+ *
  * Every person-edit save here (text, box, line, look) waits for the one before it and then sends the latest version,
  * so two quick edits both save. A text, box or line save also reloads its topic's ribbon thumbnail.
  *
@@ -90,10 +100,12 @@ type HostCmd = 'theme' | 'notes';
 /** One command to the deck. Later features reuse the fields they need: page, goto, text and styles. */
 type HostCommand = {
   cmd: string;
-  value?: boolean | 1 | -1;
+  value?: boolean | 1 | -1 | string;
   id?: string;
   text?: string;
   styles?: Record<string, string> | null;
+  op?: string;
+  entry?: Record<string, unknown> | null;
 };
 
 interface DeckState {
@@ -168,6 +180,93 @@ function readLayoutEdits(data: Record<string, unknown>): LayoutEdit[] | null {
   return edits;
 }
 
+/** One copy or one deleted element of a hand gesture; `before` is its entry before the gesture, to put back. */
+interface HandItem {
+  id: string;
+  before: Record<string, unknown> | null;
+  entry: Record<string, unknown> | null;
+}
+
+/** One Duplicate or Delete gesture the deck posted (`htmlit:hand-edit`). */
+interface HandEdit {
+  layout: LayoutEdit[];
+  added: HandItem[];
+  deleted: HandItem[];
+}
+
+function readEntry(value: unknown): Record<string, unknown> | null | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+function uniqueIds(items: { id: string }[]): boolean {
+  return new Set(items.map((item) => item.id)).size === items.length;
+}
+
+function readHandItems(value: unknown): HandItem[] | null {
+  if (!Array.isArray(value) || value.length > LAYOUTS_MAX) return null;
+  const items: HandItem[] = [];
+  for (const item of value as unknown[]) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const { id, before, entry } = item as Record<string, unknown>;
+    const b = readEntry(before);
+    const e = readEntry(entry);
+    if (typeof id !== 'string' || b === undefined || e === undefined) return null;
+    items.push({ id, before: b, entry: e });
+  }
+  return uniqueIds(items) ? items : null;
+}
+
+/** A Duplicate or Delete gesture: three lists of 0 to 20 items with unique ids, at least one item; else null. */
+function readHandEdit(data: Record<string, unknown>): HandEdit | null {
+  if (data.version !== 1 || !Array.isArray(data.layout) || (data.layout as unknown[]).length > LAYOUTS_MAX) return null;
+  const layout: LayoutEdit[] = [];
+  for (const item of data.layout as unknown[]) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    const edit = readLayoutEdit({ ...(item as Record<string, unknown>), version: 1 });
+    if (!edit) return null;
+    layout.push(edit);
+  }
+  const added = readHandItems(data.added);
+  const deleted = readHandItems(data.deleted);
+  if (!added || !deleted || !uniqueIds(layout)) return null;
+  if (layout.length + added.length + deleted.length === 0) return null;
+  return { layout, added, deleted };
+}
+
+/** What the selection bar shows, from the deck's `htmlit:selection`. */
+interface DeckSelection {
+  count: number;
+  fill: string | null;
+  border: string | null;
+  canDuplicate: boolean;
+  swatches: string[];
+}
+
+const SWATCHES_MAX = 10;
+const CANONICAL_HEX = /^#[0-9a-f]{6}([0-9a-f]{2})?$/;
+
+/** A canonical lower-case hex (`#rrggbb`, or `#rrggbbaa` when not opaque), the only colour the bar takes. */
+function canonicalHex(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const m = CANONICAL_HEX.exec(value);
+  return !!m && m[1] !== 'ff';
+}
+
+function readSelection(data: Record<string, unknown>): DeckSelection | null {
+  const { version, count, fill, border, canDuplicate, swatches } = data;
+  if (version !== 1 || typeof count !== 'number' || !Number.isInteger(count) || count < 0) return null;
+  if (typeof canDuplicate !== 'boolean' || !Array.isArray(swatches)) return null;
+  return {
+    count,
+    fill: canonicalHex(fill) ? fill : null,
+    border: canonicalHex(border) ? border : null,
+    canDuplicate,
+    swatches: (swatches as unknown[]).filter(canonicalHex).slice(0, SWATCHES_MAX),
+  };
+}
+
 const SELECT_HINT = 'Select at most 20 things at once.';
 const SELECT_HINT_MS = 3000;
 
@@ -175,7 +274,8 @@ const SELECT_HINT_MS = 3000;
 type FailedSave =
   | { what: 'text'; edit: TextEdit }
   | { what: 'layout'; edit: LayoutEdit }
-  | { what: 'layouts'; edits: LayoutEdit[] };
+  | { what: 'layouts'; edits: LayoutEdit[] }
+  | { what: 'hand'; hand: HandEdit };
 
 type TextStatus =
   | { kind: 'saving' }
@@ -301,6 +401,9 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     // The ribbon: the version each topic's thumbnail shows after this frame's own save into it (`<topic id>/...`).
     // A topic with none shows the frame's version.
     const [thumbVersions, setThumbVersions] = useState<Record<string, number>>({});
+    // The selection bar: what the deck last said is selected (this frame version only), and whether someone types.
+    const [selection, setSelection] = useState<DeckSelection | null>(null);
+    const [typingNow, setTypingNow] = useState(false);
     const ownSaved = useCallback((id: string, version: number) => {
       const topic = id.split('/')[0];
       if (topic) setThumbVersions((prev) => ({ ...prev, [topic]: version }));
@@ -318,6 +421,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       buildsSeen.current = false;
       typing.current = false;
       held.current = false;
+      setSelection(null);
+      setTypingNow(false);
     }, [frameVersion]);
 
     // The frame's origin is opaque, so only '*' reaches it; the message carries nothing but the command.
@@ -467,10 +572,62 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     );
     const saveLayoutsRef = useRef(saveLayouts);
     saveLayoutsRef.current = saveLayouts;
+    // A Duplicate or Delete put back in the deck: the copies first, then the deletes, then the layouts.
+    const putBackHand = useCallback(
+      (hand: HandEdit) => {
+        for (const item of hand.added) send({ cmd: 'added', id: item.id, entry: item.before });
+        for (const item of hand.deleted) send({ cmd: 'deleted', id: item.id, entry: item.before });
+        for (const edit of hand.layout) send({ cmd: 'layout', id: edit.id, styles: edit.before });
+      },
+      [send],
+    );
+    // A Duplicate or Delete gesture, saved in one request the same way: a refusal puts every item back.
+    const saveHand = useCallback(
+      (hand: HandEdit) => {
+        showTextStatus({ kind: 'saving' });
+        saving.current += 1;
+        return enqueue(async () => {
+          showTextStatus({ kind: 'saving' });
+          try {
+            const saved = await api.saveHtmlitHand(
+              sessionId,
+              {
+                layout: hand.layout.map((edit) => ({ id: edit.id, styles: edit.styles })),
+                added: hand.added.map((item) => ({ id: item.id, entry: item.entry })),
+                deleted: hand.deleted.map((item) => ({ id: item.id, entry: item.entry })),
+              },
+              latestVersion.current,
+            );
+            ownVersions.current.add(saved.version);
+            latestVersion.current = saved.version;
+            onVersionRef.current?.(saved.version);
+            for (const item of [...hand.added, ...hand.deleted, ...hand.layout]) ownSaved(item.id, saved.version);
+            showTextStatus({ kind: 'saved' });
+          } catch (err) {
+            if (refusal(err)) {
+              onNoticeRef.current?.(err.message, 'error');
+              putBackHand(hand);
+              showTextStatus({ kind: 'refused', message: err.message });
+            } else {
+              showTextStatus({ kind: 'failed', save: { what: 'hand', hand } });
+            }
+          } finally {
+            saving.current -= 1;
+            releaseHeld();
+          }
+        });
+      },
+      [sessionId, showTextStatus, releaseHeld, enqueue, ownSaved, putBackHand],
+    );
+    const saveHandRef = useRef(saveHand);
+    saveHandRef.current = saveHand;
+    const putBackHandRef = useRef(putBackHand);
+    putBackHandRef.current = putBackHand;
     const retry = (save: FailedSave) => {
       if (save.what === 'text') void saveText(save.edit);
       else if (save.what === 'layout') void saveLayout(save.edit);
-      else void saveLayouts(save.edits);
+      else if (save.what === 'layouts') void saveLayouts(save.edits);
+      else void saveHand(save.hand);
     };
 
     // The deck asked for a 21st selected element: the bar says so for a few seconds.
@@ -512,6 +669,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
         if (!data || typeof data !== 'object') return;
         if (data.type === 'htmlit:host-state') {
           setDeck((prev) => readState(prev, data));
+          // Edit off ends the selection; the deck posts its own once Edit is on again.
+          if (data.tellrEdit === false) setSelection(null);
           // Builds turning on, from the presenter, the deck or Present, turns Edit off. Only a false-to-true change does.
           if (typeof data.builds === 'boolean') {
             if (data.builds && !buildsSeen.current) setEditWant(false);
@@ -554,6 +713,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
         } else if (data.type === 'htmlit:typing') {
           if (data.version === 1 && typeof data.on === 'boolean') {
             typing.current = data.on;
+            setTypingNow(data.on);
             if (!data.on) releaseHeld();
           }
         } else if (data.type === 'htmlit:text-edit') {
@@ -583,6 +743,17 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             }
             showTextStatusRef.current({ kind: 'refused', message: EDITING_OFF });
           }
+        } else if (data.type === 'htmlit:hand-edit') {
+          const hand = readHandEdit(data);
+          if (!hand) return;
+          if (mayEdit.current) void saveHandRef.current(hand);
+          else {
+            putBackHandRef.current(hand);
+            showTextStatusRef.current({ kind: 'refused', message: EDITING_OFF });
+          }
+        } else if (data.type === 'htmlit:selection') {
+          const next = readSelection(data);
+          if (next) setSelection(next);
         } else if (data.type === 'htmlit:select-limit') {
           if (data.version === 1) showSelectHint();
         }
@@ -715,6 +886,15 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       return () => setHtmlitLineSaver(null);
     }, [readOnly, saveLine]);
 
+    // The selection bar's actions: one hand command each. Duplicate, front, back and delete hand the keys back to the
+    // deck, so an arrow, Delete or Cmd+D goes on acting there.
+    const showBar = !readOnly && deck.edit && !typingNow && selection !== null && selection.count > 0;
+    const handCmd = (op: string, value?: string, focusDeck = false) => {
+      send(value === undefined ? { cmd: 'hand', op } : { cmd: 'hand', op, value });
+      // Focusing the frame element moves the keyboard into the deck's document.
+      if (focusDeck) frameRef.current?.focus();
+    };
+
     const fit = () => {
       const frame = frameRef.current;
       if (!frame) return;
@@ -769,6 +949,21 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             <span data-testid="htmlit-select-hint" role="status" className="rounded bg-muted px-1.5 py-0.5">
               {SELECT_HINT}
             </span>
+          )}
+          {showBar && selection && (
+            <SelectionBar
+              inline
+              swatches={selection.swatches}
+              fill={selection.fill}
+              border={selection.border}
+              canDuplicate={selection.canDuplicate}
+              onFill={(value) => handCmd('fill', value)}
+              onBorder={(value) => handCmd('border', value)}
+              onDuplicate={() => handCmd('duplicate', undefined, true)}
+              onFront={() => handCmd('front', undefined, true)}
+              onBack={() => handCmd('back', undefined, true)}
+              onDelete={() => handCmd('delete', undefined, true)}
+            />
           )}
           <div role="toolbar" aria-label="Deck toolbar" className="ml-auto flex items-center gap-0.5">
             <BarButton label="Theme" icon={<SunMoon {...ICON} />} pressed={deck.dark}
