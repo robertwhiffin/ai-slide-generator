@@ -1340,6 +1340,10 @@ def _vertical_guide_at(deck, x: float) -> dict:
     return g
 
 
+# An offset past rule 3's 4 screen px click threshold that still ends inside rule 8's 6 canvas px snap range.
+ALT_DX = 5
+
+
 def test_a_move_snaps_its_centre_to_the_canvas_centre_with_a_pink_guide_and_alt_turns_it_off(server, context):
     page, deck = _open(server, context, "end")
     canvas = _canvas_rect(deck)
@@ -1385,11 +1389,18 @@ def test_a_move_snaps_an_edge_to_another_element_s_edge_with_a_guide_and_alt_tur
     _settle(deck)
     assert abs(_box(deck, LOCKUP)["left"] - legal["right"]) <= k + 0.01, "the lockup's left edge meets the legal's right"
     assert _guides(deck) == []
-    # Alt: the same move from there lands 3 canvas px off, as dragged
-    _drag(page, _text_point(page, deck, LOCKUP), (2, 0), keys=("Alt",))
+    # From there, a move of ALT_DX screen px (past rule 3's 4 px, so a gesture, not a click) ends inside 6 canvas px of
+    # the legal's right edge: without Alt it snaps back onto it, with Alt it lands ALT_DX px off, as dragged
+    assert 4 < ALT_DX and ALT_DX / k < 5.5, f"fixture drift: {ALT_DX} screen px is {ALT_DX / k:.2f} canvas px"
+    _assert_only_snap(deck, LOCKUP, ALT_DX, legal["right"], k)
+    _drag(page, _text_point(page, deck, LOCKUP), (ALT_DX, 0))
     _round_trip(page)
     _settle(deck)
-    assert abs(_box(deck, LOCKUP)["left"] - legal["right"] - 2) <= 1.5, "Alt: no snap"
+    assert abs(_box(deck, LOCKUP)["left"] - legal["right"]) <= k + 0.01, "without Alt the same move snaps back"
+    _drag(page, _text_point(page, deck, LOCKUP), (ALT_DX, 0), keys=("Alt",))
+    _round_trip(page)
+    _settle(deck)
+    assert abs(_box(deck, LOCKUP)["left"] - legal["right"] - ALT_DX) <= 1.5, "Alt: no snap"
 
 
 def test_a_move_snaps_to_the_canvas_edge(server, context):
@@ -1432,12 +1443,19 @@ def test_a_resize_snaps_only_its_moving_edge(server, context):
     now = _box(deck, LOCKUP)
     assert abs(now["left"] - legal["right"]) <= k + 0.01, "the moving edge snapped to the legal line's right edge"
     assert abs(now["right"] - lock["right"]) <= k + 0.01, "the held edge did not move"
-    # Alt: a resize lands where dragged
-    pt = _handle_point(page, deck, "w")
-    _drag(page, pt, (3, 0), keys=("Alt",))
+    # From there, the west handle dragged ALT_DX screen px right (past rule 3's 4 px) ends inside 6 canvas px of the
+    # legal's right edge: without Alt it snaps back onto it, with Alt it lands where dragged
+    assert 4 < ALT_DX and ALT_DX / k < 5.5, f"fixture drift: {ALT_DX} screen px is {ALT_DX / k:.2f} canvas px"
+    near = _near([now["left"] + ALT_DX], _snap_targets_x(deck, [LOCKUP]), 7.5 * k)
+    assert near and all(abs(t - legal["right"]) < 0.5 for _, t in near), f"fixture drift: {near}"
+    _drag(page, _handle_point(page, deck, "w"), (ALT_DX, 0))
     _round_trip(page)
     _settle(deck)
-    assert abs(_box(deck, LOCKUP)["left"] - (legal["right"] + 3)) <= 1.5, "Alt: no snap"
+    assert abs(_box(deck, LOCKUP)["left"] - legal["right"]) <= k + 0.01, "without Alt the same resize snaps back"
+    _drag(page, _handle_point(page, deck, "w"), (ALT_DX, 0), keys=("Alt",))
+    _round_trip(page)
+    _settle(deck)
+    assert abs(_box(deck, LOCKUP)["left"] - (legal["right"] + ALT_DX)) <= 1.5, "Alt: no snap"
 
 
 def test_a_move_never_snaps_to_its_own_ancestors(server, context):
