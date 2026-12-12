@@ -37,6 +37,8 @@ const CHART_DUPLICATE_TITLE = "Charts can't be duplicated.";
  * the bar stays compact at app scale and covers little of the slide beside the Ask Tellr control.
  */
 const ICON_BUTTON = { type: 'button', variant: 'ghost', size: 'icon', className: 'size-8' } as const;
+/** Inline in a toolbar row: smaller buttons, so the row keeps its height while the bar shows. */
+const COMPACT_BUTTON = { ...ICON_BUTTON, className: 'size-6' } as const;
 
 const BarIcon: React.FC<{ icon: LucideIcon }> = ({ icon: Icon }) => <Icon aria-hidden="true" className="size-4" />;
 
@@ -132,7 +134,7 @@ const Picker: React.FC<PickerProps> = ({
   return (
     <span ref={anchorRef} className="inline-flex">
       <Button
-        {...ICON_BUTTON}
+        {...(inPlace ? COMPACT_BUTTON : ICON_BUTTON)}
         ref={triggerRef}
         data-testid={buttonTestId}
         aria-label={label}
@@ -190,13 +192,14 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
 }) => {
   // At most one picker is open at a time.
   const [open, setOpen] = useState<'fill' | 'border' | null>(null);
+  const button = inline ? COMPACT_BUTTON : ICON_BUTTON;
 
   return (
     <div
       data-testid="selection-bar"
       className={
         inline
-          ? 'flex items-center gap-0.5 rounded-md border bg-background p-0.5'
+          ? '-my-1 flex items-center gap-0.5 rounded-md border bg-background'
           : 'absolute z-20 flex items-center gap-0.5 rounded-md border bg-background p-0.5 shadow-md'
       }
       style={inline ? undefined : { top, left }}
@@ -232,9 +235,9 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
         inPlace={inline}
       />
       <Button
-        {...ICON_BUTTON}
+        {...button}
         // A disabled button takes no pointer by default; this one does, so its title (the why) shows.
-        className={`${ICON_BUTTON.className} disabled:pointer-events-auto disabled:cursor-not-allowed`}
+        className={`${button.className} disabled:pointer-events-auto disabled:cursor-not-allowed`}
         data-testid="selection-duplicate"
         aria-label="Duplicate"
         title={canDuplicate ? 'Duplicate' : CHART_DUPLICATE_TITLE}
@@ -244,7 +247,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
         <BarIcon icon={Copy} />
       </Button>
       <Button
-        {...ICON_BUTTON}
+        {...button}
         data-testid="selection-front"
         aria-label="Bring to front"
         title="Bring to front"
@@ -253,7 +256,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
         <BarIcon icon={BringToFront} />
       </Button>
       <Button
-        {...ICON_BUTTON}
+        {...button}
         data-testid="selection-back"
         aria-label="Send to back"
         title="Send to back"
@@ -262,7 +265,7 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({
         <BarIcon icon={SendToBack} />
       </Button>
       <Button
-        {...ICON_BUTTON}
+        {...button}
         data-testid="selection-delete"
         aria-label="Delete"
         title="Delete"
