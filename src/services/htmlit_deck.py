@@ -1501,13 +1501,23 @@ def _copy_text_ok(value: Any) -> bool:
 
 
 def _added_entry_error(added_id: Any, entry: Any) -> Optional[str]:
-    """Why *entry* is not a valid ``deck.added`` entry under *added_id*, or None. In Task 16b the only entry is a copy:
+    """Why *entry* is not a valid ``deck.added`` entry under *added_id*, or None. Task 16c adds the kinds ``text`` and
+    ``box``, exactly ``{"kind", "text"}``. A copy (Task 16b) is:
     exactly ``{"kind": "copy", "of", "tag", "texts", "hidden"}``, ``of`` a path id on the copy's own topic, ``hidden``
     the unique relative paths (``texts`` key syntax, never ``""``, at most ``COPY_TEXTS_MAX``) of the elements that were
     deleted in the source when it was duplicated."""
     m = _ADDED_ID.fullmatch(added_id) if isinstance(added_id, str) else None
     if m is None:
         return "That is not a copy of this deck."
+    if isinstance(entry, dict) and entry.get("kind") in ("text", "box"):
+        # Task 16c: a text box or a box is exactly {"kind", "text"}; the text may be empty.
+        if set(entry) != {"kind", "text"}:
+            return "A text box or box names its kind and its text."
+        text = entry["text"]
+        if not isinstance(text, str) or len(text) > TEXT_MAX or re.sub(r"\s+", " ", text).strip() != text \
+                or any(unicodedata.category(c) == "Cc" or c in "\u2028\u2029" for c in text):
+            return f"A text box or box holds one line of at most {TEXT_MAX} characters, with no control character."
+        return None
     if not isinstance(entry, dict) or set(entry) != {"kind", "of", "tag", "texts", "hidden"} or entry["kind"] != "copy":
         return "A copy names its kind, the element it copies, its tag, its text and its hidden parts."
     of = entry["of"]
