@@ -4038,9 +4038,12 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(edit) post(edit);
       post({type:'htmlit:typing', version:1, on:false});
     }
-    // An added element's commit: the text goes into its entry, never into deck.text, and box_layout.py posts it.
+    // An added element's commit: the text goes into its entry, never into deck.text, and box_layout.py posts it. The
+    // text is one valid line, or box_layout.py would drop the commit while the deck shows it: a pasted control
+    // character is removed, and the 2000 cut is collapsed again, so it never ends on a space.
     function commitAdded(el, ref){
-      var n = collapse(el.textContent).slice(0, TEXT_MAX), e = beganEntry, copy = !!e && e.kind === 'copy', detail = null;
+      var raw = collapse(el.textContent).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+      var n = collapse(collapse(raw).slice(0, TEXT_MAX)), e = beganEntry, copy = !!e && e.kind === 'copy', detail = null;
       if(!e || n === began || (copy && n === '')) el.textContent = beganRaw;
       else {
         var entry = JSON.parse(JSON.stringify(e));

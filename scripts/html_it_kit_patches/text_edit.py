@@ -18,8 +18,9 @@ block (src/services/htmlit_deck.py). This patch adds one self-contained block be
   or ``<added id>#<path>`` for a copy's part, never a built path id. The text lives in the element's ``deck.added``
   entry (``text``, or ``texts[<path>]``), never in ``deck.text``. A commit that changes it posts no
   ``htmlit:text-edit``: it raises the page event ``tellr:added-typed`` ``{id, before, entry}``, which box_layout.py
-  turns into one ``htmlit:hand-edit``. A text box or box committed empty stores ``""``; a copy part committed empty
-  puts back its text and saves nothing. box_layout.py tells this block of each entry's change by the page event
+  turns into one ``htmlit:hand-edit``. The committed text is always one valid line: a pasted control character is
+  removed, and the 2000 cut is collapsed again so it never ends on a space. A text box or box committed empty stores
+  ``""``; a copy part committed empty puts back its text and saves nothing. box_layout.py tells this block of each entry's change by the page event
   ``tellr:added-entry`` ``{id, entry}``.
 - Boot apply, in every context (Tellr's frame, the deck on its own, an ``?embed=1`` preview, a topic preview, the
   single file on ``file://``, the export's capture). Each stored entry shows its text only where the element still
@@ -199,9 +200,12 @@ NEW = "  " + MARKER + r"""
       if(edit) post(edit);
       post({type:'htmlit:typing', version:1, on:false});
     }
-    // An added element's commit: the text goes into its entry, never into deck.text, and box_layout.py posts it.
+    // An added element's commit: the text goes into its entry, never into deck.text, and box_layout.py posts it. The
+    // text is one valid line, or box_layout.py would drop the commit while the deck shows it: a pasted control
+    // character is removed, and the 2000 cut is collapsed again, so it never ends on a space.
     function commitAdded(el, ref){
-      var n = collapse(el.textContent).slice(0, TEXT_MAX), e = beganEntry, copy = !!e && e.kind === 'copy', detail = null;
+      var raw = collapse(el.textContent).replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+      var n = collapse(collapse(raw).slice(0, TEXT_MAX)), e = beganEntry, copy = !!e && e.kind === 'copy', detail = null;
       if(!e || n === began || (copy && n === '')) el.textContent = beganRaw;
       else {
         var entry = JSON.parse(JSON.stringify(e));
