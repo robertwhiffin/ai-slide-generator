@@ -616,21 +616,26 @@ def test_box_layout_hears_the_parent_s_host_commands_and_posts_only_layout_edits
     """The source keeps its guards and its fixed names (the browser file proves the behaviour; these keep the source
     honest)."""
     new = box_layout.NEW
-    # commands: from the parent, on the deck's own origin, html-it's host command type, the three names it knows
+    # commands: from the parent, on the deck's own origin, html-it's host command type, the names it knows (Task 16b
+    # adds hand, added and deleted)
     assert re.search(r"ev\.source\s*[!=]==\s*window\.parent", new), "commands only from the parent"
     assert re.search(r"ev\.origin\s*[!=]==\s*location\.origin", new), "commands only from the deck's own origin"
     assert "'htmlit:host-cmd'" in new
-    for name in ("'state'", "'layout-edit'", "'layout'"):
+    for name in ("'state'", "'layout-edit'", "'layout'", "'hand'", "'added'", "'deleted'"):
         assert name in new, name
+    heard = set(re.findall(r"d\.cmd\s*===\s*'([a-z-]+)'", new))
+    assert heard == {"state", "edit", "layout-edit", "layout", "hand", "added", "deleted"}, \
+        f"the only commands it hears: {heard}"
     # only framed on http(s), never in an ?embed=1 preview
     assert "/^https?:$/" in new or ("'http:'" in new and "'https:'" in new)
     assert "classList.contains('embed')" in new
     # what it posts, and where: Task 9's htmlit:layout-edit, Task 16a's htmlit:layout-edits (a gesture that changes 2
-    # to 20 elements) and htmlit:select-limit (the 20 cap), every post to window.parent with target location.origin
+    # to 20 elements) and htmlit:select-limit (the 20 cap), Task 16b's htmlit:selection (the bar's state) and
+    # htmlit:hand-edit (a Duplicate or Delete), every post to window.parent with target location.origin
     assert "'htmlit:layout-edit'" in new
     posted_types = set(re.findall(r"type\s*:\s*'(htmlit:[a-z-]+)'", new))
-    assert posted_types == {"htmlit:layout-edit", "htmlit:layout-edits", "htmlit:select-limit"}, \
-        f"the only message types it posts: {posted_types}"
+    assert posted_types == {"htmlit:layout-edit", "htmlit:layout-edits", "htmlit:select-limit", "htmlit:selection",
+                            "htmlit:hand-edit"}, f"the only message types it posts: {posted_types}"
     posts = _calls(new, "postMessage")
     assert posts, "the block posts its layout edits"
     for before, args in posts:
@@ -768,6 +773,61 @@ def test_box_layout_s_docstring_and_readme_row_describe_16a_not_task_9_s_box_rul
         assert "visible background" not in text, f"{where} still says a box needs a visible background or border"
         for name in ("htmlit:layout-edits", "htmlit:select-limit", "data-tellr-selected"):
             assert name in text, f"{where} names {name}"
+
+
+# --- box_layout.py (Task 16b): the selection bar's fill, border, front, back, duplicate and delete ---------------------
+# task-16b-constraints.md rules 1 to 14. The behaviour is pinned in test_htmlit_selection_bar_browser.py; these keep the
+# source and its docs honest about the names the browser file, the frame and the server rely on.
+
+# The grown layout set (rule 1), in the server's order, and the derived properties that are never stored or posted.
+HAND_PROPS = ("translate", "width", "height", "background-color", "border-color", "border-width", "border-style",
+              "position", "left", "top", "z-index")
+
+
+def test_box_layout_names_the_16b_parts_messages_and_values():
+    new = box_layout.NEW
+    for prop in HAND_PROPS:
+        assert f"'{prop}'" in new, f"rule 1: the patch knows the {prop} property"
+    for name in ("'htmlit:selection'", "'htmlit:hand-edit'", "'hand'", "'added'", "'deleted'"):
+        assert name in new, f"rules 11 and 14: {name}"
+    for op in ("'fill'", "'border'", "'front'", "'back'", "'duplicate'", "'delete'"):
+        assert op in new, f"rule 11: the {op} op"
+    for block in ("tellr-added", "tellr-deleted"):
+        assert re.search(r"""[#'"]""" + block + r"""['"]""", new), f"rule 7: reads the {block} block"
+    for attr in ("data-tellr-added", "data-tellr-deleted", "aria-hidden"):
+        assert attr in new, f"rules 7 and 9: {attr}"
+    assert "visibility" in new and "hidden" in new and "!important" in new, "rule 9: a deleted element renders nothing"
+    assert "isolation" in new and "isolate" in new, "rule 12: a section holding a negative z-index is isolated"
+    assert "box-sizing" in new and "border-box" in new, "rule 7: a copy root's fixed declarations"
+    assert re.search(r"\b16\b", new), "rule 12: a copy sits 16 canvas px right and down"
+    assert "1000" in new, "rule 1: z-index within -1000 to 1000"
+    assert "1360" in new and "'transparent'" in new and "'none'" in new and "'solid'" in new
+    assert "'relative'" in new and "'absolute'" in new
+    assert "canvas" in new, "rule 12: a chart (a canvas) is never duplicated"
+    for key in ("'Delete'", "'Backspace'"):
+        assert key in new, f"rule 13: {key} deletes an armed selection"
+    assert "cloneNode" in new, "rule 7: a copy is a deep clone of the element as built"
+
+
+def test_box_layout_never_stores_or_posts_a_derived_property():
+    """Rule 1: ``margin-right``, ``margin-bottom``, ``max-width``, ``flex`` and ``isolation`` are never stored, posted or
+    read from the layout block as hand properties: the patch's property list is exactly the grown set."""
+    new = box_layout.NEW
+    m = re.search(r"var PROPS\s*=\s*\[([^\]]*)\]", new)
+    assert m, "the patch keeps one list of the properties it stores and posts"
+    assert tuple(re.findall(r"'([a-z-]+)'", m.group(1))) == HAND_PROPS
+
+
+def test_box_layout_s_docstring_and_readme_row_describe_16b():
+    doc = box_layout.__doc__ or ""
+    readme = (REPO / "scripts/html_it_kit_patches/README.md").read_text(encoding="utf-8")
+    [row] = [ln for ln in readme.splitlines() if ln.startswith("| `box_layout.py` |")]
+    for text, where in ((doc, "the docstring"), (row, "the README row")):
+        for name in ("htmlit:selection", "htmlit:hand-edit", "tellr-added", "tellr-deleted", "data-tellr-added",
+                     "data-tellr-deleted"):
+            assert name in text, f"{where} names {name}"
+        assert "Nothing is ever added inside a section." not in text, \
+            f"{where}: copies are added inside a section now (rule 10)"
 
 
 # --- edit_state.py (Task 12b): Tellr's edit state in html-it's host-state report --------------------------------------
