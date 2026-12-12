@@ -586,7 +586,8 @@ def test_duplicate_places_a_copy_16_canvas_px_right_and_down_at_the_same_size_pu
     post = _duplicate(page, deck, source)
     added_id = f"{topic}/h1"
     assert post["added"] == [{"id": added_id, "before": None,
-                              "entry": {"kind": "copy", "of": source_id, "tag": tag, "texts": texts}}]
+                              "entry": {"kind": "copy", "of": source_id, "tag": tag, "texts": texts,
+                                        "hidden": []}}]
     assert post["deleted"] == []
     [lay] = post["layout"]
     assert lay["id"] == added_id and lay["before"] is None
@@ -907,6 +908,69 @@ def test_a_copy_outlives_its_deleted_source_and_hides_with_a_deleted_parent(serv
     assert _computed(deck, copy_sel, "visibility")["visibility"] == "hidden", "a copy inside a deleted card hides"
 
 
+# --- rules 3 and 7a, amended after the review (I-1): a copy keeps its source's deletes ---------------------------
+
+
+GOAL_ROW2_PATH = "2"     # ROW2 (intro/1.0.0.0.0.2) is the goal card's third element child
+
+
+def _hidden_state(target, selector: str) -> dict:
+    return target.evaluate(
+        "(s) => { var el = document.querySelector(s); return {d: el.hasAttribute('data-tellr-deleted'),"
+        " a: el.getAttribute('aria-hidden'), v: [el].concat(Array.prototype.slice.call(el.querySelectorAll('*')))"
+        ".map(function (e) { return getComputedStyle(e).visibility; }), h: el.getBoundingClientRect().height,"
+        " shown: getComputedStyle(el.closest('section.slide')).display !== 'none'}; }", selector)
+
+
+def _assert_hidden(target, selector: str) -> dict:
+    st = _hidden_state(target, selector)
+    assert st["d"] and st["a"] == "true" and set(st["v"]) == {"hidden"}, f"{selector} renders nothing: {st}"
+    return st
+
+
+def test_a_copy_of_a_card_whose_row_was_deleted_keeps_that_row_hidden_even_after_the_source_row_is_shown_again(
+        server, context):
+    page, deck = _open(server, context, "intro")
+    _click(page, _own_point(page, deck, ROW2))
+    page.keyboard.press("Delete")
+    first = _one_hand_edit(page)
+    assert first["deleted"] == [{"id": ROW2_ID, "before": None, "entry": {"tag": "div"}}]
+    row2_h = _box(deck, ROW2)["h"]
+    all_texts = _texts_of(deck, GOAL)
+    want_texts = {k: v for k, v in all_texts.items()
+                  if k != GOAL_ROW2_PATH and not k.startswith(GOAL_ROW2_PATH + ".")}
+    assert len(want_texts) < len(all_texts), f"fixture drift: the deleted row holds text: {all_texts}"
+    src = _box(deck, GOAL)
+    k = _k(deck, GOAL)
+    _click(page, _own_point(page, deck, GOAL))
+    assert _sel_ids(deck) == [GOAL_ID]
+    _hand(page, "duplicate")
+    posts = _wait_type(page, HAND_EDIT, 2)
+    [added] = posts[1]["added"]
+    assert added == {"id": "intro/h1", "before": None,
+                     "entry": {"kind": "copy", "of": GOAL_ID, "tag": "div", "texts": want_texts,
+                               "hidden": [GOAL_ROW2_PATH]}}, "the deleted row is hidden in the copy, and holds no text"
+    assert posts[1]["deleted"] == []
+    copy_sel = _copy_sel("intro/h1")
+    copy_row = f"{copy_sel} > :nth-child({int(GOAL_ROW2_PATH) + 1})"
+    _settle(deck)
+    st = _assert_hidden(deck, copy_row)
+    assert abs(st["h"] - row2_h) <= 1, "the hidden row keeps its footprint in the copy"
+    assert deck.evaluate("(c) => document.querySelectorAll(c + ' [data-tellr-deleted]').length", copy_sel) == 1
+    _assert_placed(deck, src, copy_sel, k)   # the copy keeps the card's size, the hidden row's space included
+    # show the source's row again (the put-back of its delete): the copy's row stays hidden
+    page.evaluate("(id) => window.__cmd({cmd: 'deleted', id: id, entry: null})", ROW2_ID)
+    deck.wait_for_function("(s) => !document.querySelector(s).hasAttribute('data-tellr-deleted')", arg=ROW2)
+    assert _computed(deck, ROW2, "visibility")["visibility"] == "visible"
+    _assert_hidden(deck, copy_row)
+    # and the copy's row is not selectable: a click there selects the copy itself
+    mid = deck.evaluate("(s) => { var r = document.querySelector(s).getBoundingClientRect();"
+                        " return [r.left + r.width / 2, r.top + r.height / 2]; }", copy_row)
+    page.keyboard.press("Escape")
+    _click(page, _page_pt(page, *mid))
+    assert _sel_ids(deck) == ["intro/h1"]
+
+
 # --- rule 13: the keys -----------------------------------------------------------------------------------------------
 
 
@@ -1085,14 +1149,14 @@ def test_the_added_and_deleted_commands_put_a_copy_and_a_delete_back_and_post_no
 # --- rule 7: boot apply, in every context ------------------------------------------------------------------------
 
 COPY_TEXTS = {"0": "MK-COPY cause", "1": "MK-COPY sub"}
-BOOT_COPY = {"kind": "copy", "of": ROW_ID, "tag": "div", "texts": COPY_TEXTS}
+BOOT_COPY = {"kind": "copy", "of": ROW_ID, "tag": "div", "texts": COPY_TEXTS, "hidden": []}
 BOOT_COPY_LAYOUT = {"position": "absolute", "left": "40px", "top": "60px", "width": "300px", "height": "40px",
                     "background-color": "#00a97280"}
 BOOT_ADDED = {
     "intro/h1": BOOT_COPY,
-    "intro/h2": {"kind": "copy", "of": ROW_TEXT_ID, "tag": "span", "texts": {}},    # a span: not selectable, skipped
-    "intro/h3": {"kind": "copy", "of": ROW3_ID, "tag": "p", "texts": {}},             # another tag: skipped
-    "big-picture/h1": {"kind": "copy", "of": CHART_DOT_ID, "tag": "circle", "texts": {}},   # inside an svg: skipped
+    "intro/h2": {"kind": "copy", "of": ROW_TEXT_ID, "tag": "span", "texts": {}, "hidden": []},   # a span: skipped
+    "intro/h3": {"kind": "copy", "of": ROW3_ID, "tag": "p", "texts": {}, "hidden": []},            # another tag: skipped
+    "big-picture/h1": {"kind": "copy", "of": CHART_DOT_ID, "tag": "circle", "texts": {}, "hidden": []},  # in an svg
 }
 BOOT_DELETED = {ROW2_ID: {"tag": "div"}, ROW3_ID: {"tag": "span"}, CHART_DOT_ID: {"tag": "circle"}}
 BOOT_LAYOUT = {
@@ -1232,3 +1296,102 @@ def test_in_tellr_s_frame_a_stored_copy_is_selectable_and_a_stored_delete_is_not
     assert not deck.evaluate("(s) => document.querySelector(s).isContentEditable", ROW2_TEXT)
     assert len(_typing(page)) == n + 2, "only the control typed"
     assert json.dumps(_sel_ids(deck)) != json.dumps([ROW2_ID])
+
+
+# --- rule 7a, amended after the review (I-1): a stored copy's hidden rows, in every context ----------------------
+
+# a copy of the goal card made while its row 2 was deleted; the source's row has since been shown again (no delete is
+# stored), and one hidden path names nothing (skipped)
+HIDDEN_BOOT_COPY = {"kind": "copy", "of": GOAL_ID, "tag": "div",
+                    "texts": {"1.0": "MK-HIDDEN first", "3.0": "MK-HIDDEN third"}, "hidden": [GOAL_ROW2_PATH, "9.9"]}
+HIDDEN_BOOT_LAYOUT = {"position": "absolute", "left": "40px", "top": "60px", "width": "420px", "height": "260px"}
+
+
+def _hidden_boot_story() -> dict:
+    story = copy.deepcopy(STORY)
+    story.setdefault("deck", {}).update(copy.deepcopy({"added": {"intro/h1": HIDDEN_BOOT_COPY},
+                                                       "layout": {"intro/h1": HIDDEN_BOOT_LAYOUT}}))
+    return story
+
+
+def _assert_hidden_boot_applied(target) -> None:
+    target.wait_for_function("() => !!document.querySelector('[data-tellr-added=\"intro/h1\"]')")
+    c = _copy_sel("intro/h1")
+    row = f"{c} > :nth-child({int(GOAL_ROW2_PATH) + 1})"
+    st = _assert_hidden(target, row)
+    if st["shown"]:
+        assert st["h"] > 0, f"the hidden row keeps its footprint: {st}"
+    assert target.evaluate("(c) => document.querySelectorAll(c + ' [data-tellr-deleted]').length", c) == 1, \
+        "the hidden path that names nothing is skipped"
+    texts = target.evaluate("(c) => { var el = document.querySelector(c);"
+                            " return [el.children[1].children[0].textContent, el.children[3].children[0].textContent]; }",
+                            c)
+    assert texts == ["MK-HIDDEN first", "MK-HIDDEN third"], texts
+    for other in (2, 4):
+        assert _computed(target, f"{c} > :nth-child({other})", "visibility")["visibility"] == "visible", other
+    # the source's row 2 shows (its delete is not stored), and nothing in the source is deleted
+    assert _computed(target, ROW2, "visibility")["visibility"] == "visible"
+    assert not target.evaluate("(s) => document.querySelector(s).hasAttribute('data-tellr-deleted')", ROW2)
+    assert target.evaluate("document.querySelectorAll('[data-tellr-deleted]').length") == 1
+
+
+@pytest.mark.parametrize("where", ["frame", "alone", "embed", "presenter-now", "presenter-next", "topic-preview",
+                                   "single-file", "export"])
+def test_a_stored_copy_s_hidden_row_renders_nothing_at_boot_in_every_context(where, server, context, tmp_path):
+    session = f"bar-hidden-{where}"
+    story = _hidden_boot_story()
+    _store(session, story)
+    folder = f"/api/sessions/{session}/htmlit/"
+    if where == "frame":
+        page, target = _host(server, context, f"?session={session}")
+    elif where == "embed":
+        page, target = _host(server, context, f"?session={session}&embed=1", answered=False)
+        assert target.evaluate("document.documentElement.classList.contains('embed')")
+    elif where in ("presenter-now", "presenter-next"):
+        page, _ = _host(server, context, f"?session={session}")
+        query = "?embed=1&live=1" if where == "presenter-now" else "?embed=1"
+        target = _framed(page, server, session, query, f"mk-hidden-{where}")
+    elif where == "alone":
+        target = context.new_page()
+        target.goto(server + folder + "deck.html?v=1", wait_until="domcontentloaded")
+    elif where == "topic-preview":
+        target = context.new_page()
+        target.goto(server + folder + "topics/intro.html?v=1", wait_until="domcontentloaded")
+        assert target.evaluate("document.documentElement.classList.contains('htmlit-capture')")
+    else:
+        htmlit_deck.clear_build_cache()
+        try:
+            if where == "single-file":
+                body, name = htmlit_deck.render(story, htmlit_deck.SINGLE_FILE_NAME), "Readmissions.html"
+            else:
+                docs = htmlit_deck.export_documents(story)
+                [doc] = [d for d in docs if '"#intro/settled"' in d["html"]]
+                body, name = doc["html"], "intro.html"
+        finally:
+            htmlit_deck.clear_build_cache()
+        path = tmp_path / "out" / name
+        path.parent.mkdir()
+        path.write_text(body, encoding="utf-8")
+        target = context.new_page()
+        target.goto(path.resolve().as_uri())
+        assert target.url.startswith("file://")
+    target.wait_for_function("() => !!window.HTMLIT_DECK")
+    _assert_hidden_boot_applied(target)
+
+
+def test_in_tellr_s_frame_a_stored_copy_s_hidden_row_is_not_selectable(server, context):
+    session = "bar-hidden-editing"
+    _store(session, _hidden_boot_story())
+    page, deck = _host(server, context, f"?session={session}")
+    _goto(page, deck, "intro")
+    _settle(deck)
+    page.evaluate("window.__cmd({cmd: 'edit', value: true})")
+    deck.wait_for_function("() => document.documentElement.classList.contains('tellr-layout-on')")
+    deck.evaluate("() => window.focus()")
+    c = _copy_sel("intro/h1")
+    assert deck.evaluate("(c) => !!document.querySelector(c)", c), "the stored copy is inserted at boot"
+    row = f"{c} > :nth-child({int(GOAL_ROW2_PATH) + 1})"
+    mid = deck.evaluate("(s) => { var r = document.querySelector(s).getBoundingClientRect();"
+                        " return [r.left + r.width / 2, r.top + r.height / 2]; }", row)
+    _click(page, _page_pt(page, *mid))
+    assert _sel_ids(deck) == ["intro/h1"], "a click on the hidden row selects the copy, never the row"
