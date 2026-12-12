@@ -119,8 +119,19 @@ while builds are on; builds turning on turns it off). With it on (#406's ``layou
   version:1, count, fill, border, canDuplicate, swatches}`` follows the selection for the bar: the hand fill and border
   colour every selected element shares (else null), whether it can be duplicated, and the deck's colours by #406's
   ``deckSwatches`` rule (the deck's own style text and the topic on screen, at most 10, black and white last).
+- Undo and redo (Task 16d, #406's ``handCommand``). With Edit on, builds off, no typing and no live drag or resize, Cmd
+  or Ctrl+Z undoes, Cmd or Ctrl+Shift+Z and Ctrl+Y redo (Alt held, or Cmd+Y, is neither). The key is the deck's even with
+  nothing to undo: it is stopped before html-it's own handler and prevented. Edit off, or while typing (the browser's own
+  undo of the text), it is left alone. One undo stack and one redo stack per topic (the topic on screen), in this
+  document only, so a reload starts empty. A step is one posted ``htmlit:layout-edit``, ``htmlit:layout-edits`` or
+  ``htmlit:hand-edit``, or a built-text ``htmlit:text-edit`` (text_edit.py raises ``tellr:text-step``); a new step clears
+  the topic's redo. An undo first posts a pending nudge, checks that every item still shows the step's after (a redo, its
+  before; else the topic's history is cleared and nothing happens), applies the step backwards the way the matching
+  put-back does, and posts the step's own type with each before and after swapped; a redo re-posts the step as first
+  posted. Built text is applied and posted by text_edit.py (``tellr:text-undo``). The selection keeps its elements still
+  on the topic. Any ``layout``, ``added``, ``deleted`` (or ``text``) put-back from the host clears that topic's history.
 - Put-backs. ``{cmd:'layout', id, styles}`` sets one element's layout in place (``null`` clears it), ``{cmd:'added', id,
-  entry}`` one copy (``null`` removes it) and ``{cmd:'deleted', id, entry}`` one delete (``null`` shows the element
+  entry}`` one copy (``null`` removes it; an element already on the slide keeps its stored layout) and ``{cmd:'deleted', id, entry}`` one delete (``null`` shows the element
   again); none of them posts an edit.
 
 Security, as host_nav.py's: a command is heard only from window.parent, only from the deck's own web origin, only as
@@ -503,9 +514,14 @@ NEW = "  " + MARKER + r"""
     var handles = [], guides = [], raf = 0, press = null, swallow = false, hover = null, look = null, nudge = null;
     var lastSelection = '';
     function buildsOff(){ return document.body.classList.contains('builds-off'); }
+    // The undo and redo history (Task 16d): per topic, in this document only. One step per hand-edit message posted for a
+    // person's gesture (an undo's or redo's own post, and a put-back, push none).
+    var history = new Map(), replaying = false;
+    var STEP_TYPES = ['htmlit:layout-edit', 'htmlit:layout-edits', 'htmlit:hand-edit'];
     function post(m){
       if(!asked) return;
       try{ window.parent.postMessage(m, location.origin); }catch(e){}
+      if(!replaying && STEP_TYPES.indexOf(m.type) >= 0) record(m);
     }
     function copyOf(s){ return s ? JSON.parse(JSON.stringify(s)) : null; }
     function stylesOf(el){ return copyOf(current.get(el)); }
@@ -1159,10 +1175,16 @@ NEW = "  " + MARKER + r"""
     // The frame's put-backs of a refused Duplicate or Delete: one copy, or one delete, set in place. They post no edit.
     function setAdded(id, entry){
       if(typeof id !== 'string' || !ADDED_ID.test(id)) return;
-      var old = copyEl.get(id);
+      var old = copyEl.get(id), keep = old ? stylesOf(old) : null, at = old ? sel.indexOf(old) : -1;
       if(old && pressHolds(old)) cancel();
       if(entry === null) dropCopy(id);
-      else if(!buildCopy(id, entry)) return;
+      else {
+        // An element already on the slide keeps its place and look: its stored layout stays applied to the new one.
+        var made = buildCopy(id, entry);
+        if(!made) return;
+        if(keep) apply(made, keep);
+        if(at >= 0){ var next = sel.slice(); next[at] = made; setSelection(next, armed); }
+      }
       afterPutBack();
     }
     function setGone(id, entry){
@@ -1178,6 +1200,105 @@ NEW = "  " + MARKER + r"""
       if(on) mark();
       place();
       postSelection();
+    }
+
+    // Undo and redo (Task 16d, #406's handCommand and stepHistory): one undo and one redo stack per topic. A step is the
+    // message the deck posted for the gesture; an undo applies it backwards and posts the same type with every before and
+    // after swapped, a redo applies it forwards and posts it again as first posted. Built text's steps are text_edit.py's:
+    // it raises tellr:text-step on a commit, and applies and posts an undo or redo when this block raises tellr:text-undo.
+    function topicOfId(id){ var m = typeof id === 'string' ? /^([^/]+)\//.exec(id) : null; return m ? m[1] : null; }
+    function stacks(topic){
+      var h = history.get(topic);
+      if(!h){ h = {u:[], r:[]}; history.set(topic, h); }
+      return h;
+    }
+    function itemsOf(m){
+      if(m.type === 'htmlit:layout-edit') return {layout:[{id:m.id, before:m.before, styles:m.styles}], added:[], deleted:[]};
+      if(m.type === 'htmlit:layout-edits') return {layout:m.items, added:[], deleted:[]};
+      return {layout:m.layout, added:m.added, deleted:m.deleted};
+    }
+    function record(m){
+      var it = itemsOf(m), first = it.layout.concat(it.added, it.deleted)[0];
+      var topic = first ? topicOfId(first.id) : null;
+      if(!topic) return;
+      var h = stacks(topic);
+      h.u.push({msg:JSON.parse(JSON.stringify(m))});
+      h.r = [];
+    }
+    // A text_edit.py commit on built text.
+    document.addEventListener('tellr:text-step', function(ev){
+      var d = ev.detail, topic = d ? topicOfId(d.id) : null;
+      if(!asked || !topic || typeof d.old !== 'string' || typeof d.before !== 'string' || typeof d.text !== 'string') return;
+      var h = stacks(topic);
+      h.u.push({text:{id:d.id, old:d.old, before:d.before, text:d.text}});
+      h.r = [];
+    });
+    // A put-back the host sent: the topic's history goes (the save it undoes was refused).
+    function forget(id){ var t = topicOfId(id); if(t) history.delete(t); }
+    document.addEventListener('tellr:text-putback', function(ev){ if(ev.detail) forget(ev.detail.id); });
+    function sameJson(a, b){
+      function canon(v){
+        if(Array.isArray(v)) return v.map(canon);
+        if(!v || typeof v !== 'object') return v;
+        var o = {};
+        Object.keys(v).sort().forEach(function(k){ o[k] = canon(v[k]); });
+        return o;
+      }
+      return JSON.stringify(canon(a === undefined ? null : a)) === JSON.stringify(canon(b === undefined ? null : b));
+    }
+    // #406's C22: a step applies only to the state it left (its after for an undo, its before for a redo).
+    function stepShows(m, redo){
+      var it = itemsOf(m);
+      return it.layout.every(function(x){
+        var el = byId.get(x.id) || copyEl.get(x.id), want = redo ? x.before : x.styles;
+        return el ? norm(stylesOf(el)) === norm(want) : norm(want) === norm(null);
+      }) && it.added.every(function(x){
+        return sameJson(copyEntry.get(x.id) || null, redo ? x.before : x.entry);
+      }) && it.deleted.every(function(x){
+        var el = byId.get(x.id);
+        return !!(el && el.hasAttribute('data-tellr-deleted')) === ((redo ? x.before : x.entry) !== null);
+      });
+    }
+    function applyStep(m, redo){
+      var it = itemsOf(m);
+      it.added.forEach(function(x){ setAdded(x.id, redo ? x.entry : x.before); });
+      it.deleted.forEach(function(x){ setGone(x.id, redo ? x.entry : x.before); });
+      it.layout.forEach(function(x){ setLayout(x.id, redo ? x.styles : x.before); });
+      afterPutBack();
+    }
+    // Rule 7: the same type, each item's before and after swapped, in the step's item order.
+    function swapped(m){
+      function sw(x, key){ var o = {id:x.id, before:x[key]}; o[key] = x.before; return o; }
+      if(m.type === 'htmlit:layout-edit') return {type:m.type, version:1, id:m.id, before:m.styles, styles:m.before};
+      if(m.type === 'htmlit:layout-edits') return {type:m.type, version:1, items:m.items.map(function(x){ return sw(x, 'styles'); })};
+      return {type:m.type, version:1, layout:m.layout.map(function(x){ return sw(x, 'styles'); }),
+              added:m.added.map(function(x){ return sw(x, 'entry'); }), deleted:m.deleted.map(function(x){ return sw(x, 'entry'); })};
+    }
+    function undoRedo(redo){
+      flushNudge();
+      var sec = activeSection(), topic = sec ? sec.dataset.slideId : null;
+      if(!topic || !history.has(topic)) return;
+      var h = history.get(topic), from = redo ? h.r : h.u, to = redo ? h.u : h.r, step = from[from.length - 1];
+      if(!step) return;
+      if(step.text){
+        var d = {id:step.text.id, old:step.text.old, before:step.text.before, text:step.text.text, redo:redo, ok:false};
+        try{ document.dispatchEvent(new CustomEvent('tellr:text-undo', {detail:d})); }catch(e){}
+        if(!d.ok){ history.delete(topic); return; }
+      } else {
+        if(!stepShows(step.msg, redo)){ history.delete(topic); return; }
+        applyStep(step.msg, redo);
+        replaying = true;
+        try{ post(redo ? JSON.parse(JSON.stringify(step.msg)) : swapped(step.msg)); } finally { replaying = false; }
+      }
+      from.pop(); to.push(step);
+    }
+    // #406's handCommand: Cmd or Ctrl and not Alt; z undoes, Shift+z redoes, Ctrl+y redoes.
+    function undoKey(ev){
+      if(ev.altKey || !(ev.metaKey || ev.ctrlKey) || typeof ev.key !== 'string') return null;
+      var k = ev.key.toLowerCase();
+      if(k === 'z') return ev.shiftKey ? 'redo' : 'undo';
+      if(k === 'y' && ev.ctrlKey) return 'redo';
+      return null;
     }
     // text_edit.py's typed commit inside an added element (a separate patch, so a page event): this block keeps its entry
     // in step and posts the one htmlit:hand-edit; text_edit.py posts no text edit for an added element.
@@ -1195,10 +1316,10 @@ NEW = "  " + MARKER + r"""
       else if(d.cmd === 'layout-edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'layout' && typeof d.id === 'string'
-              && (d.styles === null || (typeof d.styles === 'object' && !Array.isArray(d.styles)))) setLayout(d.id, d.styles);
+              && (d.styles === null || (typeof d.styles === 'object' && !Array.isArray(d.styles)))){ forget(d.id); setLayout(d.id, d.styles); }
       else if(d.cmd === 'hand' && 'string' === typeof d.op) hand(d.op, d.value);
-      else if(d.cmd === 'added' && typeof d.id === 'string' && (d.entry === null || plain(d.entry))) setAdded(d.id, d.entry);
-      else if(d.cmd === 'deleted' && typeof d.id === 'string' && (d.entry === null || (plain(d.entry) && typeof d.entry.tag === 'string'))) setGone(d.id, d.entry);
+      else if(d.cmd === 'added' && typeof d.id === 'string' && (d.entry === null || plain(d.entry))){ forget(d.id); setAdded(d.id, d.entry); }
+      else if(d.cmd === 'deleted' && typeof d.id === 'string' && (d.entry === null || (plain(d.entry) && typeof d.entry.tag === 'string'))){ forget(d.id); setGone(d.id, d.entry); }
     });
     // Every render: builds turning on ends layout editing; a new topic clears the selection and moves the marks.
     document.addEventListener('htmlit:statechange', function(){
@@ -1317,6 +1438,15 @@ NEW = "  " + MARKER + r"""
         if(!sel.length) return;   // nothing selected: html-it's own Escape
         clearSelection();
         ev.stopImmediatePropagation(); ev.preventDefault();
+        return;
+      }
+      // Undo and redo are the deck's even with nothing to undo (#406's handKey), never while typing or in a live drag.
+      var uk = undoKey(ev);
+      if(uk){
+        if(typingEl() || document.querySelector('[contenteditable]') || (press && press.drag && !press.done)) return;
+        if(press && !press.done){ press.done = true; press.cancelled = true; }
+        ev.stopImmediatePropagation(); ev.preventDefault();
+        undoRedo(uk === 'redo');
         return;
       }
       // Delete, Backspace and Cmd or Ctrl+D act on an armed selection only, never while typing (#406's handKey).

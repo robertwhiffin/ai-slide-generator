@@ -38,6 +38,12 @@ block (src/services/htmlit_deck.py). This patch adds one self-contained block be
   back html-it's own). ``{type:'htmlit:typing', version:1, on}`` brackets each typing session. ``{cmd:'text', id,
   text}`` sets one element in place (``''`` puts back html-it's own text).
 
+Undo and redo (Task 16d): box_layout.py keeps the per-topic history (Cmd or Ctrl+Z undo, Cmd or Ctrl+Shift+Z or Ctrl+Y redo).
+A commit here raises the page event ``tellr:text-step`` ``{id, old, before, text}`` for it, and a ``{cmd:'text'}``
+put-back raises ``tellr:text-putback`` ``{id}`` (the topic's history goes). To undo or redo a commit box_layout.py raises
+``tellr:text-undo``; this block applies it only to the text the step left, then posts the one ``htmlit:text-edit``
+(an undo posts ``text`` ``''`` when it puts back html-it's own text, a redo the original message).
+
 Never typed in: anything inside the notes, an svg, a link, a button, the toolbar, rail, dots, hint, caption bar, or
 the detail and edit panels; a page number (html-it rewrites it); an element with element children (in 0.5.3 a heading
 that mixes plain text and a styled run is typed in its styled run only).
@@ -233,6 +239,8 @@ NEW = "  " + MARKER + r"""
         edit = {type:'htmlit:text-edit', version:1, id:id, old:own.get(id), before:began, text:n};
       }
       finish(el, edit);
+      // box_layout.py keeps the undo history (a separate patch, so a page event).
+      if(edit) try{ document.dispatchEvent(new CustomEvent('tellr:text-step', {detail:{id:edit.id, old:edit.old, before:edit.before, text:edit.text}})); }catch(x){}
     }
     function revert(){
       var el = typing;
@@ -252,10 +260,25 @@ NEW = "  " + MARKER + r"""
       }
     }
     function setText(id, text){
+      try{ document.dispatchEvent(new CustomEvent('tellr:text-putback', {detail:{id:id}})); }catch(x){}
       var el = byId.get(id);
       if(!el || !leaf(el)) return;
       el.textContent = text === '' ? ownRaw.get(id) : text;
     }
+    // box_layout.py's undo or redo of a text commit (its step, the page event tellr:text-undo): applied only to the text
+    // the step left, then posted here, the block that posts text edits. An undo shows the step's before and posts it
+    // ('' when that is html-it's own text); a redo shows the step's text again and posts the original message.
+    document.addEventListener('tellr:text-undo', function(ev){
+      var d = ev.detail, el = d && typeof d.id === 'string' ? byId.get(d.id) : null;
+      if(!el || !leaf(el) || typeof d.old !== 'string' || typeof d.before !== 'string' || typeof d.text !== 'string') return;
+      var shown = d.redo ? (d.before) : (d.text === '' ? d.old : d.text);
+      if(typing || collapse(el.textContent) !== shown) return;
+      var now = d.redo ? (d.text === '' ? '' : d.text) : (d.before === d.old ? '' : d.before);
+      el.textContent = now === '' ? ownRaw.get(d.id) : now;
+      d.ok = true;
+      post(d.redo ? {type:'htmlit:text-edit', version:1, id:d.id, old:d.old, before:d.before, text:d.text}
+                  : {type:'htmlit:text-edit', version:1, id:d.id, old:d.old, before:shown, text:now});
+    });
     window.addEventListener('message', function(ev){
       if(ev.source !== window.parent || ev.origin !== location.origin) return;
       var d = ev.data;
