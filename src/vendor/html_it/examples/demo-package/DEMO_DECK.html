@@ -2728,11 +2728,14 @@ That next step is a one-day AI transformation workshop to map your highest-value
     var MAX_SELECTED = 20, NUDGE_IDLE_MS = 600, SNAP = 6, MIN_W = 24, MIN_H = 16, DRAG_PX = 4;
     // #406's duplicate offset (canvas px) and a copy's text snapshot limits (the server's TEXT_MAX and its 200 texts).
     var COPY_OFFSET = 16, TEXT_MAX = 2000, TEXTS_MAX = 200, COPY_MAX = 999;
+    // #406's new-element sizes (canvas px), its placeholder text, its fallback line, and its deckLook class rules (Task 16c).
+    var NEW_TEXT_SIZE = {w:400, h:64}, NEW_BOX_SIZE = {w:320, h:200}, FALLBACK_LINE = '#e5e7eb';
+    var CARD_CLASS = /^(?:[a-z0-9]+-)?card$/, TEXT_CLASS = /^(?:[a-z0-9]+-)?(?:body|text)$/;
     var HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
     var CURSORS = {nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-resize', n:'ns-resize', s:'ns-resize',
                    e:'ew-resize', w:'ew-resize'};
     var ARROWS = {'ArrowLeft':[-1, 0], 'ArrowRight':[1, 0], 'ArrowUp':[0, -1], 'ArrowDown':[0, 1]};
-    var idOf = new Map(), byId = new Map(), topics = new Set(), current = new Map(), flexed = new Set();
+    var idOf = new Map(), byId = new Map(), topics = new Set(), secOf = new Map(), current = new Map(), flexed = new Set();
     var natives = new Map(), isolated = new Map(), hiddenBefore = new Map();
     // Copies: id -> root, root -> id, id -> its stored entry.
     var copyEl = new Map(), copyIdOf = new Map(), copyEntry = new Map();
@@ -2749,7 +2752,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
     Array.prototype.forEach.call(document.querySelectorAll('section.slide[data-slide-id]'), function(sec){
       var topic = sec.dataset.slideId;
       if(topics.has(topic)) return;   // a repeated topic id: the first section keeps it
-      topics.add(topic);
+      topics.add(topic); secOf.set(topic, sec);
       take(sec, topic, '');
     });
     function plain(v){ return !!v && typeof v === 'object' && !Array.isArray(v); }
@@ -2891,6 +2894,33 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(!hid.every(function(k){ return typeof k === 'string' && REL_PATH.test(k); })) return false;
       return keys.length <= TEXTS_MAX && keys.every(function(k){ return (k === '' || REL_PATH.test(k)) && textOk(e.texts[k]); });
     }
+    // A text box or a box entry (Task 16c): exactly {kind:'text'|'box', text}, text one collapsed line that may be empty.
+    function lineOk(v){ return typeof v === 'string' && v.length <= TEXT_MAX && collapse(v) === v && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v); }
+    function boxEntryOk(id, e){
+      return typeof id === 'string' && ADDED_ID.test(id) && plain(e) && Object.keys(e).sort().join(' ') === 'kind text'
+        && (e.kind === 'text' || e.kind === 'box') && lineOk(e.text);
+    }
+    function addedOk(id, e){ return copyOk(id, e) || boxEntryOk(id, e); }
+    // The deck's own look for a new element, from its own css (#406's deckLook): html-it's plain card class icard when the
+    // css names it, else the first card class, else none; a text box takes the first body or text class, else none.
+    function deckClasses(){
+      var text = deckCss.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@[^;{}]*;/g, ''), out = [], start = 0;
+      for(var i = 0; i < text.length; i++){
+        var ch = text.charAt(i);
+        if(ch === '{'){
+          var re = /\.(-?[_a-zA-Z][_a-zA-Z0-9-]*)/g, m, prelude = text.slice(start, i);
+          while((m = re.exec(prelude))) out.push(m[1]);
+          start = i + 1;
+        } else if(ch === '}' || ch === ';') start = i + 1;
+      }
+      return out;
+    }
+    function lookClass(kind){
+      var classes = deckClasses();
+      if(kind === 'box' && classes.indexOf('icard') >= 0) return 'icard';
+      var re = kind === 'box' ? CARD_CLASS : TEXT_CLASS, found = classes.filter(function(c){ return re.test(c); })[0];
+      return found || null;
+    }
     function lineage(el){ return [el].concat(Array.prototype.slice.call(el.querySelectorAll('*'))); }
     // A deep clone of an element as it is now, with every id, contenteditable and data-tellr-* attribute removed and
     // the hand values and deletes this patch wrote put back to the element's own.
@@ -2958,17 +2988,20 @@ That next step is a one-day AI transformation workshop to map your highest-value
       c.setAttribute('data-tellr-added', id);
       c.style.setProperty('box-sizing', 'border-box');   // #406's fixed declarations on a copy, never stored or posted
       c.style.setProperty('margin', '0px');
-      Object.keys(entry.texts).forEach(function(k){
-        var at = atPath(c, k);
-        if(at && at.children.length === 0) at.textContent = entry.texts[k];
-      });
-      // What was deleted in the source when it was copied stays hidden in the copy, whatever the source does later.
-      entry.hidden.forEach(function(k){
-        var at = atPath(c, k);
-        if(at && at !== c) setDeleted(at, true);
-      });
+      if(entry.kind === 'copy'){
+        Object.keys(entry.texts).forEach(function(k){
+          var at = atPath(c, k);
+          if(at && at.children.length === 0) at.textContent = entry.texts[k];
+        });
+        // What was deleted in the source when it was copied stays hidden in the copy, whatever the source does later.
+        entry.hidden.forEach(function(k){
+          var at = atPath(c, k);
+          if(at && at !== c) setDeleted(at, true);
+        });
+      } else c.textContent = entry.text;   // a text box or box: plain text, never html
       parent.appendChild(c);
       copyEl.set(id, c); copyIdOf.set(c, id); copyEntry.set(id, JSON.parse(JSON.stringify(entry)));
+      announce(id);
       return c;
     }
     function dropCopy(id){
@@ -2979,10 +3012,25 @@ That next step is a one-day AI transformation workshop to map your highest-value
       hiddenBefore.forEach(function(was, el){ if(c.contains(el)) hiddenBefore.delete(el); });
       c.remove();
       fitIsolation();
+      announce(id);
+    }
+    // text_edit.py's block (a separate patch) hears an added element's entry change here, in the page, never from outside.
+    function announce(id){
+      try{
+        document.dispatchEvent(new CustomEvent('tellr:added-entry', {detail:{id:id,
+          entry:copyEntry.has(id) ? JSON.parse(JSON.stringify(copyEntry.get(id))) : null}}));
+      }catch(e){}
     }
     // A stored copy: a clone of its source (eligible, with the stored tag), else nothing.
     function buildCopy(id, entry){
-      if(!copyOk(id, entry)) return null;
+      if(!addedOk(id, entry)) return null;
+      if(entry.kind !== 'copy'){
+        var sec = secOf.get(id.split('/')[0]);
+        if(!sec) return null;
+        var box = document.createElement('div'), cls = lookClass(entry.kind);
+        if(cls) box.className = cls;
+        return insertCopy(id, entry, box, sec);
+      }
       var src = byId.get(entry.of);
       if(!eligible(src) || src.localName !== entry.tag || !src.parentElement) return null;
       return insertCopy(id, entry, cleanClone(src), src.parentElement);
@@ -3536,9 +3584,11 @@ That next step is a one-day AI transformation workshop to map your highest-value
       var made = [], layoutItems = [], addedItems = [];
       targets.forEach(function(t){
         var topic = topicOf(t), id = topic ? nextCopyId(topic) : null, parent = t.parentElement;
-        var of = copyIdOf.has(t) ? copyEntry.get(copyIdOf.get(t)).of : idOf.get(t);
-        if(!id || !of || !parent) return;
-        var c = cleanClone(t), entry = {kind:'copy', of:of, tag:t.localName, texts:textsOf(c), hidden:hiddenOf(c)};
+        var from = copyIdOf.has(t) ? copyEntry.get(copyIdOf.get(t)) : null;
+        var of = from ? from.of : idOf.get(t);
+        if(!id || !parent || !(of || (from && from.kind !== 'copy'))) return;
+        var c = cleanClone(t), entry = from && from.kind !== 'copy' ? {kind:from.kind, text:from.text}
+          : {kind:'copy', of:of, tag:t.localName, texts:textsOf(c), hidden:hiddenOf(c)};
         var k = kOf(t), r = t.getBoundingClientRect(), own = current.get(t) || {};
         insertCopy(id, entry, c, parent);
         var s = {position:'absolute', left:'0px', top:'0px', width:clamp(Math.round(r.width / k), 8, CANVAS_W) + 'px',
@@ -3580,7 +3630,45 @@ That next step is a one-day AI transformation workshop to map your highest-value
       place();
       post({type:'htmlit:hand-edit', version:1, layout:layoutItems, added:addedItems, deleted:deletedItems});
     }
+    // Add text box and Add box (Task 16c): one new element, the last child of the topic on screen, centred, selected and
+    // armed, never typing. One htmlit:hand-edit holds its layout entry and its added entry.
+    function lineColour(sec){
+      var found = swatches().filter(function(h){ var c = parseColour(h), l = c ? luminance(c) : 0; return l > 0.8 && l < 1; })[0];
+      return found || FALLBACK_LINE;
+    }
+    function luminance(c){
+      function lin(v){ var x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }
+      return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+    }
+    function addElement(kind){
+      if(!on || !buildsOff() || typingEl()) return;
+      if(press && !press.done){
+        if(press.drag) return;
+        press.done = true; press.cancelled = true;
+      }
+      var sec = activeSection(), topic = sec ? sec.dataset.slideId : null;
+      if(!sec || !topic || secOf.get(topic) !== sec) return;
+      var id = nextCopyId(topic);
+      if(!id) return;
+      flushNudge();
+      var size = kind === 'text' ? NEW_TEXT_SIZE : NEW_BOX_SIZE, cls = lookClass(kind);
+      var entry = {kind:kind, text:kind === 'text' ? 'Text' : ''};
+      var s = {position:'absolute', left:whole(Math.round((sec.offsetWidth - size.w) / 2), CANVAS_W) + 'px',
+               top:whole(Math.round((sec.offsetHeight - size.h) / 2), CANVAS_W) + 'px', width:size.w + 'px', height:size.h + 'px'};
+      if(kind === 'box' && !cls){
+        s['background-color'] = '#ffffff'; s['border-color'] = lineColour(sec); s['border-width'] = '1px'; s['border-style'] = 'solid';
+      }
+      var c = document.createElement('div');
+      if(cls) c.className = cls;
+      insertCopy(id, entry, c, sec);
+      apply(c, s);
+      mark();
+      setSelection([c], true);
+      post({type:'htmlit:hand-edit', version:1, layout:[{id:id, before:null, styles:stylesOf(c)}],
+            added:[{id:id, before:null, entry:copyOf(entry)}], deleted:[]});
+    }
     function hand(op, value){
+      if(op === 'add-text' || op === 'add-box'){ addElement(op === 'add-text' ? 'text' : 'box'); return; }
       if(!on || !buildsOff() || typingEl() || !sel.length) return;
       if(press && !press.done){
         if(press.drag) return;
@@ -3651,6 +3739,14 @@ That next step is a one-day AI transformation workshop to map your highest-value
       place();
       postSelection();
     }
+    // text_edit.py's typed commit inside an added element (a separate patch, so a page event): this block keeps its entry
+    // in step and posts the one htmlit:hand-edit; text_edit.py posts no text edit for an added element.
+    document.addEventListener('tellr:added-typed', function(ev){
+      var d = ev.detail;
+      if(!d || typeof d.id !== 'string' || !copyEl.has(d.id) || !addedOk(d.id, d.entry) || !(d.before === null || addedOk(d.id, d.before))) return;
+      copyEntry.set(d.id, copyOf(d.entry));
+      post({type:'htmlit:hand-edit', version:1, layout:[], added:[{id:d.id, before:copyOf(d.before), entry:copyOf(d.entry)}], deleted:[]});
+    });
     window.addEventListener('message', function(ev){
       if(ev.source !== window.parent || ev.origin !== location.origin) return;
       var d = ev.data;
@@ -3660,7 +3756,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'layout' && typeof d.id === 'string'
               && (d.styles === null || (typeof d.styles === 'object' && !Array.isArray(d.styles)))) setLayout(d.id, d.styles);
-      else if(d.cmd === 'hand' && typeof d.op === 'string') hand(d.op, d.value);
+      else if(d.cmd === 'hand' && 'string' === typeof d.op) hand(d.op, d.value);
       else if(d.cmd === 'added' && typeof d.id === 'string' && (d.entry === null || plain(d.entry))) setAdded(d.id, d.entry);
       else if(d.cmd === 'deleted' && typeof d.id === 'string' && (d.entry === null || (plain(d.entry) && typeof d.entry.tag === 'string'))) setGone(d.id, d.entry);
     });
@@ -3814,13 +3910,16 @@ That next step is a one-day AI transformation workshop to map your highest-value
     var TEXT_ID = /^([A-Za-z0-9][A-Za-z0-9_-]{0,79})\/(\d{1,3}(?:\.\d{1,3}){0,15})$/, TEXT_MAX = 2000;
     var NOT_TEXT = '.notes, svg, a, button, .toolbar, .rail, .dots, .hint, .captionbar, .detail-panel, .edit-panel';
     var idOf = new Map(), byId = new Map(), own = new Map(), ownRaw = new Map(), topics = new Set();
+    // A person's added elements (box_layout.py): id -> its entry, and, while Edit is on, each typeable element -> {id, rel}.
+    var addedMap = {}, addedRef = new Map(), beganEntry = null;
+    function plainObj(v){ return !!v && typeof v === 'object' && !Array.isArray(v); }
     function collapse(s){ return String(s).replace(/\s+/g, ' ').trim(); }
     function leaf(el){ return el.children.length === 0; }
     function take(node, topic, path){
       for(var i = 0; i < node.children.length; i++){
         var el = node.children[i], p = path === '' ? String(i) : path + '.' + i, id = topic + '/' + p;
         if(!TEXT_ID.test(id)) continue;   // too deep or too wide: no id here, nor below
-        if(el.hasAttribute('data-tellr-added')) continue;   // a person's copy (box_layout.py): never typed in
+        if(el.hasAttribute('data-tellr-added')) continue;   // an added element (box_layout.py) has no built id; its typeable parts get a dynamic mark in mark()
         if(leaf(el)){ idOf.set(el, id); byId.set(id, el); own.set(id, collapse(el.textContent)); ownRaw.set(id, el.textContent); }
         else take(el, topic, p);
       }
@@ -3831,6 +3930,15 @@ That next step is a one-day AI transformation workshop to map your highest-value
       topics.add(topic);
       take(sec, topic, '');
     });
+    (function(){
+      var block = document.getElementById('tellr-added'), found = null;
+      try{ found = block ? JSON.parse(block.textContent) : null; }catch(e){ found = null; }
+      if(!plainObj(found)) return;
+      Object.keys(found).forEach(function(id){
+        var e = found[id];
+        if(plainObj(e) && (e.kind === 'copy' || e.kind === 'text' || e.kind === 'box')) addedMap[id] = e;
+      });
+    })();
     // Boot apply: a stored text shows only where its element still holds the text it was typed over.
     (function(){
       var block = document.getElementById('tellr-text'), found = null;
@@ -3855,7 +3963,30 @@ That next step is a one-day AI transformation workshop to map your highest-value
       return leaf(el) && collapse(el.textContent) !== '' && !el.closest(NOT_TEXT) && !el.matches('.pnum')
         && !el.closest('[data-tellr-deleted], [data-tellr-added]');
     }
-    function unmark(){ marked.forEach(function(el){ el.removeAttribute('data-tellr-text'); }); marked = []; }
+    function unmark(){ marked.forEach(function(el){ el.removeAttribute('data-tellr-text'); }); marked = []; addedRef.clear(); }
+    function atPath(rootEl, path){
+      var el = rootEl, steps = path === '' ? [] : path.split('.');
+      for(var i = 0; i < steps.length && el; i++) el = el.children[Number(steps[i])] || null;
+      return el;
+    }
+    // Added elements: a text box or box root, and a copy's parts named by its texts, each with a mark that is never a
+    // built path id (the added id, or <added id>#<path>).
+    function markAdded(sec){
+      Array.prototype.forEach.call(sec.querySelectorAll('[data-tellr-added]'), function(root){
+        var id = root.getAttribute('data-tellr-added'), e = addedMap[id];
+        if(!e || (root.closest('[data-tellr-deleted]') && root !== typing)) return;
+        function put(el, rel){
+          if(el !== typing && el.closest('[data-tellr-deleted]')) return;
+          el.setAttribute('data-tellr-text', rel === '' ? id : id + '#' + rel);
+          addedRef.set(el, {id:id, rel:rel}); marked.push(el);
+        }
+        if(e.kind === 'text' || e.kind === 'box') put(root, '');
+        else if(e.kind === 'copy' && plainObj(e.texts)) Object.keys(e.texts).forEach(function(k){
+          var el = /^(?:|\d{1,3}(?:\.\d{1,3}){0,15})$/.test(k) ? atPath(root, k) : null;
+          if(el && el.children.length === 0) put(el, k);
+        });
+      });
+    }
     function mark(){
       unmark();
       var sec = on ? slides[state.topic] : null;
@@ -3864,6 +3995,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
         var id = idOf.get(el);
         if(id && (el === typing || eligible(el))){ el.setAttribute('data-tellr-text', id); marked.push(el); }
       });
+      markAdded(sec);
     }
     var look = null;
     function addLook(){
@@ -3893,6 +4025,8 @@ That next step is a one-day AI transformation workshop to map your highest-value
     }
     function begin(el, x, y){
       typing = el; beganRaw = el.textContent; began = collapse(beganRaw);
+      var ref = addedRef.get(el);
+      beganEntry = ref && addedMap[ref.id] ? JSON.parse(JSON.stringify(addedMap[ref.id])) : null;
       el.setAttribute('contenteditable', 'plaintext-only');
       try{ el.focus({preventScroll:true}); }catch(e){ el.focus(); }
       caretAt(el, x, y);
@@ -3904,11 +4038,29 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(edit) post(edit);
       post({type:'htmlit:typing', version:1, on:false});
     }
+    // An added element's commit: the text goes into its entry, never into deck.text, and box_layout.py posts it.
+    function commitAdded(el, ref){
+      var n = collapse(el.textContent).slice(0, TEXT_MAX), e = beganEntry, copy = !!e && e.kind === 'copy', detail = null;
+      if(!e || n === began || (copy && n === '')) el.textContent = beganRaw;
+      else {
+        var entry = JSON.parse(JSON.stringify(e));
+        if(copy) entry.texts[ref.rel] = n; else entry.text = n;
+        el.textContent = n;
+        addedMap[ref.id] = entry;
+        detail = {id:ref.id, before:e, entry:entry};
+      }
+      beganEntry = null;
+      if(detail){
+        try{ document.dispatchEvent(new CustomEvent('tellr:added-typed', {detail:detail})); }catch(x){}
+      }
+      finish(el, null);
+    }
     // One commit per typing session: typing is cleared first, so the blur that follows commits nothing.
     function commit(){
       var el = typing;
       if(!el) return;
       typing = null;
+      if(addedRef.has(el)){ commitAdded(el, addedRef.get(el)); return; }
       var id = idOf.get(el), n = collapse(el.textContent).slice(0, TEXT_MAX), edit = null;
       if(n === began) el.textContent = beganRaw;
       else {
@@ -3921,6 +4073,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       var el = typing;
       if(!el) return;
       typing = null;
+      beganEntry = null;
       el.textContent = beganRaw;
       finish(el, null);
     }
@@ -3946,6 +4099,14 @@ That next step is a one-day AI transformation workshop to map your highest-value
       else if(d.cmd === 'text-edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'text' && typeof d.id === 'string' && typeof d.text === 'string' && d.text.length <= TEXT_MAX) setText(d.id, d.text);
+    });
+    // box_layout.py's added entries, as they change (an Add, a duplicate, a delete, a put-back).
+    document.addEventListener('tellr:added-entry', function(ev){
+      var d = ev.detail;
+      if(!d || typeof d.id !== 'string') return;
+      if(d.entry === null) delete addedMap[d.id];
+      else if(plainObj(d.entry) && (d.entry.kind === 'copy' || d.entry.kind === 'text' || d.entry.kind === 'box')) addedMap[d.id] = d.entry;
+      if(on && !typing) mark();
     });
     // Every render: builds turning on ends typing; a new topic commits what was typed and moves the marks.
     document.addEventListener('htmlit:statechange', function(){

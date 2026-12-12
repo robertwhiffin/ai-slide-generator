@@ -1,10 +1,11 @@
 """Tellr's local patch to the vendored html-it 0.5.3 deck: a person's hand layout, shown at boot and made by hand, at
 the level of Tellr's own slides (#406): select anything, multi-select, move, resize, nudge and snap (Task 16a), and the
-selection bar's fill, border, bring to front, send to back, duplicate and delete (Task 16b).
+selection bar's fill, border, bring to front, send to back, duplicate and delete (Task 16b), and the Add text box and
+Add box buttons with typing inside every added element (Task 16c).
 
 Why: an editor moves a row inside a card, lines two cards up, recolours a box, copies or deletes one by hand, the way
 Tellr's own slides take a hand layout, with no model call. Tellr stores each element's layout in the story's
-``deck.layout``, a person's copies in ``deck.added`` and deleted elements in ``deck.deleted``, and writes them into the
+``deck.layout``, a person's copies, text boxes and boxes in ``deck.added`` and deleted elements in ``deck.deleted``, and writes them into the
 built deck as the ``tellr-layout``, ``tellr-added`` and ``tellr-deleted`` JSON blocks (src/services/htmlit_deck.py). This
 patch adds one self-contained block before html-it's ``window.HTMLIT_DECK=`` line, in the engine's scope, so it runs
 before text_edit.py's block and the first render():
@@ -23,6 +24,15 @@ before text_edit.py's block and the first render():
   deleted element and everything inside it is not (no mark, no hover, no click, no marquee, no snap). The element's
   look plays no part, so a row inside a card with no fill or border of its own is selectable, and boot apply decides
   the same way in every context.
+- Added elements (Task 16c). ``deck.added`` holds three kinds: a copy (above), a text box ``{kind:'text', text}`` and a
+  box ``{kind:'box', text}`` (``text`` one collapsed line of at most 2000 characters, empty allowed). Each is a ``<div>``
+  that is the last child of its topic's section, with ``data-tellr-added="<topic id>/h<n>"`` (``n`` 1 to 999, one
+  numbering per topic for all three kinds), its text set as plain text, and its place, size and look in
+  ``deck.layout[<id>]``. The look comes from the deck's own css at boot, never stored: a box takes the class ``icard``
+  (html-it's plain card) when a ``<style>`` names it, else #406's ``deckLook`` card class, else none (then Add stores a
+  white fill and a 1 px line in the deck's colours, #e5e7eb when none is light); a text box takes #406's body or text
+  class, else none. Both get the derived ``box-sizing: border-box; margin: 0px``. Boot builds them in stored order with
+  copies, in step (a). A text box or box root is selectable by its id like a copy, and is a snap target.
 - Values, the server's canonical ones (``htmlit_deck.canonical_layout_value``), for ``PROPS``: ``translate``
   ``"<x>px <y>px"``, ``width`` and ``height`` ``"<n>px"`` (whole canvas px, the translate within +-1360 by +-765, a width
   of 8 to 1360 and a height of 8 to 765); ``background-color`` and ``border-color`` ``transparent`` or a lower-case
@@ -86,13 +96,21 @@ while builds are on; builds turning on turns it off). With it on (#406's ``layou
   and ``border-style: solid`` on an element that shows no top line, and ``none`` writes ``border-style: none``.
   ``front`` and ``back`` give every selected element one ``z-index`` above (at least 1) or below (at most -1) every hand
   z-index on the topic, and ``position: relative`` to a static one. ``duplicate`` (also Cmd or Ctrl+D on an armed
-  selection) copies each outermost selected element, refused when one is or holds a ``<canvas>`` (an svg chart
+  selection) copies each outermost selected element (a text box or box copies as the same kind with the same text), refused when one is or holds a ``<canvas>`` (an svg chart
   copies): the copy keeps the source's deleted parts hidden (its entry's ``hidden`` paths, outermost only, which give
   no ``texts``), even once the source shows them again; it is absolutely placed 16 canvas px right of and below its
   source at its rendered size, measured
   after it is in, with the source's own hand fill, line and z-index, pushes nothing aside, and becomes the selection,
   armed. ``delete`` (also Delete or Backspace on an armed selection) deletes each outermost selected element, as boot
   apply's (b), or removes a copy; the selection clears. The keys are stopped before html-it's own handlers.
+- Add. ``{cmd:'hand', op:'add-text'|'add-box'}`` (Edit on, builds off, no typing, with or without a selection) appends
+  one new element: a text box (400 x 64 canvas px, the text ``Text``) or a box (320 x 200, empty), absolutely placed at
+  ``Math.round((W - w) / 2)`` and ``Math.round((H - h) / 2)`` with W x H the section's own layout size, pushing nothing
+  aside, and selects it, armed. It never types. It posts one ``htmlit:hand-edit`` with its layout entry and its added
+  entry (``before`` null). A topic with all 999 ids used ignores it.
+- Typing inside added elements is text_edit.py's (its docstring): the commit reaches this block as the page event
+  ``tellr:added-typed``, which keeps the entry in step and posts one ``htmlit:hand-edit`` (``added`` before and entry).
+  This block tells text_edit.py of every added entry's change with the page event ``tellr:added-entry``.
 - Posts. A gesture that changed one element posts ``{type:'htmlit:layout-edit', version:1, id, before, styles}`` (each
   ``null`` when it holds no property); one that changed 2 to 20 posts ``{type:'htmlit:layout-edits', version:1,
   items:[{id, before, styles}, ...]}``: a move, a resize, a nudge burst, a fill, a border, front or back. A gesture that
@@ -150,11 +168,14 @@ NEW = "  " + MARKER + r"""
     var MAX_SELECTED = 20, NUDGE_IDLE_MS = 600, SNAP = 6, MIN_W = 24, MIN_H = 16, DRAG_PX = 4;
     // #406's duplicate offset (canvas px) and a copy's text snapshot limits (the server's TEXT_MAX and its 200 texts).
     var COPY_OFFSET = 16, TEXT_MAX = 2000, TEXTS_MAX = 200, COPY_MAX = 999;
+    // #406's new-element sizes (canvas px), its placeholder text, its fallback line, and its deckLook class rules (Task 16c).
+    var NEW_TEXT_SIZE = {w:400, h:64}, NEW_BOX_SIZE = {w:320, h:200}, FALLBACK_LINE = '#e5e7eb';
+    var CARD_CLASS = /^(?:[a-z0-9]+-)?card$/, TEXT_CLASS = /^(?:[a-z0-9]+-)?(?:body|text)$/;
     var HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
     var CURSORS = {nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-resize', n:'ns-resize', s:'ns-resize',
                    e:'ew-resize', w:'ew-resize'};
     var ARROWS = {'ArrowLeft':[-1, 0], 'ArrowRight':[1, 0], 'ArrowUp':[0, -1], 'ArrowDown':[0, 1]};
-    var idOf = new Map(), byId = new Map(), topics = new Set(), current = new Map(), flexed = new Set();
+    var idOf = new Map(), byId = new Map(), topics = new Set(), secOf = new Map(), current = new Map(), flexed = new Set();
     var natives = new Map(), isolated = new Map(), hiddenBefore = new Map();
     // Copies: id -> root, root -> id, id -> its stored entry.
     var copyEl = new Map(), copyIdOf = new Map(), copyEntry = new Map();
@@ -171,7 +192,7 @@ NEW = "  " + MARKER + r"""
     Array.prototype.forEach.call(document.querySelectorAll('section.slide[data-slide-id]'), function(sec){
       var topic = sec.dataset.slideId;
       if(topics.has(topic)) return;   // a repeated topic id: the first section keeps it
-      topics.add(topic);
+      topics.add(topic); secOf.set(topic, sec);
       take(sec, topic, '');
     });
     function plain(v){ return !!v && typeof v === 'object' && !Array.isArray(v); }
@@ -313,6 +334,33 @@ NEW = "  " + MARKER + r"""
       if(!hid.every(function(k){ return typeof k === 'string' && REL_PATH.test(k); })) return false;
       return keys.length <= TEXTS_MAX && keys.every(function(k){ return (k === '' || REL_PATH.test(k)) && textOk(e.texts[k]); });
     }
+    // A text box or a box entry (Task 16c): exactly {kind:'text'|'box', text}, text one collapsed line that may be empty.
+    function lineOk(v){ return typeof v === 'string' && v.length <= TEXT_MAX && collapse(v) === v && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v); }
+    function boxEntryOk(id, e){
+      return typeof id === 'string' && ADDED_ID.test(id) && plain(e) && Object.keys(e).sort().join(' ') === 'kind text'
+        && (e.kind === 'text' || e.kind === 'box') && lineOk(e.text);
+    }
+    function addedOk(id, e){ return copyOk(id, e) || boxEntryOk(id, e); }
+    // The deck's own look for a new element, from its own css (#406's deckLook): html-it's plain card class icard when the
+    // css names it, else the first card class, else none; a text box takes the first body or text class, else none.
+    function deckClasses(){
+      var text = deckCss.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@[^;{}]*;/g, ''), out = [], start = 0;
+      for(var i = 0; i < text.length; i++){
+        var ch = text.charAt(i);
+        if(ch === '{'){
+          var re = /\.(-?[_a-zA-Z][_a-zA-Z0-9-]*)/g, m, prelude = text.slice(start, i);
+          while((m = re.exec(prelude))) out.push(m[1]);
+          start = i + 1;
+        } else if(ch === '}' || ch === ';') start = i + 1;
+      }
+      return out;
+    }
+    function lookClass(kind){
+      var classes = deckClasses();
+      if(kind === 'box' && classes.indexOf('icard') >= 0) return 'icard';
+      var re = kind === 'box' ? CARD_CLASS : TEXT_CLASS, found = classes.filter(function(c){ return re.test(c); })[0];
+      return found || null;
+    }
     function lineage(el){ return [el].concat(Array.prototype.slice.call(el.querySelectorAll('*'))); }
     // A deep clone of an element as it is now, with every id, contenteditable and data-tellr-* attribute removed and
     // the hand values and deletes this patch wrote put back to the element's own.
@@ -380,17 +428,20 @@ NEW = "  " + MARKER + r"""
       c.setAttribute('data-tellr-added', id);
       c.style.setProperty('box-sizing', 'border-box');   // #406's fixed declarations on a copy, never stored or posted
       c.style.setProperty('margin', '0px');
-      Object.keys(entry.texts).forEach(function(k){
-        var at = atPath(c, k);
-        if(at && at.children.length === 0) at.textContent = entry.texts[k];
-      });
-      // What was deleted in the source when it was copied stays hidden in the copy, whatever the source does later.
-      entry.hidden.forEach(function(k){
-        var at = atPath(c, k);
-        if(at && at !== c) setDeleted(at, true);
-      });
+      if(entry.kind === 'copy'){
+        Object.keys(entry.texts).forEach(function(k){
+          var at = atPath(c, k);
+          if(at && at.children.length === 0) at.textContent = entry.texts[k];
+        });
+        // What was deleted in the source when it was copied stays hidden in the copy, whatever the source does later.
+        entry.hidden.forEach(function(k){
+          var at = atPath(c, k);
+          if(at && at !== c) setDeleted(at, true);
+        });
+      } else c.textContent = entry.text;   // a text box or box: plain text, never html
       parent.appendChild(c);
       copyEl.set(id, c); copyIdOf.set(c, id); copyEntry.set(id, JSON.parse(JSON.stringify(entry)));
+      announce(id);
       return c;
     }
     function dropCopy(id){
@@ -401,10 +452,25 @@ NEW = "  " + MARKER + r"""
       hiddenBefore.forEach(function(was, el){ if(c.contains(el)) hiddenBefore.delete(el); });
       c.remove();
       fitIsolation();
+      announce(id);
+    }
+    // text_edit.py's block (a separate patch) hears an added element's entry change here, in the page, never from outside.
+    function announce(id){
+      try{
+        document.dispatchEvent(new CustomEvent('tellr:added-entry', {detail:{id:id,
+          entry:copyEntry.has(id) ? JSON.parse(JSON.stringify(copyEntry.get(id))) : null}}));
+      }catch(e){}
     }
     // A stored copy: a clone of its source (eligible, with the stored tag), else nothing.
     function buildCopy(id, entry){
-      if(!copyOk(id, entry)) return null;
+      if(!addedOk(id, entry)) return null;
+      if(entry.kind !== 'copy'){
+        var sec = secOf.get(id.split('/')[0]);
+        if(!sec) return null;
+        var box = document.createElement('div'), cls = lookClass(entry.kind);
+        if(cls) box.className = cls;
+        return insertCopy(id, entry, box, sec);
+      }
       var src = byId.get(entry.of);
       if(!eligible(src) || src.localName !== entry.tag || !src.parentElement) return null;
       return insertCopy(id, entry, cleanClone(src), src.parentElement);
@@ -958,9 +1024,11 @@ NEW = "  " + MARKER + r"""
       var made = [], layoutItems = [], addedItems = [];
       targets.forEach(function(t){
         var topic = topicOf(t), id = topic ? nextCopyId(topic) : null, parent = t.parentElement;
-        var of = copyIdOf.has(t) ? copyEntry.get(copyIdOf.get(t)).of : idOf.get(t);
-        if(!id || !of || !parent) return;
-        var c = cleanClone(t), entry = {kind:'copy', of:of, tag:t.localName, texts:textsOf(c), hidden:hiddenOf(c)};
+        var from = copyIdOf.has(t) ? copyEntry.get(copyIdOf.get(t)) : null;
+        var of = from ? from.of : idOf.get(t);
+        if(!id || !parent || !(of || (from && from.kind !== 'copy'))) return;
+        var c = cleanClone(t), entry = from && from.kind !== 'copy' ? {kind:from.kind, text:from.text}
+          : {kind:'copy', of:of, tag:t.localName, texts:textsOf(c), hidden:hiddenOf(c)};
         var k = kOf(t), r = t.getBoundingClientRect(), own = current.get(t) || {};
         insertCopy(id, entry, c, parent);
         var s = {position:'absolute', left:'0px', top:'0px', width:clamp(Math.round(r.width / k), 8, CANVAS_W) + 'px',
@@ -1002,7 +1070,45 @@ NEW = "  " + MARKER + r"""
       place();
       post({type:'htmlit:hand-edit', version:1, layout:layoutItems, added:addedItems, deleted:deletedItems});
     }
+    // Add text box and Add box (Task 16c): one new element, the last child of the topic on screen, centred, selected and
+    // armed, never typing. One htmlit:hand-edit holds its layout entry and its added entry.
+    function lineColour(sec){
+      var found = swatches().filter(function(h){ var c = parseColour(h), l = c ? luminance(c) : 0; return l > 0.8 && l < 1; })[0];
+      return found || FALLBACK_LINE;
+    }
+    function luminance(c){
+      function lin(v){ var x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }
+      return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+    }
+    function addElement(kind){
+      if(!on || !buildsOff() || typingEl()) return;
+      if(press && !press.done){
+        if(press.drag) return;
+        press.done = true; press.cancelled = true;
+      }
+      var sec = activeSection(), topic = sec ? sec.dataset.slideId : null;
+      if(!sec || !topic || secOf.get(topic) !== sec) return;
+      var id = nextCopyId(topic);
+      if(!id) return;
+      flushNudge();
+      var size = kind === 'text' ? NEW_TEXT_SIZE : NEW_BOX_SIZE, cls = lookClass(kind);
+      var entry = {kind:kind, text:kind === 'text' ? 'Text' : ''};
+      var s = {position:'absolute', left:whole(Math.round((sec.offsetWidth - size.w) / 2), CANVAS_W) + 'px',
+               top:whole(Math.round((sec.offsetHeight - size.h) / 2), CANVAS_W) + 'px', width:size.w + 'px', height:size.h + 'px'};
+      if(kind === 'box' && !cls){
+        s['background-color'] = '#ffffff'; s['border-color'] = lineColour(sec); s['border-width'] = '1px'; s['border-style'] = 'solid';
+      }
+      var c = document.createElement('div');
+      if(cls) c.className = cls;
+      insertCopy(id, entry, c, sec);
+      apply(c, s);
+      mark();
+      setSelection([c], true);
+      post({type:'htmlit:hand-edit', version:1, layout:[{id:id, before:null, styles:stylesOf(c)}],
+            added:[{id:id, before:null, entry:copyOf(entry)}], deleted:[]});
+    }
     function hand(op, value){
+      if(op === 'add-text' || op === 'add-box'){ addElement(op === 'add-text' ? 'text' : 'box'); return; }
       if(!on || !buildsOff() || typingEl() || !sel.length) return;
       if(press && !press.done){
         if(press.drag) return;
@@ -1073,6 +1179,14 @@ NEW = "  " + MARKER + r"""
       place();
       postSelection();
     }
+    // text_edit.py's typed commit inside an added element (a separate patch, so a page event): this block keeps its entry
+    // in step and posts the one htmlit:hand-edit; text_edit.py posts no text edit for an added element.
+    document.addEventListener('tellr:added-typed', function(ev){
+      var d = ev.detail;
+      if(!d || typeof d.id !== 'string' || !copyEl.has(d.id) || !addedOk(d.id, d.entry) || !(d.before === null || addedOk(d.id, d.before))) return;
+      copyEntry.set(d.id, copyOf(d.entry));
+      post({type:'htmlit:hand-edit', version:1, layout:[], added:[{id:d.id, before:copyOf(d.before), entry:copyOf(d.entry)}], deleted:[]});
+    });
     window.addEventListener('message', function(ev){
       if(ev.source !== window.parent || ev.origin !== location.origin) return;
       var d = ev.data;
@@ -1082,7 +1196,7 @@ NEW = "  " + MARKER + r"""
       else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'layout' && typeof d.id === 'string'
               && (d.styles === null || (typeof d.styles === 'object' && !Array.isArray(d.styles)))) setLayout(d.id, d.styles);
-      else if(d.cmd === 'hand' && typeof d.op === 'string') hand(d.op, d.value);
+      else if(d.cmd === 'hand' && 'string' === typeof d.op) hand(d.op, d.value);
       else if(d.cmd === 'added' && typeof d.id === 'string' && (d.entry === null || plain(d.entry))) setAdded(d.id, d.entry);
       else if(d.cmd === 'deleted' && typeof d.id === 'string' && (d.entry === null || (plain(d.entry) && typeof d.entry.tag === 'string'))) setGone(d.id, d.entry);
     });
