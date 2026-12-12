@@ -971,6 +971,31 @@ def test_a_copy_of_a_card_whose_row_was_deleted_keeps_that_row_hidden_even_after
     assert _sel_ids(deck) == ["intro/h1"]
 
 
+def test_a_copy_s_hidden_list_names_only_the_outermost_deleted_part(server, context):
+    """Rule 3 (amended): ``hidden`` holds the outermost deleted elements only. Delete a row of the goal card, then the
+    card, then duplicate the build step around the card: the list is the card's path alone, never the row inside it
+    (Task 16b re-review, sabotage F4)."""
+    step_id = GOAL_ID.rsplit(".", 1)[0]   # the goal card's parent, its build step
+    page, deck = _open(server, context, "intro")
+    _click(page, _own_point(page, deck, ROW2))
+    page.keyboard.press("Delete")
+    assert [it["id"] for it in _one_hand_edit(page)["deleted"]] == [ROW2_ID]
+    goal_pt = _own_point(page, deck, GOAL)
+    _click(page, goal_pt)
+    assert _sel_ids(deck) == [GOAL_ID]
+    page.keyboard.press("Delete")
+    posts = _wait_type(page, HAND_EDIT, 2)
+    assert [it["id"] for it in posts[1]["deleted"]] == [GOAL_ID]
+    _click(page, goal_pt)   # the hidden card takes no hit: its build step is under the pointer
+    assert _sel_ids(deck) == [step_id]
+    _hand(page, "duplicate")
+    posts = _wait_type(page, HAND_EDIT, 3)
+    [added] = posts[2]["added"]
+    card_path = GOAL_ID.rsplit(".", 1)[1]
+    assert added["entry"]["of"] == step_id and added["entry"]["hidden"] == [card_path], added
+    assert not any(k == card_path or k.startswith(card_path + ".") for k in added["entry"]["texts"]), added
+
+
 # --- rule 13: the keys -----------------------------------------------------------------------------------------------
 
 
