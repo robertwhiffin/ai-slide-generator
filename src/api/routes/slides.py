@@ -36,7 +36,7 @@ is already correct for the HTML it carries).
 import asyncio
 import json
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
@@ -587,6 +587,59 @@ async def save_htmlit_layouts(request: HtmlitLayoutsRequest):
         return await run_in_thread_with_context(
             htmlit_deck.save_layouts, session_id,
             [{"id": item.id, "styles": item.styles} for item in request.items],
+            expected_version=request.expected_version,
+        )
+    except VersionConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except htmlit_deck.HtmlitStoryNotBuiltError as e:
+        raise HTTPException(status_code=409, detail="; ".join(e.errors))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    finally:
+        await asyncio.to_thread(session_manager.release_session_lock, session_id)
+
+
+class HtmlitHandItem(BaseModel):
+    """One copy or one deleted element of a hand gesture: ``id`` and its ``entry`` (``null`` removes it; required)."""
+
+    id: str = Field(max_length=200)
+    entry: Optional[Dict[str, Any]]
+
+
+class HtmlitHandRequest(BaseModel):
+    """One Duplicate or Delete gesture on an html-it deck: its ``layout`` items (``{id, styles}``), its copies
+    (``added``) and its deleted elements (``deleted``), each list at most 20 items, saved together or not at all."""
+
+    session_id: str
+    layout: List[HtmlitLayoutItem] = Field(default_factory=list, max_length=20)
+    added: List[HtmlitHandItem] = Field(default_factory=list, max_length=20)
+    deleted: List[HtmlitHandItem] = Field(default_factory=list, max_length=20)
+    expected_version: Optional[int] = None
+
+
+@router.patch("/htmlit/hand")
+async def save_htmlit_hand(request: HtmlitHandRequest):
+    """Save one hand gesture (a Duplicate or a Delete) in one story save, mirroring ``save_htmlit_layouts``: CAN_EDIT,
+    the editing lock (423), the session lock (409 while busy), a stale ``expected_version`` (409), no save point. A
+    slides deck, or a deck with no story, is a 409; any refused item, or a gesture with no item, is a 400. Answers
+    ``{layout: [{id, styles}], added: [{id, entry}], deleted: [{id, entry}], version}``."""
+    session_id = request.session_id
+    await asyncio.to_thread(_check_deck_permission_for_session, session_id, PermissionLevel.CAN_EDIT)
+    if await asyncio.to_thread(htmlit_deck.session_kind, session_id) != htmlit_deck.DECK_KIND:
+        raise HTTPException(status_code=409, detail="This is not an html-it deck.")
+    session_manager = get_session_manager()
+    try:
+        await run_in_thread_with_context(session_manager.require_editing_lock, session_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=423, detail=str(e))
+    if not await asyncio.to_thread(session_manager.acquire_session_lock, session_id):
+        raise HTTPException(status_code=409, detail="Session is currently processing another request. Please wait.")
+    try:
+        return await run_in_thread_with_context(
+            htmlit_deck.save_hand_edits, session_id,
+            layout=[{"id": item.id, "styles": item.styles} for item in request.layout],
+            added=[{"id": item.id, "entry": item.entry} for item in request.added],
+            deleted=[{"id": item.id, "entry": item.entry} for item in request.deleted],
             expected_version=request.expected_version,
         )
     except VersionConflictError as e:
