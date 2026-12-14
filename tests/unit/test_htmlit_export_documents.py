@@ -121,3 +121,21 @@ def test_a_deck_with_no_topics_is_refused(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(htmlit_deck, "render", lambda story, which: "<html><head></head><body></body></html>")
     with pytest.raises(ValueError, match="no topics"):
         htmlit_deck.export_documents(DEMO)
+
+
+def test_on_a_whole_topic_the_notes_read_the_whole_slide_line_as_the_deck_does() -> None:
+    """Integration (17a x 17b): a person's /settled and /whole lines saved apart under On; with builds Off every topic
+    shows whole, so the deck reads the /whole line in both states (17b's whole_topic_lines) and so must the export."""
+    story = _story(builds_level="off", lines={"big-picture/settled": "SETTLED-LINE", "big-picture/whole": "WHOLE-LINE"})
+    deck_lines = htmlit_deck.whole_topic_lines(htmlit_deck.render(story, "deck.html"), htmlit_deck.lines(story))
+    assert deck_lines["big-picture/settled"] == "WHOLE-LINE"
+    docs = htmlit_deck.export_documents(story)
+    assert docs[1]["notes"].startswith("WHOLE-LINE")
+    assert "SETTLED-LINE" not in docs[1]["notes"]
+
+
+def test_on_a_topic_that_builds_the_notes_still_read_the_settled_line() -> None:
+    """The same two lines under On: big-picture builds, so the settled line is the one the export reads."""
+    story = _story(builds_level="on", lines={"big-picture/settled": "SETTLED-LINE", "big-picture/whole": "WHOLE-LINE"})
+    docs = htmlit_deck.export_documents(story)
+    assert docs[1]["notes"].startswith("SETTLED-LINE")
