@@ -2585,7 +2585,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       try{ window.parent.postMessage({type:'htmlit:host-where', version:1, slideId:sl.dataset.slideId,
         title:sl.getAttribute('aria-label') || sl.dataset.slideId, build:b > maxBuild[i] ? 'settled' : b,
         sayId:sayIdFor(i, b), say:sayFor(i, b), notesId:sl.dataset.slideId + '/notes',
-        notes:aside ? notesText(aside) : ''}, HOST_TARGET); }catch(e){}
+        notes:aside ? notesText(aside) : '', cue:cueFor(i, b)}, HOST_TARGET); }catch(e){}
     }
     document.addEventListener('htmlit:statechange', tellWhere);
     // A person's own Read aloud lines and notes, saved by Tellr in the story's deck.lines. Ids are
@@ -2726,6 +2726,8 @@ That next step is a one-day AI transformation workshop to map your highest-value
       + ' strong sub sup time u var wbr script style template noscript').split(' ');
     var NOT_IN = '.notes, .toolbar, .rail, .dots, .hint, .captionbar, .detail-panel, .edit-panel';
     var MAX_SELECTED = 20, NUDGE_IDLE_MS = 600, SNAP = 6, MIN_W = 24, MIN_H = 16, DRAG_PX = 4;
+    // #406's layoutBridge.ts BAND_PX: the grab band that rings the outside of an open (being typed in) element, in screen px.
+    var BAND_PX = 6;
     // #406's duplicate offset (canvas px) and a copy's text snapshot limits (the server's TEXT_MAX and its 200 texts).
     var COPY_OFFSET = 16, TEXT_MAX = 2000, TEXTS_MAX = 200, COPY_MAX = 999;
     // #406's new-element sizes (canvas px), its placeholder text, its fallback line, and its deckLook class rules (Task 16c).
@@ -3700,12 +3702,52 @@ That next step is a one-day AI transformation workshop to map your highest-value
       else if(op === 'duplicate'){ flushNudge(); duplicate(list); }
       else if(op === 'delete'){ flushNudge(); erase(list); }
     }
+    // The grab band (Task 16e, #406 §6.3): while an element is open for typing, four fixed strips on <body> ring the outside
+    // of its border box (for a run, the box of its words), BAND_PX wide. A press on one commits the typing, then a drag moves
+    // the innermost selectable holding the element, and a click selects it armed. Never inside a section.
+    var band = [], bandOpen = null, bandRaf = 0;
+    function hideBand(){
+      band.forEach(function(b){ b.remove(); });
+      band = []; bandOpen = null;
+      if(bandRaf){ cancelAnimationFrame(bandRaf); bandRaf = 0; }
+    }
+    function placeBand(){
+      bandRaf = 0;
+      var el = on ? typingEl() : null;
+      if(!el || !el.isConnected){ hideBand(); return; }
+      if(!band.length){
+        for(var i = 0; i < 4; i++){
+          var b = document.createElement('div');
+          b.className = 'tellr-grab-band';
+          b.setAttribute('aria-hidden', 'true');
+          b.style.cssText = 'position:fixed; z-index:2147482997; cursor:move; background:transparent; box-sizing:border-box';
+          document.body.appendChild(b);
+          band.push(b);
+        }
+      }
+      bandOpen = el;
+      // a run being typed in has no element of its own: its words' box (text_edit.py's page event), else the element's
+      var ask = {el:el, rect:null}, r = null;
+      try{ document.dispatchEvent(new CustomEvent('tellr:typing-box', {detail:ask})); }catch(e){}
+      r = ask.rect ? {left:ask.rect.left, top:ask.rect.top, right:ask.rect.right, bottom:ask.rect.bottom,
+                      width:ask.rect.right - ask.rect.left, height:ask.rect.bottom - ask.rect.top} : el.getBoundingClientRect();
+      var w = r.width + 2 * BAND_PX;
+      var boxes = [[r.left - BAND_PX, r.top - BAND_PX, w, BAND_PX], [r.left - BAND_PX, r.bottom, w, BAND_PX],
+                   [r.left - BAND_PX, r.top, BAND_PX, r.height], [r.right, r.top, BAND_PX, r.height]];
+      band.forEach(function(b, i){
+        b.style.left = boxes[i][0] + 'px'; b.style.top = boxes[i][1] + 'px';
+        b.style.width = boxes[i][2] + 'px'; b.style.height = boxes[i][3] + 'px';
+      });
+      bandRaf = requestAnimationFrame(placeBand);
+    }
+    window.addEventListener('focusin', function(){ if(on && typingEl() && !bandRaf) placeBand(); }, true);
+    window.addEventListener('focusout', function(ev){ if(bandOpen && ev.target === bandOpen) hideBand(); }, true);
     function setOn(value){
       if(value){
         if(!asked || !buildsOff()) return;   // a hand layout is for the whole slide, so it waits for builds off
         on = true; shownTopic = state.topic; addLook(); root.classList.add('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); mark();
       } else {
-        cancel(); flushNudge(); setSelection([], false); hideGuides(); setHover(null);
+        cancel(); flushNudge(); setSelection([], false); hideGuides(); setHover(null); hideBand();
         on = false; root.classList.remove('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); unmark();
       }
     }
@@ -3886,6 +3928,12 @@ That next step is a one-day AI transformation workshop to map your highest-value
       setHover(innermost(ev.target));
     }, true);
     window.addEventListener('mouseout', function(ev){ if(on && !ev.relatedTarget) setHover(null); }, true);
+    // A run of words beside an element is text too (text_edit.py's runs, Task 16e): a page event asks it.
+    function runHit(t, ev){
+      var d = {target:t, x:ev.clientX, y:ev.clientY, hit:false};
+      try{ document.dispatchEvent(new CustomEvent('tellr:text-at', {detail:d})); }catch(e){}
+      return d.hit === true;
+    }
     // A press waits to become a drag; what it does is decided on its release (#406's layoutPress and release).
     window.addEventListener('mousedown', function(ev){
       swallow = false;
@@ -3893,18 +3941,26 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(!on || !ev.isTrusted || ev.button !== 0) return;
       flushNudge();
       var t = ev.target, typing = typingEl(), mods = ev.metaKey || ev.ctrlKey || ev.shiftKey;
+      var base = {x:ev.clientX, y:ev.clientY, mods:mods, drag:false, moved:false, done:false};
+      if(t && t.classList && t.classList.contains('tellr-grab-band')){
+        // The grab band of an open element: the typing is saved first, then the press is a press on the element that holds it.
+        var open = typing || bandOpen, holder = open ? innermost(open) : null;
+        if(typing) typing.blur();
+        hideBand();
+        if(holder) press = Object.assign(base, {kind:'select', el:holder, onText:false});
+        return;
+      }
       if(typing && t && typing.contains(t)){
         if(!(ev.metaKey || ev.ctrlKey)) return;   // the caret, a word drag, or Shift's text extend: the browser's
         typing.blur();   // Cmd or Ctrl: the typing is saved first (text_edit.py commits on focusout), then it toggles
       }
-      var base = {x:ev.clientX, y:ev.clientY, mods:mods, drag:false, moved:false, done:false};
       var target = handleTarget();
       if(target && t && handles.indexOf(t) >= 0){
         press = Object.assign(base, {kind:'resize', handle:t.getAttribute('data-handle'), el:target});
         return;
       }
       var el = innermost(t);
-      if(el) press = Object.assign(base, {kind:'select', el:el, onText:!mods && !!(t.closest && t.closest('[data-tellr-text]'))});
+      if(el) press = Object.assign(base, {kind:'select', el:el, onText:!mods && (!!(t.closest && t.closest('[data-tellr-text]')) || runHit(t, ev))});
       else if(background(t)) press = Object.assign(base, {kind:'background'});
     }, true);
     // No text is selected, and nothing is dragged out, while a press is live (the press itself keeps its default, so
@@ -4027,21 +4083,61 @@ That next step is a one-day AI transformation workshop to map your highest-value
   (function(){
     var root = document.documentElement;
     var TEXT_ID = /^([A-Za-z0-9][A-Za-z0-9_-]{0,79})\/(\d{1,3}(?:\.\d{1,3}){0,15})$/, TEXT_MAX = 2000;
-    var NOT_TEXT = '.notes, svg, a, button, .toolbar, .rail, .dots, .hint, .captionbar, .detail-panel, .edit-panel';
+    var NOT_TEXT = '.notes, svg, .toolbar, .rail, .dots, .hint, .captionbar, .detail-panel, .edit-panel';
     var idOf = new Map(), byId = new Map(), own = new Map(), ownRaw = new Map(), topics = new Set();
+    // Task 16e: every built element's id (a leaf's is its typed id), a link's own address, and each run's own words.
+    var elId = new Map(), elById = new Map(), ownHref = new Map(), runOwn = new Map(), runById = new Map();
+    var ADDRESS_MAX = 2000;
     // A person's added elements (box_layout.py): id -> its entry, and, while Edit is on, each typeable element -> {id, rel}.
     var addedMap = {}, addedRef = new Map(), beganEntry = null;
     function plainObj(v){ return !!v && typeof v === 'object' && !Array.isArray(v); }
     function collapse(s){ return String(s).replace(/\s+/g, ' ').trim(); }
     function leaf(el){ return el.children.length === 0; }
+    // An element's runs: each maximal sequence of consecutive text nodes (an element or a comment ends it) whose collapsed
+    // text is not empty, in order. The k-th is typed under <element id>~<k>.
+    function rawOf(nodes){ return nodes.map(function(n){ return n.data; }).join(''); }
+    function runsOf(el){
+      var out = [], cur = null;
+      for(var n = el.firstChild; n; n = n.nextSibling){
+        if(n.nodeType === 3){ if(!cur){ cur = []; out.push(cur); } cur.push(n); }
+        else cur = null;
+      }
+      return out.filter(function(r){ return collapse(rawOf(r)) !== ''; }).slice(0, 1000);
+    }
+    // A run's words put in place: the raw run's leading and trailing whitespace stay, and the run is one text node.
+    function setRun(el, k, text, raw){
+      var r = runsOf(el)[k];
+      if(!r) return false;
+      var was = rawOf(r), lead = /^\s*/.exec(was)[0], trail = /\s*$/.exec(was)[0];
+      r[0].data = raw !== undefined ? raw : lead + text + trail;
+      r.slice(1).forEach(function(n){ n.parentNode.removeChild(n); });
+      return true;
+    }
     function take(node, topic, path){
       for(var i = 0; i < node.children.length; i++){
         var el = node.children[i], p = path === '' ? String(i) : path + '.' + i, id = topic + '/' + p;
         if(!TEXT_ID.test(id)) continue;   // too deep or too wide: no id here, nor below
         if(el.hasAttribute('data-tellr-added')) continue;   // an added element (box_layout.py) has no built id; its typeable parts get a dynamic mark in mark()
+        elId.set(el, id); elById.set(id, el);
+        if(el.localName === 'a' && el.hasAttribute('href')) ownHref.set(id, el.getAttribute('href'));
         if(leaf(el)){ idOf.set(el, id); byId.set(id, el); own.set(id, collapse(el.textContent)); ownRaw.set(id, el.textContent); }
-        else take(el, topic, p);
+        else {
+          runsOf(el).forEach(function(r, k){
+            var rid = id + '~' + k, raw = rawOf(r);
+            runOwn.set(rid, {own:collapse(raw), raw:raw}); runById.set(rid, {el:el, k:k});
+          });
+          take(el, topic, p);
+        }
       }
+    }
+    // A link address a person may set: https: or http: with a host, or mailto:, no whitespace or control character
+    // (the server's _ADDRESS, htmlit_deck.py).
+    function addressOk(h){
+      return typeof h === 'string' && h.length > 0 && h.length <= ADDRESS_MAX && !/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(h)
+        && (/^https?:\/\/[^\s\/?#]+/.test(h) || /^mailto:\S+/.test(h));
+    }
+    function putHref(el, h){
+      el.setAttribute('href', h); el.setAttribute('target', '_blank'); el.setAttribute('rel', 'noopener');
     }
     Array.prototype.forEach.call(document.querySelectorAll('section.slide[data-slide-id]'), function(sec){
       var topic = sec.dataset.slideId;
@@ -4066,13 +4162,22 @@ That next step is a one-day AI transformation workshop to map your highest-value
       Object.keys(found).forEach(function(id){
         var v = found[id], el = byId.get(id);
         if(!v || typeof v !== 'object' || typeof v.old !== 'string' || typeof v.text !== 'string' || !collapse(v.text)) return;
-        if(el && leaf(el) && collapse(el.textContent) === v.old) el.textContent = v.text;
+        if(/@href$/.test(id)){
+          // an address: only on an <a> whose own href equals old, and only one the deck itself would take
+          var a = elById.get(id.slice(0, -5));
+          if(a && a.localName === 'a' && a.getAttribute('href') === v.old && addressOk(v.text)) putHref(a, v.text);
+        } else if(/~\d{1,3}$/.test(id)){
+          var run = runById.get(id);
+          if(run && runsOf(run.el).length > run.k && collapse(rawOf(runsOf(run.el)[run.k])) === v.old) setRun(run.el, run.k, collapse(v.text));
+        } else if(el && leaf(el) && collapse(el.textContent) === v.old) el.textContent = v.text;
       });
     })();
 
     var framed = window.parent !== window && !root.classList.contains('embed');
     if(!framed || !/^https?:$/.test(location.protocol)) return;
     var asked = false, on = false, marked = [], typing = null, began = '', beganRaw = '', swallow = false;
+    // Task 16e: the run being typed (its wrapper is `typing`), the pointed link, and the hover outline of a run's words.
+    var runTyping = null, pointed = null, lastLink = null, pointedTopic = -1, runHover = null;
     function buildsOff(){ return document.body.classList.contains('builds-off'); }
     function post(m){
       if(!asked) return;
@@ -4083,6 +4188,91 @@ That next step is a one-day AI transformation workshop to map your highest-value
         && !el.closest('[data-tellr-deleted], [data-tellr-added]');
     }
     function unmark(){ marked.forEach(function(el){ el.removeAttribute('data-tellr-text'); }); marked = []; addedRef.clear(); }
+    // A run under the pointer: its parent is the target, and the point lies in a client rect of the run's text.
+    function baseOk(el){
+      return !el.closest(NOT_TEXT) && !el.matches('.pnum') && !el.closest('[data-tellr-deleted], [data-tellr-added]');
+    }
+    function nodesHit(nodes, x, y){
+      return nodes.some(function(n){
+        var r = document.createRange(), list;
+        r.selectNodeContents(n);
+        list = r.getClientRects();
+        for(var i = 0; i < list.length; i++){
+          if(x >= list[i].left && x <= list[i].right && y >= list[i].top && y <= list[i].bottom) return true;
+        }
+        return false;
+      });
+    }
+    function runAt(t, x, y){
+      if(!on || !t || t.nodeType !== 1 || leaf(t) || !elId.has(t) || !baseOk(t)) return null;
+      var rs = runsOf(t), id = elId.get(t);
+      for(var k = 0; k < rs.length; k++){
+        if(nodesHit(rs[k], x, y)) return {el:t, k:k, id:id + '~' + k, nodes:rs[k]};
+      }
+      return null;
+    }
+    // What a press or click on `t` types: a marked leaf, else a run's words.
+    function textTarget(t, x, y){
+      if(!on || !t || !t.closest) return null;
+      var el = t.closest('[data-tellr-text]');
+      if(el) return {leaf:el};
+      var run = runAt(t, x, y);
+      return run ? {run:run} : null;
+    }
+    // box_layout.py (a separate patch, so a page event) asks whether a press is on a run's words.
+    document.addEventListener('tellr:text-at', function(ev){
+      var d = ev.detail;
+      if(d && !typing) d.hit = !!runAt(d.target, d.x, d.y);
+    });
+    function hideRunHover(){ if(runHover){ runHover.remove(); runHover = null; } }
+    function showRunHover(run, given, solid){
+      var rect = given || null;
+      if(!given) run.nodes.forEach(function(n){
+        var r = document.createRange(), list;
+        r.selectNodeContents(n);
+        list = r.getClientRects();
+        for(var i = 0; i < list.length; i++){
+          var q = list[i];
+          rect = rect ? {left:Math.min(rect.left, q.left), top:Math.min(rect.top, q.top), right:Math.max(rect.right, q.right),
+                         bottom:Math.max(rect.bottom, q.bottom)} : {left:q.left, top:q.top, right:q.right, bottom:q.bottom};
+        }
+      });
+      if(!rect){ hideRunHover(); return; }
+      if(!runHover){
+        // On <body>, never in the slide: hovering changes no node of the slide.
+        runHover = document.createElement('div');
+        runHover.className = 'tellr-run-hover';
+        runHover.setAttribute('aria-hidden', 'true');
+        runHover.style.cssText = 'position:fixed; z-index:2147482996; pointer-events:none; box-sizing:border-box;'
+          + ' outline:2px dashed var(--accent, #FF3621); outline-offset:3px';
+        document.body.appendChild(runHover);
+      }
+      runHover.style.outlineStyle = solid ? 'solid' : 'dashed';
+      runHover.style.left = rect.left + 'px'; runHover.style.top = rect.top + 'px';
+      runHover.style.width = (rect.right - rect.left) + 'px'; runHover.style.height = (rect.bottom - rect.top) + 'px';
+    }
+    window.addEventListener('mousemove', function(ev){
+      if(typing) return;
+      if(!on || ev.buttons){ hideRunHover(); return; }
+      var t = ev.target, run = t && t.nodeType === 1 && !t.closest('[data-tellr-text]') ? runAt(t, ev.clientX, ev.clientY) : null;
+      if(run) showRunHover(run); else hideRunHover();
+    }, true);
+    window.addEventListener('mouseout', function(ev){ if(!ev.relatedTarget) hideRunHover(); }, true);
+    // The pointed link (Task 16e): the built <a href> whose words a person last plain-clicked.
+    function postLink(){
+      var href = pointed ? pointed.el.getAttribute('href') : null;
+      if(href === lastLink) return;
+      lastLink = href;
+      post({type:'htmlit:link', version:1, href:href});
+    }
+    function setPointed(el){
+      var a = el && el.closest ? el.closest('a[href]') : null;
+      if(a && !(elId.has(a) && ownHref.has(elId.get(a)) && !a.closest('[data-tellr-deleted], [data-tellr-added]'))) a = null;
+      pointed = a ? {el:a, id:elId.get(a)} : null;
+      pointedTopic = state.topic;
+      postLink();
+    }
+    function clearPointed(){ if(pointed){ pointed = null; postLink(); } }
     function atPath(rootEl, path){
       var el = rootEl, steps = path === '' ? [] : path.split('.');
       for(var i = 0; i < steps.length && el; i++) el = el.children[Number(steps[i])] || null;
@@ -4143,13 +4333,81 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(s){ s.removeAllRanges(); s.addRange(r); }
     }
     function begin(el, x, y){
+      hideRunHover();
       typing = el; beganRaw = el.textContent; began = collapse(beganRaw);
       var ref = addedRef.get(el);
       beganEntry = ref && addedMap[ref.id] ? JSON.parse(JSON.stringify(addedMap[ref.id])) : null;
       el.setAttribute('contenteditable', 'plaintext-only');
       try{ el.focus({preventScroll:true}); }catch(e){ el.focus(); }
       caretAt(el, x, y);
+      setPointed(ref ? null : el);
       post({type:'htmlit:typing', version:1, on:true});
+    }
+    // A run is typed in place (Task 16e): its parent is the editable element and its element children are made non-editable
+    // for the while (an attribute taken off again), so no wrapper joins the slide and nothing beside the words moves. The
+    // run is the nodes between the two anchors (the node before it and the node after it); an input that would reach past
+    // them is stopped (beforeinput), so a Backspace at its edge never deletes the icon beside it.
+    function runSpan(u){
+      var kids = u.el.childNodes, p = u.prev ? Array.prototype.indexOf.call(kids, u.prev) : -1,
+          q = u.next ? Array.prototype.indexOf.call(kids, u.next) : kids.length;
+      return {p:p, q:q, nodes:Array.prototype.slice.call(kids, p + 1, q)};
+    }
+    function runBox(u){
+      var rect = null;
+      runSpan(u).nodes.forEach(function(n){
+        if(n.nodeType !== 3) return;
+        var r = document.createRange(), list;
+        r.selectNodeContents(n);
+        list = r.getClientRects();
+        for(var i = 0; i < list.length; i++){
+          var q = list[i];
+          rect = rect ? {left:Math.min(rect.left, q.left), top:Math.min(rect.top, q.top), right:Math.max(rect.right, q.right),
+                         bottom:Math.max(rect.bottom, q.bottom)} : {left:q.left, top:q.top, right:q.right, bottom:q.bottom};
+        }
+      });
+      return rect;
+    }
+    // box_layout.py (a separate patch) rings the box of a run's words, not its whole parent, with its grab band.
+    document.addEventListener('tellr:typing-box', function(ev){
+      var d = ev.detail;
+      if(d && runTyping && d.el === typing) d.rect = runBox(runTyping);
+    });
+    function beginRun(run, x, y){
+      hideRunHover();
+      var el = run.el, raw = rawOf(run.nodes), last = run.nodes[run.nodes.length - 1];
+      runTyping = {id:run.id, el:el, raw:raw, prev:run.nodes[0].previousSibling, next:last.nextSibling,
+                   saved:run.nodes.map(function(n){ return n.cloneNode(false); }), kids:[]};
+      Array.prototype.forEach.call(el.children, function(c){
+        if(!c.hasAttribute('contenteditable')){ c.setAttribute('contenteditable', 'false'); runTyping.kids.push(c); }
+      });
+      typing = el; beganRaw = raw; began = collapse(raw); beganEntry = null;
+      el.setAttribute('contenteditable', 'plaintext-only');
+      try{ el.focus({preventScroll:true}); }catch(e){ el.focus(); }
+      caretAt(el, x, y);
+      setPointed(el);
+      post({type:'htmlit:typing', version:1, on:true});
+      runOutline();
+    }
+    // The open run's words are outlined (solid) on a fixed div on <body>, following them while typing.
+    function runOutline(){
+      if(!runTyping){ hideRunHover(); return; }
+      var rect = runBox(runTyping);
+      if(rect) showRunHover({nodes:[]}, rect, true); else hideRunHover();
+      requestAnimationFrame(function(){ if(runTyping) runOutline(); });
+    }
+    // The run's own nodes go back (the exact originals, or one text node with the new words) and the attributes come off.
+    function endRun(u, words){
+      var span = runSpan(u), at = u.el, ref = u.next;
+      span.nodes.forEach(function(n){ at.removeChild(n); });
+      var nodes;
+      if(words === null) nodes = u.saved;
+      else {
+        var lead = /^\s*/.exec(u.raw)[0], trail = /\s*$/.exec(u.raw)[0];
+        nodes = [document.createTextNode(words === '' ? runOwn.get(u.id).raw : lead + words + trail)];
+      }
+      nodes.forEach(function(n){ at.insertBefore(n, ref); });
+      u.kids.forEach(function(c){ c.removeAttribute('contenteditable'); });
+      at.removeAttribute('contenteditable');
     }
     function finish(el, edit){
       el.removeAttribute('contenteditable');
@@ -4182,6 +4440,19 @@ That next step is a one-day AI transformation workshop to map your highest-value
       var el = typing;
       if(!el) return;
       typing = null;
+      if(runTyping){
+        var u = runTyping, n = collapse(runSpan(u).nodes.map(function(x){ return x.nodeType === 3 ? x.data : ''; }).join('')).slice(0, TEXT_MAX), edit = null;
+        runTyping = null;
+        if(n === began) endRun(u, null);
+        else {
+          endRun(u, n);
+          edit = {type:'htmlit:text-edit', version:1, id:u.id, old:runOwn.get(u.id).own, before:began, text:n};
+        }
+        hideRunHover();
+        finish(el, edit);
+        if(edit) try{ document.dispatchEvent(new CustomEvent('tellr:text-step', {detail:{id:edit.id, old:edit.old, before:edit.before, text:edit.text}})); }catch(x){}
+        return;
+      }
       if(addedRef.has(el)){ commitAdded(el, addedRef.get(el)); return; }
       var id = idOf.get(el), n = collapse(el.textContent).slice(0, TEXT_MAX), edit = null;
       if(n === began) el.textContent = beganRaw;
@@ -4198,6 +4469,14 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(!el) return;
       typing = null;
       beganEntry = null;
+      if(runTyping){
+        var u = runTyping;
+        runTyping = null;
+        endRun(u, null);
+        hideRunHover();
+        finish(el, null);
+        return;
+      }
       el.textContent = beganRaw;
       finish(el, null);
     }
@@ -4207,25 +4486,59 @@ That next step is a one-day AI transformation workshop to map your highest-value
         on = true; addLook(); root.classList.add('tellr-text-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); mark();
       } else {
         commit();
+        clearPointed(); hideRunHover();
         on = false; root.classList.remove('tellr-text-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); unmark();
       }
     }
     function setText(id, text){
       try{ document.dispatchEvent(new CustomEvent('tellr:text-putback', {detail:{id:id}})); }catch(x){}
+      var u = unitOf(id);
+      if(u) u.put(text);
+    }
+    // One typed thing by its id: a leaf's words, a run's words, or a link's address. get() is what it shows now (a leaf's
+    // and a run's words collapsed, an address as it is); put(v) shows v, or html-it's own for ''. Null for anything else.
+    function unitOf(id){
+      if(typeof id !== 'string') return null;
+      if(/@href$/.test(id)){
+        var a = elById.get(id.slice(0, -5)), base = id.slice(0, -5);
+        if(!a || a.localName !== 'a' || !ownHref.has(base)) return null;
+        return {get:function(){ return a.getAttribute('href'); },
+                put:function(v){ var h = v === '' ? ownHref.get(base) : v; if(v === '' || addressOk(v)) putHref(a, h); }};
+      }
+      if(/~\d{1,3}$/.test(id)){
+        var run = runById.get(id);
+        if(!run || typing) return null;
+        return {get:function(){ var r = runsOf(run.el)[run.k]; return r ? collapse(rawOf(r)) : null; },
+                put:function(v){ if(v === '') setRun(run.el, run.k, '', runOwn.get(id).raw); else setRun(run.el, run.k, collapse(v)); }};
+      }
       var el = byId.get(id);
-      if(!el || !leaf(el)) return;
-      el.textContent = text === '' ? ownRaw.get(id) : text;
+      if(!el || !leaf(el)) return null;
+      return {get:function(){ return collapse(el.textContent); }, put:function(v){ el.textContent = v === '' ? ownRaw.get(id) : v; }};
+    }
+    // The host's {cmd:'link', href}: the pointed link's address, posted as one htmlit:text-edit under <link id>@href.
+    function setLink(href){
+      if(!on || !pointed || typeof href !== 'string' || href.length > ADDRESS_MAX) return;
+      if(href !== '' && !addressOk(href)) return;
+      if(typing) commit();
+      var a = pointed.el, base = pointed.id, own = ownHref.get(base), before = a.getAttribute('href');
+      var next = href === '' ? own : href;
+      if(next === before) return;
+      putHref(a, next);
+      var text = next === own ? '' : next;
+      post({type:'htmlit:text-edit', version:1, id:base + '@href', old:own, before:before, text:text});
+      try{ document.dispatchEvent(new CustomEvent('tellr:text-step', {detail:{id:base + '@href', old:own, before:before, text:text}})); }catch(x){}
+      postLink();
     }
     // box_layout.py's undo or redo of a text commit (its step, the page event tellr:text-undo): applied only to the text
     // the step left, then posted here, the block that posts text edits. An undo shows the step's before and posts it
     // ('' when that is html-it's own text); a redo shows the step's text again and posts the original message.
     document.addEventListener('tellr:text-undo', function(ev){
-      var d = ev.detail, el = d && typeof d.id === 'string' ? byId.get(d.id) : null;
-      if(!el || !leaf(el) || typeof d.old !== 'string' || typeof d.before !== 'string' || typeof d.text !== 'string') return;
+      var d = ev.detail, u = d ? unitOf(d.id) : null;
+      if(!u || typeof d.old !== 'string' || typeof d.before !== 'string' || typeof d.text !== 'string') return;
       var shown = d.redo ? (d.before) : (d.text === '' ? d.old : d.text);
-      if(typing || collapse(el.textContent) !== shown) return;
+      if(typing || u.get() !== shown) return;
       var now = d.redo ? (d.text === '' ? '' : d.text) : (d.before === d.old ? '' : d.before);
-      el.textContent = now === '' ? ownRaw.get(d.id) : now;
+      u.put(now);
       d.ok = true;
       post(d.redo ? {type:'htmlit:text-edit', version:1, id:d.id, old:d.old, before:d.before, text:d.text}
                   : {type:'htmlit:text-edit', version:1, id:d.id, old:d.old, before:shown, text:now});
@@ -4238,6 +4551,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
       else if(d.cmd === 'text-edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'edit' && typeof d.value === 'boolean') setOn(d.value);
       else if(d.cmd === 'text' && typeof d.id === 'string' && typeof d.text === 'string' && d.text.length <= TEXT_MAX) setText(d.id, d.text);
+      else if(d.cmd === 'link' && typeof d.href === 'string') setLink(d.href);
     });
     // box_layout.py's added entries, as they change (an Add, a duplicate, a delete, a put-back).
     document.addEventListener('tellr:added-entry', function(ev){
@@ -4252,16 +4566,21 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(!on) return;
       if(!buildsOff()){ setOn(false); return; }
       if(typing && !slides[state.topic].contains(typing)) commit();
+      if(pointed && state.topic !== pointedTopic) clearPointed();
+      if(!typing) hideRunHover();
       mark();
     });
     // A press away from the element being typed in saves it; its click is swallowed unless it starts typing elsewhere.
     window.addEventListener('mousedown', function(ev){
       swallow = false;
-      if(!typing || !ev.isTrusted) return;
+      if(!ev.isTrusted) return;
       var t = ev.target;
-      if(t && typing.contains(t)) return;   // the caret moves
-      swallow = !(on && t && t.closest && t.closest('[data-tellr-text]'));
+      // a press that does not land on the pointed link clears it
+      if(pointed && !(t && pointed.el.contains(t))) clearPointed();
+      if(!typing) return;
+      if(t && typing.contains(t) && !(runTyping && t !== typing)) return;   // the caret moves
       commit();
+      swallow = !textTarget(t, ev.clientX, ev.clientY);
     }, true);
     window.addEventListener('click', function(ev){
       if(!ev.isTrusted) return;
@@ -4271,25 +4590,56 @@ That next step is a one-day AI transformation workshop to map your highest-value
         if(ev.detail > 0){ ev.stopImmediatePropagation(); ev.preventDefault(); return; }
       }
       if(typing){
-        if(t && typing.contains(t)){ ev.stopPropagation(); return; }   // the caret moves; the deck never sees it
+        // the caret moves; the deck never sees it, and a link being typed in is never followed
+        if(t && typing.contains(t) && !(runTyping && t !== typing)){ ev.stopPropagation(); ev.preventDefault(); return; }
         commit();
-        if(!(t && t.closest && t.closest('[data-tellr-text]'))){ ev.stopImmediatePropagation(); ev.preventDefault(); return; }
+        if(!textTarget(t, ev.clientX, ev.clientY)){ ev.stopImmediatePropagation(); ev.preventDefault(); return; }
       }
-      var el = on && t && t.closest ? t.closest('[data-tellr-text]') : null;
-      if(!el) return;
+      var hit = textTarget(t, ev.clientX, ev.clientY);
+      if(!hit) return;
       ev.stopImmediatePropagation(); ev.preventDefault();
-      begin(el, ev.clientX, ev.clientY);
+      if(hit.run) beginRun(hit.run, ev.clientX, ev.clientY); else begin(hit.leaf, ev.clientX, ev.clientY);
     }, true);
     // While typing, every key reaches only the element: Enter saves, Escape puts the text back.
     ['keydown', 'keypress', 'keyup'].forEach(function(kind){
       window.addEventListener(kind, function(ev){
         if(!typing) return;
         ev.stopImmediatePropagation();
+        // a typed space inside a button must not press it (Chrome activates a button on the space's keyup)
+        if(kind === 'keyup' && ev.key === ' ') ev.preventDefault();
         if(kind !== 'keydown' || ev.isComposing) return;
         if(ev.key === 'Enter'){ ev.preventDefault(); commit(); }
         else if(ev.key === 'Escape'){ ev.preventDefault(); revert(); }
       }, true);
     });
+    // An input that would reach past the run being typed in (into the icon beside it) is stopped. Chrome gives no target
+    // ranges for a plaintext-only host, so the selection decides: it must lie in the run, and a delete at the run's edge
+    // that would take the element beside it is refused.
+    window.addEventListener('beforeinput', function(ev){
+      if(!runTyping || ev.target !== typing) return;
+      if(ev.inputType === 'historyUndo' || ev.inputType === 'historyRedo') return;
+      var u = runTyping, kids = u.el.childNodes, p = u.prev ? Array.prototype.indexOf.call(kids, u.prev) : -1,
+          q = u.next ? Array.prototype.indexOf.call(kids, u.next) : kids.length;
+      var ranges = ev.getTargetRanges ? ev.getTargetRanges() : [], sel = window.getSelection();
+      function idx(n){ return Array.prototype.indexOf.call(kids, n); }
+      function ok(node, off){
+        if(node === u.el) return off > p && off <= q;
+        return node.nodeType === 3 && node.parentNode === u.el && idx(node) > p && idx(node) < q;
+      }
+      function atStart(node, off){ return node === u.el ? off <= p + 1 : (node.nodeType === 3 && idx(node) === p + 1 && off === 0); }
+      function atEnd(node, off){ return node === u.el ? off >= q : (node.nodeType === 3 && idx(node) === q - 1 && off === node.data.length); }
+      var bad = false;
+      if(ranges.length) bad = !ranges.every(function(r){ return ok(r.startContainer, r.startOffset) && ok(r.endContainer, r.endOffset); });
+      else if(!sel || !sel.rangeCount || !sel.anchorNode || !sel.focusNode) bad = true;
+      else {
+        bad = !(ok(sel.anchorNode, sel.anchorOffset) && ok(sel.focusNode, sel.focusOffset));
+        if(!bad && sel.isCollapsed && /^delete/.test(ev.inputType)){
+          if(/Backward$/.test(ev.inputType) && atStart(sel.anchorNode, sel.anchorOffset)) bad = true;
+          if(/Forward$/.test(ev.inputType) && atEnd(sel.anchorNode, sel.anchorOffset)) bad = true;
+        }
+      }
+      if(bad) ev.preventDefault();
+    }, true);
     window.addEventListener('paste', function(ev){
       if(!typing || !typing.contains(ev.target)) return;
       ev.preventDefault();
