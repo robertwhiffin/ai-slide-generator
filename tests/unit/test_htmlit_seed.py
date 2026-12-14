@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 from src.core import database as db_mod
 from src.core.database import Base, get_db
 from src.database.models.design_system import DesignSystem
-from src.services import htmlit_deck
+from src.services import htmlit_deck, workspace_settings
 
 BASE = "/api/settings/design-systems"
 
@@ -29,8 +29,13 @@ def _bare_engine():
     return engine
 
 
-def _engine():
+def _engine(*, databricks=True):
+    """A migrated database. ``databricks`` writes the install marker first, as a
+    Databricks deploy's boot does, so the seed makes html-it the default."""
     engine = _bare_engine()
+    if databricks:
+        with engine.begin() as c:
+            workspace_settings.record_databricks_install(c)
     db_mod._run_migrations(engine)
     return engine
 
@@ -124,18 +129,20 @@ def test_seed_runs_once_and_sets_the_default(monkeypatch):
     assert _htmlit(engine) == [row]
 
 
-def test_the_seed_replaces_an_existing_default_once():
+def test_the_seed_never_replaces_an_admin_default_even_on_a_databricks_install():
     engine = _bare_engine()
+    with engine.begin() as c:
+        workspace_settings.record_databricks_install(c)
     _add_ds(engine, name="Old default", is_default=True)
     db_mod._run_migrations(engine)
-    assert _defaults(engine) == ["html-it deck"]
-    # The old default is only un-defaulted, never removed or deactivated.
+    # html-it is seeded, but the admin's active default keeps the org default.
+    assert _defaults(engine) == ["Old default"]
+    [seeded] = _htmlit(engine)
+    assert seeded["is_active"] and not seeded["is_default"]
     [old] = [r for r in _rows(engine) if r["name"] == "Old default"]
     assert old["is_active"]
 
-    # "Once": an admin re-picks the old default, and the next boot leaves it alone.
-    with engine.begin() as c:
-        c.execute(text("update design_system set is_default = (name = 'Old default')"))
+    # "Once": an admin's choice is left alone by the next boot.
     before = _rows(engine)
     db_mod._run_migrations(engine)
     assert _rows(engine) == before
@@ -313,15 +320,16 @@ def test_without_data_migrations_a_hard_delete_reseeds():
     assert _htmlit(engine) == [first]
     assert not inspect(engine).has_table("data_migrations")
 
-    # A HARD delete means the next boot seeds it again, as the default.
+    # A HARD delete means the next boot seeds it again, but the admin's active
+    # default ("Brand") keeps the org default, so the re-seeded row is not the default.
     with engine.begin() as c:
         c.execute(DesignSystem.__table__.delete().where(
             DesignSystem.created_by == htmlit_deck.CREATED_BY))
     _add_ds(engine, name="Brand", is_default=True)
     _seed_directly(engine)
     [row] = _htmlit(engine)
-    assert row["is_default"] and row["is_active"]
-    assert _defaults(engine) == [row["name"]]
+    assert row["is_active"] and not row["is_default"]
+    assert _defaults(engine) == ["Brand"]
     assert not inspect(engine).has_table("data_migrations")
 
 
