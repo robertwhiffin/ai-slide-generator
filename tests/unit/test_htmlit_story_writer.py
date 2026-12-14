@@ -117,6 +117,19 @@ POV = json.loads((FIX / "pov_example.json").read_text())  # 9 topics, no gaps
 DEMO = json.loads((FIX / "demo_example.json").read_text())
 NO_WS = json.loads((FIX / "no_whole_say.json").read_text())  # builds, with whole-slide gaps
 
+
+# Task 17a (contract C1): every story a turn or a Story view save stores carries its effective deck.builds. A story
+# with no field builds as Medium, on big-picture and story.
+MEDIUM = {"level": "medium", "topics": ["big-picture", "story"]}
+
+
+def _medium(story: dict) -> dict:
+    """*story* as it is stored after a turn or a Story view save: with exactly the Medium default deck.builds."""
+    out = copy.deepcopy(story)
+    out.setdefault("deck", {})["builds"] = copy.deepcopy(MEDIUM)
+    return out
+
+
 TURN = "turn-sw"
 REQUEST = "Make a deck about leakage for a water utility"
 ARCH_MSG = "Building your deck."
@@ -617,7 +630,7 @@ def test_write_saves_replies_and_reports_both_phases(writer_env):
     # The node's whole return: no deck_spec, no slide keys, nothing but the save flag.
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == htmlit_deck.with_product_docs(POV)
+    assert stored["version"] == 1 and stored["story"] == _medium(htmlit_deck.with_product_docs(POV))
     assert run.phases == [TurnPhase.WRITING_STORY, TurnPhase.BUILDING_DECK]
     [reply] = run.replies
     assert reply.text == _wrote(POV)  # POV has no gaps, so nothing is listed
@@ -648,7 +661,7 @@ def test_revise_says_revised(writer_env):
     # the saved one adds its products' links on the platform topic.
     assert reply.text == _revised(revised) + "\n" + POV_LINKS_ADDED
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 2 and stored["story"] == htmlit_deck.with_product_docs(revised)
+    assert stored["version"] == 2 and stored["story"] == _medium(htmlit_deck.with_product_docs(revised))
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     assert run.session_slide_rows == 0
 
@@ -666,7 +679,7 @@ def test_a_schema_error_gets_one_retry_with_the_errors(writer_env):
     assert RETRY_LEAD in run.prompts[1]
     for err in htmlit_deck.check_story(broken).errors:
         assert err in run.prompts[1]
-    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(POV)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(htmlit_deck.with_product_docs(POV))
     assert run.replies[0].text == _wrote(POV)
 
 
@@ -677,7 +690,7 @@ def test_gaps_get_one_retry_then_save_and_list(writer_env):
     assert run.model_calls == 2
     for gap in gaps:
         assert gap in run.prompts[1]
-    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(NO_WS)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(htmlit_deck.with_product_docs(NO_WS))
     [reply] = run.replies
     assert reply.text.startswith(_wrote(NO_WS))
     assert "whole-slide" in reply.text
@@ -691,13 +704,13 @@ def test_a_stray_whole_say_key_gets_a_retry(writer_env):
     stray["deck"]["whole_say"]["ghost"] = "x"
     run = writer_env.run(answers=[{"story": stray}, {"story": POV}], intent="build")
     assert run.model_calls == 2 and "ghost" in run.prompts[1]
-    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(POV)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(htmlit_deck.with_product_docs(POV))
 
 
 def test_a_first_story_with_only_gaps_survives_a_broken_retry(writer_env):
     run = writer_env.run(answers=[{"story": NO_WS}, {"story": {"title": "x"}}], intent="build")
     assert run.model_calls == 2
-    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(NO_WS)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(htmlit_deck.with_product_docs(NO_WS))
     assert "whole-slide" in run.replies[0].text
 
 
@@ -770,7 +783,7 @@ def test_change_topic_three_end_to_end(writer_env):
     assert "CHANGES:" in flat and re.search(r'"target_positions":\s*\[\s*2\s*\]', run.prompts[0])
     assert "topics in deck order, counting from 0" in flat
     stored = htmlit_deck.load(run.session_id)["story"]
-    assert stored == htmlit_deck.with_product_docs(changed)
+    assert stored == _medium(htmlit_deck.with_product_docs(changed))
     after = htmlit_deck.topics(stored)
     assert [t.id for t in after] == [t.id for t in before]
     assert after[2].whole_say == "A new whole-slide script for the third topic."
@@ -796,7 +809,7 @@ def test_a_pasted_story_makes_no_model_call_and_a_bad_one_saves_nothing(writer_e
     )
     assert run.model_calls == 0
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == htmlit_deck.with_product_docs(POV, keep_from=POV)
+    assert stored["version"] == 1 and stored["story"] == _medium(htmlit_deck.with_product_docs(POV, keep_from=POV))
     assert run.replies[0].text == _wrote(POV)
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
 
@@ -943,7 +956,7 @@ def test_an_answer_without_a_story_object_gets_the_retry(writer_env, make):
     run = writer_env.run(answers=[make(), {"story": POV}], intent="build")
     assert run.model_calls == 2 and NOT_A_STORY in run.prompts[1]
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == htmlit_deck.with_product_docs(POV)
+    assert stored["version"] == 1 and stored["story"] == _medium(htmlit_deck.with_product_docs(POV))
     assert run.replies[0].text == _wrote(POV)
 
 
@@ -1044,7 +1057,7 @@ def test_a_contributor_turn_revises_the_owners_story_and_is_attributed_to_the_co
     owner_pk = _pk(factory, writer_env.session_id)
     rows = _story_rows(factory)
     assert [(r.session_id, r.version) for r in rows] == [(owner_pk, 2)]
-    assert htmlit_deck.load(writer_env.session_id)["story"] == htmlit_deck.with_product_docs(theirs)
+    assert htmlit_deck.load(writer_env.session_id)["story"] == _medium(htmlit_deck.with_product_docs(theirs))
     # Attributed to the contributor, on the owner's deck, with the contributor's pin.
     [event] = run.mutation_events
     assert (event.actor_session_id, event.root_session_id) == (
@@ -1133,7 +1146,7 @@ def test_an_edit_on_a_stored_story_the_kit_rejects_revises_it(
     assert run.payloads[0]["current_story"] == POV
     assert run.payloads[0]["changes"] == changes
     stored = htmlit_deck.load(run.session_id)
-    assert stored["story"] == htmlit_deck.with_product_docs(DEMO) and stored["version"] == 2
+    assert stored["story"] == _medium(htmlit_deck.with_product_docs(DEMO)) and stored["version"] == 2
     # The architect's own say sits earlier on this session; this turn's reply is the writer's.
     [reply] = [r for r in run.replies if r.request_id == run.request_id]
     # Task 13: the stored story does not build, so the old deck counts as empty and every topic is new.
@@ -1308,7 +1321,7 @@ def test_all_three_entry_points_reach_the_story_writer(entry_point_runner, entry
     assert result.model_calls == 1
     assert result.session_slide_rows == 0
     stored = htmlit_deck.load(result.session_id)
-    assert stored["version"] == 1 and stored["story"] == htmlit_deck.with_product_docs(POV)
+    assert stored["version"] == 1 and stored["story"] == _medium(htmlit_deck.with_product_docs(POV))
     said = [m for m in result.messages if m.role == "assistant"]
     assert [m.content for m in said] == [ARCH_MSG, _wrote(POV)]
     if result.request_id is not None:  # the polling transports: every row is tagged
@@ -1360,7 +1373,7 @@ def test_a_turn_keeps_a_stored_second_person_edit_over_the_model_s(writer_env, m
     assert run.model_calls == 1
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     stored = htmlit_deck.load(run.session_id)
-    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    expected = _medium(htmlit_deck.with_product_docs(copy.deepcopy(revised)))
     expected["deck"]["text"] = _MY_TEXT
     expected["deck"]["lines"] = _MY_LINES
     assert stored["version"] == 2 and stored["story"] == expected
@@ -1373,7 +1386,7 @@ def test_a_turn_puts_back_a_stored_second_person_edit_the_model_left_out(writer_
     run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
     assert run.model_calls == 1
     stored = htmlit_deck.load(run.session_id)
-    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    expected = _medium(htmlit_deck.with_product_docs(copy.deepcopy(revised)))
     expected["deck"]["text"] = _MY_TEXT
     assert stored["story"] == expected
 
@@ -1386,7 +1399,7 @@ def test_a_turn_drops_a_second_person_edit_the_model_wrote_itself(writer_env, mo
     run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
     assert run.model_calls == 1
     stored = htmlit_deck.load(run.session_id)
-    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    expected = _medium(htmlit_deck.with_product_docs(copy.deepcopy(revised)))
     del expected["deck"]["text"]
     assert stored["story"] == expected
 
@@ -1401,7 +1414,7 @@ def test_a_pasted_story_keeps_its_own_second_person_edit_when_none_is_stored(wri
         deck_spec=None,
     )
     assert run.model_calls == 0
-    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(pasted, keep_from=pasted)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(htmlit_deck.with_product_docs(pasted, keep_from=pasted))
 
 
 def test_a_model_story_with_no_deck_keeps_the_stored_lines(writer_env):
@@ -1418,7 +1431,7 @@ def test_a_model_story_with_no_deck_keeps_the_stored_lines(writer_env):
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     stored = htmlit_deck.load(run.session_id)
     expected = htmlit_deck.with_product_docs(copy.deepcopy(no_deck))
-    expected["deck"] = {"lines": _MY_LINES}
+    expected["deck"] = {"builds": copy.deepcopy(MEDIUM), "lines": _MY_LINES}  # Task 17a (C1): the effective builds
     assert stored["version"] == 2 and stored["story"] == expected
 
 
@@ -1619,7 +1632,7 @@ def test_a_pasted_story_s_links_are_set_by_name_and_its_own_links_on_unlisted_na
         "https://docs.databricks.com/aws/en/admin/account-settings/audit-logs",
         own,
     ]
-    assert saved == htmlit_deck.with_product_docs(pasted, keep_from=pasted)
+    assert saved == _medium(htmlit_deck.with_product_docs(pasted, keep_from=pasted))
     # The unlisted name keeps the paste's own link, so it is no docs gap: the reply has no block.
     [reply] = run.replies
     assert reply.text == _wrote(pasted)
@@ -1658,7 +1671,7 @@ def test_an_azure_deck_keeps_its_docs_cloud_across_a_revise(writer_env):
     assert saved["deck"]["docs_cloud"] == "azure"
     assert [p["docs"] for p in saved["products"]] == [
         htmlit_deck.docs_page(p["name"], "azure") for p in saved["products"]]
-    assert saved == htmlit_deck.with_product_docs(dict(answer, deck=dict(answer["deck"], docs_cloud="azure")))
+    assert saved == _medium(htmlit_deck.with_product_docs(dict(answer, deck=dict(answer["deck"], docs_cloud="azure"))))
 
 
 def test_an_answer_that_names_the_aws_docs_switches_back(writer_env):
