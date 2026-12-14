@@ -6,7 +6,7 @@ fix ships one file. This patch is the head half: it adds a variable that holds t
 swap that runs before the deck boots. When the file is opened at ``#presenter&htmlit=<token>`` (and not as an
 ``?embed=1`` preview), the swap replaces this document with the presenter page, so the presenter view runs from the
 same file. The previews inside the presenter frame this same file:// URL with ``?embed=1`` and no hash, which Chrome
-lets them load, so they never swap. The ported idea is Fred Hutch GMR's single-file presenter.
+lets them load, so they never swap. The ported idea is an upstream deck's single-file presenter.
 
 The variable holds a placeholder in the deck Tellr serves. Tellr's own deck never swaps, because the placeholder has
 underscores and fails the base64 check. ``htmlit_deck.single_file_html`` fills it with the real presenter, for the

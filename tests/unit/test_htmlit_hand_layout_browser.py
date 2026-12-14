@@ -138,7 +138,7 @@ CHART_DOT_ID = "big-picture/1.0.1.0.3.1"
 STAGE_ID = "big-picture/1"
 
 # The intro: "The goal" card holds three rows; a row is the nested element Morgan could not move (the brief's "The
-# model" row in GMR's "The goal" card). Its first row has no background and no border, so Task 9's box rule never took
+# model" row in an upstream deck's "The goal" card). Its first row has no background and no border, so Task 9's box rule never took
 # it; the second and third carry a hairline top border.
 INTRO = 'section[data-slide-id="intro"]'
 GOAL_STEP = INTRO + ' [data-build-id="goal"]'

@@ -1,7 +1,7 @@
 # ruff: noqa: F811 — fixtures are imported, then requested by name.
 """Task 17b (phase 1): a Builds level select in the deck bar, the server side.
 
-Contract: ``.superpowers/sdd/2026-12-09-htmlit-robert-feedback/task-17b-constraints.md`` S1-S5 (the brief is
+Contract: ``task-17b-constraints.md`` S1-S5 (the brief is
 ``TASK-17-builds-medium.md``, section "Task 17b"). Phase 1 builds nothing of Task 17a: ``deck.builds`` is only read
 here, never built.
 

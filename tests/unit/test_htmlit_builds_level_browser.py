@@ -1,6 +1,6 @@
 """Task 17b (phase 2) in a real browser: the Builds select's level is the level the live deck steps at.
 
-Contract: ``.superpowers/sdd/2026-12-09-htmlit-robert-feedback/task-17b-constraints.md`` S9 and S12 "Browser". One
+Contract: ``task-17b-constraints.md`` S9 and S12 "Browser". One
 check: on a Medium deck a topic Medium shows whole has no build step when it is stepped with builds on; once the person
 sets ``builds_level`` "on" (``with_builds_level``, then the deck served again), the same topic steps its builds.
 

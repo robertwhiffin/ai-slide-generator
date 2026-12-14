@@ -1,8 +1,8 @@
 # ruff: noqa: F811 — the story writer's fixtures are imported, then requested by name.
 """Task 15: html-it's story warnings and hard prose-lint findings join the story writer's one retry.
 
-Brief: ``tellr-loop/2026-12-09-htmlit-robert-feedback/TASK-15-story-warnings-retry.md``. Contract W1-W7:
-``.superpowers/sdd/2026-12-09-htmlit-robert-feedback/task-15-constraints.md``.
+Brief: ``TASK-15-story-warnings-retry.md``. Contract W1-W7:
+``task-15-constraints.md``.
 
 * A first answer with hard findings (a hard lint result in the built deck or runbook, or one of html-it's
   ``story_warnings``) gets the existing single retry, the model-facing lines of ``htmlit_deck.warnings`` fed back

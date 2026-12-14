@@ -1,7 +1,7 @@
 """Tellr's local patch to the vendored html-it 0.5.3 deck builder: builds Medium, On and Off, set in the story.
 
 Why: html-it's builder gives builds to seven of a POV deck's nine topics, and the story has no field that says which
-topics should build. Andrew Hombach's rule ("do fewer of them and only where super impactful") needs one: the story's
+topics should build. A reviewer's rule ("do fewer of them and only where super impactful") needs one: the story's
 ``deck.builds`` is ``{"level": "medium" | "on" | "off", "topics": [<topic id>, ...]}``.
 
 This patch adds, after html-it's ``build``, a module-level ``builds_choice(value, ids, built)`` (the one set of code

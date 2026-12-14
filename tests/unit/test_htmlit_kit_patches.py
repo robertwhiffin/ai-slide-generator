@@ -264,7 +264,7 @@ def test_single_file_presenter_writes_the_placeholder_once_and_swaps_only_its_ow
     # PLAN-CORRECTIONS 2: the placeholder literal appears exactly once across both patches, comments included
     assert new.count("__TELLR_PRESENTER_B64__") == 1
     assert "var TELLR_PRESENTER_B64 = '__TELLR_PRESENTER_B64__';" in new
-    assert "__PRESENTER_B64__" not in new, "GMR's placeholder text is not copied"
+    assert "__PRESENTER_B64__" not in new, "the upstream placeholder text is not copied"
     for guard in ("#presenter&htmlit=", "embed", "DOMParser", "atob(", "TextDecoder"):
         assert guard in new, guard
     # the swap sits in the head, before the deck boots

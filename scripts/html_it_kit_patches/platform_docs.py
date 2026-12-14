@@ -20,7 +20,7 @@ the unlinked names. The patch itself refuses (exit 1, no change) when html-it's 
 ``LAYER_SHORT`` names have changed, and when html-it's builder already has its own ``NAME_DOCS``.
 
 Delete this patch, and its call in scripts/sync_html_it_kit.sh, once a synced html-it release links each quiet name
-itself (the same change upstream in Bunch0fAtoms/HTML-IT).
+itself (the same change upstream in the html-it repository).
 
 Usage: python3 -I platform_docs.py <kit dir>   (idempotent; exits 1 when html-it's passage changed)
 """
