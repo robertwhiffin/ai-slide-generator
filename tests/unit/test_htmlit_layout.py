@@ -396,7 +396,9 @@ def test_the_lines_text_and_layout_blocks_sit_in_head_in_that_order():
     layout_found = {CARD: {"width": "300px"}}
     plain = htmlit_deck.render(DEMO, "deck.html")
     built = htmlit_deck.render(_with(DEMO, lines=lines_found, text=text_found, layout=layout_found), "deck.html")
-    blocks = (f'<script type="application/json" id="tellr-lines">{_escaped(lines_found)}</script>'
+    # Task 17b S10: the title topic is whole at every level, so its one line is both its settled and whole line.
+    lines_block = {"title/settled": "Mine.", "title/whole": "Mine."}
+    blocks = (f'<script type="application/json" id="tellr-lines">{_escaped(lines_block)}</script>'
               f'<script type="application/json" id="tellr-text">{_escaped(text_found)}</script>'
               + OPENING + _escaped(layout_found) + "</script>")
     at = plain.index("</head>")
