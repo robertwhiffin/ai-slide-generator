@@ -1,7 +1,7 @@
 /**
  * Task 15 rework: reopening an html-it deck (a reload, its `/sessions/<id>/edit` link, the deck list).
  *
- * The defect (tellr_conversation/proto_run_default/LOCAL_TEST_FINDINGS.md): an html-it deck's deck row has no
+ * The defect (a local findings note): an html-it deck's deck row has no
  * deck_json and no slide rows, so the slides read's `slide_deck` has NO `slides` key. On a reopen
  * `switchSession` dropped the read's `htmlit` block, AppLayout put the slides-less deck in state with
  * `htmlit == null`, and `slideDeck.slides.length` (AppLayout.tsx `deckHasSlides`, then SlideViewer) threw

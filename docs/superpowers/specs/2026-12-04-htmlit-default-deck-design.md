@@ -763,7 +763,7 @@ The prototype's design, with tighter resource limits.
   any framer, for a reason. The presenter frames the deck in its "On screen now" and "Up next"
   previews, and the presenter is itself sandboxed, so its origin is opaque. An opaque origin never
   matches `'self'`, and CSP cannot name it, so any `frame-ancestors` rule would blank the previews.
-  The trade-off, as in Enrich: any page can frame a deck the user can already open. The framed deck is
+  The trade-off, as in another host app: any page can frame a deck the user can already open. The framed deck is
   still an opaque origin with no access to Tellr, and it has no action that changes anything, so
   framing it gains a page nothing.
 - **`postMessage`.**
@@ -778,7 +778,7 @@ The prototype's design, with tighter resource limits.
 
 ## The vendored kit
 
-- html-it 0.5.3, from Morgan's installed release `/Users/morgan.williams/.claude/plugins/marketplaces/html-it`
+- html-it 0.5.3, from Morgan's installed release `~/.claude/plugins/marketplaces/html-it`
   (`plugin.json` 0.5.3, commit `32c31cf`), vendored with the prototype's `scripts/sync_html_it_kit.sh`.
   - The script copies the twelve files the builders and story writer read, and rewrites
     `src/vendor/html_it/PROVENANCE.md` with the version, the commit, and a SHA-256 hash per file.
@@ -809,7 +809,7 @@ commits ahead of its base `b11fde3`.
 | `HtmlitDeckFrame.tsx`, the `AppLayout.tsx` switch, the `api.ts` helpers | Kept. The frame gains its name and the Present bridge. |
 | `scripts/sync_html_it_kit.sh`, `src/vendor/html_it/` | Kept, re-vendored at 0.5.3. |
 | `tests/unit/test_htmlit_deck.py` | Kept and extended. |
-| `frontend/vite.proto.config.ts` (prototype worktree), `/Users/morgan.williams/Vibe/tellr_conversation/proto_run_050/proto_app.py` (run folder) | Not ported; both were only for launching the prototype. |
+| `frontend/vite.proto.config.ts` (prototype worktree), `<local-notes>/proto_run_050/proto_app.py` (run folder) | Not ported; both were only for launching the prototype. |
 
 ## Hazards the builder must close
 
@@ -905,7 +905,7 @@ Each rule lives in its own section. This is the checklist:
   - no large language model (LLM) judge yet; add one when someone tunes the prompt.
 
   No step here renders in a browser. If one is added, it runs through
-  `/Users/morgan.williams/Vibe/tellr_conversation/eval_scripts/run_eval_shared_browser.py`.
+  `<local-notes>/eval_scripts/run_eval_shared_browser.py`.
 - **Full local run before pushing.** Run the whole unit suite, the frontend unit suite, `tsc -b`, and
   `vite build`. #395 once went red on main because its checks never ran.
 

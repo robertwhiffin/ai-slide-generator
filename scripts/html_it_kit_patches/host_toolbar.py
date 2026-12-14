@@ -6,8 +6,7 @@ API already reports the toolbar's state ({type:'htmlit:host-state'}) and runs {c
 nothing else. This patch adds the rest: theme, notes, present, fit, and the Print menu's two items, pdf and slides
 (the .pptx). Each command presses the deck's own button, so html-it's own code does the work and the state report
 follows as it already does. A command {cmd:'toolbar', value:false} hides the deck's own toolbar, so a page whose bar
-runs these commands shows one bar, not two. Ported from Enrich's and Solution Builder's host_toolbar.py (Enrich
-3ba7bc9), cut down to what 0.5.3 lacks: Builds off, the state report and the presenter link are upstream in 0.5.3.
+runs these commands shows one bar, not two. Ported from two other host apps' host_toolbar.py, cut down to what 0.5.3 lacks: Builds off, the state report and the presenter link are upstream in 0.5.3.
 
 A person's own Read aloud lines and notes (Morgan, 2026-12-07): Tellr saves each in the story at deck.lines, keyed
 <slide id>/<n> (the data-say of build n, 0-based as html-it's sayFor counts), <slide id>/settled (data-settled-say),

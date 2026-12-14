@@ -5,7 +5,7 @@ A session whose design system is an html-it deck kind (see
 document, built on every read by html-it's own builder (vendored unchanged in
 ``src/vendor/html_it``) from the story stored here. Tellr stores the story,
 not the built HTML, so a newer html-it kit rebuilds every deck in its own
-current template, exactly as Enrich does with its point of view (POV) decks.
+current template, as another host app does with its point of view (POV) decks.
 
 One row per deck owner session, keyed like ``session_slide_decks``. Save
 points carry the story inside the save point's ``deck_json`` under

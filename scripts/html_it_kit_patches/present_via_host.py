@@ -13,7 +13,7 @@ A click from script (event.isTrusted false), such as the host's own {cmd:'presen
 the deck as before, so the two can never loop. A deck no host has asked, or a deck in its own tab, is unchanged. The
 message goes only to the deck's parent on the deck's own web origin, like html-it's state report.
 
-Ported from Enrich's present_via_host.py (2026-12-03), which keyed on Enrich's edit handshake; here the key is 0.5.3's
+Ported from another host app's present_via_host.py (2026-12-03), which keyed on that host's edit handshake; here the key is 0.5.3's
 own host handshake. Delete this patch, and its call in scripts/sync_html_it_kit.sh, once a synced html-it release
 carries it (html-it next-release tally item 52, which overlaps item 32).
 

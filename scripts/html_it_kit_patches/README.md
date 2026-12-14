@@ -16,8 +16,7 @@ is built on (`template-reading-doc.html`) and the deck builder (`build_demo_deck
 - the kit Tellr ships carries no internal material and no real figures (an illustrative positioning pack, neutral notes and examples).
 
 Morgan approved the first four patches in the table (the toolbar, Present, the linked pill and line editing) for
-the html-it default-deck pull request (2026-12-07). They are ported from Enrich's patches of the same names (Enrich
-commit `3ba7bc9` and `scripts/html_it_kit_patches/` on its `deck-direct-edit` worktree), cut down to what 0.5.3 does
+the html-it default-deck pull request (2026-12-07). They are ported from another host app's patches of the same names, cut down to what 0.5.3 does
 not already carry. The other eight were written for Robert's review of html-it decks in Tellr (2026-12-09). The next
 two came from Morgan's own testing (2026-12-11). The last, `scrub_internal.py`, keeps internal material out of
 Tellr's public wheel (2026-12-14).

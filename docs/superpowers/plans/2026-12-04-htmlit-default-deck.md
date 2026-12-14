@@ -45,14 +45,14 @@ TypeScript, Vitest, Vite; Playwright attached over the Chrome DevTools Protocol 
 full before any task. Its line anchors were checked by three review rounds on `origin/main` `f642f592`;
 the corrections pre-pass re-checks them against this branch.
 
-**Prototype to port from:** `/Users/morgan.williams/Vibe/repo-wt/htmlit-faithful` (branch
+**Prototype to port from:** `~/Vibe/repo-wt/htmlit-faithful` (branch
 `proto/htmlit-faithful`, never pushed). Copy its code as the starting point where a task says so, then
 change it as the task says. Never merge or rebase it in.
 
 ## Global Constraints
 
 - Python env: a per-worktree uv `.venv`. Run `uv sync --extra dev` once in
-  `/Users/morgan.williams/Vibe/repo-wt/htmlit-default`, then run every command through `uv run`. Never
+  `~/Vibe/repo-wt/htmlit-default`, then run every command through `uv run`. Never
   `pip install`. A new dependency goes in `pyproject.toml` and `uv lock`, and also in
   `packages/databricks-tellr-app/pyproject.toml` (the file the Apps build resolves). `jsonschema` must be
   in both; check before adding.
@@ -60,8 +60,8 @@ change it as the task says. Never merge or rebase it in.
   and `cd frontend && npm ci && npm run test:unit && npm run typecheck`. Record every failing test and
   its *cause* in the ledger. A task may not add a failure; a baseline failure is not a task's to fix.
 - The vendored kit is html-it **0.5.3**, commit **`32c31cf`**, from
-  `/Users/morgan.williams/.claude/plugins/marketplaces/html-it` only. Never from the field copy
-  (`fe-html-it@fe-vibe`, 0.4.1) or from `/Users/morgan.williams/Vibe/code/html-it`. Never edit a vendored
+  `~/.claude/plugins/marketplaces/html-it` only. Never from the field copy
+  (`fe-html-it@fe-vibe`, 0.4.1) or from `~/Vibe/code/html-it`. Never edit a vendored
   file by hand.
 - The built-in row is identified by `created_by = "system:htmlit"` and nothing else. Its manifest is
   exactly `{"name": <name>, "x-tellr-deck-kind": "htmlit"}`.
@@ -236,10 +236,10 @@ run may overlap; they never share a file.
 - [ ] **Step 1: Vendor the kit**
 
 ```bash
-cd /Users/morgan.williams/Vibe/repo-wt/htmlit-default
-cp /Users/morgan.williams/Vibe/repo-wt/htmlit-faithful/scripts/sync_html_it_kit.sh scripts/
-git -C /Users/morgan.williams/.claude/plugins/marketplaces/html-it rev-parse --short HEAD   # expect 32c31cf
-bash scripts/sync_html_it_kit.sh /Users/morgan.williams/.claude/plugins/marketplaces/html-it
+cd ~/Vibe/repo-wt/htmlit-default
+cp ~/Vibe/repo-wt/htmlit-faithful/scripts/sync_html_it_kit.sh scripts/
+git -C ~/.claude/plugins/marketplaces/html-it rev-parse --short HEAD   # expect 32c31cf
+bash scripts/sync_html_it_kit.sh ~/.claude/plugins/marketplaces/html-it
 grep -n "| Version |\|| Commit |" src/vendor/html_it/PROVENANCE.md     # expect 0.5.3 and 32c31cf
 ls src/vendor/html_it src/vendor/html_it/examples/*
 ```
@@ -262,7 +262,7 @@ demo = json.loads((kit / "demo-package/demo_story.json").read_text())
 pov = json.loads((kit / "pov-package/pov_story.json").read_text())
 (out / "demo_example.json").write_text(json.dumps(demo, indent=1))
 (out / "pov_example.json").write_text(json.dumps(pov, indent=1))
-proto = json.loads(pathlib.Path("/Users/morgan.williams/Vibe/repo-wt/htmlit-faithful/src/vendor/html_it/examples/demo-package/demo_story.json").read_text())
+proto = json.loads(pathlib.Path("~/Vibe/repo-wt/htmlit-faithful/src/vendor/html_it/examples/demo-package/demo_story.json").read_text())
 (out / "prototype_tested.json").write_text(json.dumps(proto, indent=1))
 no_ws = copy.deepcopy(pov); no_ws.get("deck", {}).pop("whole_say", None)
 (out / "no_whole_say.json").write_text(json.dumps(no_ws, indent=1))
@@ -272,7 +272,7 @@ EOF
 - [ ] **Step 3: Write the failing tests**
 
 `tests/unit/test_htmlit_deck.py`. Start from the prototype's file
-(`/Users/morgan.williams/Vibe/repo-wt/htmlit-faithful/tests/unit/test_htmlit_deck.py`): keep its kit,
+(`~/Vibe/repo-wt/htmlit-faithful/tests/unit/test_htmlit_deck.py`): keep its kit,
 build, story-in-message and POV tests; drop its policy and `session_is_htmlit` tests (Tasks 3 and 11 own
 those); change `check_story(...) == []` to `check_story(...).ok`. Then add:
 
@@ -3517,7 +3517,7 @@ Co-authored-by: Isaac <no-reply@databricks.com>"
 
 **Browser rule.** The tests never launch a browser on a developer machine. The whole module skips unless
 `SHARED_BROWSER_CDP` or `CI` is set. With `SHARED_BROWSER_CDP` (Task 18 sets it to `http://127.0.0.1:9555` after
-`/Users/morgan.williams/Vibe/bin/vibe-browser.sh start`) they attach with `connect_over_cdp`, open one new context,
+`~/Vibe/bin/vibe-browser.sh start`) they attach with `connect_over_cdp`, open one new context,
 and close only that context. With `CI` they launch headless Chromium, as the existing export tests do in CI. So the
 chained build writes and commits this task with every test skipped, and Task 18 runs them for real.
 
@@ -3788,13 +3788,13 @@ Expected: PASS (`npm run build` is `tsc -b && vite build`).
 
 - [ ] **Step 3: The browser checks**
 
-Run: `/Users/morgan.williams/Vibe/bin/vibe-browser.sh start && SHARED_BROWSER_CDP=http://127.0.0.1:9555 uv run --no-sync pytest tests/unit/test_htmlit_browser.py -q`
+Run: `~/Vibe/bin/vibe-browser.sh start && SHARED_BROWSER_CDP=http://127.0.0.1:9555 uv run --no-sync pytest tests/unit/test_htmlit_browser.py -q`
 Expected: PASS.
 
 - [ ] **Step 4: The story-writer eval through the shared-browser wrapper**
 
 Run, from the worktree root:
-`uv run --no-sync python /Users/morgan.williams/Vibe/tellr_conversation/eval_scripts/run_eval_shared_browser.py story_writer --profile tellr-dev`
+`uv run --no-sync python <local-notes>/eval_scripts/run_eval_shared_browser.py story_writer --profile tellr-dev`
 Expected: two JSON lines, each with `"builds": true` and `"gaps": 0`, and exit status 0. Record each
 `size_bytes` and every `unsourced_figures` entry in the ledger for Morgan to read; a non-empty list is not a
 failure. If the profile is not signed in, stop this step and record it as waiting on Morgan:
