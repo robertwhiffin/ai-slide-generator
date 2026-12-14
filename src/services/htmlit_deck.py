@@ -1011,6 +1011,12 @@ TEXT_MAX = 2000
 TEXT_BLOCK_ID = "tellr-text"
 # A topic id, then the element's child-index path from its section.
 _TEXT_ID = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,79})/(\d{1,3}(?:\.\d{1,3}){0,15})$")
+# Task 16e: the ids a person's typed text goes under. A leaf is ``<topic>/<path>`` (``_TEXT_ID`` itself, which the layout
+# ids use too, so it stays as it is). A run of words beside an element is ``<topic>/<path>~<k>`` (``k`` 0 to 999) and a
+# link's address is ``<topic>/<path>@href``.
+_TYPED_ID = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,79})/(\d{1,3}(?:\.\d{1,3}){0,15})(?:~(\d{1,3})|(@href))?$")
+# A link address a person may set: https: or http: with a host, or mailto:, with no whitespace or control character.
+_ADDRESS = re.compile(r"^(?:https?://[^\s/?#]+\S*|mailto:\S+)$")
 
 
 def texts(story: Any) -> Dict[str, Dict[str, str]]:
@@ -1036,11 +1042,14 @@ def with_text(story: dict, text_id: Any, old: Any, text: Any) -> dict:
     one deletes the map), so the slide shows html-it's own text again; an existing entry keeps its stored ``old``.
     Raises ValueError for an id of the wrong shape or a topic the deck lacks, a non-string, a value over
     ``TEXT_MAX``, or a text with a line break or control character."""
-    match = _TEXT_ID.fullmatch(text_id) if isinstance(text_id, str) else None
+    match = _TYPED_ID.fullmatch(text_id) if isinstance(text_id, str) else None
     if match is None:
         raise ValueError("That is not text of this deck.")
     if not isinstance(old, str) or not isinstance(text, str):
         raise ValueError("Slide text is plain text.")
+    if match.group(4) and text != "" and (len(text) > TEXT_MAX or _ADDRESS.fullmatch(text) is None
+                                           or any(unicodedata.category(c) == "Cc" for c in text)):
+        raise ValueError("Use an address that starts with https://, http:// or mailto:.")
     if len(old) > TEXT_MAX or len(text) > TEXT_MAX:
         raise ValueError(f"Slide text is at most {TEXT_MAX} characters.")
     if any(unicodedata.category(c) == "Cc" or c in "\u2028\u2029" for c in text):
