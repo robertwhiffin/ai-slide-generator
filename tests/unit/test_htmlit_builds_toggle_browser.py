@@ -67,6 +67,9 @@ pytestmark = [
 ]
 
 STORY = json.loads((pathlib.Path(__file__).parent / "fixtures/htmlit_stories/demo_example.json").read_text())
+# Task 17a: this file is about the Builds toggle over html-it's own builds, so its deck is pinned to builds level On
+# (Medium, the default, shows most topics whole; test_htmlit_builds_medium_browser.py presents that).
+STORY["deck"]["builds"] = {"level": "on"}
 NO_BUILDS = json.loads(json.dumps(STORY))   # a distinct object: the server serves it with every build step removed
 FRAME_NAME = "htmlit-deck"
 FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
