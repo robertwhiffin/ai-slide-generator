@@ -8,7 +8,7 @@ Pass --deck as an absolute path for a runbook you will use yourself (it prints t
 deck's file name when the deck sits beside the runbook, or as a path from the current folder (deck/pov_deck.html);
 a path with folders is rewritten relative to the runbook's folder, so the link opens in the browser.
 
-The runbook is fully data-driven, so a tool without an agent (for example Solution Builder at the end
+The runbook is fully data-driven, so a tool without an agent (for example a demo builder at the end
 of a build) can emit it. The deck is authored per demo from the template and the positioning patterns.
 """
 import argparse
@@ -67,8 +67,8 @@ KEEP_STRAIGHT = [
     "<b>Name components, not umbrellas.</b> Agent Bricks components differ in status. Name the specific "
     "component and check the <a href=\"https://docs.databricks.com/aws/en/generative-ai/agent-bricks/\" "
     "target=\"_blank\" rel=\"noopener\">Agent Bricks docs</a> before the call.",
-    "<b>Keep value at stake off the screen.</b> The industry insert sizes it for an illustrative firm. "
-    "Resize it with the buyer's revenue before you say it.",
+    "<b>Keep estimates of value off the screen.</b> Size any estimate only with the buyer's own "
+    "published figures, and say it rather than show it.",
 ]
 
 
@@ -120,7 +120,7 @@ def deck_href(deck_path, out_path):
         return dp.as_posix()
     if not dp.exists():
         # Given from another working folder, the path points nowhere. A deck by that name beside the runbook is the
-        # one meant (an SB agent once ran this from inside the kit folder with a project-relative path).
+        # one meant (an agent once ran this from inside the kit folder with a project-relative path).
         return dp.name
     return pathlib.Path(os.path.relpath(dp.resolve(), pathlib.Path(out_path).resolve().parent)).as_posix()
 

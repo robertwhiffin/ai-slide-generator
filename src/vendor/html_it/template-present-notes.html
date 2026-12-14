@@ -190,7 +190,7 @@ body.stale-deck .now-pv .pvbox iframe{pointer-events:none}
   // commands back. The two previews load the same deck with ?embed=1 and are told which state to show.
   // The window that opened us is the deck, or a host page that frames the deck. A host opens us with ?deck=<frame name>,
   // the name the deck reported to it, and we reach the deck's frame through it. Only the exact name 'htmlit-deck' is
-  // followed (the name Solution Builder gives its frame), and only when it is a direct child frame of the host and our
+  // followed (the name a host page gives its frame), and only when it is a direct child frame of the host and our
   // link token is present. Any other name, prefixed variants included, is ignored.
   var host = window.opener;
   var opener = host;

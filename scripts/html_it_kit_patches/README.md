@@ -1,6 +1,6 @@
 # Local patches to the vendored html-it kit
 
-Tellr vendors html-it 0.5.3 in `src/vendor/html_it/`. These four patches change two of its files so that Tellr's deck
+Tellr vendors html-it 0.5.3 in `src/vendor/html_it/`. The first four patches change two of its files so that Tellr's deck
 header runs the deck's toolbar, the presenter's "deck: linked" pill takes you back to Tellr, and a person's own Read
 aloud lines and notes show in the deck and can be edited from Tellr and from the presenter. Morgan
 approved them for the html-it default-deck pull request (2026-12-07). They are ported from Enrich's patches of the
@@ -21,6 +21,7 @@ python3 -I scripts/html_it_kit_patches/<patch>.py src/vendor/html_it
 | `present_via_host.py` | `examples/demo-package/DEMO_DECK.html` | Once the host has asked for the deck's state, a real click on the deck's own Present posts `{type:'htmlit:present'}` to the host, which opens the presenter itself. Both Present buttons then give the presenter Tellr's window as its opener. |
 | `presenter_link.py` | `template-present-notes.html` | For a framed deck, "deck: linked" posts `{type:'htmlit:host-back'}` to the host page, then opens `''` in the window named `htmlit-deck-<token>`. Tellr names its window that way before it opens the presenter, so Tellr's tab comes forward and shows the presented deck. 0.5.3 called only `focus()`, which Chrome ignores from a pop-up. |
 | `presenter_line_edit.py` | `template-present-notes.html` | Opened by Tellr with `home=`, the presenter asks its opener `htmlit:line-edit-ask` on the `home=` page's origin; on Tellr's `htmlit:line-edit-ok` (only for someone who can edit) it shows an Edit control on Read aloud and on the background notes. Save posts `{type:'htmlit:line-edit', id, text}` to its opener on the `home=` page's origin, and takes Tellr's `htmlit:line-saved` answer only from that window and origin. |
+| `scrub_internal.py` | `positioning_data.json`, `build_demo_deck.py`, `build_demo_runbook.py`, `prose_lint.py`, `DEMO_PACKAGE.md`, both worked examples, `DEMO_DECK.html` and both templates | Keeps internal material and real figures out of Tellr's public wheel. html-it 0.5.3's own positioning pack (checked by its SHA-256) becomes an illustrative example pack: the same layers, 4 C's, verticals, key performance indicators (KPIs) and one decision each, with no source addresses, dates, fiscal-year version or value-at-stake figures, and a note saying it is an example, not Databricks positioning. The builders' default notes, the story guide and the examples lose the fiscal-year framing, the figures and the internal tool, process, document and path names. `tests/unit/test_htmlit_kit_no_internal.py` scans every shipped kit file. |
 
 Why the toolbar patch: html-it's own toolbar fades out 4 seconds after load and comes back only on hover, so people
 miss it.
@@ -32,10 +33,10 @@ checks the source of every message: the deck's frame for the state and `htmlit:p
 opened for `htmlit:host-back`.
 
 Order: `host_toolbar.py`, then `present_via_host.py` (both patch the deck's host block, on separate lines), then
-`presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages).
+`presenter_link.py`, then `presenter_line_edit.py` (both patch the presenter, on separate passages), then `scrub_internal.py`, whose passages in the deck and the presenter do not overlap the others'.
 
 Delete a patch and its line in `scripts/sync_html_it_kit.sh` once a synced html-it release carries the change.
 `host_toolbar.py` is html-it next-release tally item 53. `present_via_host.py` and `presenter_link.py` are item 52. The line editing in `host_toolbar.py` and `presenter_line_edit.py` comes out once html-it ships per-line ids and an override map (the notes-editing review's H1, H2 and H5).
-When all three are gone, delete this folder. Tests: `tests/unit/test_htmlit_kit_patches.py`,
+`scrub_internal.py` stays as long as html-it ships the internal pack and references. When all of them are gone, delete this folder. Tests: `tests/unit/test_htmlit_kit_patches.py`,
 `tests/unit/test_htmlit_host_toolbar_browser.py`, `tests/unit/test_htmlit_lines_kit.py` and
 `tests/unit/test_htmlit_lines_browser.py`.

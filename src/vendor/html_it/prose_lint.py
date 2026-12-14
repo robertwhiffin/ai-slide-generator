@@ -26,8 +26,8 @@ def lint_text(text, path=""):
         findings.append({"rule": "em-dash", "match": "—", "severity": "hard"})
     if "–" in text:
         findings.append({"rule": "en-dash", "match": "–", "severity": "hard"})
-    # " + " used for "and". Official Databricks names that contain " + " are exempt (see
-    # DATABRICKS_POSITIONING.md), so a deck can use the platform and event names as written.
+    # " + " used for "and". Official Databricks names that contain " + " are exempt,
+    # so a deck can use the platform and event names as written.
     plus_scan = re.sub(r"Data \+ AI\s+(Platform|Summit|company)", " ", text)
     if re.search(r"\S\s\+\s\S", plus_scan):
         findings.append({"rule": "plus-for-and", "match": "+", "severity": "hard"})
@@ -43,7 +43,7 @@ def lint_text(text, path=""):
     # first-use unexpanded acronym: 2+ caps not followed by " (Expansion)"
     # Also accepts "Full Name (ACRONYM)" where the acronym is itself inside parens.
     seen = set()
-    # Letters may run into digits ("FY27", "HL7"), which a plain \b[A-Z]+\b match misses.
+    # Letters may run into digits ("ICD10", "HL7"), which a plain \b[A-Z]+\b match misses.
     # A plural ("KPIs") counts as the acronym itself, so it must be expanded on first use too.
     for m in re.finditer(r"\b([A-Z]{2,}\d*)s?\b", text):
         ac = m.group(1)

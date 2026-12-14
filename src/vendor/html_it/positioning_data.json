@@ -1,15 +1,7 @@
 {
-  "generated_from": "DATABRICKS_POSITIONING.md",
-  "positioning_version": "FY27",
-  "narrative": "An open data and AI platform (illustrative example)",
-  "last_verified": "2026-09-30",
-  "review_by": "2026-12-31",
-  "sources": [
-    "https://docs.google.com/presentation/d/REDACTED-DOC-ID/edit",
-    "https://docs.google.com/presentation/d/REDACTED-DOC-ID/edit",
-    "https://docs.google.com/document/d/REDACTED-DOC-ID/edit",
-    "https://docs.google.com/document/d/REDACTED-DOC-ID/edit"
-  ],
+  "note": "Illustrative example pack, not Databricks positioning. It shows the shape the html-it builders read: the platform layers and the needs each one answers, and for each vertical a few example key performance indicators (KPIs) and one decision. It carries no value figures, sources, or dates. Replace it with your own pack before you rely on it.",
+  "positioning_version": "example",
+  "narrative": "An open data and artificial intelligence (AI) platform (illustrative example)",
   "four_cs": [
     "Context",
     "Control",
@@ -81,7 +73,6 @@
   "verticals": [
     {
       "vertical": "Retail",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Loyalty penetration",
         "average transaction value",
@@ -92,7 +83,6 @@
     },
     {
       "vertical": "Consumer packaged goods (CPG)",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Household penetration",
         "gross productivity savings",
@@ -103,7 +93,6 @@
     },
     {
       "vertical": "Travel and hospitality",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Revenue per available room (RevPAR) or load factor",
         "gross productivity savings",
@@ -114,7 +103,6 @@
     },
     {
       "vertical": "Manufacturing",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Overall equipment effectiveness (OEE) and uptime",
         "working capital",
@@ -125,7 +113,6 @@
     },
     {
       "vertical": "Energy and utilities",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Reliability and customer satisfaction (CSAT)",
         "capital ROI",
@@ -136,7 +123,6 @@
     },
     {
       "vertical": "Transportation and logistics",
-      "value_at_stake": "Not sized on the slide",
       "kpis": [
         "Revenue per shipment",
         "cost per package or mile",
@@ -147,7 +133,6 @@
     },
     {
       "vertical": "Construction",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Project margin",
         "on-time delivery",
@@ -158,21 +143,16 @@
     },
     {
       "vertical": "Telecommunications",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Churn",
         "average revenue per user (ARPU) and CSAT",
         "service revenue",
-        "earnings before interest",
-        "taxes",
-        "depreciation",
-        "and amortization (EBITDA) margin"
+        "earnings before interest, taxes, depreciation, and amortization (EBITDA) margin"
       ],
       "one_decision": "Which network issue to address first, by site, service, and subscriber impact, to prevent outages and churn?"
     },
     {
       "vertical": "Media, advertising, and entertainment",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Engagement and retention",
         "ARPU",
@@ -183,7 +163,6 @@
     },
     {
       "vertical": "Banking",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Retention and CSAT",
         "deeper relationships",
@@ -194,7 +173,6 @@
     },
     {
       "vertical": "Capital markets",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Client coverage",
         "alpha per desk",
@@ -205,7 +183,6 @@
     },
     {
       "vertical": "Insurance",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Retention and CSAT",
         "premium per policy",
@@ -216,7 +193,6 @@
     },
     {
       "vertical": "Public sector",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Citizen satisfaction",
         "case throughput",
@@ -227,7 +203,6 @@
     },
     {
       "vertical": "Health plan",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Star Ratings and Consumer Assessment of Healthcare Providers and Systems (CAHPS)",
         "per member per month (PMPM) net margin",
@@ -238,7 +213,6 @@
     },
     {
       "vertical": "Health system (provider)",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Physician burnout",
         "quality and experience",
@@ -249,7 +223,6 @@
     },
     {
       "vertical": "Biopharma",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Time and cost to market",
         "manufacturing margin",
@@ -260,7 +233,6 @@
     },
     {
       "vertical": "Medical technology (MedTech)",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Time and cost to market",
         "manufacturing margin",
@@ -271,7 +243,6 @@
     },
     {
       "vertical": "Digital native",
-      "value_at_stake": "[figure removed]",
       "kpis": [
         "Retention and net promoter score (NPS)",
         "customer acquisition cost (CAC) efficiency",
@@ -280,6 +251,5 @@
       ],
       "one_decision": "Where to intervene next, across product usage, data pipelines, and customer value, to grow without scaling cost?"
     }
-  ],
-  "note": "Illustrative example note."
+  ]
 }

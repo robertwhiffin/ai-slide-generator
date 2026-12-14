@@ -3,8 +3,7 @@
 **Goal.** Give the solutions architect (SA) who runs a Databricks demo two files: a present deck and a
 runbook. The deck frames the demo in the buyer's industry. The runbook is for the SA's own screen. Both are
 built from one structured file, `demo_story.json`. Any tool that already knows the demo can write
-that file, and html-it turns it into the pair. Solution Builder (SB) is the first intended
-producer. A tool that knows an account but runs no demo sets POV mode instead and gets a point of view (POV)
+that file, and html-it turns it into the pair. A tool that knows an account but runs no demo sets POV mode instead and gets a point of view (POV)
 deck and a talk track (section 4).
 
 Two scripts build the pair, so the agent writes only the story. `build_demo_deck.py` builds the deck and its
@@ -15,15 +14,14 @@ python3 build_demo_deck.py demo_story.json pov_deck.html
 python3 build_demo_runbook.py demo_story.json sa_runbook.html --deck pov_deck.html
 ```
 
-Never copy the example deck and edit it, and never run find-and-replace over a built deck. A first Solution
-Builder run did that: it broke the deck's styles and left most of the example's text in place. Change the story
-and build again.
+Never copy the example deck and edit it, and never run find-and-replace over a built deck. That breaks the
+deck's styles and leaves most of the example's text in place. Change the story and build again.
 
 The pair follows the house deck-plus-runbook pattern. The deck carries the story on the shared
 screen. The runbook carries the click path, the spoken lines, the live links, and the discovery
 questions.
 
-The worked example is `examples/demo-package/`, built from SB's healthcare readmissions reference
+The worked example is `examples/demo-package/`, a fictional healthcare readmissions
 demo. The two scripts made its deck and runbook from its `demo_story.json`, so read that story, not the deck, as
 the model for your own.
 
@@ -36,7 +34,7 @@ holds HyperText Markup Language (HTML).
 |---|---|---|
 | `mode` | Optional. `"demo"` (the default) or `"pov"` for a point of view with no live demo (section 4). | The topic list and the runbook's shape. |
 | `title`, `audience` | Demo name. Buyer role and industry, for example "Health system leaders." | The title topic, the deck eyebrow, and the intro. Runbook header. |
-| `vertical` | One vertical name, spelled exactly as in `positioning_data.json`, for example "Health system (provider)". Optional in POV mode. | Selects the vertical's one decision and its insert framing. |
+| `vertical` | One vertical name, spelled exactly as in `positioning_data.json`, for example "Health system (provider)". Optional in POV mode. | Selects the vertical's one decision and its framing. |
 | `decision` | The recurring business question this demo answers. Adapt the vertical's `one_decision` to the demo. | The "one decision, four reasons" topic. |
 | `story` | `company`, `protagonist`, `challenge`, `journey` (a short list), `resolution`, `impact`. | The story topic and the runbook's call arc. |
 | `key_numbers` | A list of `{label, value}`. Mark `illustrative: true` when the numbers are synthetic demo data. Optional `source`: where the figure comes from, for example "Annual report 2025, p.12". | Story topic and notes. Always labeled as demo data when illustrative. |
@@ -52,7 +50,7 @@ holds HyperText Markup Language (HTML).
 
 Keep the story first and the platform second. The buyer should see their own world, the details, and the
 demo before they see product layers. "The pack" below means
-[`DATABRICKS_POSITIONING.md`](DATABRICKS_POSITIONING.md), which also defines the 4 C's: Context,
+`positioning_data.json`, an illustrative example pack with the layers, the verticals, and the 4 C's: Context,
 Control, Cost, and Choice.
 
 `build_demo_deck.py` builds every topic below from the story. It reuses the worked example's styles, engine,
@@ -66,13 +64,13 @@ storyline: write the `deck` block from the demo's script, in its own words, with
 | 2 | `intro` | The template intro: goal, path, decision. | `title`, `next_step` |
 | 3 | `story` | The details as the demo tells them, left to right with arrows between: the cause, the people, the plan, and the outcome, one card per build, each a big figure and one short line. Without cards: challenge, journey, resolution, then the key numbers as evidence cards. | `deck.story.cards`, else `deck.headline`, `story`, `key_numbers` |
 | 4 | `live-demo` | The acts, one build each: the surface on screen, one proof line, the key number (shown once, so it is dropped when the proof line already states it), and a link to the resource when it has an address. Minutes stay in the runbook, never on screen, and one "demo data" label sits in the eyebrow. A `data-cue` tells the presenter what to open. With more than five acts, each card shows only the act, its name, its surface (the link), and the key number, and the proof line moves into the spoken script, so the topic reads on a projector. | `acts`, `resources` |
-| 5 | `one-decision` | One decision, four reasons (inspect), with the 4 C's in the same topic. The decision sits at the top; each C is a build, and after settle each C opens its claims and where the demo showed it. A card's claim comes from `deck.four_cs` when the story gives one. The deck says "each one shown in the demo" only when all four needs have demo evidence, and otherwise says how many the demo shows. | `decision`, `vertical`, `products`, pack sections 4 and 5 |
+| 5 | `one-decision` | One decision, four reasons (inspect), with the 4 C's in the same topic. The decision sits at the top; each C is a build, and after settle each C opens its claims and where the demo showed it. A card's claim comes from `deck.four_cs` when the story gives one. The deck says "each one shown in the demo" only when all four needs have demo evidence, and otherwise says how many the demo shows. | `decision`, `vertical`, `products`, the pack |
 | 6 | `platform` | The platform stack, bottom up. Layers this demo uses are lit and name its products; the rest stay quiet. | `products[].layer` |
-| 7 | `phases` | Three phases as a simulate. The buyer picks a phase and sees the vertical's use cases for it. | `vertical`, pack sections 3 and 5 |
+| 7 | `phases` | Three phases as a simulate. The buyer picks a phase and sees the vertical's use cases for it. | `vertical`, the pack |
 | 8 | `close` | Decision, owner, next step. | `next_step` |
 | 9 | `end` | The template end topic: the lockup alone and centered, and the copyright line. | Fixed |
 
-The order follows Grow Your Accounts (GYA): the big picture first, then the details, then the live demo, and
+The order works outside in: the big picture first, then the details, then the live demo, and
 only then how it works. The decision and the 4 C's share one topic, because both walk Context, Control, Cost,
 and Choice, so the deck stays at ten topics.
 
@@ -108,14 +106,14 @@ the readmission example's `big-picture`:
 ## 4. POV mode: a point of view with no live demo
 
 **A point of view (POV) deck frames one use case for one account, from the account's own published
-documents, with no live demo.** Set `"mode": "pov"` in the story. Enrich is the first producer. The same two
+documents, with no live demo.** Set `"mode": "pov"` in the story. The same two
 scripts build the pair. The worked example is `examples/pov-package/`, built from `pov_story.json`. Its utility
 is fictional and its figures are marked illustrative, so it can ship as an example.
 
 - **`acts` is optional.** The deck has nine topics: the ten above without `live-demo`. The intro's path cards
   jump to the story, how it works, and where to start.
 - **`vertical` is optional.** Leave it out when no vertical in `positioning_data.json` fits the account. The
-  deck then borrows no industry's decision or value at stake.
+  deck then borrows no industry's decision.
 - **Give each key number a `source`,** for example "Annual report 2025, p.12". The story topic's evidence
   cards show it under the figure (up to five figures, when the story sets no `deck.story.cards`), and the
   runbook lists every one. Set `illustrative: true` only for a figure that is not the account's own.
@@ -129,12 +127,11 @@ is fictional and its figures are marked illustrative, so it can ship as an examp
 
 - **Demo numbers are demo data.** When `key_numbers` are illustrative, say so on screen once, for
   example in the story topic's eyebrow. Never present them as the buyer's numbers.
-- **Positioning comes from the pack.** Use current names from `DATABRICKS_POSITIONING.md`. Soften
-  any claim the demo's own script makes that the pack's guardrails flag. The script is a source,
+- **Positioning comes from the pack.** Use the pack's current product names. Soften
+  any claim the demo's own script makes that the current product docs do not support. The script is a source,
   not an approved claim list.
-- **Value at stake stays in the notes.** The vertical's estimate is for an illustrative firm.
-  Resize it with the buyer's revenue before saying it, and never put the illustrative figure on a
-  slide.
+- **Estimates of value stay off the slides.** The pack carries no value figures. Size any estimate
+  only with the buyer's own published figures, and say it in the notes, never on a slide.
 - **Acronyms are spelled out at first use.** Both builders write the full term first and the acronym in
   parentheses, for example "Unity Catalog (UC)", for common acronyms and any listed in `deck.glossary`. A
   paired acronym such as AI/BI is one term. Inside a name's own parentheses the full term is written alone,
@@ -144,8 +141,8 @@ is fictional and its figures are marked illustrative, so it can ship as an examp
   number range, so none reaches the deck, the spoken lines, or the runbook.
 - **Case is kept.** When a builder starts a sentence with a story string, it never lowers an acronym or a
   product name ("SAR", "ML", "Genie", "Unity Catalog", "AI/BI").
-- **Run the positioning critic.** A demo package is client-facing and positions Databricks, so the
-  html-it positioning critic (Step 4c of the html-it workflow) always runs.
+- **Check every product claim.** A demo package is client-facing and positions Databricks, so check
+  each product claim against the current product docs before the call.
 
 **Acronyms.** The builders spell out each acronym and short name at its first visible use, in three separate readings: the slides, the speaker notes, and the spoken script (`data-say` and captions). The browser tab title has its own first use. Mixed-case short names such as "PdM" and "FinCEN" are expanded when they are in `deck.glossary`.
 

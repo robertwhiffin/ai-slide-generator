@@ -17,9 +17,9 @@
     "impact": "The team spends each repair where it saves the most water, on the way to its 2030 target."
   },
   "key_numbers": [
-    {"label": "Leakage reduction target by 2030", "value": "20%", "illustrative": true, "source": "Annual report 2025, p.12"},
-    {"label": "Homes with smart meters", "value": "1.1 million", "illustrative": true, "source": "Annual report 2025, p.8"},
-    {"label": "Water lost to leakage each day", "value": "180 megalitres", "illustrative": true, "source": "Annual report 2025, p.40"}
+    {"label": "Leakage reduction target by 2030", "value": "20%", "illustrative": true, "source": "Fictional annual report 2025, p.12"},
+    {"label": "Homes with smart meters", "value": "1.1 million", "illustrative": true, "source": "Fictional annual report 2025, p.8"},
+    {"label": "Water lost to leakage each day", "value": "180 megalitres", "illustrative": true, "source": "Fictional annual report 2025, p.40"}
   ],
   "products": [
     {"name": "Lakeflow pipelines", "layer": "Agentic data", "c": "Cost", "shows": "Meter and sensor data lands once and refreshes only what changed."},
@@ -33,7 +33,7 @@
     "Who owns the leakage target day to day?"
   ],
   "next_step": "A one-day workshop to map the first leakage use case to your own data and teams.",
-  "sources": ["Annual report 2025 (illustrative)"],
+  "sources": ["A fictional annual report 2025 (illustrative)"],
   "deck": {
     "title_lead": "Leakage:",
     "title_accent": "from network data to the next repair",
