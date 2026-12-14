@@ -1176,6 +1176,7 @@ def _htmlit_block(session_id: str) -> Optional[dict]:
             "kit_version": htmlit_deck.kit_version(),
             "topics": _htmlit_topics(story),
             "look": _htmlit_look(story),
+            "builds_level": htmlit_deck.effective_builds_level(story),
         }
     except Exception:  # the kit version or a misshapen stored story
         logger.warning(

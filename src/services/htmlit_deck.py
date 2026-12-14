@@ -1158,7 +1158,7 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
 
 # Keys under the story's ``deck`` object that hold a person's own edits. A model turn never writes, drops or
 # changes them, and the Story view never shows or writes them.
-PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout", "look", "added", "deleted")
+PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout", "look", "added", "deleted", "builds_level")
 
 # The most JSON a saved story edit may carry (bytes).
 STORY_EDIT_MAX_BYTES = 262144
@@ -1963,6 +1963,84 @@ def save_look(session_id: str, design_system_id: Optional[int], *, expected_vers
             object_id=None,
         )
         return {"design_system_id": look_id(story), "version": version}
+
+
+# ---------------------------------------------------------------------------
+# A person's builds level: how many slides reveal one part at a time
+# ---------------------------------------------------------------------------
+BUILDS_SELECT_LEVELS: tuple = ("medium", "on", "off")
+
+
+def person_builds_level(story: Any) -> Optional[str]:
+    """The level in ``deck.builds_level`` when it is medium, on or off, else None (absent or misshapen)."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    value = deck.get("builds_level") if isinstance(deck, dict) else None
+    if isinstance(value, str) and value in BUILDS_SELECT_LEVELS:
+        return value
+    return None
+
+
+def effective_builds_level(story: Any) -> str:
+    """What the deck builds at and the select shows: the person's level, else the story's own ``deck.builds.level``
+    when valid, else medium."""
+    person = person_builds_level(story)
+    if person is not None:
+        return person
+    deck = story.get("deck") if isinstance(story, dict) else None
+    builds = deck.get("builds") if isinstance(deck, dict) else None
+    level = builds.get("level") if isinstance(builds, dict) else None
+    if isinstance(level, str) and level in BUILDS_SELECT_LEVELS:
+        return level
+    return "medium"
+
+
+def with_builds_level(story: dict, level: str) -> dict:
+    """A copy of *story* with ``deck.builds_level`` set. Reads no database and never changes ``deck.builds``."""
+    if not isinstance(level, str) or level not in BUILDS_SELECT_LEVELS:
+        raise ValueError("The builds level must be medium, on or off.")
+    out = copy.deepcopy(story)
+    deck = out.get("deck")
+    if not isinstance(deck, dict):
+        deck = out["deck"] = {}
+    deck["builds_level"] = level
+    return out
+
+
+def save_builds_level(session_id: str, level: str, *, expected_version: Optional[int]) -> dict:
+    """Save the person's builds level, outside any turn, with no model call and no save point.
+
+    Mirrors :func:`save_look`: a stale ``expected_version`` is ``VersionConflictError`` and
+    ``HtmlitStoryNotBuiltError`` means no html-it story."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        story = with_builds_level(json.loads(row.story_json), level)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError("The deck could not be built with that builds level.")
+        version = _write(db, owner.id, story)
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=owner.slide_deck,
+            actor=MutationActor(session.session_id, session.graph_release_id),
+            operation="write_deck_level",
+            object_type="deck",
+            object_id=None,
+        )
+        return {"builds_level": level, "version": version}
 
 
 # ---------------------------------------------------------------------------
