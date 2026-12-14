@@ -6,10 +6,45 @@ from typing import Final
 
 from sqlalchemy.orm import Session
 
+from sqlalchemy import delete, insert, inspect, select
+
 from src.database.models.workspace_setting import WorkspaceSetting
 
 #: Add the Genie One tool to every new deck. Off until an admin turns it on.
 GENIE_ONE_DEFAULT_KEY: Final = "genie_one_default"
+
+#: Written by a Databricks deploy (``init_database(seed_databricks_defaults=True)``). It
+#: is the only thing that lets the built-in html-it design system become the org default.
+#: Absent on customer installs, which therefore never get html-it as the default.
+DATABRICKS_INSTALL_KEY: Final = "databricks_install"
+
+
+def _settings_table(schema: str | None):
+    table = WorkspaceSetting.__table__
+    if schema and table.schema is None:
+        table.schema = schema
+    return table
+
+
+def databricks_install(conn, schema: str | None = None) -> bool:
+    """Is the Databricks-install marker set? Reads on a Core connection, so the migrations
+    can ask before any ORM session exists. A missing table reads as not set."""
+    if not inspect(conn).has_table(WorkspaceSetting.__tablename__, schema=schema):
+        return False
+    table = _settings_table(schema)
+    value = conn.execute(
+        select(table.c.value).where(table.c.key == DATABRICKS_INSTALL_KEY)
+    ).scalar()
+    return value is True
+
+
+def record_databricks_install(conn, schema: str | None = None) -> None:
+    """Set the Databricks-install marker, replacing any earlier row. Core connection,
+    in the caller's transaction."""
+    table = _settings_table(schema)
+    conn.execute(delete(table).where(table.c.key == DATABRICKS_INSTALL_KEY))
+    conn.execute(insert(table).values(
+        key=DATABRICKS_INSTALL_KEY, value=True, updated_by="deploy"))
 
 
 def genie_one_default(db: Session) -> bool:

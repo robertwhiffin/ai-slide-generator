@@ -405,11 +405,16 @@ def get_db_session() -> Generator[Session, None, None]:
         db.close()
 
 
-def init_db():
+def init_db(databricks_install: bool = False):
     """Create all tables in the database.
 
     For Lakebase deployments, ensures the schema is set correctly before
     creating tables. The schema is read from LAKEBASE_SCHEMA env var.
+
+    ``databricks_install`` is the deploy's Databricks flag. True writes the
+    Databricks-install marker before the migrations run, so the built-in html-it
+    design system seeds as the org default (see ``_seed_htmlit_design_system``).
+    False writes nothing and never clears a marker already set.
     """
     # Import all models to ensure they're registered with Base.metadata
     # This is necessary for create_all() to create all tables
@@ -435,6 +440,14 @@ def init_db():
                 table.schema = schema
     
     Base.metadata.create_all(bind=engine)
+
+    # The marker is written after create_all (the table may not exist on a fresh
+    # database until now) and before the migrations, which seed on it.
+    if databricks_install:
+        from src.services import workspace_settings
+
+        with engine.begin() as conn:
+            workspace_settings.record_databricks_install(conn, schema)
 
     # Run migrations for columns that create_all() won't add to existing tables
     _run_migrations(engine, schema)
@@ -597,6 +610,9 @@ def _run_migrations(engine, schema: str | None = None):
 
         # --- the built-in html-it design system: seeded once as the org default.
         # --- AFTER the partial name index, so a tombstoned name does not clash. ---
+        # --- the Databricks-install marker, back-filled for installs made before it ---
+        # BEFORE the seed below, which reads the marker.
+        _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlite)
         _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite)
 
         # --- row-per-slide schema: session_slides table + deck_spec columns ---
@@ -2163,13 +2179,65 @@ def _migrate_design_system_partial_name_index(
             )
 
 
-def _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite) -> None:
-    """Seed the built-in html-it design system and make it the org default, once.
+_DATABRICKS_INSTALL_BACKFILL = "databricks_install_marker_backfill_v1"
+_DATABRICKS_BRAND_STYLE = "Databricks Brand"
 
-    This REPLACES the install's current default design system, once. An admin can make
-    another design system the default again, or clear the default; the seed never runs
-    again after it has run (data_migrations), and never while any row it made exists,
-    active or soft-deleted. With no data_migrations table (a hand-built schema;
+
+def _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlite) -> None:
+    """Set the Databricks-install marker on an install made before the marker existed.
+
+    The "Databricks Brand" slide style is seeded only with the Databricks defaults, so
+    its row marks an internal install. Runs once (data_migrations), so an admin who later
+    clears the marker is not overridden. Any failure rolls back only this step and is
+    logged; startup carries on.
+    """
+    from sqlalchemy import inspect, text
+
+    outer = None
+    try:
+        outer = conn.begin_nested()
+        insp = inspect(conn)
+        applied = _data_migration_applied(
+            conn, insp, schema, _qual, _DATABRICKS_INSTALL_BACKFILL
+        )
+        if applied:
+            outer.commit()
+            return
+        from src.services import workspace_settings
+
+        if (
+            insp.has_table("workspace_settings", schema=schema)
+            and not workspace_settings.databricks_install(conn, schema)
+            and insp.has_table("slide_style_library", schema=schema)
+            and conn.execute(
+                text(f"SELECT 1 FROM {_qual('slide_style_library')} WHERE name = :n"),
+                {"n": _DATABRICKS_BRAND_STYLE},
+            ).first()
+        ):
+            workspace_settings.record_databricks_install(conn, schema)
+            logger.info("Migration: set the Databricks-install marker from the Databricks Brand style")
+        if applied is False:
+            _record_data_migration(conn, _qual, _DATABRICKS_INSTALL_BACKFILL)
+        outer.commit()
+    except Exception:
+        try:
+            if outer is not None and outer.is_active:
+                outer.rollback()
+        except Exception:
+            logger.debug("Databricks-install back-fill: savepoint rollback failed", exc_info=True)
+        logger.exception("Databricks-install marker back-fill failed; startup continues")
+
+
+def _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite) -> None:
+    """Seed the built-in html-it design system, once, and make it the org default only
+    on a Databricks install.
+
+    The row is always seeded, but it becomes the default only when the Databricks-install
+    marker is set (``workspace_settings.databricks_install``) AND no other design system is
+    an active default. An install without the marker keeps its current default, or has
+    none, and never has one replaced. The seed never runs again after it has run
+    (data_migrations), and never while any row it made exists, active or soft-deleted.
+    With no data_migrations table (a hand-built schema;
     create_all always makes it), a HARD delete of the row means the next boot seeds it
     again. Any failure rolls back only this seed and is logged; startup carries on.
 
@@ -2226,12 +2294,29 @@ def _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite) -> Non
                 attempt.rollback()  # the live-name index: try the next name
                 logger.debug("html-it design system name %r is taken", name, exc_info=True)
                 continue
-            conn.execute(table.update().where(table.c.id != new_id).values(is_default=False))
-            conn.execute(table.update().where(table.c.id == new_id).values(is_default=True))
+            from sqlalchemy import select
+
+            from src.services import workspace_settings
+
+            active_default = conn.execute(
+                select(table.c.id).where(
+                    table.c.is_default == True,  # noqa: E712
+                    table.c.is_active == True,  # noqa: E712
+                    table.c.id != new_id,
+                )
+            ).first()
+            make_default = (
+                workspace_settings.databricks_install(conn, schema) and active_default is None
+            )
+            if make_default:
+                conn.execute(table.update().where(table.c.id != new_id).values(is_default=False))
+                conn.execute(table.update().where(table.c.id == new_id).values(is_default=True))
             if applied is False:
                 _record_data_migration(conn, _qual, h.SEED_MIGRATION)
             outer.commit()
-            logger.info("Migration: seeded the built-in html-it design system as the default")
+            logger.info(
+                "Migration: seeded the built-in html-it design system (default: %s)", make_default
+            )
             return
         outer.rollback()
         logger.warning(

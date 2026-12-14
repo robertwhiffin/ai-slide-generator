@@ -943,6 +943,9 @@ export const AgentConfigBar: React.FC<AgentConfigBarProps> = ({
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}
               </select>
+              <p className="mt-1 text-xs text-gray-500" data-testid="deck-prompt-note">
+                Not used on Agent decks yet. html-it decks ignore it.
+              </p>
             </div>
           </div>
 

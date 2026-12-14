@@ -342,3 +342,13 @@ describe('nothing is disabled where a deck kind is not fixed', () => {
     expectNothingDisabled();
   });
 });
+
+// ── the Deck Prompt note (stopgap S5) ─────────────────────────────────────────
+
+describe('the Deck Prompt note', () => {
+  it('says the prompt is not used on Agent decks yet, and that html-it decks ignore it', async () => {
+    await mount();
+    expect(screen.getByTestId('deck-prompt-note').textContent)
+      .toBe('Not used on Agent decks yet. html-it decks ignore it.');
+  });
+});
