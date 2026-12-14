@@ -482,7 +482,7 @@ def test_with_deleted_refuses_and_deleted_drops_a_bad_entry(bad_id, entry):
 
 
 def test_person_edit_keys_gain_added_and_deleted():
-    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look", "added", "deleted")
+    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look", "added", "deleted", "builds_level")  # Task 17b
     assert type(htmlit_deck.PERSON_EDIT_KEYS) is tuple
 
 
