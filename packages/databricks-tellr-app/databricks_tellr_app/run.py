@@ -54,7 +54,8 @@ def init_database(seed_databricks_defaults: bool = False) -> None:
 
     try:
         from src.core.database import init_db
-        init_db()
+        # The flag writes the Databricks-install marker before the seed reads it.
+        init_db(databricks_install=seed_databricks_defaults)
         logger.info("Database tables initialized successfully")
     except Exception as e:
         tb = traceback.format_exc()
