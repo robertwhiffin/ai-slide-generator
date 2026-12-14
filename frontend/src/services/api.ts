@@ -43,6 +43,8 @@ export interface HtmlitDeckInfo {
   topics?: { id: string; label: string }[];
   /** The design system whose look the deck wears, or none for html-it's own. */
   look?: { design_system_id: number; name: string } | null;
+  /** The builds level the deck builds at and the Builds select shows. */
+  builds_level?: 'medium' | 'on' | 'off';
 }
 
 /** A file of a session's html-it deck, served sandboxed by the backend. */
@@ -1126,6 +1128,25 @@ export const api = {
 
     if (!response.ok) {
       throw await htmlitSaveError(response, 'Could not save the look.');
+    }
+
+    return response.json();
+  },
+
+  /** Save an html-it deck's builds level (`medium`, `on` or `off`). Answers the saved `{builds_level, version}`. */
+  async saveHtmlitBuildsLevel(
+    sessionId: string,
+    level: 'medium' | 'on' | 'off',
+    expectedVersion?: number
+  ): Promise<{ builds_level: 'medium' | 'on' | 'off'; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/builds`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, level, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the builds level.');
     }
 
     return response.json();

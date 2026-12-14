@@ -72,8 +72,14 @@ import { SelectionBar } from '../SlideViewer/SelectionBar';
  * `api.saveHtmlitHand`; a refusal puts every item back: the copies (`{cmd: 'added', entry: before}`), then the deletes
  * (`{cmd: 'deleted', entry: before}`), then the layouts.
  *
- * Every person-edit save here (text, box, line, look) waits for the one before it and then sends the latest version,
+ * Every person-edit save here (text, box, line, look, builds level) waits for the one before it and then sends the latest version,
  * so two quick edits both save. A text, box or line save also reloads its topic's ribbon thumbnail.
+ *
+ * The Builds select (editors only, before the Look select) sets how many slides reveal one part at a time: Medium (the
+ * default), On or Off. A change saves `deck.builds_level` with `api.saveHtmlitBuildsLevel` through the same queue, then
+ * `onBlockChanged`; the topic on screen at the change gets one `goto` on the reloaded frame's first state report. It
+ * sends no `builds` command, and waits while a chat turn runs (`lookDisabled`). A refusal shows in the status and
+ * `onNotice`, and the select goes back.
  *
  * The Look select, last in the bar, gives the deck the colours, fonts and logo of a design system, or html-it's own look.
  * It offers the active design systems that are not html-it ones; a list that fails to load leaves only html-it's own
@@ -82,6 +88,8 @@ import { SelectionBar } from '../SlideViewer/SelectionBar';
  * in the bar's status and `onNotice`, and the select goes back. While a chat turn runs (`lookDisabled`) the select
  * waits. A viewer sees the look's name as plain text.
  */
+type BuildsLevel = 'medium' | 'on' | 'off';
+
 interface HtmlitDeckFrameProps {
   sessionId: string;
   info: HtmlitDeckInfo;
@@ -357,6 +365,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     const [deck, setDeck] = useState<DeckState>(START);
     const [full, setFull] = useState(false);
     const [where, setWhere] = useState<HtmlitWhere | null>(null);
+    const whereRef = useRef<HtmlitWhere | null>(null);
+    whereRef.current = where;
+    // After a builds-level save: the topic that was on screen and the frame version it was on. The next new frame gets
+    // one `goto` for it on its first state report.
+    const gotoAfterReload = useRef<{ id: string; fromVersion: number } | null>(null);
     const onPresentRef = useRef(onPresent);
     onPresentRef.current = onPresent;
     const onVersionRef = useRef(onVersion);
@@ -683,6 +696,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             buildsSeen.current = data.builds;
           }
           setStateSeenFor(frameVersionRef.current);
+          const pendingGoto = gotoAfterReload.current;
+          if (pendingGoto && pendingGoto.fromVersion !== frameVersionRef.current) {
+            gotoAfterReload.current = null;
+            target.postMessage({ type: 'htmlit:host-cmd', cmd: 'goto', id: pendingGoto.id }, '*');
+          }
           // The deck's first report proves its host listener runs. This header bar replaces its own toolbar.
           if (!toolbarHidden.current) {
             toolbarHidden.current = true;
@@ -829,6 +847,48 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           onNoticeRef.current?.(message, 'error');
           setLookChoice(previous);
           setLookSaving(false);
+        }
+      });
+    };
+
+    // The Builds select: the person's level (medium when the block names none), and whether its save is in flight.
+    const savedLevel: BuildsLevel =
+      info.builds_level === 'on' || info.builds_level === 'off' || info.builds_level === 'medium'
+        ? info.builds_level
+        : 'medium';
+    const [levelChoice, setLevelChoice] = useState<BuildsLevel>(savedLevel);
+    const [levelSaving, setLevelSaving] = useState(false);
+    const levelSavingRef = useRef(false);
+    levelSavingRef.current = levelSaving;
+    useEffect(() => {
+      if (!levelSavingRef.current) setLevelChoice(savedLevel);
+    }, [savedLevel]);
+    const changeLevel = (value: BuildsLevel) => {
+      const previous = levelChoice;
+      const topic = whereRef.current?.slideId ?? null;
+      setLevelChoice(value);
+      setLevelSaving(true);
+      showTextStatus({ kind: 'saving' });
+      void enqueue(async () => {
+        showTextStatus({ kind: 'saving' });
+        try {
+          const saved = await api.saveHtmlitBuildsLevel(sessionId, value, latestVersion.current);
+          latestVersion.current = saved.version;
+          gotoAfterReload.current = topic ? { id: topic, fromVersion: frameVersionRef.current } : null;
+          showTextStatus({ kind: 'saved' });
+          setLevelSaving(false);
+          try {
+            await onBlockChangedRef.current?.();
+          } catch {
+            // The caller's re-read failed; the save itself went through.
+          }
+        } catch (err) {
+          const message = err instanceof Error && err.message ? err.message : 'Could not save the builds level.';
+          gotoAfterReload.current = null;
+          showTextStatus({ kind: 'refused', message });
+          onNoticeRef.current?.(message, 'error');
+          setLevelChoice(previous);
+          setLevelSaving(false);
         }
       });
     };
@@ -1012,6 +1072,21 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
             {!readOnly && (
               <BarButton label="Edit" icon={<Pencil {...ICON} />} pressed={deck.edit} disabled={!textEditable}
                 title="Type on the slides and move their boxes" onClick={toggleEdit} />
+            )}
+            {!readOnly && (
+              <select
+                aria-label="Builds"
+                data-testid="htmlit-builds-level"
+                title="Choose which slides reveal one part at a time"
+                className="rounded border bg-background px-1 py-0.5 text-xs text-foreground"
+                value={levelChoice}
+                disabled={levelSaving || lookDisabled}
+                onChange={(e) => changeLevel(e.target.value as BuildsLevel)}
+              >
+                <option value="medium" title="The one or two slides that matter">Medium</option>
+                <option value="on" title="Every slide">On</option>
+                <option value="off" title="No builds">Off</option>
+              </select>
             )}
             {readOnly ? (
               <span data-testid="htmlit-look">Look: {info.look?.name ?? 'html-it (Databricks)'}</span>

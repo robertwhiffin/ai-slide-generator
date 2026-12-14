@@ -127,7 +127,7 @@ def _block_map(html: str) -> dict:
 
 
 def test_text_is_a_person_edit_key_and_the_text_constants_are_the_brief_s():
-    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look", "added", "deleted")  # Task 16b
+    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look", "added", "deleted", "builds_level")  # Task 17b
     assert type(htmlit_deck.PERSON_EDIT_KEYS) is tuple
     assert htmlit_deck.TEXT_MAX == 2000
     assert htmlit_deck.TEXT_BLOCK_ID == "tellr-text"
@@ -378,7 +378,9 @@ def test_the_lines_block_and_the_text_block_both_sit_in_head_lines_first():
     text_found = {f"{_first()}/0": {"old": "Old.", "text": "New."}}
     plain = htmlit_deck.render(DEMO, "deck.html")
     built = htmlit_deck.render(_with(DEMO, lines=lines_found, text=text_found), "deck.html")
-    lines_block = f'<script type="application/json" id="tellr-lines">{_escaped(lines_found)}</script>'
+    # Task 17b S10: the title topic is whole at every level, so its one line is both its settled and whole line.
+    lines_block = (f'<script type="application/json" id="tellr-lines">'
+                   f'{_escaped({"title/settled": "Mine.", "title/whole": "Mine."})}</script>')
     text_block = OPENING + _escaped(text_found) + "</script>"
     at = plain.index("</head>")
     assert built == plain[:at] + lines_block + text_block + plain[at:]

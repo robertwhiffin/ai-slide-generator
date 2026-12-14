@@ -3,7 +3,7 @@ import { api, ApiError, type HtmlitDeckInfo } from '../../services/api';
 import { Button } from '@/ui/button';
 
 /** Keys under `deck` that hold a person's own edits. The Story view never shows or writes them. */
-export const STORY_HIDDEN_DECK_KEYS = ['lines', 'text', 'layout', 'look'] as const;
+export const STORY_HIDDEN_DECK_KEYS = ['lines', 'text', 'layout', 'look', 'builds_level'] as const;
 
 type Story = Record<string, unknown>;
 type Path = (string | number)[];

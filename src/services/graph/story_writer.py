@@ -25,6 +25,8 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
 * **A person's own edits** (``deck.lines`` and the other ``htmlit_deck.PERSON_EDIT_KEYS``) are put back over the
   final story with :func:`htmlit_deck.keep_person_edits`: the model never replaces, adds or drops one, and a pasted
   story keeps its own lines under the stored ones.
+* **The select beats chat**: when a person's Builds select (``deck.builds_level``) differs from a level the turn asked
+  for in ``deck.builds.level``, the reply ends with :data:`BUILDS_SELECT_LINE`.
 * **After the retry** whole-slide gaps do not block the save: the reply lists
   them, and then the product names with no docs page in Tellr's list
   (:data:`DOCS_GAPS_LEAD`). Findings left after the retry, and the findings of a
@@ -214,6 +216,46 @@ def _persist_reply(state: dict, reply: str) -> None:
     nodes._say(state, reply)
 
 
+#: Said when the Builds select in the deck bar overrides a level this turn asked for in chat.
+BUILDS_SELECT_LINE = (
+    "Builds: the Builds select in the deck bar is set to {label}, so the deck still {does}. "
+    "To change it, pick another level in that select."
+)
+_BUILDS_LABELS = {"medium": "Medium", "on": "On", "off": "Off"}
+_BUILDS_DOES = {
+    "medium": "builds the one or two slides that matter",
+    "on": "builds every slide",
+    "off": "shows every slide whole",
+}
+
+
+def _story_builds_level(story: Any) -> Optional[str]:
+    deck = story.get("deck") if isinstance(story, dict) else None
+    builds = deck.get("builds") if isinstance(deck, dict) else None
+    level = builds.get("level") if isinstance(builds, dict) else None
+    if isinstance(level, str) and level in htmlit_deck.BUILDS_SELECT_LEVELS:
+        return level
+    return None
+
+
+def _builds_select_line(session_id: str, asked: Optional[str], current: Optional[dict]) -> Optional[str]:
+    """The reply line when the select beats a level this turn asked for, else None. Never raises."""
+    try:
+        if asked is None:
+            return None
+        before = _story_builds_level(current) or "medium"
+        if asked == before:
+            return None
+        saved = htmlit_deck.load(session_id)
+        person = htmlit_deck.person_builds_level(saved["story"]) if saved else None
+        if person is None or asked == person:
+            return None
+        return BUILDS_SELECT_LINE.format(label=_BUILDS_LABELS[person], does=_BUILDS_DOES[person])
+    except Exception:
+        logger.warning("builds select line failed", exc_info=True)
+        return None
+
+
 def story_writer_node(state: dict) -> Dict[str, Any]:
     turn_id = state["turn_id"]
     session_id = state.get("actor_session_id") or state["session_id"]
@@ -243,6 +285,7 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
     if check.errors:
         raise htmlit_deck.HtmlitStoryNotBuiltError(check.errors)
     # The effective deck.builds is stored (Task 17a). A correction becomes a reply line, never a retry or a failure.
+    asked_level = _story_builds_level(story)  # before with_builds normalises it: only a level the turn named counts
     story, builds_lines = htmlit_deck.with_builds(story)
     report_phase(TurnPhase.BUILDING_DECK)
     # A person's own edits (deck.lines and the other PERSON_EDIT_KEYS) survive every turn, in code. save_story reads
@@ -266,5 +309,8 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         reply += "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {w}" for w in htmlit_deck.plain_warnings(story))
     if builds_lines:
         reply += "\n\n" + "\n".join(builds_lines)
+    line = _builds_select_line(session_id, asked_level, current)
+    if line:
+        reply += "\n\n" + line
     _persist_reply(state, reply)
     return {"htmlit_saved": scoped(turn_id, True)}

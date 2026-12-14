@@ -278,7 +278,9 @@ def test_the_single_file_is_the_tellr_deck_with_only_the_three_changes(story):
     }
     story = _with_lines(story, found)
     single = htmlit_deck.single_file_html(story)
-    expected = _as_single_file(_expect(_events(_deck(story)), found), _b64(_presenter()))
+    # Task 17b S10: Medium shows intro whole, so its one line (settled, as there is no whole line) is both.
+    baked = {**found, "intro/whole": found["intro/settled"]}
+    expected = _as_single_file(_expect(_events(_deck(story)), baked), _b64(_presenter()))
     assert _events(single) == expected
 
 
@@ -343,7 +345,10 @@ def test_the_single_file_shows_a_person_s_lines(story):
     assert paras == ["MK-NOTE one.", "MK-NOTE two, trimmed."]
     t, _ = _section(ev, "title")
     assert ev[t][2]["data-whole-say"] == REAL_LINES["title/whole"]
-    assert _events(single) == _as_single_file(_expect(_events(_deck(story)), REAL_LINES), _b64(_presenter()))
+    # Task 17b S10: the title topic is whole at every level, so its whole line is its settled line too.
+    assert ev[t][2]["data-settled-say"] == REAL_LINES["title/whole"]
+    baked = {**REAL_LINES, "title/settled": REAL_LINES["title/whole"]}
+    assert _events(single) == _as_single_file(_expect(_events(_deck(story)), baked), _b64(_presenter()))
 
 
 def test_a_line_with_markup_is_escaped_and_never_becomes_markup():

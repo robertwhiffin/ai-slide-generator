@@ -192,15 +192,48 @@ def _key(story: dict) -> str:
     return hashlib.sha256(body).hexdigest() + ":" + kit_version()
 
 
+def _as_selected(story: dict) -> dict:
+    """*story* as every build reads it: ``deck.builds`` is the story's own, with ``level`` replaced by the person's
+    Builds select (``deck.builds_level``) when that is set. The stored story is never changed."""
+    chosen = person_builds_level(story)
+    if chosen is None:
+        return story
+    out = copy.deepcopy(story)
+    deck = out["deck"]
+    own = deck.get("builds")
+    deck["builds"] = {**own, "level": chosen} if isinstance(own, dict) else {"level": chosen}
+    return out
+
+
+def whole_topic_lines(deck_html: str, found: Dict[str, str]) -> Dict[str, str]:
+    """*found* with one line per whole topic (a topic with no ``data-b`` step in *deck_html*): ``<topic>/whole`` when
+    set and not blank, else ``<topic>/settled`` when set and not blank, written as both. Others are kept as stored."""
+    if not found:
+        return found
+    out = dict(found)
+    for sid, section in topic_sections(deck_html).items():
+        if _BUILD_NUMBER.search(section):
+            continue
+        for key in (f"{sid}/whole", f"{sid}/settled"):
+            value = found.get(key)
+            if isinstance(value, str) and value.strip():
+                out[f"{sid}/whole"] = value
+                out[f"{sid}/settled"] = value
+                break
+    return out
+
+
 def _build_all(story: dict) -> dict:
     k = kit()
     try:
-        deck_html = _with_lines_block(k["deck"].build(story, PRESENTER_NAME), lines(story))
+        built = _as_selected(story)
+        deck_html = k["deck"].build(built, PRESENTER_NAME)
+        deck_html = _with_lines_block(deck_html, whole_topic_lines(deck_html, lines(story)))
         deck_html = _with_text_block(deck_html, texts(story))
         deck_html = _with_layout_block(deck_html, layouts(story))
         deck_html = _with_hand_blocks(deck_html, added(story), deleted(story))
         return {"deck.html": deck_html,
-                "runbook.html": k["runbook"].render(story, "deck.html")}
+                "runbook.html": k["runbook"].render(built, "deck.html")}
     except SystemExit as exc:  # the builders report a bad story this way
         raise ValueError(str(exc)) from None
     except (KeyError, TypeError, IndexError, AttributeError, ValueError) as exc:
@@ -953,7 +986,8 @@ def single_file_html(story: dict) -> str:
     """The deck as one file: the person's lines in the markup, no link to a presenter file, and the presenter page
     inside as base64 (the patch single_file_presenter.py reads it). Opens from ``file://`` and presents from itself.
     Raises ValueError when the deck lacks the one placeholder or the one presenter link the patches write."""
-    deck = bake_lines(render(story, "deck.html"), lines(story))
+    built = render(story, "deck.html")
+    deck = bake_lines(built, whole_topic_lines(built, lines(story)))
     quoted = f"'{PRESENTER_B64_PLACEHOLDER}'"
     if deck.count(_NOTES_URL_ATTR) != 1 or deck.count(quoted) != 1:
         raise ValueError("the built deck does not carry its presenter link and placeholder exactly once")
@@ -1085,6 +1119,7 @@ def on_deck(story: dict) -> str:
     if not isinstance(out.get("deck"), dict):
         out["deck"] = {}
     out["deck"]["builds"] = {"level": "on"}
+    out["deck"].pop("builds_level", None)
     return render(out, "deck.html")
 
 
@@ -1158,7 +1193,7 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
 
 # Keys under the story's ``deck`` object that hold a person's own edits. A model turn never writes, drops or
 # changes them, and the Story view never shows or writes them.
-PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout", "look", "added", "deleted")
+PERSON_EDIT_KEYS: tuple = ("lines", "text", "layout", "look", "added", "deleted", "builds_level")
 
 # The most JSON a saved story edit may carry (bytes).
 STORY_EDIT_MAX_BYTES = 262144
@@ -1963,6 +1998,79 @@ def save_look(session_id: str, design_system_id: Optional[int], *, expected_vers
             object_id=None,
         )
         return {"design_system_id": look_id(story), "version": version}
+
+
+# ---------------------------------------------------------------------------
+# A person's builds level: how many slides reveal one part at a time
+# ---------------------------------------------------------------------------
+BUILDS_SELECT_LEVELS: tuple = BUILDS_LEVELS
+
+
+def person_builds_level(story: Any) -> Optional[str]:
+    """The level in ``deck.builds_level`` when it is medium, on or off, else None (absent or misshapen)."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    value = deck.get("builds_level") if isinstance(deck, dict) else None
+    if isinstance(value, str) and value in BUILDS_SELECT_LEVELS:
+        return value
+    return None
+
+
+def effective_builds_level(story: Any) -> str:
+    """What the deck builds at and the select shows: the person's level, else the story's own ``deck.builds.level``
+    when valid, else medium."""
+    person = person_builds_level(story)
+    if person is not None:
+        return person
+    return builds_level(story)
+
+
+def with_builds_level(story: dict, level: str) -> dict:
+    """A copy of *story* with ``deck.builds_level`` set. Reads no database and never changes ``deck.builds``."""
+    if not isinstance(level, str) or level not in BUILDS_SELECT_LEVELS:
+        raise ValueError("The builds level must be medium, on or off.")
+    out = copy.deepcopy(story)
+    deck = out.get("deck")
+    if not isinstance(deck, dict):
+        deck = out["deck"] = {}
+    deck["builds_level"] = level
+    return out
+
+
+def save_builds_level(session_id: str, level: str, *, expected_version: Optional[int]) -> dict:
+    """Save the person's builds level, outside any turn, with no model call and no save point.
+
+    Mirrors :func:`save_look`: a stale ``expected_version`` is ``VersionConflictError`` and
+    ``HtmlitStoryNotBuiltError`` means no html-it story."""
+    from src.api.services.session_manager import VersionConflictError, get_session_manager
+    from src.core.database import get_db_session
+    from src.database.models import HtmlitDeck
+    from src.services.shared_deck_attribution import MutationActor, record_shared_deck_mutation
+
+    with get_db_session() as db:
+        manager = get_session_manager()
+        session = manager._get_session_or_raise(db, session_id)
+        owner = manager._get_deck_owner_session(db, session)
+        row = db.query(HtmlitDeck).filter(HtmlitDeck.session_id == owner.id).first()
+        if row is None or owner.slide_deck is None:
+            raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
+        if expected_version is not None and row.version != expected_version:
+            raise VersionConflictError(row.version, expected_version)
+        story = with_builds_level(json.loads(row.story_json), level)
+        checked = check_story(story)
+        if checked.errors:
+            raise ValueError("The deck could not be built with that builds level.")
+        version = _write(db, owner.id, story)
+        record_shared_deck_mutation(
+            db,
+            requesting_session=session,
+            deck_owner=owner,
+            deck=owner.slide_deck,
+            actor=MutationActor(session.session_id, session.graph_release_id),
+            operation="write_deck_level",
+            object_type="deck",
+            object_id=None,
+        )
+        return {"builds_level": level, "version": version}
 
 
 # ---------------------------------------------------------------------------

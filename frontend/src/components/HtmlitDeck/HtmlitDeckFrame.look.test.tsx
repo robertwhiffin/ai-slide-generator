@@ -223,10 +223,10 @@ describe('the Look select in the deck bar', () => {
     fromDeck(frame.contentWindow, { type: 'htmlit:host-builds', version: 1, has: true });
     const group = bar();
     const controls = [...group.children].map((el) =>
-      el.tagName === 'SELECT' ? 'Look' : (el.textContent ?? '').trim(),
+      el.tagName === 'SELECT' ? el.getAttribute('aria-label') : (el.textContent ?? '').trim(),
     );
-    // Task 12b: the Edit toggle sits after Builds and before the Look
-    expect(controls).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Edit', 'Look']);
+    // Task 12b: the Edit toggle sits after Builds and before the Look; Task 17b: the Builds select right before the Look
+    expect(controls).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Edit', 'Builds', 'Look']);
     expect(group.lastElementChild).toBe(look());
     const header = screen.getByTestId('htmlit-deck').firstElementChild as HTMLElement;
     expect([...header.querySelectorAll('button, a')].map((el) => el.textContent?.trim())).toEqual([
