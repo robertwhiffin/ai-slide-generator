@@ -231,8 +231,25 @@ describe('the fixture', () => {
 });
 
 describe('STORY_HIDDEN_DECK_KEYS', () => {
-  it('names the four person-edit keys under deck', () => {
-    expect([...STORY_HIDDEN_DECK_KEYS].sort()).toEqual(['layout', 'lines', 'look', 'text']);
+  it('names the person-edit keys under deck, builds_level last (Task 17b)', () => {
+    expect([...STORY_HIDDEN_DECK_KEYS]).toEqual(['lines', 'text', 'layout', 'look', 'builds_level']);
+  });
+
+  it('never shows or saves deck.builds_level (Task 17b)', async () => {
+    getStory.mockImplementation(async () => {
+      const story = servedStory();
+      (story.deck as Story).builds_level = 'HIDDEN BUILDS SENTINEL';
+      return { story, version: 7 };
+    });
+    saveStory.mockResolvedValue({ version: 8 });
+    await mount();
+    expect(root().textContent ?? '').not.toContain('HIDDEN BUILDS SENTINEL');
+    await clickButton('Edit');
+    expect(within(root()).queryByDisplayValue('HIDDEN BUILDS SENTINEL')).toBeNull();
+    await type(LEAVES[0].path, 'MK-EDITED');
+    await clickButton('Save');
+    expect(saveStory).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(saveStory.mock.calls[0])).not.toContain('HIDDEN BUILDS SENTINEL');
   });
 });
 
