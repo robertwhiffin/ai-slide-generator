@@ -566,6 +566,30 @@ def test_the_put_back_command_and_undo_and_redo_replay_a_typed_commit(fixture, n
     assert len(_posted(page, TEXT_EDIT)) == 3, "a put-back posts nothing"
 
 
+@pytest.mark.parametrize("fixture, name", [("demo", "check-run"), ("demo", "head-run"), ("pov", "head-run")])
+def test_a_run_s_put_back_lands_while_another_element_is_being_typed_in(fixture, name, server, context):
+    """Rule 6 and 10's refusal put-back (Task 16e review): the frame's ``{cmd:'text', id, text}`` for a run is applied
+    even while a person types in another element (a refused save answered after the next click), so the slide never
+    keeps words the server refused."""
+    topic, container, eid, holder, run = TARGETS[name]
+    own = OWN[fixture][name]
+    page, deck = _open(server, context, fixture, topic)
+    dom0 = _dom(deck, container)
+    _type_words(page, deck, container, own.split(" ")[0], "MK ")
+    assert _shown(deck, container, True) == "MK " + own
+    # the person goes on typing in a path row's title while the run's save comes back refused
+    other = TARGETS["path-title"][1]
+    _open_typing(page, deck, other, OWN[fixture]["path-title"].split(" ")[0])
+    page.evaluate("([id]) => window.__cmd({cmd: 'text', id: id, text: ''})", [eid])
+    _round_trip(page)
+    assert deck.evaluate("(s) => document.activeElement === document.querySelector(s)", other), \
+        "the other element is still being typed in"
+    assert _shown(deck, container, True) == own, "the refused run shows html-it's own words again"
+    page.keyboard.press("Escape")
+    _round_trip(page)
+    assert _dom(deck, container) == dom0
+
+
 # --- rules 2 and 3: Edit off still navigates --------------------------------------------------------------------------
 
 
