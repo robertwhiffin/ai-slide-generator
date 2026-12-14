@@ -429,6 +429,38 @@ def test_a_paste_into_a_run_lands_in_its_words_and_a_paste_over_the_element_besi
     assert after["nodes"] == _expected_nodes(name, dom0["nodes"], word + own), after
 
 
+@pytest.mark.parametrize("fixture, name, key, edge", [("demo", "check-run", "Backspace", "start"),
+                                                     ("pov", "check-run", "Backspace", "start"),
+                                                     ("demo", "head-run", "Delete", "end"),
+                                                     ("pov", "head-run", "Delete", "end")])
+def test_a_delete_at_a_run_s_edge_never_takes_the_element_beside_it(fixture, name, key, edge, server, context):
+    """Rule 4 (Task 16e review): a Backspace at a run's start (the check mark before the checklist row's words) or a
+    Delete at its end (the accent run after the heading's lead) is stopped, so the element beside the run stays, and
+    Escape then leaves the exact nodes as built with no edit posted."""
+    topic, container, eid, holder, run = TARGETS[name]
+    own = OWN[fixture][name]
+    word = own.split(" ")[0]
+    page, deck = _open(server, context, fixture, topic)
+    dom0 = _dom(deck, container)
+    _open_typing(page, deck, container, word)
+    placed = deck.evaluate(
+        "([s, needle, edge]) => { " + _TEXT_NODES_JS + " var n = textNodes(document.querySelector(s), needle)[0],"
+        " r = document.createRange(); r.setStart(n, edge === 'start' ? 0 : n.data.length); r.collapse(true);"
+        " var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); var at = document.activeElement;"
+        " return !!at && at.isContentEditable && at.contains(n); }", [container, word, edge])
+    assert placed, "the caret is at the run's edge, inside the element being typed in"
+    page.keyboard.press(key)
+    page.keyboard.press(key)
+    _round_trip(page)
+    assert [k.replace(' contenteditable="false"', "") for k in _dom(deck, container)["kids"]] == dom0["kids"], \
+        "the element beside the run is still there, as built"
+    assert _shown(deck, container, True) == own, "the run's words are unchanged"
+    page.keyboard.press("Escape")
+    _round_trip(page)
+    assert _posted(page, TEXT_EDIT) == []
+    assert _dom(deck, container) == dom0
+
+
 @pytest.mark.parametrize("part, own", [(" .in", "4"), (" .ig", "▸")])
 def test_the_row_number_and_glyph_of_a_path_row_are_leaves_that_take_typing(part, own, server, context):
     page, deck = _open(server, context, "demo", "intro")
