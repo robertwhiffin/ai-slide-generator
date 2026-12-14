@@ -40,6 +40,19 @@ FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
 DEMO = json.loads((FIX / "demo_example.json").read_text())  # 10 topics
 POV = json.loads((FIX / "pov_example.json").read_text())  # 9 topics, the same title and close topics
 
+
+# Task 17a (contract C1): every story a turn or a Story view save stores carries its effective deck.builds. A story
+# with no field builds as Medium, on big-picture and story.
+MEDIUM = {"level": "medium", "topics": ["big-picture", "story"]}
+
+
+def _medium(story: dict) -> dict:
+    """*story* as it is stored after a turn or a Story view save: with exactly the Medium default deck.builds."""
+    out = copy.deepcopy(story)
+    out.setdefault("deck", {})["builds"] = copy.deepcopy(MEDIUM)
+    return out
+
+
 MINE = {"title/settled": "Mine.", "close/notes": "Also mine."}
 URL = "/api/slides/htmlit/story"
 
@@ -304,7 +317,7 @@ def test_an_edit_bumps_the_version_keeps_the_stored_lines_and_updates_the_deck_r
     assert out == {"version": v1 + 1}
     loaded = htmlit_deck.load(app.sid)
     assert loaded["version"] == v1 + 1
-    expected = htmlit_deck.with_product_docs(copy.deepcopy(edit), keep_from=edit)  # Task 13: docs set by name
+    expected = _medium(htmlit_deck.with_product_docs(copy.deepcopy(edit), keep_from=edit))  # Task 13: docs set by name
     expected["deck"]["lines"] = MINE
     assert loaded["story"] == expected
     deck = app.env.deck_row(app.sid)
@@ -323,7 +336,7 @@ def test_an_edit_with_no_expected_version_saves(app_client):
     v1 = app.store_via_save_story(DEMO)
     edit = dict(copy.deepcopy(DEMO), title="MK-NO-VERSION")
     assert htmlit_deck.save_story_edit(app.sid, edit, expected_version=None) == {"version": v1 + 1}
-    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(edit, keep_from=edit)
+    assert htmlit_deck.load(app.sid)["story"] == _medium(htmlit_deck.with_product_docs(edit, keep_from=edit))
 
 
 def test_an_edit_runs_outside_any_turn_even_with_a_dead_request_id_bound(app_client):
@@ -339,7 +352,7 @@ def test_an_edit_runs_outside_any_turn_even_with_a_dead_request_id_bound(app_cli
     finally:
         chat_request_id_var.reset(token)
     assert out == {"version": v1 + 1}
-    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(edit, keep_from=edit)
+    assert htmlit_deck.load(app.sid)["story"] == _medium(htmlit_deck.with_product_docs(edit, keep_from=edit))
 
 
 def test_a_stale_version_raises_and_writes_nothing(app_client):
@@ -401,7 +414,7 @@ def test_a_contributor_s_edit_writes_the_owner_s_row_and_is_attributed_to_the_co
     owner_pk, contrib_pk = app.env.pk(app.sid), app.env.pk(contrib)
     rows = _story_rows(app)
     assert [(sid, version) for sid, version, _ in rows] == [(owner_pk, v1 + 1)], "one row, the owner's"
-    assert rows[0][2] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MINE)
+    assert rows[0][2] == _with(_medium(htmlit_deck.with_product_docs(edit, keep_from=edit)), lines=MINE)
     assert htmlit_deck.load(app.sid) == htmlit_deck.load(contrib)
     assert app.env.deck_row(app.sid)["title"] == "MK-CONTRIBUTOR-EDIT"
     assert app.env.deck_row(contrib) is None
@@ -524,7 +537,7 @@ def test_put_round_trips_a_changed_title_and_keeps_the_lines(app_client):
 
     again = _get(app)
     assert again.status_code == 200
-    saved = htmlit_deck.with_product_docs(story, keep_from=story)  # Task 13: docs set by name
+    saved = _medium(htmlit_deck.with_product_docs(story, keep_from=story))  # Task 13: docs set by name
     assert again.json() == {"story": saved, "version": got["version"] + 1}
     assert htmlit_deck.load(app.sid)["story"] == _with(saved, lines=MINE)
     assert app.env.deck_row(app.sid)["title"] == "MK-ROUND-TRIP"
@@ -579,7 +592,7 @@ def test_put_at_exactly_the_size_saves(app_client):
     r = _put(app, story, expected_version=v1)
     assert r.status_code == 200, r.text
     assert r.json() == {"version": v1 + 1}
-    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(story, keep_from=story)
+    assert htmlit_deck.load(app.sid)["story"] == _medium(htmlit_deck.with_product_docs(story, keep_from=story))
 
 
 def test_the_default_demo_story_is_under_the_size():
@@ -723,7 +736,7 @@ def test_a_story_view_save_sets_each_listed_product_s_docs_by_name_and_keeps_a_p
         htmlit_deck.docs_page(p["name"]) for p in DEMO["products"]] + [own]
     assert saved["products"][0]["docs"] == "https://docs.databricks.com/aws/en/delta/"
     assert saved["products"][2]["docs"] == "https://docs.databricks.com/aws/en/data-governance/unity-catalog/"
-    assert saved == htmlit_deck.with_product_docs(edit, keep_from=edit)
+    assert saved == _medium(htmlit_deck.with_product_docs(edit, keep_from=edit))
 
 
 def test_a_story_view_save_refuses_a_bad_link_a_person_put_on_an_unlisted_name(app_client):
@@ -778,7 +791,9 @@ def test_a_line_saves_on_a_story_stored_before_the_docs_rule(app_client):
     v1 = app.store_via_save_story(_stored_before_task_13())
     out = htmlit_deck.save_line(app.sid, "title/settled", "Good morning.", expected_version=v1)
     assert out == {"id": "title/settled", "text": "Good morning.", "version": v1 + 1}
-    assert htmlit_deck.lines(htmlit_deck.load(app.sid)["story"]) == {"title/settled": "Good morning."}
+    # Task 17a (Behaviour 8): the title has no builds, so its settled and whole-slide lines are one line.
+    assert htmlit_deck.lines(htmlit_deck.load(app.sid)["story"]) == {"title/settled": "Good morning.",
+                                                                      "title/whole": "Good morning."}
 
 
 def test_clearing_the_look_saves_on_a_story_stored_before_the_docs_rule(app_client):
