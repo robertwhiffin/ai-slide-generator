@@ -526,8 +526,9 @@ def test_a_story_without_whole_say_reports_gaps_but_passes():
 
 def test_whole_say_gaps_are_the_kits_own_gaps():
     story = _load("no_whole_say.json")
-    kit_gaps = htmlit_deck.kit()["deck"].whole_say_gaps(htmlit_deck.render(story, "deck.html"))
-    assert kit_gaps
+    # Task 17a (C4): the gaps are the kit's own gaps in the On deck, html-it's full builds, at every builds level.
+    kit_gaps = htmlit_deck.kit()["deck"].whole_say_gaps(htmlit_deck.on_deck(story))
+    assert kit_gaps == ["big-picture", "intro", "story", "one-decision", "platform", "phases", "close"]
     reported = [g.split(":")[0].strip() for g in htmlit_deck.check_story(story).gaps]
     assert reported == kit_gaps
 
