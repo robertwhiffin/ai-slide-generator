@@ -434,7 +434,8 @@ def export_documents(story: Any) -> List[Dict[str, str]]:
     deck opened on that topic settled (:func:`_topic_document`); ``notes`` is what the presenter reads for it,
     with a person's saved lines in place of the deck's own."""
     deck_html = branded(story, render(story, "deck.html"))
-    saved = lines(story)
+    # A whole topic reads one line, as the deck and the single file do (whole_topic_lines).
+    saved = whole_topic_lines(deck_html, lines(story))
     documents: List[Dict[str, str]] = []
     for m in _SECTION.finditer(deck_html):
         attrs, body = m.group(1), m.group(2)
