@@ -10,9 +10,9 @@
  * right state, and returns what to outline and what to clip to. It must not
  * change the page's DOM beyond the outline this file adds.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type FrameLocator, type Locator, type Page } from '@playwright/test';
 import { setupMocks } from '../tests/helpers/setup-mocks';
 import { bundledTips } from '../tests/helpers/did-you-know';
 import { IMAGES_LABEL } from '../tests/helpers/new-ui';
@@ -162,6 +162,101 @@ async function openDeckWithSpec(page: Page) {
   await expect(page.getByTestId('agent-config-bar')).toBeVisible();
 }
 
+/**
+ * The editing tips' slide (mock data, not UI): the hand-layout E2E fixture, four cards in a row,
+ * served the way the real GET serves a stored slide. Its image handle becomes a small chart icon
+ * (the E2E spec's 1×1 PNG would show as a blank square) and its page-number token the marker span.
+ */
+function handLayoutFixture(name: string): string {
+  return readFileSync(new URL(`../../tests/fixtures/hand_layout/${name}`, import.meta.url), 'utf8');
+}
+
+const TRAIN_ICON =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect x="2" y="2" width="36" height="36" rx="9" fill="#e7f3f0"/>' +
+      '<path d="M11 27l6-7 5 5 7-9" fill="none" stroke="#15846e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  );
+
+const EDITING_SLIDE = handLayoutFixture('flow_row.html')
+  .split('{{image:abc123}}')
+  .join(TRAIN_ICON)
+  .replace('{{slide:number}}', '<span data-tellr-slide="number">2</span>');
+const EDITING_SLIDE_CSS = handLayoutFixture('flow_row.css');
+
+const stageFrame = (page: Page): FrameLocator => page.frameLocator('[data-testid="slide-stage-frame"]');
+
+/**
+ * Opens an editable Agent deck whose first slide is EDITING_SLIDE. As in the hand-layout E2E
+ * spec: the session detail carries no deck_mode (an Agent deck), and an empty contributors list
+ * grants the editing lock. A PATCH is stored and echoed, so a recipe's hand edit stays on the
+ * slide. The recipe waits until the stage is the editable document in layout mode.
+ */
+async function openEditingDeck(page: Page) {
+  const slides = [EDITING_SLIDE, '<div class="slide"><h2 class="ad-title">Next steps</h2></div>'];
+  await mockSessionWithSlides(page);
+  // After mockSessionWithSlides, so these answers win over its deck.
+  await page.route(apiPath(`/api/sessions/${TEST_SESSION_ID}/contributors`), (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ contributors: [] }) }),
+  );
+  await page.route(apiPath(`/api/sessions/${TEST_SESSION_ID}/slides`), (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        session_id: TEST_SESSION_ID,
+        slide_deck: {
+          title: 'How a model ships',
+          slide_count: slides.length,
+          css: EDITING_SLIDE_CSS,
+          external_scripts: [],
+          scripts: '',
+          slides: slides.map((html, index) => ({ index, slide_id: `slide-${index}`, html, scripts: '' })),
+          findings: [],
+        },
+      }),
+    });
+  });
+  await page.route(apiPathMatching(/^\/api\/slides\/\d+$/), (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    const index = Number(/\/api\/slides\/(\d+)$/.exec(new URL(route.request().url()).pathname)![1]);
+    slides[index] = (route.request().postDataJSON() as { html: string }).html;
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ index, slide_id: `slide-${index}`, html: slides[index] }),
+    });
+  });
+  // No recipe starts a turn; a stray one must not reach a real backend.
+  await page.route(apiPath('/api/chat/stream'), (route) =>
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"complete"}\n\n' }),
+  );
+  await page.goto(`/sessions/${TEST_SESSION_ID}/edit`);
+  const frame = stageFrame(page);
+  await expect(page.getByTestId('stage-position')).toHaveText('1 / 2');
+  await expect(frame.locator('.ad-title[data-tellr-edit]')).toBeAttached();
+  await expect(frame.locator('body > [data-tellr-overlay]')).toBeAttached();
+}
+
+/** The on-page point of slide point (x, y): the stage frame is scaled from a 1280 px slide. */
+async function onPage(page: Page, x: number, y: number) {
+  const box = await page.getByTestId('slide-stage-frame').boundingBox();
+  if (!box) throw new Error('the stage frame has no layout box');
+  const scale = box.width / 1280;
+  return { x: box.x + x * scale, y: box.y + y * scale };
+}
+
+/** The slide point in the middle of the card's top padding: a press there is on the card, not its text. */
+async function cardPadding(frame: FrameLocator, selector: string) {
+  return frame.locator(selector).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + 6 };
+  });
+}
+
+const SECOND_CARD = '.ad-row > .ad-card:nth-child(3)';
+
 export const RECIPES: Record<string, Recipe> = {
   'external-tools': async (page) => {
     await openEditor(page);
@@ -217,6 +312,91 @@ export const RECIPES: Record<string, Recipe> = {
     // The tip promises the plan; fail rather than capture the empty state.
     await expect(page.getByTestId('spec-audience')).toHaveText(CLOUD_DECK_SPEC.audience);
     return { outline: [toggle], clip: [page.getByTestId('view-toggle-slides'), toggle, page.getByTestId('spec-argument')] };
+  },
+
+  'ask-tellr': async (page) => {
+    await openEditingDeck(page);
+    const frame = stageFrame(page);
+    // Point at the title as a user does: a click opens it for typing, and Escape closes the
+    // typing but leaves the title pointed at, with no caret in the picture.
+    const title = frame.locator('.ad-title');
+    await title.click();
+    await expect(title).toHaveAttribute('contenteditable', 'true');
+    await page.keyboard.press('Escape');
+    await expect(title).not.toHaveAttribute('contenteditable', 'true');
+    await expect(frame.locator('.ad-title[data-tellr-pointed-on]')).toBeAttached();
+    const ask = page.getByTestId('ask-tellr-button');
+    // The tip names this button; fail rather than capture a slide without it.
+    await expect(ask).toHaveText('✦ Ask Tellr');
+    await page.mouse.move(2, 2);
+    return { outline: [ask], clip: [page.getByTestId('slide-stage-frame'), ask] };
+  },
+
+  'edit-by-hand': async (page) => {
+    await openEditingDeck(page);
+    const frame = stageFrame(page);
+    // Select a word as a user does: a double-click on it opens the title and selects the word.
+    const word = await frame.locator('.ad-title').evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const at = (n.textContent ?? '').indexOf('four');
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(n, at);
+        range.setEnd(n, at + 'four'.length);
+        const r = range.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+      throw new Error('the title has no "four"');
+    });
+    const at = await onPage(page, word.x, word.y);
+    await page.mouse.dblclick(at.x, at.y);
+    const bar = page.getByTestId('format-bar');
+    await expect(bar).toBeVisible();
+    // The tip names size and colour; fail rather than capture a bar without them.
+    const size = bar.getByTestId('format-size');
+    const colour = bar.getByTestId('format-color');
+    await expect(size).toBeVisible();
+    await expect(colour).toBeVisible();
+    await page.mouse.move(2, 2);
+    return { outline: [size, colour], clip: [page.getByTestId('slide-stage-frame'), bar] };
+  },
+
+  'move-by-hand': async (page) => {
+    await openEditingDeck(page);
+    const frame = stageFrame(page);
+    const card = frame.locator(SECOND_CARD);
+    // Select the card by its edge, then drag it out of line, as the tip says.
+    const p = await cardPadding(frame, SECOND_CARD);
+    const from = await onPage(page, p.x, p.y);
+    await page.mouse.click(from.x, from.y);
+    await expect(card).toHaveAttribute('data-tellr-pointed-on', /.*/);
+    const to = await onPage(page, p.x, p.y + 48);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 12 });
+    await page.mouse.up();
+    await expect(card).toHaveAttribute('style', /translate/);
+    // The tip names the handles; fail rather than capture a card without them.
+    await expect(frame.locator('[data-tellr-handle]')).toHaveCount(8);
+    await page.mouse.move(2, 2);
+    // No red outline: the stage's own outline on a selected element is !important, so it would
+    // not show, and the card's blue outline and handles already mark what the tip points at.
+    return { outline: [], clip: [page.getByTestId('slide-stage-frame')] };
+  },
+
+  'add-boxes': async (page) => {
+    await openEditingDeck(page);
+    const addText = page.getByTestId('stage-add-text');
+    const addBox = page.getByTestId('stage-add-box');
+    // The tip names both buttons; fail rather than capture a toolbar without them.
+    await expect(addText).toHaveText(/Add text box/);
+    await expect(addBox).toHaveText(/Add box/);
+    // Show what Add box does: a new box, selected, in the middle of the slide.
+    await addBox.click();
+    await expect(stageFrame(page).locator('[data-tellr-hand-made="box"]')).toHaveAttribute('data-tellr-pointed-on', /.*/);
+    await page.mouse.move(2, 2);
+    return { outline: [addText, addBox], clip: [addText, addBox, page.getByTestId('slide-stage-frame')] };
   },
 };
 

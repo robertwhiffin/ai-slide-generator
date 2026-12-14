@@ -1,0 +1,17 @@
+{
+  "version": "0.7.0",
+  "date": "2026-12-11",
+  "items": [
+    { "title": "THE MANUAL EDITING RELEASE", "body": "Change your slides yourself, right on the slide, with the tools below." },
+    { "title": "Ask Tellr", "body": "On a new deck, click any part of a slide, press ✦ Ask Tellr and say what to change." },
+    { "title": "Edit slide text in place", "body": "Click a title, paragraph or bullet on the slide, retype it and click away; it saves by itself." },
+    { "title": "Format your text", "body": "Select words for a small bar that sets bold, italic, underline, size and colour." },
+    { "title": "Move and resize anything", "body": "Select things on a slide, then drag them into place or pull a handle to resize them." },
+    { "title": "Recolour boxes", "body": "Select a box and use the bar beside ✦ Ask Tellr to change its fill or border colour." },
+    { "title": "Add boxes", "body": "Press Add text box or Add box in the slide toolbar to place a new one." },
+    { "title": "Undo your hand edits", "body": "Press ⌘Z and ⌘⇧Z to undo and redo moves, resizes, colours, adds and deletes." },
+    { "title": "Tellr keeps your changes", "body": "When Tellr edits a slide later, your own text, moves and colours stay as you left them." },
+    { "title": "No more pop-up HTML editor", "body": "The Edit slide HTML button is gone; change the words directly on the slide instead." },
+    { "title": "Did you know? tips", "body": "Press Tips in the sidebar to browse short tips about features you might have missed." }
+  ]
+}
