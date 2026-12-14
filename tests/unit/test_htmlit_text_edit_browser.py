@@ -5,7 +5,7 @@ What is pinned (task-8-constraints.md, read with PLAN-CORRECTIONS Addendum (Task
 * An element's id is ``<topic id>/<child-index path>``, the path taken on the section as built. With editing on
   (``{cmd:'text-edit', value:true}``) ``<html>`` has ``tellr-text-on`` and every eligible element of the active topic,
   and only those, carries ``data-tellr-text="<id>"``. Eligible: inside a ``section.slide[data-slide-id]``, no element
-  children, non-blank text, not inside ``.notes, svg, a, button, .toolbar, .rail, .dots, .hint, .captionbar,
+  children, non-blank text, not inside ``.notes, svg, .toolbar, .rail, .dots, .hint, .captionbar,
   .detail-panel, .edit-panel``, not a ``.pnum``, and an id of ``_TEXT_ID``'s shape. This file computes that set from the
   built HTML with its own parser and compares it with what the deck marks.
 * A click on an eligible element never reaches the deck (no topic advance), makes it ``contenteditable="plaintext-only"``,
@@ -118,7 +118,8 @@ _WS_TO = '<span class="g">to  a\n          plan</span></h1>'
 # --- the eligible elements of a built deck, computed here from its HTML ------------------------------------------
 
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
-_EXCLUDED_TAGS = {"svg", "a", "button"}
+# Task 16e (task-16e-constraints.md rule 1): text inside an <a> or a <button> is typed now (Test edit: was svg, a, button).
+_EXCLUDED_TAGS = {"svg"}
 _EXCLUDED_CLASSES = {"notes", "toolbar", "rail", "dots", "hint", "captionbar", "detail-panel", "edit-panel"}
 # JavaScript's \s, so the collapse here is the deck's own rule.
 _JS_SPACE = re.compile("[\t\n\v\f\r    -     　﻿]+")
@@ -216,8 +217,8 @@ def built():
     assert elements[TITLE_EYEBROW_ID]["eligible"], "fixture drift"
     assert elements[STORY_CARD_ID]["text"] == "After valve surgery", "fixture drift: the card's no-break space"
     assert collapse(elements[STORY_CARD_ID]["text"]) == STORY_CARD_TEXT
-    assert any(not v["eligible"] and collapse(v["text"]) == "Genie Ontology"
-               for k, v in elements.items() if k.startswith("platform/")), "fixture drift: the docs link"
+    assert any(v["eligible"] and collapse(v["text"]) == "Genie Ontology"
+               for k, v in elements.items() if k.startswith("platform/")), "fixture drift: the docs link (typed since 16e)"
     assert _WS_FROM in deck_html and deck_html.count(_WS_FROM) == 1, "fixture drift: the title's accent run"
     return deck_html
 
@@ -465,6 +466,21 @@ def _lead_point(page, deck) -> tuple:
     return x, y
 
 
+def _h1_off_words_point(page, deck) -> tuple:
+    """A page point inside the title headline's box where the pointer hits the h1 itself, 6 px clear of every word."""
+    found = deck.evaluate(
+        "(s) => { var h = document.querySelector(s), b = h.getBoundingClientRect(), words = [];"
+        " var w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);"
+        " for (var n = w.nextNode(); n; n = w.nextNode()) { var r = document.createRange(); r.selectNodeContents(n);"
+        " Array.prototype.forEach.call(r.getClientRects(), function (q) { words.push(q); }); }"
+        " for (var y = b.top + 2; y < b.bottom - 1; y += 2) for (var x = b.left + 2; x < b.right - 1; x += 3) {"
+        " if (document.elementFromPoint(x, y) !== h) continue; if (words.every(function (q) { return x < q.left - 6"
+        " || x > q.right + 6 || y < q.top - 6 || y > q.bottom + 6; })) return [x, y]; } return null; }", TITLE_H1)
+    assert found is not None, "fixture drift: the headline has no own area beside its words"
+    frame = page.locator(f'iframe[name="{FRAME_NAME}"]').bounding_box()
+    return frame["x"] + found[0], frame["y"] + found[1]
+
+
 def _wait_typing_off(page, count: int) -> None:
     page.wait_for_function(
         "(n) => window.__log.filter(function (m) { return m.type === 'htmlit:typing' && m.on === false; }).length >= n",
@@ -511,8 +527,10 @@ def test_text_edit_on_marks_every_eligible_element_of_the_active_topic_and_off_c
     assert _marked(deck) == platform
     assert deck.evaluate("(s) => document.querySelector(s).textContent.trim()", PLATFORM_PNUM) != "", \
         "the platform topic's page number has text, so leaving it out is a choice"
-    for selector in (DOCS_LINK, PLATFORM_PNUM):
-        assert deck.evaluate("(s) => document.querySelector(s).hasAttribute('data-tellr-text')", selector) is False
+    assert deck.evaluate("(s) => document.querySelector(s).hasAttribute('data-tellr-text')", PLATFORM_PNUM) is False
+    # Task 16e rule 1: a docs link's label is typed like any slide text, under its as-built id
+    assert deck.evaluate("(s) => document.querySelector(s).getAttribute('data-tellr-text')", DOCS_LINK) == \
+        _path_of(deck, DOCS_LINK)
     assert all(not k.startswith("title/") for k in _marked(deck))
 
     # off: the class and every mark go
@@ -705,8 +723,9 @@ def test_a_click_elsewhere_commits_and_does_not_move_the_deck(server, context):
     _start_typing(page, deck, TITLE_RUN)
     _caret_to_end(deck)
     page.keyboard.type(" MK-AWAY")
-    # the headline's lead: its own text node, so the click lands on the h1, which is not editable
-    page.mouse.click(*_lead_point(page, deck))
+    # the headline's own area off its words: the click lands on the h1, which is not text (Test edit, Task 16e: the
+    # lead's words are a typed run now, rule 3, so the click that commits lands beside them, not on them)
+    page.mouse.click(*_h1_off_words_point(page, deck))
     _wait_typing_off(page, 1)
     page.wait_for_timeout(300)
     _round_trip(page)
@@ -787,7 +806,7 @@ def test_text_edit_false_while_typing_commits_as_blur_does(server, context):
     assert deck.evaluate("document.querySelectorAll('[contenteditable]').length") == 0
 
 
-def test_the_notes_a_docs_link_and_a_page_number_are_never_made_editable(server, context):
+def test_the_notes_and_a_page_number_are_never_made_editable_and_a_docs_link_label_is(server, context):
     page, deck = _host(server, context)
     _edit_on(page, deck)
     page.evaluate("window.__cmd({cmd: 'notes'})")
@@ -804,10 +823,12 @@ def test_the_notes_a_docs_link_and_a_page_number_are_never_made_editable(server,
     page.evaluate("window.__cmd({cmd: 'notes'})")
     _goto(page, deck, "platform")
     deck.wait_for_function("() => !!document.querySelector('section.slide.active [data-tellr-text]')")
-    for selector in (DOCS_LINK, PLATFORM_PNUM):
-        assert deck.evaluate("(s) => { var el = document.querySelector(s);"
-                             " return el.hasAttribute('data-tellr-text') || el.hasAttribute('contenteditable'); }",
-                             selector) is False, selector
+    assert deck.evaluate("(s) => { var el = document.querySelector(s);"
+                         " return el.hasAttribute('data-tellr-text') || el.hasAttribute('contenteditable'); }",
+                         PLATFORM_PNUM) is False
+    # Task 16e rule 1 (Test edit: the docs link was never editable): its label carries its typing mark
+    assert deck.evaluate("(s) => document.querySelector(s).getAttribute('data-tellr-text')", DOCS_LINK) == \
+        _path_of(deck, DOCS_LINK)
     # a click on the page number is not a click on typed text (the link is left alone: it opens a new tab)
     deck.locator(PLATFORM_PNUM).click()
     page.wait_for_timeout(300)
