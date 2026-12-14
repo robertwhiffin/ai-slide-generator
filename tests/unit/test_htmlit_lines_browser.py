@@ -178,10 +178,14 @@ def test_without_tellr_s_yes_the_presenter_stays_read_only(server, context):  # 
     assert "edit" not in parse_qs(urlparse(presenter.url).query), "the presenter's address is unchanged"
 
 
-def test_host_where_carries_html_it_s_own_do_cue_for_each_build_the_settled_view_builds_off_and_none(server, context):  # noqa: F811
+def test_host_where_carries_html_it_s_own_do_cue_for_each_build_the_settled_view_builds_off_and_none(server, context, monkeypatch):  # noqa: F811
     """Task 16e rule 15: ``htmlit:host-where`` carries ``cue``, html-it's own "Do" line for what is on screen: the
     build's ``data-cue``, the topic's ``data-settled-cue`` when settled or with builds off, and ``""`` for a topic
     with none. The expected cues come from the story (each act's ``cue``) and the built deck's own attributes."""
+    # Integration (Task 17a's Medium default): this test steps through every live-demo act, html-it's own builds, so
+    # its story is pinned to builds level On (Medium shows live-demo whole; test_htmlit_cross_task_browser.py covers
+    # the cue on a merged Medium build).
+    monkeypatch.setitem(STORY["deck"], "builds", {"level": "on"})
     acts = [a["cue"] for a in STORY["deck"]["live_demo"]["acts"]]
     assert len(acts) >= 2 and all(isinstance(c, str) and c for c in acts)
     page, deck = hostmod._host(server, context)
