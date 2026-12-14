@@ -2181,6 +2181,9 @@ def _migrate_design_system_partial_name_index(
 
 _DATABRICKS_INSTALL_BACKFILL = "databricks_install_marker_backfill_v1"
 _DATABRICKS_BRAND_STYLE = "Databricks Brand"
+# Both seeders (init_default_profile.py and scripts/init_database.py) write created_by
+# "system". The settings API stores the caller's identity, so only a seeded row has it.
+_SEEDED_STYLE_CREATOR = "system"
 
 
 def _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlite) -> None:
@@ -2215,8 +2218,11 @@ def _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlit
             not marked
             and insp.has_table("slide_style_library", schema=schema)
             and conn.execute(
-                text(f"SELECT 1 FROM {_qual('slide_style_library')} WHERE name = :n"),
-                {"n": _DATABRICKS_BRAND_STYLE},
+                text(
+                    f"SELECT 1 FROM {_qual('slide_style_library')} "
+                    "WHERE name = :n AND created_by = :c"
+                ),
+                {"n": _DATABRICKS_BRAND_STYLE, "c": _SEEDED_STYLE_CREATOR},
             ).first()
         ):
             workspace_settings.record_databricks_install(conn, schema)

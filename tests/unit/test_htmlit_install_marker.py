@@ -187,6 +187,36 @@ def test_a_brand_style_boot_without_the_flag_makes_html_it_the_default(monkeypat
     assert _defaults(engine) == [row["name"]]
 
 
+def _admin_style(engine, name):
+    """A style an admin created through the settings API: created_by is the admin."""
+    with engine.begin() as c:
+        c.execute(SlideStyleLibrary.__table__.insert().values(
+            name=name, style_content="x", is_active=True, is_system=False,
+            is_default=False, created_by="admin@customer", updated_by="admin@customer"))
+
+
+def test_an_admin_made_databricks_brand_style_does_not_mark_a_customer_install(monkeypatch):
+    """C1: only the seeded row (created_by 'system') is Databricks content. A customer
+    admin's own style with the same name must not set the marker or make html-it the
+    default."""
+    engine = _engine()
+    _admin_style(engine, "Databricks Brand")
+    _boot(monkeypatch, engine)
+    assert _marker(engine) is False
+    assert _defaults(engine) == []
+    [row] = _htmlit(engine)
+    assert row["is_active"] and not row["is_default"]
+
+
+def test_an_admin_made_databricks_brand_style_keeps_the_customer_default(monkeypatch):
+    engine = _engine()
+    _admin_style(engine, "Databricks Brand")
+    _add_ds(engine, name="Customer Default", is_default=True)
+    _boot(monkeypatch, engine)
+    assert _marker(engine) is False
+    assert _defaults(engine) == ["Customer Default"]
+
+
 def test_the_backfill_rechecks_each_boot_until_the_style_row_exists(monkeypatch):
     """A boot with no Databricks Brand row must not record the back-fill, so the next
     boot checks again and sets the marker once the row appears."""
