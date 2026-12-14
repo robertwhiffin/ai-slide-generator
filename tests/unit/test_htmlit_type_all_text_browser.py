@@ -125,8 +125,20 @@ CHECK_ROW = INTRO + " .icard.decide > div.idec:nth-of-type(1)"
 CHECK_ROW_ID = "intro/1.0.0.4.0.1"
 HEAD = INTRO + " h1"
 HEAD_ID = "intro/0.1"
-DOCS_LINK = PLATFORM + ' a[href*="genie-ontology"]'
 DOCS_ID = "platform/1.0.2.0.1.0"
+
+
+def _path_selector(eid: str) -> str:
+    """The element at a boot id's path (element children from the topic's section), so it is found by where it sits,
+    never by an attribute that typing or an address change can rewrite."""
+    topic, path = eid.split("/")
+    return f'section[data-slide-id="{topic}"]' + "".join(f" > :nth-child({int(i) + 1})" for i in path.split("."))
+
+
+# Test edit (Task 16e escalation): the docs link is found by its boot path, not by a[href*="genie-ontology"], which
+# stops matching once its address changes; test_the_fixture_facts_this_file_uses pins that both name the same link.
+DOCS_LINK = _path_selector(DOCS_ID)
+DOCS_LINK_BY_HREF = PLATFORM + ' a[href*="genie-ontology"]'
 OWN_HREF = "https://docs.databricks.com/aws/en/genie/genie-ontology"
 NEW_HREF = "https://example.com/mk-new"
 
@@ -303,6 +315,8 @@ def test_the_fixture_facts_this_file_uses(fixture, server, context):
     for name in ("path-title", "path-sub"):
         assert _shown(deck, TARGETS[name][1], False) == OWN[fixture][name]
     _goto(page, deck, "platform")
+    assert deck.evaluate("([a, b]) => !!document.querySelector(a) && document.querySelector(a) ==="
+                         " document.querySelector(b)", [DOCS_LINK, DOCS_LINK_BY_HREF]), "fixture drift: DOCS_ID's path"
     link = _dom(deck, DOCS_LINK)
     assert link["attrs"] == {"href": OWN_HREF, "target": "_blank", "rel": "noopener"}, link
     assert link["nodes"] == [["#text", "Genie Ontology"]]
@@ -345,8 +359,16 @@ def test_a_plain_click_types_the_words_and_enter_posts_one_exact_text_edit_and_l
         assert deck.evaluate("(s) => document.querySelector(s).outerHTML", ROW_BUTTON + " .in") == dom0["kids"][0]
         assert deck.evaluate("(s) => document.querySelector(s).outerHTML", ROW_BUTTON + " .ig") == dom0["kids"][2]
         assert deck.evaluate("(s) => document.querySelector(s).children.length", container) == 0
+    # Test edit (Task 16e escalation): rule 4 pins the siblings' boxes after a commit of the SAME text (the test below);
+    # this commit lengthens the run, so a sibling after the run follows the longer words. A sibling before the run keeps
+    # its box; one after it keeps its size.
     if not name.startswith("path"):
-        assert _same_rects(_rects(deck, parent), rects0), "the siblings' boxes did not move"
+        k = next(i for i, (kind, data) in enumerate(dom0["nodes"]) if kind == "#text" and data.strip()) if run else 0
+        before = sum(1 for kind, _ in dom0["nodes"][:k] if kind != "#text" and not kind.startswith("#"))
+        now = _rects(deck, parent)
+        assert _same_rects(now[:before], rects0[:before]), "the siblings before the run did not move"
+        assert _same_rects([r[2:] for r in now[before:]], [r[2:] for r in rects0[before:]]), \
+            "the siblings after the run keep their size"
 
 
 @pytest.mark.parametrize("fixture, name", [("demo", "check-run"), ("demo", "head-run"), ("pov", "head-run")])
@@ -495,7 +517,7 @@ def test_with_edit_off_a_typed_path_row_still_jumps_to_its_topic_and_keeps_its_a
 def test_with_edit_off_a_typed_link_keeps_its_address_and_its_click_reaches_the_page(fixture, server, context):
     page, deck = _open(server, context, fixture, "platform")
     _type_words(page, deck, DOCS_LINK, "Genie", "MK ")
-    assert _dom(deck, DOCS_LINK)["attrs"] == {"href": OWN_HREF, "target": "_blank", "rel": "noopener"}
+    assert _href(deck) == {"href": OWN_HREF, "target": "_blank", "rel": "noopener"}
     _edit_off(page, deck)
     deck.evaluate("() => { window.__reached = []; document.addEventListener('click', function (e) {"
                   " var a = e.target.closest && e.target.closest('a'); window.__reached.push({a: !!a,"
@@ -655,8 +677,13 @@ def _link_cmd(page, href: str) -> None:
     _round_trip(page)
 
 
-def _href(deck) -> dict:
-    return _dom(deck, DOCS_LINK)["attrs"]
+def _href(deck, edit: bool = True) -> dict:
+    """The docs link's attributes. Test edit (Task 16e escalation): with Edit on the link is a typeable leaf, so it also
+    carries Tellr's own typing mark ``data-tellr-text`` = its id (Task 8, pinned in test_htmlit_text_edit_browser.py);
+    that mark, and nothing else, is taken off before the exact compare, and with Edit off it must be absent."""
+    attrs = dict(_dom(deck, DOCS_LINK)["attrs"])
+    assert attrs.pop("data-tellr-text", None) == (DOCS_ID if edit else None), attrs
+    return attrs
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
@@ -736,7 +763,7 @@ def test_the_link_command_does_nothing_without_a_pointed_link_or_with_edit_off(s
     _point_link(page, deck)
     _edit_off(page, deck)
     _link_cmd(page, NEW_HREF)
-    assert _posted(page, TEXT_EDIT) == [] and _href(deck)["href"] == OWN_HREF
+    assert _posted(page, TEXT_EDIT) == [] and _href(deck, edit=False)["href"] == OWN_HREF
 
 
 def test_undo_and_redo_replay_an_address_and_the_put_back_restores_it(server, context):
@@ -780,5 +807,5 @@ def test_a_saved_address_shows_after_a_reload_and_a_chat_turn(server, context):
     kept = htmlit_deck.keep_person_edits(copy.deepcopy(STORIES_BY["pov"]), saved, pasted=False)
     for label, story in (("saved", saved), ("chat-turn", kept)):
         page2, deck2 = _open(server, context, "pov", "platform", story=story, session=f"t16e-href-{label}", edit=False)
-        assert _href(deck2) == {"href": NEW_HREF, "target": "_blank", "rel": "noopener"}, label
+        assert _href(deck2, edit=False) == {"href": NEW_HREF, "target": "_blank", "rel": "noopener"}, label
         page2.close()
