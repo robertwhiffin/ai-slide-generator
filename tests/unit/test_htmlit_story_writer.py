@@ -1136,6 +1136,15 @@ def entry_point_runner(graph_env_threadsafe, monkeypatch):
 
     env = graph_env_threadsafe
     factory = env.factory
+    # The html-it row is the org default here, as on a Databricks install: the seed
+    # makes it the default only with the install marker, and this env has none.
+    from sqlalchemy import text as _text
+
+    with env.engine.begin() as _conn:
+        _conn.execute(
+            _text("update design_system set is_default = (created_by = :c)"),
+            {"c": htmlit_deck.CREATED_BY},
+        )
     # Every session the turn opens lands on this env's file-backed database.
     monkeypatch.setattr("src.core.database.get_session_local", lambda: factory)
     monkeypatch.setattr(builder_module, "get_session_local", lambda: factory)
