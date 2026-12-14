@@ -37,8 +37,10 @@ SABOTAGE (for the reviewer):
 from __future__ import annotations
 
 import copy
+import html as _html
 import json
 import pathlib
+import re
 
 import pytest
 
@@ -94,6 +96,8 @@ LINES = {
     "off": "Builds: the Builds select in the deck bar is set to Off, so the deck still shows every slide whole. "
            "To change it, pick another level in that select.",
 }
+# Task 17a's reply line (C6) for a deck.builds whose level is not one of the three.
+LEVEL_NOTE = "Builds: the level was not medium, on or off, so the deck builds as Medium."
 # html-it's default-headline warning on the demo fixture, as the reply lists it (test_htmlit_story_writer.py).
 DEMO_HEADLINE_BLOCK = (
     "\n\nhtml-it's writing check still flags these on the slides or the talk track:\n"
@@ -713,15 +717,19 @@ def test_the_line_follows_the_warnings_block_and_the_model_call_count_is_unchang
     plain = control.run(answers=[{"story": copy.deepcopy(revised)}, {"story": copy.deepcopy(revised)}],
                         intent="edit")
     [plain_reply] = plain.replies
-    assert plain_reply.text.endswith(DEMO_HEADLINE_BLOCK)
+    plain_saved = htmlit_deck.load(plain.session_id)["story"]
+    assert plain_reply.text == _revise_reply(revised, stored_demo, plain_saved) + DEMO_HEADLINE_BLOCK
     assert "Builds select" not in plain_reply.text
 
-    writer_env.store(_with(stored_demo, builds_level="off"))
+    stored = _with(stored_demo, builds_level="off")
+    writer_env.store(stored)
     run = writer_env.run(answers=[{"story": copy.deepcopy(revised)}, {"story": copy.deepcopy(revised)}],
                          intent="edit")
     assert run.model_calls == plain.model_calls == 2, "the line adds no model call and no retry"
     [reply] = run.replies
-    assert reply.text == plain_reply.text + "\n\n" + LINES["off"]
+    saved = htmlit_deck.load(run.session_id)["story"]
+    # The change lines compare the decks as built, at the person's Off (S9); the rest is the control's reply.
+    assert reply.text == (_revise_reply(revised, stored, saved) + DEMO_HEADLINE_BLOCK + "\n\n" + LINES["off"])
 
 
 def test_a_pasted_story_that_asks_for_another_level_gets_the_line(writer_env):
@@ -765,7 +773,9 @@ def test_no_line_when_the_turn_s_story_names_no_valid_level(writer_env, builds):
         revised = _with(revised, builds=builds)
     run, text, saved = _revise_with(writer_env, stored, revised)
     assert saved["deck"]["builds_level"] == "off"
-    assert text == _revise_reply(revised, stored, saved)
+    # Task 17a's own correction (C6) is said for every value but a missing one; this task's line never is (S11).
+    own = "" if builds is None else "\n\n" + LEVEL_NOTE
+    assert text == _revise_reply(revised, stored, saved) + own
 
 
 def test_no_line_when_the_turn_keeps_the_stored_level(writer_env):
@@ -797,3 +807,322 @@ def test_no_line_when_the_turn_asks_for_the_person_s_own_level(writer_env):
     run, text, saved = _revise_with(writer_env, stored, revised)
     assert saved["deck"]["builds_level"] == "on"
     assert text == _revise_reply(revised, stored, saved)
+
+
+# ===========================================================================
+# Phase 2 (after the rebase onto Task 17a): S9, S10, S11
+# ===========================================================================
+POV_ON_BUILT = ["big-picture", "intro", "story", "one-decision", "platform", "phases", "close"]
+DEMO_ON_BUILT = ["big-picture", "intro", "story", "live-demo", "one-decision", "platform", "phases", "close"]
+_DATA_B = re.compile(r'\sdata-b="\d+"')
+_BODY = re.compile(r"<body[^>]*>")
+_LINES_BLOCK = re.compile(r'<script type="application/json" id="tellr-lines">(.*?)</script>', re.S)
+BAD_PICK = {"level": "medium", "topics": ["x", "intro", "story", "one-decision", "platform"]}
+
+
+def _deck_of(story: dict) -> str:
+    return htmlit_deck.render(story, "deck.html")
+
+
+def _built_topics(deck_html: str) -> list:
+    """The topic ids whose section has any ``data-b``, in deck order."""
+    return [sid for sid, sec in htmlit_deck.topic_sections(deck_html).items() if _DATA_B.search(sec)]
+
+
+def _body(deck_html: str) -> str:
+    return _BODY.search(deck_html).group(0)
+
+
+def _stored(story: dict, builds=MEDIUM_DEFAULT, **deck_keys) -> dict:
+    """*story* as Task 17a stores it (its effective ``deck.builds``), plus *deck_keys*."""
+    return _with(story, builds=builds, **deck_keys)
+
+
+def _lines_block(deck_html: str) -> dict:
+    m = _LINES_BLOCK.search(deck_html)
+    assert m, "the deck carries the lines block"
+    return json.loads(m.group(1))
+
+
+def _section_say(deck_html: str, topic: str) -> tuple:
+    """A topic section's ``data-settled-say`` and ``data-whole-say``, unescaped."""
+    section = htmlit_deck.topic_sections(deck_html)[topic]
+    opening = section[:section.index(">") + 1]
+
+    def attr(name):
+        m = re.search(rf'\s{name}="([^"]*)"', opening)
+        return _html.unescape(m.group(1)) if m else None
+
+    return attr("data-settled-say"), attr("data-whole-say")
+
+
+# ---------------------------------------------------------------------------
+# S9: the select overrides the level in every build
+# ---------------------------------------------------------------------------
+def test_the_select_levels_are_17a_s_levels():
+    assert htmlit_deck.BUILDS_SELECT_LEVELS == htmlit_deck.BUILDS_LEVELS == ("medium", "on", "off")
+
+
+@pytest.mark.parametrize("story, built", [(POV, POV_ON_BUILT), (DEMO, DEMO_ON_BUILT)], ids=["pov", "demo"])
+def test_on_over_a_medium_story_builds_every_topic_as_html_it_s_on_deck(story, built):
+    stored = _stored(story, builds_level="on")
+    deck = _deck_of(stored)
+    assert _body(deck) == '<body data-builds-level="on">'
+    assert _built_topics(deck) == built
+    assert deck == htmlit_deck.on_deck(_stored(story)), "the person's On is html-it's own On deck"
+    assert stored["deck"]["builds"] == MEDIUM_DEFAULT, "the build reads a copy"
+
+
+@pytest.mark.parametrize("story", [POV, DEMO], ids=["pov", "demo"])
+@pytest.mark.parametrize("own", [MEDIUM_DEFAULT, {"level": "on", "topics": ["story"]}], ids=["medium", "on"])
+def test_off_builds_every_topic_whole(story, own):
+    deck = _deck_of(_stored(story, builds=own, builds_level="off"))
+    assert _body(deck) == '<body data-builds-level="off">'
+    assert _built_topics(deck) == [] and not _DATA_B.search(deck)
+    assert deck == _deck_of(_stored(story, builds=dict(own, level="off"))), "the story's own Off deck"
+
+
+@pytest.mark.parametrize("story", [POV, DEMO], ids=["pov", "demo"])
+def test_medium_over_a_story_at_on_builds_only_the_story_s_own_topics(story):
+    own = {"level": "on", "topics": ["story"]}
+    deck = _deck_of(_stored(story, builds=own, builds_level="medium"))
+    assert _body(deck) == '<body data-builds-level="medium">'
+    assert _built_topics(deck) == ["story"], "the model's topics pick still applies under Medium"
+    assert deck == _deck_of(_stored(story, builds={"level": "medium", "topics": ["story"]}))
+
+
+@pytest.mark.parametrize("builds", ["on", ["story"], None, ...], ids=["string", "list", "null", "absent"])
+def test_a_misshapen_or_missing_deck_builds_still_takes_the_person_s_level(builds):
+    story = _with(POV, builds_level="on")
+    if builds is not ...:
+        story["deck"]["builds"] = builds
+    deck = _deck_of(story)
+    assert _body(deck) == '<body data-builds-level="on">'
+    assert _built_topics(deck) == POV_ON_BUILT
+
+
+@pytest.mark.parametrize("level", ["medium", "on", "off"])
+def test_the_select_s_level_shows_in_the_deck_the_single_file_and_the_thumbnails(level):
+    stored = _stored(POV, builds={"level": "on" if level != "on" else "off", "topics": ["story"]},
+                     builds_level=level)
+    expected_built = {"medium": ["story"], "on": POV_ON_BUILT, "off": []}[level]
+    deck = _deck_of(stored)
+    assert _body(deck) == f'<body data-builds-level="{level}">'
+    assert _built_topics(deck) == expected_built
+    single = htmlit_deck.render(stored, htmlit_deck.SINGLE_FILE_NAME)
+    assert _body(single) == f'<body data-builds-level="{level}">'
+    assert _built_topics(single) == expected_built
+    assert htmlit_deck.effective_builds_level(stored) == level
+    for tid in ("story", "one-decision"):
+        preview = htmlit_deck.topic_preview(stored, tid)
+        assert f'data-builds-level="{level}"' in _body(preview)
+        assert bool(_DATA_B.search(htmlit_deck.topic_sections(preview)[tid])) == (tid in expected_built), tid
+    exported = htmlit_deck.export_documents(stored)
+    assert all(f'data-builds-level="{level}"' in _body(d["html"]) for d in exported)
+
+
+@pytest.mark.parametrize("level", ["medium", "on", "off"])
+@pytest.mark.parametrize("story", [POV, DEMO], ids=["pov", "demo"])
+def test_on_deck_line_ids_and_gaps_never_change_with_the_select(story, level):
+    plain = _stored(story)
+    chosen = _stored(story, builds_level=level)
+    assert htmlit_deck.on_deck(chosen) == htmlit_deck.on_deck(plain)
+    assert htmlit_deck.line_ids(htmlit_deck.on_deck(chosen)) == htmlit_deck.line_ids(htmlit_deck.on_deck(plain))
+    assert htmlit_deck.check_story(chosen).gaps == htmlit_deck.check_story(plain).gaps
+    # A line for a build the person's Off shows whole is still a line of the deck.
+    assert htmlit_deck.lines(htmlit_deck.with_line(chosen, "story/3", "MK.")) == {"story/3": "MK."}
+
+
+@pytest.mark.parametrize("level", ["medium", "on", "off"])
+@pytest.mark.parametrize("value", [BAD_PICK, {"level": "every"}, None, ...], ids=["bad-pick", "bad-level", "null",
+                                                                                   "absent"])
+def test_with_builds_reads_only_deck_builds(level, value):
+    story = copy.deepcopy(POV) if value is ... else _with(POV, builds=value)
+    plain, plain_lines = htmlit_deck.with_builds(story)
+    chosen, chosen_lines = htmlit_deck.with_builds(_with(story, builds_level=level))
+    assert chosen_lines == plain_lines
+    assert chosen == _with(plain, builds_level=level), "the select never writes into deck.builds"
+
+
+@pytest.mark.parametrize("story, expected", [
+    ({"deck": {"builds": {"level": "on"}}}, "on"),
+    ({"deck": {"builds": {"level": "every"}}}, "medium"),
+    ({"deck": {"builds": "off"}}, "medium"),
+    ({"deck": {"builds_level": "off", "builds": {"level": "on"}}}, "off"),
+], ids=["own-on", "own-bad", "own-misshapen", "person"])
+def test_effective_builds_level_falls_back_to_17a_s_level(story, expected):
+    assert htmlit_deck.effective_builds_level(story) == expected
+    if htmlit_deck.person_builds_level(story) is None:
+        assert htmlit_deck.effective_builds_level(story) == htmlit_deck.builds_level(story)
+
+
+@pytest.mark.parametrize("level, topic, one_line", [
+    ("on", "one-decision", False),   # built under the person's On, so two lines
+    ("off", "story", True),          # whole under the person's Off, so one line
+    ("medium", "story", False),      # the story's own Medium pick still builds
+])
+def test_with_line_follows_the_effective_level(level, topic, one_line):
+    stored = _stored(POV, builds={"level": "on" if level == "off" else "medium", "topics": ["story"]},
+                     builds_level=level)
+    out = htmlit_deck.with_line(stored, f"{topic}/settled", "MK settled.")
+    expected = {f"{topic}/settled": "MK settled."}
+    if one_line:
+        expected[f"{topic}/whole"] = "MK settled."
+    assert htmlit_deck.lines(out) == expected
+
+
+@pytest.mark.parametrize("level", ["medium", "on", "off"])
+def test_save_builds_level_leaves_deck_builds_and_the_served_deck_shows_the_level(app_client, level):
+    app = app_client
+    own = {"level": "on" if level != "on" else "off", "topics": ["story"]}
+    v1 = app.store_via_save_story(_stored(POV, builds=own))
+    assert htmlit_deck.save_builds_level(app.sid, level, expected_version=v1)["version"] == v1 + 1
+    stored = htmlit_deck.load(app.sid)["story"]
+    assert stored["deck"]["builds"] == own, "deck.builds stays the story's own"
+    assert stored == _stored(POV, builds=own, builds_level=level)
+    expected_built = {"medium": ["story"], "on": POV_ON_BUILT, "off": []}[level]
+    for name in ("deck.html", htmlit_deck.SINGLE_FILE_NAME):
+        r = app.get_file(name)
+        assert r.status_code == 200, r.text
+        assert _body(r.text) == f'<body data-builds-level="{level}">', name
+        assert _built_topics(r.text) == expected_built, name
+    assert app.slides().json()["htmlit"]["builds_level"] == level
+
+
+def test_a_select_change_leaves_with_builds_lines_and_the_stored_deck_builds_on_a_turn(writer_env):
+    """A turn whose answer needs correcting: the stored deck.builds and the reply's builds lines are what they are
+    with no select at all; the select's level only shows in what is built."""
+    revised = _with(dict(copy.deepcopy(STORED_POV), title="Revised title"), builds=BAD_PICK)
+    control = writer_env.fresh()
+    control.store(STORED_POV)
+    plain = control.run(answers=[{"story": copy.deepcopy(revised)}], intent="edit")
+    plain_saved = htmlit_deck.load(plain.session_id)["story"]
+
+    run, text, saved = _revise_with(writer_env, _with(STORED_POV, builds_level="on"), revised)
+    assert saved == _with(plain_saved, builds_level="on")
+    assert saved["deck"]["builds"] == {"level": "medium", "topics": ["story", "one-decision"]}
+    _, own_lines = htmlit_deck.with_builds(revised)
+    assert own_lines and text.count("Builds: left out") == plain.replies[0].text.count("Builds: left out")
+    assert "\n".join(own_lines) in text
+    assert _body(_deck_of(saved)) == '<body data-builds-level="on">'
+
+
+# ---------------------------------------------------------------------------
+# S10: one line on a whole topic, where lines reach the deck
+# ---------------------------------------------------------------------------
+TWO = {"settled": "MK-SETTLED line.", "whole": "MK-WHOLE line."}
+
+
+def _two_lines(topic: str, settled=TWO["settled"], whole=TWO["whole"]) -> dict:
+    out = {}
+    if settled is not None:
+        out[f"{topic}/settled"] = settled
+    if whole is not None:
+        out[f"{topic}/whole"] = whole
+    return out
+
+
+@pytest.mark.parametrize("deck_keys, topic", [
+    ({}, "one-decision"),                                   # Medium, not picked
+    ({}, "title"),                                          # title, at every level
+    ({"builds_level": "off"}, "story"),                     # the person's Off
+    ({"builds": {"level": "off"}}, "story"),                # the story's own Off
+    ({"builds_level": "on"}, "end"),                        # end, even under On
+], ids=["medium-not-picked", "title", "person-off", "story-off", "end-under-on"])
+def test_on_a_whole_topic_the_whole_line_is_the_one_line_in_the_deck_and_the_single_file(deck_keys, topic):
+    mine = {**_two_lines(topic), "story/0": "MK build one.", "close/notes": "MK notes."}
+    story = _stored(POV, **deck_keys, lines=mine)
+    before = copy.deepcopy(story)
+    deck = _deck_of(story)
+    assert not _DATA_B.search(htmlit_deck.topic_sections(deck)[topic]), "the topic is whole as built"
+    block = _lines_block(deck)
+    assert block[f"{topic}/settled"] == block[f"{topic}/whole"] == TWO["whole"]
+    assert {k: v for k, v in block.items() if not k.startswith(topic + "/")} == {
+        k: v for k, v in mine.items() if not k.startswith(topic + "/")}, "every other line as stored"
+    single = htmlit_deck.render(story, htmlit_deck.SINGLE_FILE_NAME)
+    assert _section_say(single, topic) == (TWO["whole"], TWO["whole"])
+    assert story == before, "the stored lines are never changed"
+
+
+@pytest.mark.parametrize("whole", [None, "", "   \n "], ids=["absent", "empty", "blank"])
+def test_on_a_whole_topic_the_settled_line_is_the_one_line_when_there_is_no_whole_line(whole):
+    story = _stored(POV, lines=_two_lines("one-decision", whole=whole))
+    deck = _deck_of(story)
+    block = _lines_block(deck)
+    assert block["one-decision/settled"] == block["one-decision/whole"] == TWO["settled"]
+    single = htmlit_deck.render(story, htmlit_deck.SINGLE_FILE_NAME)
+    assert _section_say(single, "one-decision") == (TWO["settled"], TWO["settled"])
+
+
+def test_a_blank_settled_line_gives_way_to_the_whole_line():
+    story = _stored(POV, lines=_two_lines("one-decision", settled="  "))
+    block = _lines_block(_deck_of(story))
+    assert block["one-decision/settled"] == block["one-decision/whole"] == TWO["whole"]
+
+
+@pytest.mark.parametrize("deck_keys, topic", [
+    ({}, "story"),                                          # Medium, picked
+    ({"builds_level": "on"}, "one-decision"),               # the person's On
+    ({"builds": {"level": "on"}}, "platform"),              # the story's own On
+], ids=["medium-picked", "person-on", "story-on"])
+def test_a_topic_with_builds_as_built_keeps_each_line_as_stored(deck_keys, topic):
+    story = _stored(POV, **deck_keys, lines=_two_lines(topic))
+    deck = _deck_of(story)
+    assert _DATA_B.search(htmlit_deck.topic_sections(deck)[topic]), "the topic builds as built"
+    block = _lines_block(deck)
+    assert (block[f"{topic}/settled"], block[f"{topic}/whole"]) == (TWO["settled"], TWO["whole"])
+    single = htmlit_deck.render(story, htmlit_deck.SINGLE_FILE_NAME)
+    assert _section_say(single, topic) == (TWO["settled"], TWO["whole"])
+
+
+def test_the_stored_lines_keep_both_keys_so_on_reads_each_again(app_client):
+    app = app_client
+    mine = _two_lines("one-decision")
+    v1 = app.store_via_save_story(_stored(POV, lines=mine))
+    medium = app.get_file("deck.html").text
+    assert _lines_block(medium)["one-decision/settled"] == TWO["whole"]
+    htmlit_deck.save_builds_level(app.sid, "on", expected_version=v1)
+    stored = htmlit_deck.load(app.sid)["story"]
+    assert stored["deck"]["lines"] == mine, "both keys stay as stored"
+    on = app.get_file("deck.html").text
+    assert {k: v for k, v in _lines_block(on).items()} == mine, "under On each reads its own again"
+
+
+# ---------------------------------------------------------------------------
+# S11: the reply line reads the turn's own level before 17a normalises it
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("builds", ["on", ["on"], {"level": "every"}, {"level": "ON"}, {"topics": ["story"]},
+                                    {"level": None}],
+                         ids=["string", "list", "other-text", "upper-case", "no-level", "null-level"])
+def test_no_line_when_a_revise_names_no_valid_level_and_the_stored_level_is_not_medium(writer_env, builds):
+    """17a turns the answer's bad level into Medium; that Medium differs from the stored On and from the person's Off,
+    but the turn never asked for a level, so only 17a's own correction is said."""
+    stored = _with(STORED_POV, builds_level="off", builds=_builds("on"))
+    revised = _with(dict(copy.deepcopy(STORED_POV), title="Revised title"), builds=builds)
+    run, text, saved = _revise_with(writer_env, stored, revised)
+    assert run.model_calls == 1
+    assert saved["deck"]["builds"]["level"] == "medium" and saved["deck"]["builds_level"] == "off"
+    assert "Builds select" not in text
+    assert text == _revise_reply(revised, stored, saved) + "\n\n" + LEVEL_NOTE
+
+
+def test_no_line_when_a_paste_names_no_valid_level_and_the_stored_level_is_not_medium(writer_env):
+    writer_env.store(_with(STORED_POV, builds_level="off", builds=_builds("on")))
+    pasted = _with(POV, builds={"level": "every"})
+    run = writer_env.run(
+        answers=[], intent="build", user_request="```json\n" + json.dumps(pasted) + "\n```", deck_spec=None,
+    )
+    assert run.model_calls == 0
+    [reply] = run.replies
+    assert "Builds select" not in reply.text
+    assert reply.text.endswith("\n\n" + LEVEL_NOTE)
+
+
+def test_the_select_line_comes_after_17a_s_builds_lines(writer_env):
+    stored = _with(STORED_POV, builds_level="off", builds=_builds("on"))
+    revised = _with(dict(copy.deepcopy(STORED_POV), title="Revised title"), builds=BAD_PICK)
+    run, text, saved = _revise_with(writer_env, stored, revised)
+    _, own_lines = htmlit_deck.with_builds(revised)
+    assert own_lines, "the pick needs correcting"
+    assert text == (_revise_reply(revised, stored, saved) + "\n\n" + "\n".join(own_lines)
+                    + "\n\n" + LINES["off"])

@@ -192,15 +192,48 @@ def _key(story: dict) -> str:
     return hashlib.sha256(body).hexdigest() + ":" + kit_version()
 
 
+def _as_selected(story: dict) -> dict:
+    """*story* as every build reads it: ``deck.builds`` is the story's own, with ``level`` replaced by the person's
+    Builds select (``deck.builds_level``) when that is set. The stored story is never changed."""
+    chosen = person_builds_level(story)
+    if chosen is None:
+        return story
+    out = copy.deepcopy(story)
+    deck = out["deck"]
+    own = deck.get("builds")
+    deck["builds"] = {**own, "level": chosen} if isinstance(own, dict) else {"level": chosen}
+    return out
+
+
+def whole_topic_lines(deck_html: str, found: Dict[str, str]) -> Dict[str, str]:
+    """*found* with one line per whole topic (a topic with no ``data-b`` step in *deck_html*): ``<topic>/whole`` when
+    set and not blank, else ``<topic>/settled`` when set and not blank, written as both. Others are kept as stored."""
+    if not found:
+        return found
+    out = dict(found)
+    for sid, section in topic_sections(deck_html).items():
+        if _BUILD_NUMBER.search(section):
+            continue
+        for key in (f"{sid}/whole", f"{sid}/settled"):
+            value = found.get(key)
+            if isinstance(value, str) and value.strip():
+                out[f"{sid}/whole"] = value
+                out[f"{sid}/settled"] = value
+                break
+    return out
+
+
 def _build_all(story: dict) -> dict:
     k = kit()
     try:
-        deck_html = _with_lines_block(k["deck"].build(story, PRESENTER_NAME), lines(story))
+        built = _as_selected(story)
+        deck_html = k["deck"].build(built, PRESENTER_NAME)
+        deck_html = _with_lines_block(deck_html, whole_topic_lines(deck_html, lines(story)))
         deck_html = _with_text_block(deck_html, texts(story))
         deck_html = _with_layout_block(deck_html, layouts(story))
         deck_html = _with_hand_blocks(deck_html, added(story), deleted(story))
         return {"deck.html": deck_html,
-                "runbook.html": k["runbook"].render(story, "deck.html")}
+                "runbook.html": k["runbook"].render(built, "deck.html")}
     except SystemExit as exc:  # the builders report a bad story this way
         raise ValueError(str(exc)) from None
     except (KeyError, TypeError, IndexError, AttributeError, ValueError) as exc:
@@ -953,7 +986,8 @@ def single_file_html(story: dict) -> str:
     """The deck as one file: the person's lines in the markup, no link to a presenter file, and the presenter page
     inside as base64 (the patch single_file_presenter.py reads it). Opens from ``file://`` and presents from itself.
     Raises ValueError when the deck lacks the one placeholder or the one presenter link the patches write."""
-    deck = bake_lines(render(story, "deck.html"), lines(story))
+    built = render(story, "deck.html")
+    deck = bake_lines(built, whole_topic_lines(built, lines(story)))
     quoted = f"'{PRESENTER_B64_PLACEHOLDER}'"
     if deck.count(_NOTES_URL_ATTR) != 1 or deck.count(quoted) != 1:
         raise ValueError("the built deck does not carry its presenter link and placeholder exactly once")
@@ -1085,6 +1119,7 @@ def on_deck(story: dict) -> str:
     if not isinstance(out.get("deck"), dict):
         out["deck"] = {}
     out["deck"]["builds"] = {"level": "on"}
+    out["deck"].pop("builds_level", None)
     return render(out, "deck.html")
 
 
@@ -1968,7 +2003,7 @@ def save_look(session_id: str, design_system_id: Optional[int], *, expected_vers
 # ---------------------------------------------------------------------------
 # A person's builds level: how many slides reveal one part at a time
 # ---------------------------------------------------------------------------
-BUILDS_SELECT_LEVELS: tuple = ("medium", "on", "off")
+BUILDS_SELECT_LEVELS: tuple = BUILDS_LEVELS
 
 
 def person_builds_level(story: Any) -> Optional[str]:
@@ -1986,12 +2021,7 @@ def effective_builds_level(story: Any) -> str:
     person = person_builds_level(story)
     if person is not None:
         return person
-    deck = story.get("deck") if isinstance(story, dict) else None
-    builds = deck.get("builds") if isinstance(deck, dict) else None
-    level = builds.get("level") if isinstance(builds, dict) else None
-    if isinstance(level, str) and level in BUILDS_SELECT_LEVELS:
-        return level
-    return "medium"
+    return builds_level(story)
 
 
 def with_builds_level(story: dict, level: str) -> dict:

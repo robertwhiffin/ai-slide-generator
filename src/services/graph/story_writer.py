@@ -238,10 +238,9 @@ def _story_builds_level(story: Any) -> Optional[str]:
     return None
 
 
-def _builds_select_line(session_id: str, story: Any, current: Optional[dict]) -> Optional[str]:
+def _builds_select_line(session_id: str, asked: Optional[str], current: Optional[dict]) -> Optional[str]:
     """The reply line when the select beats a level this turn asked for, else None. Never raises."""
     try:
-        asked = _story_builds_level(story)
         if asked is None:
             return None
         before = _story_builds_level(current) or "medium"
@@ -286,6 +285,7 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
     if check.errors:
         raise htmlit_deck.HtmlitStoryNotBuiltError(check.errors)
     # The effective deck.builds is stored (Task 17a). A correction becomes a reply line, never a retry or a failure.
+    asked_level = _story_builds_level(story)  # before with_builds normalises it: only a level the turn named counts
     story, builds_lines = htmlit_deck.with_builds(story)
     report_phase(TurnPhase.BUILDING_DECK)
     # A person's own edits (deck.lines and the other PERSON_EDIT_KEYS) survive every turn, in code. save_story reads
@@ -309,7 +309,7 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         reply += "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {w}" for w in htmlit_deck.plain_warnings(story))
     if builds_lines:
         reply += "\n\n" + "\n".join(builds_lines)
-    line = _builds_select_line(session_id, story, current)
+    line = _builds_select_line(session_id, asked_level, current)
     if line:
         reply += "\n\n" + line
     _persist_reply(state, reply)
