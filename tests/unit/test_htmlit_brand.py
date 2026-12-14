@@ -55,6 +55,19 @@ FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
 DEMO = json.loads((FIX / "demo_example.json").read_text())  # 10 topics
 POV = json.loads((FIX / "pov_example.json").read_text())  # 9 topics
 
+
+# Task 17a (contract C1): every story a turn or a Story view save stores carries its effective deck.builds. A story
+# with no field builds as Medium, on big-picture and story.
+MEDIUM = {"level": "medium", "topics": ["big-picture", "story"]}
+
+
+def _medium(story: dict) -> dict:
+    """*story* as it is stored after a turn or a Story view save: with exactly the Medium default deck.builds."""
+    out = copy.deepcopy(story)
+    out.setdefault("deck", {})["builds"] = copy.deepcopy(MEDIUM)
+    return out
+
+
 LOOK_URL = "/api/slides/htmlit/look"
 STORY_URL = "/api/slides/htmlit/story"
 MAKER = "maker@example.com"
@@ -1875,7 +1888,7 @@ def test_the_story_view_hides_and_keeps_the_look(app_client):
     edit = dict(got.json()["story"], title="MK-STORY-EDIT")
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": edit, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, look=_look(ds_id))
+    assert htmlit_deck.load(app.sid)["story"] == _with(_medium(htmlit_deck.with_product_docs(edit, keep_from=edit)), lines=MY_LINES, look=_look(ds_id))
 
 
 # ---------------------------------------------------------------------------
