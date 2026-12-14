@@ -27,6 +27,6 @@ taken after the patches. Do not edit these files here: change html-it or a patch
 | `DEMO_PACKAGE.md` | `18b11199a05e451ea2e9d4e67e4d7f34e47199c902b7216ea036e06974371861` |
 | `template-present-notes.html` | `87dc804cfffc5a2b47f9bea3619702be41e2ab6e7236d769aa9a1990bd0ac14d` |
 | `template-reading-doc.html` | `88403eb70082bbb274d464eb286662eeca4554dd9fd5f079187945c210af8b47` |
-| `examples/demo-package/DEMO_DECK.html` | `b003be5e2a2309c1099bbbe1238a20f0c126dbfb195f53741de5b12019fe99b0` |
+| `examples/demo-package/DEMO_DECK.html` | `d8afb4912e89400395d71579faffc20a7708890051f8d1d88a8de9267468934c` |
 | `examples/demo-package/demo_story.json` | `236f248460cddc06d70b236f1b97feb5853ef849eb96256ffc90baf41227fdba` |
 | `examples/pov-package/pov_story.json` | `7d334f616b2741a3e9ba1a136956feb5d5368ce7265b3de04a6828fa06bb1c48` |

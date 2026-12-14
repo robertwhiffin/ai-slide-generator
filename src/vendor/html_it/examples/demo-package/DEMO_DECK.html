@@ -4615,6 +4615,15 @@ That next step is a one-day AI transformation workshop to map your highest-value
     // An input that would reach past the run being typed in (into the icon beside it) is stopped. Chrome gives no target
     // ranges for a plaintext-only host, so the selection decides: it must lie in the run, and a delete at the run's edge
     // that would take the element beside it is refused.
+    // A selection boundary inside the run being typed in: between its two anchors, in the run's own text nodes.
+    function inRun(u, node, off){
+      var kids = u.el.childNodes, p = u.prev ? Array.prototype.indexOf.call(kids, u.prev) : -1,
+          q = u.next ? Array.prototype.indexOf.call(kids, u.next) : kids.length, i;
+      if(!node) return false;
+      if(node === u.el) return off > p && off <= q;
+      i = Array.prototype.indexOf.call(kids, node);
+      return node.nodeType === 3 && node.parentNode === u.el && i > p && i < q;
+    }
     window.addEventListener('beforeinput', function(ev){
       if(!runTyping || ev.target !== typing) return;
       if(ev.inputType === 'historyUndo' || ev.inputType === 'historyRedo') return;
@@ -4622,10 +4631,7 @@ That next step is a one-day AI transformation workshop to map your highest-value
           q = u.next ? Array.prototype.indexOf.call(kids, u.next) : kids.length;
       var ranges = ev.getTargetRanges ? ev.getTargetRanges() : [], sel = window.getSelection();
       function idx(n){ return Array.prototype.indexOf.call(kids, n); }
-      function ok(node, off){
-        if(node === u.el) return off > p && off <= q;
-        return node.nodeType === 3 && node.parentNode === u.el && idx(node) > p && idx(node) < q;
-      }
+      function ok(node, off){ return inRun(u, node, off); }
       function atStart(node, off){ return node === u.el ? off <= p + 1 : (node.nodeType === 3 && idx(node) === p + 1 && off === 0); }
       function atEnd(node, off){ return node === u.el ? off >= q : (node.nodeType === 3 && idx(node) === q - 1 && off === node.data.length); }
       var bad = false;
@@ -4644,7 +4650,18 @@ That next step is a one-day AI transformation workshop to map your highest-value
       if(!typing || !typing.contains(ev.target)) return;
       ev.preventDefault();
       var text = ev.clipboardData ? ev.clipboardData.getData('text/plain') : '';
-      if(text) document.execCommand('insertText', false, text);
+      if(!text) return;
+      if(runTyping){
+        // A run's paste is put in by hand: execCommand fires no beforeinput, so it would pass the guard above and could
+        // replace the element beside the run. A selection that reaches past the run is refused.
+        var u = runTyping, sel = window.getSelection();
+        if(!sel || !sel.rangeCount || !inRun(u, sel.anchorNode, sel.anchorOffset) || !inRun(u, sel.focusNode, sel.focusOffset)) return;
+        var r = sel.getRangeAt(0), t = document.createTextNode(text);
+        r.deleteContents(); r.insertNode(t); r.setStartAfter(t); r.collapse(true);
+        sel.removeAllRanges(); sel.addRange(r);
+        return;
+      }
+      document.execCommand('insertText', false, text);
     }, true);
     window.addEventListener('focusout', function(ev){ if(typing && ev.target === typing) commit(); }, true);
   })();
