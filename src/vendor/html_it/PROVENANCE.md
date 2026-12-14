@@ -2,8 +2,8 @@
 
 These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr
 (`src/services/htmlit_deck.py`). They are copied from html-it unchanged, except for Tellr's local
-patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py scrub_internal.py). All but the last
-change `examples/demo-package/DEMO_DECK.html`, `template-present-notes.html`, `template-reading-doc.html` and `build_demo_deck.py`. `scrub_internal.py` makes
+patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py scrub_internal.py), which
+change `examples/demo-package/DEMO_DECK.html`, `template-present-notes.html`, `template-reading-doc.html` and `build_demo_deck.py`. The last, `scrub_internal.py`, also makes
 `positioning_data.json` an illustrative example pack and removes internal references from the other files.
 The checksums below are taken after the patches. Do not edit these files here: change html-it or a patch, then run
 `scripts/sync_html_it_kit.sh <html-it root>`.

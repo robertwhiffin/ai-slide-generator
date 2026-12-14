@@ -1232,13 +1232,15 @@ def test_every_inline_script_of_the_patched_runbook_parses(which_story, example_
         assert out.returncode == 0, f"runbook script {i}: {out.stderr}"
 
 
-def test_the_sync_runs_exactly_the_patches_in_order_with_builds_level_last():
+def test_the_sync_runs_exactly_the_patches_in_order_with_builds_level_then_the_scrub_last():
     sync = (REPO / "scripts/sync_html_it_kit.sh").read_text(encoding="utf-8")
     m = re.search(r"^PATCHES=\(([^)]*)\)$", sync, re.M)
     assert m, "one PATCHES=(...) line"
     listed = m.group(1).split()
-    assert listed == [mod.__name__.rsplit(".", 1)[-1] + ".py" for mod in ORDER]
-    assert listed[-3:] == ["reading_doc_print.py", "platform_docs.py", "builds_level.py"] and len(listed) == 15
+    # scrub_internal.py (tests/unit/test_htmlit_kit_no_internal.py) runs after every passage patch here.
+    assert listed == [mod.__name__.rsplit(".", 1)[-1] + ".py" for mod in ORDER] + ["scrub_internal.py"]
+    assert listed[-4:] == ["reading_doc_print.py", "platform_docs.py", "builds_level.py", "scrub_internal.py"]
+    assert len(listed) == 16
 
 
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():

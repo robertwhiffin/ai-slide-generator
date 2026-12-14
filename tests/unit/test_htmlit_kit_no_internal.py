@@ -107,7 +107,9 @@ def test_the_pack_is_a_labelled_example_with_no_sources_dates_or_figures():
 def test_the_pack_keeps_the_shape_the_builder_and_tellr_read():
     pack = json.loads((KIT / "positioning_data.json").read_text(encoding="utf-8"))
     assert pack["four_cs"] == ["Context", "Control", "Cost", "Choice"]
-    assert [l["layer"] for l in pack["layers"]] == list(htmlit_deck.LAYER_DOC_PAGES)
+    # The builder's quiet platform rows and platform_docs.py's linked names are keyed by these layer names.
+    deck = htmlit_deck.kit()["deck"]
+    assert [l["layer"] for l in pack["layers"]] == list(deck.LAYER_SHORT) == list(deck.QUIET_NAMES)
     for l in pack["layers"]:
         assert l["products"] and l["gives"] and set(l["answers"]) <= set(pack["four_cs"])
     names = {v["vertical"] for v in pack["verticals"]}
