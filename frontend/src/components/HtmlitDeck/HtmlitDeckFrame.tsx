@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Layers, Maximize2, Pencil, Square, StickyNote, SunMoon, Type } from 'lucide-react';
+import { Layers, Link, Maximize2, Pencil, Square, StickyNote, SunMoon, Type } from 'lucide-react';
 import { configApi } from '../../api/config';
 import { api, ApiError, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HTMLIT_FRAME_NAME, HTMLIT_FRAME_SANDBOX, setHtmlitLineSaver } from './presentBridge';
@@ -112,7 +112,20 @@ type HostCommand = {
   styles?: Record<string, string> | null;
   op?: string;
   entry?: Record<string, unknown> | null;
+  href?: string;
 };
+
+/** What the Link field says when an address is refused. */
+const LINK_ERROR = 'Use an address that starts with https://, http:// or mailto:.';
+const LINK_MAX = 2000;
+
+/** A link address the deck takes (Task 16e): `""` puts back html-it's own; else https: or http: with a host, or mailto:,
+ * with no whitespace or control character, at most 2000 characters. The deck and the server check it again. */
+function linkAddressOk(value: string): boolean {
+  if (value === '') return true;
+  if (value.length > LINK_MAX || /[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) return false;
+  return /^https?:\/\/[^\s/?#]+/.test(value) || /^mailto:\S+/.test(value);
+}
 
 interface DeckState {
   dark: boolean;
@@ -410,6 +423,9 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     // The selection bar: what the deck last said is selected (this frame version only), and whether someone types.
     const [selection, setSelection] = useState<DeckSelection | null>(null);
     const [typingNow, setTypingNow] = useState(false);
+    // The link the deck points at (its `htmlit:link`, this frame version only), and the one address field.
+    const [linkHref, setLinkHref] = useState<string | null>(null);
+    const [linkField, setLinkField] = useState<{ value: string; error: boolean } | null>(null);
     const ownSaved = useCallback((id: string, version: number) => {
       const topic = id.split('/')[0];
       if (topic) setThumbVersions((prev) => ({ ...prev, [topic]: version }));
@@ -429,6 +445,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       held.current = false;
       setSelection(null);
       setTypingNow(false);
+      setLinkHref(null);
+      setLinkField(null);
     }, [frameVersion]);
 
     // The frame's origin is opaque, so only '*' reaches it; the message carries nothing but the command.
@@ -676,7 +694,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
         if (data.type === 'htmlit:host-state') {
           setDeck((prev) => readState(prev, data));
           // Edit off ends the selection; the deck posts its own once Edit is on again.
-          if (data.tellrEdit === false) setSelection(null);
+          if (data.tellrEdit === false) {
+            setSelection(null);
+            setLinkHref(null);
+            setLinkField(null);
+          }
           // Builds turning on, from the presenter, the deck or Present, turns Edit off. Only a false-to-true change does.
           if (typeof data.builds === 'boolean') {
             if (data.builds && !buildsSeen.current) setEditWant(false);
@@ -762,6 +784,11 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
           if (next) setSelection(next);
         } else if (data.type === 'htmlit:select-limit') {
           if (data.version === 1) showSelectHint();
+        } else if (data.type === 'htmlit:link') {
+          if (data.version === 1 && (data.href === null || typeof data.href === 'string')) {
+            setLinkHref(data.href);
+            if (data.href === null) setLinkField(null);
+          }
         }
       }
       window.addEventListener('message', onMessage);
@@ -901,6 +928,18 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
       if (focusDeck) frameRef.current?.focus();
     };
 
+    const saveLink = () => {
+      if (!linkField) return;
+      const value = linkField.value.trim();
+      if (!linkAddressOk(value)) {
+        setLinkField({ ...linkField, error: true });
+        return;
+      }
+      send({ cmd: 'link', href: value });
+      setLinkField(null);
+      frameRef.current?.focus();
+    };
+
     const fit = () => {
       const frame = frameRef.current;
       if (!frame) return;
@@ -982,6 +1021,56 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
                 <Square {...ICON} />
               </button>
             </>
+          )}
+          {!readOnly && deck.edit && linkHref !== null && (
+            <button
+              type="button"
+              data-testid="htmlit-link"
+              aria-label="Link address"
+              title="Change this link's address"
+              className={`${BAR_BUTTON} shrink-0`}
+              onClick={() => setLinkField({ value: linkHref, error: false })}
+            >
+              <Link {...ICON} />
+            </button>
+          )}
+          {!readOnly && deck.edit && linkHref !== null && linkField && (
+            <span className="flex shrink-0 items-center gap-1">
+              <input
+                type="text"
+                data-testid="htmlit-link-input"
+                aria-label="Link address"
+                autoFocus
+                value={linkField.value}
+                className="w-56 rounded border bg-background px-1.5 py-0.5 text-xs"
+                onChange={(e) => setLinkField({ value: e.target.value, error: false })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    saveLink();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setLinkField(null);
+                  }
+                }}
+              />
+              <button type="button" data-testid="htmlit-link-save" className={`${BAR_BUTTON} shrink-0 px-2 text-xs`} onClick={saveLink}>
+                Save
+              </button>
+              <button
+                type="button"
+                data-testid="htmlit-link-cancel"
+                className={`${BAR_BUTTON} shrink-0 px-2 text-xs`}
+                onClick={() => setLinkField(null)}
+              >
+                Cancel
+              </button>
+              {linkField.error && (
+                <span data-testid="htmlit-link-error" role="alert" className="text-destructive">
+                  {LINK_ERROR}
+                </span>
+              )}
+            </span>
           )}
           {showBar && selection && (
             <SelectionBar
