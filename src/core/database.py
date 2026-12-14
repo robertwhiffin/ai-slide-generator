@@ -2187,9 +2187,11 @@ def _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlit
     """Set the Databricks-install marker on an install made before the marker existed.
 
     The "Databricks Brand" slide style is seeded only with the Databricks defaults, so
-    its row marks an internal install. Runs once (data_migrations), so an admin who later
-    clears the marker is not overridden. Any failure rolls back only this step and is
-    logged; startup carries on.
+    its row marks an internal install. Each boot checks until the marker is set. Once it
+    is set, by the deploy flag or by this step, the migration is recorded and the check
+    stops, so an admin who later clears the marker is not overridden. A boot with no
+    style row records nothing and checks again next boot. Any failure rolls back only
+    this step and is logged; startup carries on.
     """
     from sqlalchemy import inspect, text
 
@@ -2205,9 +2207,12 @@ def _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlit
             return
         from src.services import workspace_settings
 
+        if not insp.has_table("workspace_settings", schema=schema):
+            outer.commit()
+            return
+        marked = workspace_settings.databricks_install(conn, schema)
         if (
-            insp.has_table("workspace_settings", schema=schema)
-            and not workspace_settings.databricks_install(conn, schema)
+            not marked
             and insp.has_table("slide_style_library", schema=schema)
             and conn.execute(
                 text(f"SELECT 1 FROM {_qual('slide_style_library')} WHERE name = :n"),
@@ -2215,8 +2220,10 @@ def _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlit
             ).first()
         ):
             workspace_settings.record_databricks_install(conn, schema)
+            marked = True
             logger.info("Migration: set the Databricks-install marker from the Databricks Brand style")
-        if applied is False:
+        # Record only once the marker is set. Until then the next boot checks again.
+        if marked and applied is False:
             _record_data_migration(conn, _qual, _DATABRICKS_INSTALL_BACKFILL)
         outer.commit()
     except Exception:
