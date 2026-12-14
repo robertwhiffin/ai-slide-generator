@@ -281,7 +281,7 @@ def _hand_story() -> dict:
 
 
 def test_person_edit_keys_are_unchanged():
-    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look", "added", "deleted")
+    assert htmlit_deck.PERSON_EDIT_KEYS == ("lines", "text", "layout", "look", "added", "deleted", "builds_level")  # Task 17b
 
 
 def test_keep_person_edits_puts_the_stored_text_boxes_and_boxes_back_over_a_model_story():
