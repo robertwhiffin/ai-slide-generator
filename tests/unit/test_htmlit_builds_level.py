@@ -115,8 +115,12 @@ def _without_deck(story: dict) -> dict:
 
 
 def _builds(level, topics=("big-picture", "story")) -> dict:
-    """A Task 17a ``deck.builds`` value (read only in phase 1)."""
+    """A Task 17a ``deck.builds`` value."""
     return {"level": level, "topics": list(topics)}
+
+
+# What Task 17a stores for a story that names no level (C1): every stored turn and Story view save carries it.
+MEDIUM_DEFAULT = {"level": "medium", "topics": ["big-picture", "story"]}
 
 
 # ---------------------------------------------------------------------------
@@ -185,6 +189,7 @@ def test_a_written_turn_keeps_the_stored_builds_level_over_the_model_s(writer_en
     expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
     expected["deck"]["builds_level"] = "off"
     expected["deck"]["lines"] = MY_LINES
+    expected["deck"]["builds"] = MEDIUM_DEFAULT
     assert saved["version"] == 2 and saved["story"] == expected
 
 
@@ -195,6 +200,7 @@ def test_a_written_turn_puts_back_a_stored_builds_level_the_model_left_out(write
     assert run.model_calls == 1
     expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
     expected["deck"]["builds_level"] = "medium"
+    expected["deck"]["builds"] = MEDIUM_DEFAULT
     assert htmlit_deck.load(run.session_id)["story"] == expected
 
 
@@ -207,6 +213,7 @@ def test_a_written_turn_drops_a_builds_level_the_model_wrote_when_none_is_stored
     assert "builds_level" not in saved["deck"]
     expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
     del expected["deck"]["builds_level"]
+    expected["deck"]["builds"] = MEDIUM_DEFAULT
     assert saved == expected
 
 
@@ -218,7 +225,7 @@ def test_a_pasted_story_keeps_its_own_builds_level_when_none_is_stored(writer_en
     assert run.model_calls == 0
     saved = htmlit_deck.load(run.session_id)["story"]
     assert saved["deck"]["builds_level"] == "off"
-    assert saved == htmlit_deck.with_product_docs(pasted, keep_from=pasted)
+    assert saved == _with(htmlit_deck.with_product_docs(pasted, keep_from=pasted), builds=MEDIUM_DEFAULT)
 
 
 # ---------------------------------------------------------------------------
@@ -601,7 +608,8 @@ def test_the_story_view_hides_and_keeps_the_builds_level(app_client):
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": edit, "expected_version": v1})
     assert r.status_code == 200, r.text
     assert htmlit_deck.load(app.sid)["story"] == _with(
-        htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, builds_level="off")
+        htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, builds_level="off",
+        builds=MEDIUM_DEFAULT)
 
 
 def test_a_story_view_put_cannot_add_a_builds_level_when_none_is_stored(app_client):
