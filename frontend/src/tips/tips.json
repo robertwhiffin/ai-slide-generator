@@ -40,5 +40,29 @@
     "title": "You can see the full definition of your deck",
     "body": "Click Spec to see your deck's full definition, enough for another agent to build a similar deck; ask in the chat to change it.",
     "screenshot": true
+  },
+  {
+    "id": "ask-tellr",
+    "title": "You can ask Tellr about one part of a slide",
+    "body": "Click a title, list or chart on a slide, press ✦ Ask Tellr, and say what to change about it.",
+    "screenshot": true
+  },
+  {
+    "id": "edit-by-hand",
+    "title": "You can edit text and colours yourself",
+    "body": "Click any text to rewrite it, select words to change their size or colour, or select a box to recolour it.",
+    "screenshot": true
+  },
+  {
+    "id": "move-by-hand",
+    "title": "You can move and resize things by dragging",
+    "body": "Drag a box by its edge to move it, or drag a handle on its outline to resize it.",
+    "screenshot": true
+  },
+  {
+    "id": "add-boxes",
+    "title": "You can add new boxes to a slide",
+    "body": "Click Add text box or Add box in the toolbar above the slide, then drag the new one into place.",
+    "screenshot": true
   }
 ]

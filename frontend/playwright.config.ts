@@ -25,6 +25,9 @@ export default defineConfig({
         origin: 'http://localhost:3000',
         localStorage: [
           { name: 'tellr-app-tour-completed', value: 'true' },
+          // The sidebar's Configure group starts folded in a new browser; the journeys that click
+          // its items expect it open. sidebar-configure-fold.spec.ts tests the folded default.
+          { name: 'tellr-configure-open', value: 'true' },
           ...whatsNewSeenStorage(),
         ],
       }],

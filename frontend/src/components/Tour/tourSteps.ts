@@ -27,6 +27,15 @@ function expandAgentConfig(): Promise<void> {
   });
 }
 
+/** Opens the sidebar's Configure group if it is folded, so the tour can point at its items. */
+function openConfigure(): Promise<void> {
+  return new Promise(resolve => {
+    const toggle = document.querySelector<HTMLElement>('[data-tour="configure-toggle"]');
+    if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
+    setTimeout(resolve, 300);
+  });
+}
+
 export const DEMO_DECK_SLIDE_COUNT = 3;
 
 export const TOUR_STEPS: Step[] = [
@@ -57,6 +66,7 @@ export const TOUR_STEPS: Step[] = [
     placement: 'right',
     content: 'These pages control what the AI works with and how your decks look. Let\'s visit each one.',
     skipBeacon: true,
+    before: openConfigure,
   },
   {
     target: '[data-tour="page-profiles"]',

@@ -425,6 +425,11 @@ test.describe('app tour — staged graph demo', () => {
     await walk(page, 0, TITLES.length - 1, async (title) => {
       seen.push(title);
       switch (title) {
+        case 'Configuration':
+          // A new browser starts with Configure folded; this step opens it to show its pages.
+          await expect(page.getByRole('button', { name: 'Configure' })).toHaveAttribute('aria-expanded', 'true');
+          await expect(page.getByRole('button', { name: 'Agent profiles' })).toBeVisible();
+          break;
         case 'Your Request':
           await expect(chatLine(page, fixture.chat_prompt)).toBeVisible();
           await expect(chatLine(page, fx.plan.architect_reply)).toHaveCount(0);
