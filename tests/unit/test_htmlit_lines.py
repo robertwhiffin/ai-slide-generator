@@ -76,7 +76,9 @@ def test_with_line_refuses_an_id_the_deck_does_not_have(bad):
 
 def test_with_line_sets_a_plain_text_line_and_leaves_the_rest_of_the_story():
     out = htmlit_deck.with_line(DEMO, "title/settled", "Good morning, everyone.\r\nThanks for coming.")
-    assert out["deck"]["lines"] == {"title/settled": "Good morning, everyone.\nThanks for coming."}
+    # Task 17a (Behaviour 8): the title has no builds, so its settled and whole-slide lines are one line.
+    assert out["deck"]["lines"] == {"title/settled": "Good morning, everyone.\nThanks for coming.",
+                                    "title/whole": "Good morning, everyone.\nThanks for coming."}
     rest = copy.deepcopy(out)
     del rest["deck"]["lines"]
     assert rest == DEMO
@@ -87,7 +89,7 @@ def test_with_line_sets_a_plain_text_line_and_leaves_the_rest_of_the_story():
 def test_an_empty_line_deletes_the_key_and_the_last_one_drops_the_map():
     one = htmlit_deck.with_line(DEMO, "title/notes", "Say thank you.")
     two = htmlit_deck.with_line(one, "title/settled", "Hello.")
-    assert set(two["deck"]["lines"]) == {"title/notes", "title/settled"}
+    assert set(two["deck"]["lines"]) == {"title/notes", "title/settled", "title/whole"}  # Task 17a, Behaviour 8
     back = htmlit_deck.with_line(htmlit_deck.with_line(two, "title/notes", "   "), "title/settled", "")
     assert "lines" not in back["deck"]
     assert back == DEMO
@@ -114,7 +116,7 @@ def test_the_built_deck_carries_the_lines_escaped_and_a_story_without_lines_buil
     assert start < built.index("</head>")
     body = built[start:].split(">", 1)[1].split("</script>", 1)[0]
     assert "<" not in body and ">" not in body and "&" not in body
-    assert json.loads(body) == {"title/settled": evil}
+    assert json.loads(body) == {"title/settled": evil, "title/whole": evil}  # Task 17a, Behaviour 8: one line
     assert built.count('id="tellr-lines"') == 1
     assert built.replace(built[start:built.index("</script>", start) + len("</script>")], "", 1) == plain
 
@@ -128,7 +130,8 @@ def test_keep_lines_puts_the_stored_lines_over_what_the_model_wrote():
     answer["title"] = "A revised title"
     answer["deck"]["lines"] = {"title/settled": "The model's own.", "big-picture/notes": "Model notes."}
     kept = htmlit_deck.keep_lines(answer, stored, pasted=False)
-    assert kept["deck"]["lines"] == {"title/settled": "Mine.", "close/notes": "Also mine."}
+    # Task 17a (Behaviour 8): the stored title line was saved as one line, settled and whole.
+    assert kept["deck"]["lines"] == {"title/settled": "Mine.", "title/whole": "Mine.", "close/notes": "Also mine."}
     assert kept["title"] == "A revised title"
     assert answer["deck"]["lines"]["title/settled"] == "The model's own.", "the answer is not changed in place"
 
@@ -145,7 +148,8 @@ def test_keep_lines_lets_a_pasted_story_keep_its_own_lines_under_the_stored_ones
     pasted = copy.deepcopy(DEMO)
     pasted["deck"]["lines"] = {"title/settled": "Pasted.", "close/notes": "Pasted notes."}
     kept = htmlit_deck.keep_lines(pasted, stored, pasted=True)
-    assert kept["deck"]["lines"] == {"title/settled": "Mine.", "close/notes": "Pasted notes."}
+    # Task 17a (Behaviour 8): the stored title line was saved as one line, settled and whole.
+    assert kept["deck"]["lines"] == {"title/settled": "Mine.", "title/whole": "Mine.", "close/notes": "Pasted notes."}
 
 
 def test_keep_lines_changes_nothing_when_no_one_saved_a_line():
@@ -210,7 +214,8 @@ def test_a_saved_line_reaches_the_story_bumps_its_version_and_makes_no_save_poin
     assert r.json() == {"id": "title/settled", "text": "Good morning.", "version": v1 + 1}
     loaded = htmlit_deck.load(app.sid)
     assert loaded["version"] == v1 + 1
-    assert loaded["story"]["deck"]["lines"] == {"title/settled": "Good morning."}
+    # Task 17a (Behaviour 8): the title has no builds, so its settled and whole-slide lines are one line.
+    assert loaded["story"]["deck"]["lines"] == {"title/settled": "Good morning.", "title/whole": "Good morning."}
     assert _events(app)[len(events_before):] == [("update_slide", "deck", "title")]
     assert _save_points(app) == points_before
     assert ("session_id" not in r.json()) and app.permission_calls[-1] == (app.sid, PermissionLevel.CAN_EDIT)
