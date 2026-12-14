@@ -151,6 +151,18 @@ def _docs(story: dict) -> dict:
     return htmlit_deck.with_product_docs(story)
 
 
+# Task 17a (contract C1): every story a turn or a Story view save stores carries its effective deck.builds. A story
+# with no field builds as Medium, on big-picture and story.
+MEDIUM = {"level": "medium", "topics": ["big-picture", "story"]}
+
+
+def _medium(story: dict) -> dict:
+    """*story* as it is stored after a turn or a Story view save: with exactly the Medium default deck.builds."""
+    out = copy.deepcopy(story)
+    out.setdefault("deck", {})["builds"] = copy.deepcopy(MEDIUM)
+    return out
+
+
 def _warnings_block(*plain: str) -> str:
     return "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {line}" for line in plain)
 
@@ -371,7 +383,7 @@ def test_a_hard_finding_gets_the_one_retry_with_its_model_facing_lines(writer_en
     assert run.built[1].errors == lines
     assert _feedback_block(lines) in run.prompts[1]
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == _docs(POV)
+    assert stored["version"] == 1 and stored["story"] == _medium(_docs(POV))
     [reply] = run.replies
     assert reply.text == _wrote(POV)  # the retry is clean, so nothing is listed
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
@@ -383,7 +395,7 @@ def test_a_clean_write_makes_one_model_call_and_today_s_reply(writer_env):
     assert [b.errors for b in run.built] == [None]
     [reply] = run.replies
     assert reply.text == _wrote(POV)
-    assert htmlit_deck.load(run.session_id)["story"] == _docs(POV)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(_docs(POV))
 
 
 def test_a_clean_revise_makes_one_model_call_and_today_s_reply(writer_env):
@@ -397,7 +409,7 @@ def test_a_clean_revise_makes_one_model_call_and_today_s_reply(writer_env):
 def test_soft_findings_are_neither_fed_back_nor_shown(writer_env):
     run = writer_env.run(answers=[{"story": SOFT}, {"story": POV}], intent="build")
     assert run.model_calls == 1
-    assert htmlit_deck.load(run.session_id)["story"] == _docs(SOFT)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(_docs(SOFT))
     [reply] = run.replies
     assert reply.text == _wrote(SOFT)
     assert "legacy" not in reply.text and "S3" not in reply.text
@@ -431,7 +443,7 @@ def test_a_story_with_errors_retries_on_its_errors_alone(writer_env):
     run = writer_env.run(answers=[{"story": bad}, {"story": POV}, {"story": POV}], intent="build")
     assert run.model_calls == 2
     assert run.built[1].errors == errors
-    assert htmlit_deck.load(run.session_id)["story"] == _docs(POV)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(_docs(POV))
     assert run.replies[0].text == _wrote(POV)
 
 
@@ -464,7 +476,7 @@ def test_the_retry_is_never_more_than_one(writer_env, answers, feedback, saved, 
         feedback = _gaps(_NO_WS_DMA) + [DMA_LINE]
     assert run.built[1].errors == feedback
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == _docs(saved)
+    assert stored["version"] == 1 and stored["story"] == _medium(_docs(saved))
     gaps_block = "\n\n" + GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in _gaps(saved))
     if reply_tail == "gaps+warnings":
         reply_tail = gaps_block + _warnings_block(DMA_PLAIN)
@@ -479,7 +491,7 @@ def test_a_first_story_with_only_warnings_survives_a_broken_retry(writer_env):
     run = writer_env.run(answers=[{"story": DMA}, {"story": BROKEN}, {"story": POV}], intent="build")
     assert run.model_calls == 2
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == _docs(DMA)
+    assert stored["version"] == 1 and stored["story"] == _medium(_docs(DMA))
     [reply] = run.replies
     assert reply.text == _wrote(DMA) + _warnings_block(DMA_PLAIN)
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)} and run.error is None
@@ -501,7 +513,7 @@ def test_findings_left_after_the_retry_are_listed_and_the_deck_is_saved(writer_e
     assert run.model_calls == 2
     assert run.built[1].errors == lines
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == _docs(story)
+    assert stored["version"] == 1 and stored["story"] == _medium(_docs(story))
     [reply] = run.replies
     assert reply.text == _wrote(story) + _warnings_block(*plain)
     assert run.assistant_events == [reply.text]
@@ -546,7 +558,7 @@ def test_a_pasted_story_with_a_finding_is_saved_listed_and_never_sent_to_the_mod
     assert run.model_calls == 0
     stored = htmlit_deck.load(run.session_id)
     assert stored["version"] == 1
-    assert stored["story"] == htmlit_deck.with_product_docs(story, keep_from=story)
+    assert stored["story"] == _medium(htmlit_deck.with_product_docs(story, keep_from=story))
     [reply] = run.replies
     assert reply.text == _wrote(story) + _warnings_block(*plain)
 
@@ -580,7 +592,7 @@ def test_a_person_s_edits_survive_a_warning_triggered_retry(writer_env):
     assert run.model_calls == 2
     assert run.built[1].errors == [DMA_LINE]
     saved = htmlit_deck.load(run.session_id)
-    expected = _docs(answer)
+    expected = _medium(_docs(answer))
     expected["deck"]["lines"] = MINE
     expected["deck"]["text"] = text
     assert saved["version"] == 2 and saved["story"] == expected
@@ -610,7 +622,7 @@ def test_story_warnings_raising_never_fails_the_turn(writer_env, monkeypatch):
     monkeypatch.setattr(_kit_deck(), "story_warnings", _boom)
     run = writer_env.run(answers=[{"story": DEMO}, {"story": POV}], intent="build")
     assert run.model_calls == 1, "a failed story_warnings is no findings, so DEMO's headline warning is not fed back"
-    assert htmlit_deck.load(run.session_id)["story"] == _docs(DEMO)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(_docs(DEMO))
     [reply] = run.replies
     assert reply.text == _wrote(DEMO)
 
@@ -628,7 +640,7 @@ def test_the_lint_raising_never_fails_the_turn(writer_env, monkeypatch):
     monkeypatch.setattr(_kit_lint(), "lint_text", _boom)
     run = writer_env.run(answers=[{"story": DMA}, {"story": POV}], intent="build")
     assert run.model_calls == 1
-    assert htmlit_deck.load(run.session_id)["story"] == _docs(DMA)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(_docs(DMA))
     [reply] = run.replies
     assert reply.text == _wrote(DMA)
 
@@ -649,6 +661,6 @@ def test_a_pasted_story_saves_when_both_finders_raise(writer_env, monkeypatch):
     story = _company(DMA)
     run = writer_env.run(answers=[{"story": POV}], intent="build", user_request=_paste(story), deck_spec=None)
     assert run.model_calls == 0
-    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.with_product_docs(story, keep_from=story)
+    assert htmlit_deck.load(run.session_id)["story"] == _medium(htmlit_deck.with_product_docs(story, keep_from=story))
     [reply] = run.replies
     assert reply.text == _wrote(story)
