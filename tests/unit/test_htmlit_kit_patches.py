@@ -898,6 +898,10 @@ COMMANDS_16C = {"box_layout": {"state", "edit", "layout-edit", "layout", "hand",
                 "text_edit": {"state", "edit", "text-edit", "text"}}
 POSTED_16C = {"htmlit:layout-edit", "htmlit:layout-edits", "htmlit:select-limit", "htmlit:selection", "htmlit:hand-edit",
               "htmlit:text-edit", "htmlit:typing"}
+# Task 16e (task-16e-constraints.md rules 9 and 10) adds text_edit.py's link command and its htmlit:link post; the
+# 16d test below pins exactly these (Test edit: the sets grew by Task 16e, nothing else changed).
+COMMANDS_16E = {"box_layout": COMMANDS_16C["box_layout"], "text_edit": COMMANDS_16C["text_edit"] | {"link"}}
+POSTED_16E = POSTED_16C | {"htmlit:link"}
 
 
 def test_undo_and_redo_add_no_host_command_and_no_message_type():
@@ -905,9 +909,9 @@ def test_undo_and_redo_add_no_host_command_and_no_message_type():
     block hears exactly the commands it heard in 16c, and the two together post no type beyond 16c's."""
     for mod, name in ((box_layout, "box_layout"), (text_edit, "text_edit")):
         heard = set(re.findall(r"d\.cmd\s*===\s*'([a-z-]+)'", mod.NEW))
-        assert heard == COMMANDS_16C[name], f"{name} hears no new command: {heard}"
+        assert heard == COMMANDS_16E[name], f"{name} hears no new command beyond Task 16e's link: {heard}"
     posted = set(re.findall(r"type\s*:\s*'(htmlit:[a-z-]+)'", box_layout.NEW + text_edit.NEW))
-    assert posted <= POSTED_16C, f"no new message type: {posted - POSTED_16C}"
+    assert posted <= POSTED_16E, f"no new message type beyond Task 16e's htmlit:link: {posted - POSTED_16E}"
     compared = set(re.findall(r"\bop\s*===\s*'([a-z-]+)'", box_layout.NEW))
     assert compared <= set(HAND_OPS_16B) | {"add-text", "add-box"}, f"no new hand op (no Undo button): {compared}"
 
@@ -1516,3 +1520,71 @@ def test_the_built_deck_carries_no_platform_docs_marker(tmp_path):
     finally:
         htmlit_deck.clear_build_cache()
     assert platform_docs.MARKER not in deck
+
+
+# --- Task 16e: type every piece of slide text, a link's address, the grab band and the Do cue ---------------------------
+# task-16e-constraints.md rules 1 to 16 and rule 18's kit patch source tests. The behaviour is in
+# test_htmlit_type_all_text_browser.py, test_htmlit_move_typeable_browser.py and the frame's vitest files; these keep
+# the sources and docstrings honest.
+
+NOT_TEXT_16E = {".notes", "svg", ".toolbar", ".rail", ".dots", ".hint", ".captionbar", ".detail-panel", ".edit-panel"}
+
+
+def test_text_edit_s_not_text_loses_links_and_buttons_and_keeps_the_rest():
+    """Rule 1: text inside a <button> or an <a> is typed like any slide text; the rest is never typed in."""
+    m = re.search(r"var NOT_TEXT\s*=\s*'([^']*)'", text_edit.NEW)
+    assert m, "text_edit.py still names what it never types in as one NOT_TEXT selector list"
+    parts = {p.strip() for p in m.group(1).split(",")}
+    assert parts == NOT_TEXT_16E, f"NOT_TEXT is the notes, svg and the deck's controls and panels only: {parts}"
+    assert ".pnum" in text_edit.NEW and "data-tellr-deleted" in text_edit.NEW
+
+
+def test_text_edit_names_runs_and_addresses_by_their_typed_ids():
+    """Rules 3, 6 and 10: a run is ``<element id>~<k>``, an address ``<link id>@href``."""
+    new = text_edit.NEW
+    assert re.search(r"""['"]~""", new), "the run id suffix, joined as id + '~' + k"
+    assert "@href" in new, "the address id suffix"
+    assert "'htmlit:link'" in new, "the pointed link is posted as htmlit:link"
+    assert re.search(r"d\.cmd\s*===\s*'link'", new), "the host's link command is heard"
+    for scheme in ("https", "mailto"):
+        assert scheme in new, f"the address check names {scheme}"
+    assert "_blank" in new and "noopener" in new, "the link keeps target=_blank rel=noopener"
+
+
+def test_text_edit_s_docstring_describes_16e_and_drops_the_link_and_button_rule():
+    doc = text_edit.__doc__ or ""
+    never = doc[doc.index("Never typed in"):] if "Never typed in" in doc else ""
+    assert never, "the docstring still says what is never typed in"
+    first = never.split("\n\n")[0]
+    assert "a link" not in first and "a button" not in first, f"links and buttons are typed now: {first!r}"
+    assert "styled run only" not in doc, "a heading's lead is typed now, as a run"
+    low = doc.lower()
+    assert "run" in low and "@href" in doc and "htmlit:link" in doc
+    assert "https:" in doc and "mailto:" in doc and "javascript:" in doc
+
+
+def test_the_grab_band_is_406_s_six_screen_px_ring_on_the_body():
+    """Rule 13: #406's BAND_PX, 6 screen px, around the open element; on <body>, never inside a section."""
+    both = box_layout.NEW + text_edit.NEW
+    assert re.search(r"\bBAND_PX\s*=\s*6\b", both), "the band width is #406's BAND_PX = 6"
+    assert "document.body.appendChild" in both
+
+
+def test_host_toolbar_s_host_where_carries_html_it_s_own_cue():
+    """Rule 15: htmlit:host-where gains ``cue`` from html-it's own cueFor for the state on screen."""
+    new = host_toolbar.NEW
+    at = new.index("'htmlit:host-where'")
+    literal = new[at:new.index("HOST_TARGET", at)]
+    assert re.search(r"\bcue\s*:\s*cueFor\(", literal), f"the report's cue is cueFor(...): {literal!r}"
+    deck = (KIT / DECK).read_text(encoding="utf-8")
+    assert "function cueFor(index,build){" in deck, "html-it's own cueFor"
+
+
+def test_the_readme_rows_describe_16e():
+    readme = (REPO / "scripts/html_it_kit_patches/README.md").read_text(encoding="utf-8")
+    row = next(ln for ln in readme.splitlines() if ln.startswith("| `text_edit.py` |"))
+    assert "is typed in its styled run only" not in row
+    assert "links, buttons" not in row
+    assert "@href" in row and "htmlit:link" in row
+    tool = next(ln for ln in readme.splitlines() if ln.startswith("| `host_toolbar.py` |"))
+    assert "cue" in tool
