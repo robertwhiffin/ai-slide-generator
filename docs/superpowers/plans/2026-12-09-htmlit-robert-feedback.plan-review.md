@@ -1,8 +1,8 @@
 # Plan review (round 2): 2026-12-09-htmlit-robert-feedback.md
 
-Reviewed: `/Users/morgan.williams/Vibe/repo-wt/htmlit-export/docs/superpowers/plans/2026-12-09-htmlit-robert-feedback.md`
-Against: `/Users/morgan.williams/Vibe/tellr_conversation/plans/2026-12-09-robert-htmlit-feedback.md` and the plan's own Requirements section.
-Code checked read-only at `/Users/morgan.williams/Vibe/repo-wt/htmlit-export` (branch feat/htmlit-tellr-export). Nothing was run.
+Reviewed: `~/Vibe/repo-wt/htmlit-export/docs/superpowers/plans/2026-12-09-htmlit-robert-feedback.md`
+Against: `<local-notes>/plans/2026-12-09-robert-htmlit-feedback.md` and the plan's own Requirements section.
+Code checked read-only at `~/Vibe/repo-wt/htmlit-export` (branch feat/htmlit-tellr-export). Nothing was run.
 
 ## Verdict: PASS
 
@@ -38,7 +38,7 @@ All three round-1 blockers are fixed, and I checked each fix against the code. E
 | N1, N2, N4 | Fixed | `#next-btn`, "contains `embed=1`", `HostCommand`, shared files. |
 | N3 | Declined, with a reason | Acceptable. |
 
-The html-it checkout `/Users/morgan.williams/.claude/plugins/marketplaces/html-it` is at `32c31cfc` today (`.git/refs/heads/main`), as the plan says.
+The html-it checkout `~/.claude/plugins/marketplaces/html-it` is at `32c31cfc` today (`.git/refs/heads/main`), as the plan says.
 
 ## Findings (most severe first)
 

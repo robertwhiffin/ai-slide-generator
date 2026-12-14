@@ -21,14 +21,14 @@ and Google Slides exports, and the single-file download.
 **Tech Stack:** FastAPI and SQLAlchemy (`src/`), React, Vite and Vitest (`frontend/`), the vendored html-it 0.5.3 kit
 (Python builders plus one HTML shell), Playwright attached to the shared headless browser for in-browser checks.
 
-**Spec:** `/Users/morgan.williams/Vibe/tellr_conversation/plans/2026-12-09-robert-htmlit-feedback.md` (Robert's eight
+**Spec:** `<local-notes>/plans/2026-12-09-robert-htmlit-feedback.md` (Robert's eight
 points; its "Proposed work" column) plus the **Requirements** section below, which records Morgan's 2026-12-09 brief
 and binds where the two differ (Morgan chose direction A for point 6, and "we need to do all of what robert
-listed"). Groundwork for text editing: `/Users/morgan.williams/Vibe/tellr_conversation/research/2026-12-07-robert-edit-prs-for-htmlit.md`.
-The proven single-file presenter: `/Users/morgan.williams/Vibe/gmr/qbr_2026_q4/deck/v9/build.py` (`assemble`, the
-`__PRESENTER_B64__` replacement), `/Users/morgan.williams/Vibe/gmr/qbr_2026_q4/deck/v9/shell.html` (the top script,
+listed"). Groundwork for text editing: `<local-notes>/research/2026-12-07-robert-edit-prs-for-htmlit.md`.
+The proven single-file presenter: `<local-decks>/reference-deck/deck/v9/build.py` (`assemble`, the
+`__PRESENTER_B64__` replacement), `<local-decks>/reference-deck/deck/v9/shell.html` (the top script,
 lines 10-28, and `embeddedPresenter()` / `withToken()` near line 1966), and
-`/Users/morgan.williams/Vibe/gmr/qbr_2026_q4/deck/README.md` line 23 (why a `blob:` presenter paints blank previews).
+`<local-decks>/reference-deck/deck/README.md` line 23 (why a `blob:` presenter paints blank previews).
 
 ## Requirements (Morgan, 2026-12-09)
 
@@ -92,7 +92,7 @@ Robert reviews all of it at once, so no task waits on him.
   `expected_version` (409), not an html-it deck (409), a refused value (400), no save point. No new path may end in
   `/notes`, `/duplicate` or `/verification` (they would match the `/{index}/...` routes).
 - No agent opens browser tabs, windows or viewers, deploys, pushes or signs in. In-browser checks attach only to the
-  shared headless browser (`/Users/morgan.williams/Vibe/bin/vibe-browser.sh status`, then `start` if needed; port
+  shared headless browser (`~/Vibe/bin/vibe-browser.sh status`, then `start` if needed; port
   9555) with `SHARED_BROWSER_CDP=http://127.0.0.1:9555`, one browser context per test, closed after it, following
   `tests/unit/test_htmlit_browser.py`'s fixtures. Never set `CI` locally: with `CI` set and no `SHARED_BROWSER_CDP`,
   those fixtures launch their own Chromium. These attach-only tests are part of a task's own test cycle (they run in
@@ -218,7 +218,7 @@ Nits to honour: keep the three strings in `HtmlitDeckFrame.tsx` that `test_htmli
 
 - **Google Slides `redirect_uri_mismatch` on a new devloop instance.** Not code: the Google OAuth client needs the new
   app URL added as an authorised redirect URI.
-- **Robert's Logfood config question.** Not code; Morgan answers it.
+- **Robert's internal analytics config question.** Not code; Morgan answers it.
 - **The PR description's `## What's new`** is written in Task 12 by Morgan's session, not by an agent.
 - **Confirm with Robert** that the two Present buttons he named (spec row 2) were what he meant; the export branch
   already gives one Present. Not code, and no task waits on it.
@@ -253,14 +253,14 @@ Models: test=opus impl=sonnet
 - `single_file_presenter.py` (TARGET `examples/demo-package/DEMO_DECK.html`, anchor
   `document.documentElement.classList.add('js');\n` in the head script, which survives the build: checked, one
   occurrence in a built deck). It inserts, before the anchor, `var TELLR_PRESENTER_B64 = '__TELLR_PRESENTER_B64__';`
-  and the swap from GMR's `shell.html` lines 19-28: when `location.hash` starts `#presenter&htmlit=`, the query has
+  and the swap from the reference deck's `shell.html` lines 19-28: when `location.hash` starts `#presenter&htmlit=`, the query has
   no `embed=1`, and the value matches `^[A-Za-z0-9+/=]+$`, decode it, parse it with `DOMParser`, replace the
-  document root, and re-create each inline script so it runs. Copy GMR's comment about why not `document.open()`
+  document root, and re-create each inline script so it runs. Copy the reference deck's comment about why not `document.open()`
   and why not `blob:`. The placeholder has underscores, so a deck Tellr serves never swaps.
 - `single_file_present_open.py` (same TARGET, anchor the Present handler's
   `      presenterWin = window.open(linkUrl,'htmlit-presenter','width='+pw+',height='+ph);\n`). It makes Present open
   `location.href.split('#')[0] + '#presenter&htmlit=' + encodeURIComponent(LINK_TOKEN)` when
-  `!deck.getAttribute('data-notes-url') && /^[A-Za-z0-9+\/=]+$/.test(TELLR_PRESENTER_B64)` (GMR's
+  `!deck.getAttribute('data-notes-url') && /^[A-Za-z0-9+\/=]+$/.test(TELLR_PRESENTER_B64)` (the reference deck's
   `embeddedPresenter()`), and `linkUrl` otherwise. The host block's `presenterLink()` is not touched, so Tellr's own
   Present, `present_via_host`, and every existing presenter test are unchanged.
 - `single_file_html(story)`: start from `render(story, "deck.html")`; `bake_lines` with `lines(story)`; remove the one
@@ -312,7 +312,7 @@ Models: test=opus impl=sonnet
     `render(POV, SINGLE_FILE_NAME)`. Each edit is its own commit.
 - [ ] **Step 2: Run them and confirm red for the intended reason**
   `DATABRICKS_CONFIG_FILE=/dev/null BROWSER=true uv run pytest tests/unit/test_htmlit_single_file.py tests/unit/test_htmlit_kit_patches.py -q`;
-  with the shared browser up (`/Users/morgan.williams/Vibe/bin/vibe-browser.sh status`, `start` if needed),
+  with the shared browser up (`~/Vibe/bin/vibe-browser.sh status`, `start` if needed),
   `DATABRICKS_CONFIG_FILE=/dev/null BROWSER=true SHARED_BROWSER_CDP=http://127.0.0.1:9555 uv run pytest tests/unit/test_htmlit_single_file_browser.py -q -rs`
   (red with 0 skipped);
   `cd frontend && DATABRICKS_CONFIG_FILE=/dev/null BROWSER=true npx vitest run src/components/Layout/AppLayout.htmlitExport.test.tsx`.
