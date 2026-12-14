@@ -168,6 +168,39 @@ def test_the_backfill_runs_once(monkeypatch):
     assert _marker(engine) is False
 
 
+def _backfill_recorded(engine):
+    with engine.connect() as c:
+        return c.execute(text("select 1 from data_migrations where name = :n"),
+                         {"n": db_mod._DATABRICKS_INSTALL_BACKFILL}).first() is not None
+
+
+def test_a_brand_style_boot_without_the_flag_makes_html_it_the_default(monkeypatch):
+    """The devloop chain: a database that already has the Databricks Brand style, booted
+    with no deploy flag. The back-fill sets the marker, then the seed makes html-it the
+    default. Covers run.py's init_database with seed_databricks_defaults=False."""
+    engine = _engine()
+    _add_style(engine, "Databricks Brand")
+    _boot(monkeypatch, engine)
+    assert _marker(engine) is True
+    [row] = _htmlit(engine)
+    assert row["is_default"] and row["is_active"]
+    assert _defaults(engine) == [row["name"]]
+
+
+def test_the_backfill_rechecks_each_boot_until_the_style_row_exists(monkeypatch):
+    """A boot with no Databricks Brand row must not record the back-fill, so the next
+    boot checks again and sets the marker once the row appears."""
+    engine = _engine()
+    _boot(monkeypatch, engine)
+    assert _marker(engine) is False
+    assert not _backfill_recorded(engine)
+
+    _add_style(engine, "Databricks Brand")
+    _boot(monkeypatch, engine)
+    assert _marker(engine) is True
+    assert _backfill_recorded(engine)
+
+
 # --- the entrypoint passes the deploy flag to init_db -------------------------
 
 
