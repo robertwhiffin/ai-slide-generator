@@ -176,3 +176,48 @@ def test_without_tellr_s_yes_the_presenter_stays_read_only(server, context):  # 
     from urllib.parse import parse_qs, urlparse
 
     assert "edit" not in parse_qs(urlparse(presenter.url).query), "the presenter's address is unchanged"
+
+
+def test_host_where_carries_html_it_s_own_do_cue_for_each_build_the_settled_view_builds_off_and_none(server, context):  # noqa: F811
+    """Task 16e rule 15: ``htmlit:host-where`` carries ``cue``, html-it's own "Do" line for what is on screen: the
+    build's ``data-cue``, the topic's ``data-settled-cue`` when settled or with builds off, and ``""`` for a topic
+    with none. The expected cues come from the story (each act's ``cue``) and the built deck's own attributes."""
+    acts = [a["cue"] for a in STORY["deck"]["live_demo"]["acts"]]
+    assert len(acts) >= 2 and all(isinstance(c, str) and c for c in acts)
+    page, deck = hostmod._host(server, context)
+    # fixture facts, read from the built deck: the demo topic's settled cue, and a topic with no cue at all
+    settled = deck.evaluate("() => document.querySelector('section.slide[data-slide-id=\"live-demo\"]').dataset.settledCue")
+    assert settled == "Switch to the workspace. The runbook lists every link in order."
+    assert deck.evaluate("() => { var s = document.querySelector('section.slide[data-slide-id=\"title\"]');"
+                         " return !s.hasAttribute('data-settled-cue') && !s.querySelector('[data-cue]'); }")
+
+    page.wait_for_function("() => window.__where && window.__where.slideId === 'title'")
+    assert page.evaluate("window.__where.cue") == "", "a topic with no cue reports an empty cue"
+
+    page.evaluate("window.__cmd({cmd: 'goto', id: 'live-demo'})")
+    page.wait_for_function("() => window.__where && window.__where.slideId === 'live-demo' && window.__where.build === 0")
+    assert page.evaluate("window.__where.cue") == acts[0]
+    deck.evaluate("window.focus()")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_function("() => window.__where.slideId === 'live-demo' && window.__where.build === 1")
+    assert page.evaluate("window.__where.cue") == acts[1]
+    for _ in range(len(acts)):
+        if page.evaluate("window.__where.build") == "settled":
+            break
+        before = page.evaluate("window.__where.build")
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("(b) => window.__where.build !== b", arg=before)
+    assert page.evaluate("[window.__where.slideId, window.__where.build]") == ["live-demo", "settled"]
+    assert page.evaluate("window.__where.cue") == settled
+
+    # builds off: the whole slide shows, so the cue is the settled one
+    page.evaluate("window.__cmd({cmd: 'goto', id: 'title'})")
+    page.wait_for_function("() => window.__where.slideId === 'title'")
+    page.evaluate("window.__cmd({cmd: 'builds', value: false})")
+    hostmod._state(page, "builds", False)
+    page.evaluate("window.__cmd({cmd: 'goto', id: 'live-demo'})")
+    page.wait_for_function("() => window.__where.slideId === 'live-demo'")
+    assert page.evaluate("window.__where.cue") == settled
+    page.evaluate("window.__cmd({cmd: 'goto', id: 'title'})")
+    page.wait_for_function("() => window.__where.slideId === 'title'")
+    assert page.evaluate("window.__where.cue") == ""

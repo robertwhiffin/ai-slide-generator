@@ -74,6 +74,14 @@ while builds are on; builds turning on turns it off). With it on (#406's ``layou
   there clears the selection and still reaches html-it.
 - The selection holds at most 20 elements. A click or a marquee that would make it larger leaves it as it was and posts
   ``{type:'htmlit:select-limit', version:1}``.
+- The grab band (Task 16e, #406 §6.3 and ``layoutBridge.ts`` ``BAND_PX`` = 6): while an element is being typed in (and Edit
+  is on), four fixed strips on ``<body>``, outside every section, ring the outside of its border box (for a run of words
+  beside an element, the box of its words), 6 screen px wide. A press on one commits the typing first (the typed commit's
+  own post comes first), then a drag past 4 screen px moves the innermost selectable that holds that element, posted
+  as one ``htmlit:layout-edit``, and a click without movement selects it armed (so its handles show). A press inside the
+  element being typed in is still the browser's. Closed, a typeable element moves from its words or its padding like any
+  other selectable. The band is never in an export, ``?embed=1``, ``file://`` or with Edit off. A run's words count as
+  text for the click rule below (text_edit.py answers the page event ``tellr:text-at``).
 - A drag past 4 screen px on a selected element (or inside one) moves the whole selection together; on another element
   it moves that element alone. Each moved element gets its own ``translate`` (the pointer's offset over the element's
   own screen px per canvas px), the moving elements' union clamped inside the 1360x765 canvas (``.deck``; the deck's
@@ -177,6 +185,8 @@ NEW = "  " + MARKER + r"""
       + ' strong sub sup time u var wbr script style template noscript').split(' ');
     var NOT_IN = '.notes, .toolbar, .rail, .dots, .hint, .captionbar, .detail-panel, .edit-panel';
     var MAX_SELECTED = 20, NUDGE_IDLE_MS = 600, SNAP = 6, MIN_W = 24, MIN_H = 16, DRAG_PX = 4;
+    // #406's layoutBridge.ts BAND_PX: the grab band that rings the outside of an open (being typed in) element, in screen px.
+    var BAND_PX = 6;
     // #406's duplicate offset (canvas px) and a copy's text snapshot limits (the server's TEXT_MAX and its 200 texts).
     var COPY_OFFSET = 16, TEXT_MAX = 2000, TEXTS_MAX = 200, COPY_MAX = 999;
     // #406's new-element sizes (canvas px), its placeholder text, its fallback line, and its deckLook class rules (Task 16c).
@@ -1151,12 +1161,52 @@ NEW = "  " + MARKER + r"""
       else if(op === 'duplicate'){ flushNudge(); duplicate(list); }
       else if(op === 'delete'){ flushNudge(); erase(list); }
     }
+    // The grab band (Task 16e, #406 §6.3): while an element is open for typing, four fixed strips on <body> ring the outside
+    // of its border box (for a run, the box of its words), BAND_PX wide. A press on one commits the typing, then a drag moves
+    // the innermost selectable holding the element, and a click selects it armed. Never inside a section.
+    var band = [], bandOpen = null, bandRaf = 0;
+    function hideBand(){
+      band.forEach(function(b){ b.remove(); });
+      band = []; bandOpen = null;
+      if(bandRaf){ cancelAnimationFrame(bandRaf); bandRaf = 0; }
+    }
+    function placeBand(){
+      bandRaf = 0;
+      var el = on ? typingEl() : null;
+      if(!el || !el.isConnected){ hideBand(); return; }
+      if(!band.length){
+        for(var i = 0; i < 4; i++){
+          var b = document.createElement('div');
+          b.className = 'tellr-grab-band';
+          b.setAttribute('aria-hidden', 'true');
+          b.style.cssText = 'position:fixed; z-index:2147482997; cursor:move; background:transparent; box-sizing:border-box';
+          document.body.appendChild(b);
+          band.push(b);
+        }
+      }
+      bandOpen = el;
+      // a run being typed in has no element of its own: its words' box (text_edit.py's page event), else the element's
+      var ask = {el:el, rect:null}, r = null;
+      try{ document.dispatchEvent(new CustomEvent('tellr:typing-box', {detail:ask})); }catch(e){}
+      r = ask.rect ? {left:ask.rect.left, top:ask.rect.top, right:ask.rect.right, bottom:ask.rect.bottom,
+                      width:ask.rect.right - ask.rect.left, height:ask.rect.bottom - ask.rect.top} : el.getBoundingClientRect();
+      var w = r.width + 2 * BAND_PX;
+      var boxes = [[r.left - BAND_PX, r.top - BAND_PX, w, BAND_PX], [r.left - BAND_PX, r.bottom, w, BAND_PX],
+                   [r.left - BAND_PX, r.top, BAND_PX, r.height], [r.right, r.top, BAND_PX, r.height]];
+      band.forEach(function(b, i){
+        b.style.left = boxes[i][0] + 'px'; b.style.top = boxes[i][1] + 'px';
+        b.style.width = boxes[i][2] + 'px'; b.style.height = boxes[i][3] + 'px';
+      });
+      bandRaf = requestAnimationFrame(placeBand);
+    }
+    window.addEventListener('focusin', function(){ if(on && typingEl() && !bandRaf) placeBand(); }, true);
+    window.addEventListener('focusout', function(ev){ if(bandOpen && ev.target === bandOpen) hideBand(); }, true);
     function setOn(value){
       if(value){
         if(!asked || !buildsOff()) return;   // a hand layout is for the whole slide, so it waits for builds off
         on = true; shownTopic = state.topic; addLook(); root.classList.add('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); mark();
       } else {
-        cancel(); flushNudge(); setSelection([], false); hideGuides(); setHover(null);
+        cancel(); flushNudge(); setSelection([], false); hideGuides(); setHover(null); hideBand();
         on = false; root.classList.remove('tellr-layout-on'); document.body.classList.toggle('tellr-edit-on', root.classList.contains('tellr-text-on') || root.classList.contains('tellr-layout-on')); unmark();
       }
     }
@@ -1337,6 +1387,12 @@ NEW = "  " + MARKER + r"""
       setHover(innermost(ev.target));
     }, true);
     window.addEventListener('mouseout', function(ev){ if(on && !ev.relatedTarget) setHover(null); }, true);
+    // A run of words beside an element is text too (text_edit.py's runs, Task 16e): a page event asks it.
+    function runHit(t, ev){
+      var d = {target:t, x:ev.clientX, y:ev.clientY, hit:false};
+      try{ document.dispatchEvent(new CustomEvent('tellr:text-at', {detail:d})); }catch(e){}
+      return d.hit === true;
+    }
     // A press waits to become a drag; what it does is decided on its release (#406's layoutPress and release).
     window.addEventListener('mousedown', function(ev){
       swallow = false;
@@ -1344,18 +1400,26 @@ NEW = "  " + MARKER + r"""
       if(!on || !ev.isTrusted || ev.button !== 0) return;
       flushNudge();
       var t = ev.target, typing = typingEl(), mods = ev.metaKey || ev.ctrlKey || ev.shiftKey;
+      var base = {x:ev.clientX, y:ev.clientY, mods:mods, drag:false, moved:false, done:false};
+      if(t && t.classList && t.classList.contains('tellr-grab-band')){
+        // The grab band of an open element: the typing is saved first, then the press is a press on the element that holds it.
+        var open = typing || bandOpen, holder = open ? innermost(open) : null;
+        if(typing) typing.blur();
+        hideBand();
+        if(holder) press = Object.assign(base, {kind:'select', el:holder, onText:false});
+        return;
+      }
       if(typing && t && typing.contains(t)){
         if(!(ev.metaKey || ev.ctrlKey)) return;   // the caret, a word drag, or Shift's text extend: the browser's
         typing.blur();   // Cmd or Ctrl: the typing is saved first (text_edit.py commits on focusout), then it toggles
       }
-      var base = {x:ev.clientX, y:ev.clientY, mods:mods, drag:false, moved:false, done:false};
       var target = handleTarget();
       if(target && t && handles.indexOf(t) >= 0){
         press = Object.assign(base, {kind:'resize', handle:t.getAttribute('data-handle'), el:target});
         return;
       }
       var el = innermost(t);
-      if(el) press = Object.assign(base, {kind:'select', el:el, onText:!mods && !!(t.closest && t.closest('[data-tellr-text]'))});
+      if(el) press = Object.assign(base, {kind:'select', el:el, onText:!mods && (!!(t.closest && t.closest('[data-tellr-text]')) || runHit(t, ev))});
       else if(background(t)) press = Object.assign(base, {kind:'background'});
     }, true);
     // No text is selected, and nothing is dragged out, while a press is live (the press itself keeps its default, so

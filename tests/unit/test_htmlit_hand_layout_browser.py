@@ -533,7 +533,8 @@ def test_inline_tags_and_the_inside_of_an_svg_are_never_selected(server, context
     deck.wait_for_function("() => document.querySelectorAll('[data-tellr-selected]').length > 0")
     assert _selected(deck) == [CHART_ID]
     _assert_handles_on(deck, CHART)
-    # a docs link (an inline <a>) inside a platform layer: the click selects the layer and opens nothing
+    # a docs link (an inline <a>) inside a platform layer: the click selects the layer and opens nothing; since Task 16e
+    # (rule 1) the click on its words types in it, so the layer is selected unarmed (Test edit: was "types nothing")
     _goto(page, deck, "platform")
     _settle(deck)
     assert _selected(deck) == [], "a topic change cleared the selection"
@@ -544,7 +545,7 @@ def test_inline_tags_and_the_inside_of_an_svg_are_never_selected(server, context
     assert _selected(deck) == [DOCS_LAYER_ID]
     page.wait_for_timeout(400)
     assert len(context.pages) == pages, "the link opened nothing"
-    assert _where(deck) == at and _typing(page) == []
+    assert _where(deck) == at and _typing(page) == [TYPING_ON] and _handles(deck) == []
 
 
 def test_only_the_innermost_selectable_under_the_pointer_shows_the_hover_outline(server, context):
@@ -575,13 +576,25 @@ def test_with_edit_on_an_inspect_card_is_selected_and_does_not_open_and_with_edi
     state = "(s) => [document.querySelector(s).getAttribute('aria-expanded'), HTMLIT_DECK.getState().interaction]"
     assert deck.evaluate(state, INSPECT) == ["false", None], "fixture drift: the detail starts closed"
     at = _where(deck)
-    _click(page, _text_point(page, deck, INSPECT))
+    # Test edit (Task 16e rule 1): the card's words take typing now, so the armed click is on its own area (padding)
+    _click(page, _own_point(page, deck, INSPECT))
     deck.wait_for_function("() => document.querySelectorAll('[data-tellr-selected]').length > 0")
     assert _selected(deck) == [INSPECT_ID], "a button is selectable"
     _assert_handles_on(deck, INSPECT)
     _round_trip(page)
     assert deck.evaluate(state, INSPECT) == ["false", None], "with Edit on the click never reaches html-it"
     assert _where(deck) == at and _typing(page) == []
+    # ... and a click on its words types there, selects the card unarmed, and still opens nothing
+    # (Test edit, Task 16e escalation: the card's centre falls between its words, on an inner wrapper, which rule 5
+    # treats as off the text; the press is on the words of its value line ``.v``)
+    _click(page, _text_point(page, deck, INSPECT + " .v"))
+    deck.wait_for_function("() => !!document.activeElement && document.activeElement.isContentEditable")
+    _round_trip(page)
+    assert _selected(deck) == [INSPECT_ID] and _handles(deck) == []
+    assert deck.evaluate(state, INSPECT) == ["false", None]
+    assert _where(deck) == at and _typing(page) == [TYPING_ON]
+    page.keyboard.press("Escape")
+    _round_trip(page)
     # Edit off: the selection goes, and the same click opens the detail (html-it's own interaction)
     _edit_off(page, deck)
     assert _selected(deck) == [] and _handles(deck) == []
