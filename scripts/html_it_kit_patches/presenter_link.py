@@ -11,7 +11,7 @@ the raise finds Tellr's tab and brings it forward without reloading it. The mess
 host checks it comes from the presenter window it opened. A window the raise opened by mistake is closed only when it
 is a blank one this window can read, and never when it is the host page.
 
-0.5.3 already carries the rest of Enrich's presenter_link.py (the ?deck= frame lookup, BACK_NAME, and ?home=, a page
+0.5.3 already carries the rest of the upstream presenter_link.py (the ?deck= frame lookup, BACK_NAME, and ?home=, a page
 on the presenter's own web origin to open when the deck's window is gone), so only the raise is ported.
 
 Delete this patch, and its call in scripts/sync_html_it_kit.sh, once a synced html-it release carries it (html-it

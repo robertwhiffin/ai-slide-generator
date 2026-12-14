@@ -9,7 +9,7 @@
 # local patches (scripts/html_it_kit_patches/, README there), and rewrites PROVENANCE.md with the
 # source version and a SHA-256 per file, taken after the patches (tests/unit/test_htmlit_deck.py
 # checks them). Never edit the vendored files by hand: change html-it or a patch, then run this
-# again. Same pattern as Enrich's scripts/sync_html_it_kit.sh.
+# again. Other host apps use the same pattern.
 set -euo pipefail
 
 SRC="${1:?usage: scripts/sync_html_it_kit.sh <html-it plugin or repo root>}"

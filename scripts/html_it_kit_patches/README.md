@@ -3,8 +3,8 @@
 Tellr vendors html-it 0.5.3 in `src/vendor/html_it/`. The first four patches change two of its files so that Tellr's deck
 header runs the deck's toolbar, the presenter's "deck: linked" pill takes you back to Tellr, and a person's own Read
 aloud lines and notes show in the deck and can be edited from Tellr and from the presenter. Morgan
-approved them for the html-it default-deck pull request (2026-12-07). They are ported from Enrich's patches of the
-same names (Enrich commit `3ba7bc9` and `scripts/html_it_kit_patches/` on its `deck-direct-edit` worktree), cut down
+approved them for the html-it default-deck pull request (2026-12-07). They are ported from another host app's patches of the
+same names cut down
 to what 0.5.3 does not already carry.
 
 `scripts/sync_html_it_kit.sh` runs them after it copies the kit and before it writes `PROVENANCE.md`, so the
