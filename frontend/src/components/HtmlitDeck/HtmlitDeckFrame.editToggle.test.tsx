@@ -120,9 +120,11 @@ function pressed(button: HTMLElement) {
   return button.getAttribute('aria-pressed');
 }
 
-/** The toolbar group's controls in order: each button's text, and `Look` for the select. */
+/** The toolbar group's controls in order: each button's text, and each select's aria-label (Task 17b: two selects). */
 function controls() {
-  return [...bar().children].map((el) => (el.tagName === 'SELECT' ? 'Look' : (el.textContent ?? '').trim()));
+  return [...bar().children].map((el) =>
+    el.tagName === 'SELECT' ? el.getAttribute('aria-label') : (el.textContent ?? '').trim(),
+  );
 }
 
 function calls(post: Post) {
@@ -167,9 +169,9 @@ afterEach(() => {
 describe('the Edit button', () => {
   it("an editor's bar has Edit after Fit and after Builds, before the Look, unpressed, with its title and a pencil", () => {
     const { frame } = mount({ textEditable: true });
-    expect(controls()).toEqual(['Theme', 'Notes', 'Fit', 'Edit', 'Look']);
+    expect(controls()).toEqual(['Theme', 'Notes', 'Fit', 'Edit', 'Builds', 'Look']);
     hostBuilds(frame.contentWindow);
-    expect(controls()).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Edit', 'Look']);
+    expect(controls()).toEqual(['Theme', 'Notes', 'Fit', 'Builds off', 'Edit', 'Builds', 'Look']);
     const button = editButton();
     expect(button.tagName).toBe('BUTTON');
     expect(button.getAttribute('type')).toBe('button');
