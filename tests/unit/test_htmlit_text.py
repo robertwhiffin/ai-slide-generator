@@ -49,6 +49,19 @@ FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
 DEMO = json.loads((FIX / "demo_example.json").read_text())  # 10 topics
 POV = json.loads((FIX / "pov_example.json").read_text())  # 9 topics
 
+
+# Task 17a (contract C1): every story a turn or a Story view save stores carries its effective deck.builds. A story
+# with no field builds as Medium, on big-picture and story.
+MEDIUM = {"level": "medium", "topics": ["big-picture", "story"]}
+
+
+def _medium(story: dict) -> dict:
+    """*story* as it is stored after a turn or a Story view save: with exactly the Medium default deck.builds."""
+    out = copy.deepcopy(story)
+    out.setdefault("deck", {})["builds"] = copy.deepcopy(MEDIUM)
+    return out
+
+
 OPENING = '<script type="application/json" id="tellr-text">'
 URL = "/api/slides/htmlit/text"
 STORY_URL = "/api/slides/htmlit/story"
@@ -509,7 +522,7 @@ def test_a_turn_keeps_the_stored_text_over_the_model_s_and_when_the_model_leaves
     assert run.model_calls == 1
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
     stored = htmlit_deck.load(run.session_id)
-    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    expected = _medium(htmlit_deck.with_product_docs(copy.deepcopy(revised)))
     expected["deck"]["text"] = text
     expected["deck"]["lines"] = MY_LINES
     assert stored["version"] == 2 and stored["story"] == expected
@@ -518,7 +531,7 @@ def test_a_turn_keeps_the_stored_text_over_the_model_s_and_when_the_model_leaves
     run = writer_env.run(answers=[{"story": copy.deepcopy(left_out)}], intent="edit")
     assert run.model_calls == 1
     stored = htmlit_deck.load(run.session_id)
-    expected = htmlit_deck.with_product_docs(copy.deepcopy(left_out))
+    expected = _medium(htmlit_deck.with_product_docs(copy.deepcopy(left_out)))
     expected["deck"]["text"] = text
     expected["deck"]["lines"] = MY_LINES
     assert stored["version"] == 3 and stored["story"] == expected
@@ -957,14 +970,14 @@ def test_a_story_view_put_keeps_the_stored_text_and_never_writes_its_own(app_cli
     edit = dict(got["story"], title="MK-STORY-EDIT")
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": edit, "expected_version": got["version"]})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, text=MY_TEXT)
+    assert htmlit_deck.load(app.sid)["story"] == _with(_medium(htmlit_deck.with_product_docs(edit, keep_from=edit)), lines=MY_LINES, text=MY_TEXT)
 
     # An edit that carries its own deck.text: the stored text wins.
     version = htmlit_deck.load(app.sid)["version"]
     own = _with(edit, text={f"{_first()}/0": {"old": "x", "text": "Written through the Story view."}})
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": version})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == _with(htmlit_deck.with_product_docs(edit, keep_from=edit), lines=MY_LINES, text=MY_TEXT)
+    assert htmlit_deck.load(app.sid)["story"] == _with(_medium(htmlit_deck.with_product_docs(edit, keep_from=edit)), lines=MY_LINES, text=MY_TEXT)
 
 
 def test_a_story_view_put_cannot_add_text_when_none_is_stored(app_client):
@@ -973,4 +986,4 @@ def test_a_story_view_put_cannot_add_text_when_none_is_stored(app_client):
     own = _with(DEMO, text={f"{_first()}/0": {"old": "x", "text": "Written through the Story view."}})
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(DEMO, keep_from=own)
+    assert htmlit_deck.load(app.sid)["story"] == _medium(htmlit_deck.with_product_docs(DEMO, keep_from=own))
