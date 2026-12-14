@@ -585,7 +585,9 @@ def test_with_edit_on_an_inspect_card_is_selected_and_does_not_open_and_with_edi
     assert deck.evaluate(state, INSPECT) == ["false", None], "with Edit on the click never reaches html-it"
     assert _where(deck) == at and _typing(page) == []
     # ... and a click on its words types there, selects the card unarmed, and still opens nothing
-    _click(page, _text_point(page, deck, INSPECT))
+    # (Test edit, Task 16e escalation: the card's centre falls between its words, on an inner wrapper, which rule 5
+    # treats as off the text; the press is on the words of its value line ``.v``)
+    _click(page, _text_point(page, deck, INSPECT + " .v"))
     deck.wait_for_function("() => !!document.activeElement && document.activeElement.isContentEditable")
     _round_trip(page)
     assert _selected(deck) == [INSPECT_ID] and _handles(deck) == []
