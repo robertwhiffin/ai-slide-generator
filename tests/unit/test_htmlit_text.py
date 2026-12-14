@@ -378,7 +378,9 @@ def test_the_lines_block_and_the_text_block_both_sit_in_head_lines_first():
     text_found = {f"{_first()}/0": {"old": "Old.", "text": "New."}}
     plain = htmlit_deck.render(DEMO, "deck.html")
     built = htmlit_deck.render(_with(DEMO, lines=lines_found, text=text_found), "deck.html")
-    lines_block = f'<script type="application/json" id="tellr-lines">{_escaped(lines_found)}</script>'
+    # Task 17b S10: the title topic is whole at every level, so its one line is both its settled and whole line.
+    lines_block = (f'<script type="application/json" id="tellr-lines">'
+                   f'{_escaped({"title/settled": "Mine.", "title/whole": "Mine."})}</script>')
     text_block = OPENING + _escaped(text_found) + "</script>"
     at = plain.index("</head>")
     assert built == plain[:at] + lines_block + text_block + plain[at:]
