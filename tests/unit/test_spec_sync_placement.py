@@ -196,6 +196,16 @@ _EXPECTED_TRIGGERS: Dict[str, bool] = {
     "DELETE /{index}": True,          # slide removed
     "PATCH /{index}/notes": False,  # speaker notes are not spec content
     "PATCH /htmlit/lines": False,  # an html-it deck's Read aloud or notes line: no spec
+    # The other html-it person edits and the Story view: an html-it deck is built from its
+    # story, not from slide HTML, so none of them has a spec to mark.
+    "PATCH /htmlit/text": False,     # typed slide text (deck.text)
+    "PATCH /htmlit/layout": False,   # one element's layout (deck.layout)
+    "PATCH /htmlit/layouts": False,  # a batch of layout edits
+    "PATCH /htmlit/hand": False,     # duplicate, delete, add (deck.added, deck.deleted)
+    "PATCH /htmlit/look": False,     # the deck's look (deck.look)
+    "PATCH /htmlit/builds": False,   # the Builds select (deck.builds_level)
+    "GET /htmlit/story": False,      # the Story view's read
+    "PUT /htmlit/story": False,      # the Story view's save
     # Out of scope for this PR, ruled out here rather than only in prose:
     "PATCH /{index}/verification": False,   # completes a task a prior change began
     "POST /versions/create": False,         # a version save leaves the live deck alone
@@ -278,9 +288,10 @@ class TestEveryMutatingRouteIsPinned:
             "POST /{index}/duplicate",
             "PUT /reorder",
         ]
-        # Eleven: the notes-only save (PATCH /{index}/notes) joined the nine, then the html-it line save
-        # (PATCH /htmlit/lines).
-        assert len([k for k, v in found.items() if not v]) == 11
+        # Nineteen: the notes-only save (PATCH /{index}/notes) joined the nine, then the html-it line save
+        # (PATCH /htmlit/lines), then the eight other html-it routes (text, layout, layouts, hand, look,
+        # builds, and the Story view's read and save).
+        assert len([k for k, v in found.items() if not v]) == 19
 
     def test_the_insert_route_exists_and_fires_the_trigger(self):
         """Replaces `test_no_insert_route_exists_yet`, which was its negative form.
