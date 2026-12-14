@@ -29,9 +29,10 @@ def _bare_engine():
     return engine
 
 
-def _engine(*, databricks=True):
-    """A migrated database. ``databricks`` writes the install marker first, as a
-    Databricks deploy's boot does, so the seed makes html-it the default."""
+def _engine(*, databricks=False):
+    """A migrated database. The default is a customer install (no marker). Pass
+    ``databricks=True`` for a Databricks deploy's boot, which writes the marker first so
+    the seed makes html-it the default."""
     engine = _bare_engine()
     if databricks:
         with engine.begin() as c:
@@ -104,7 +105,7 @@ def test_the_seed_names_and_migration_key_are_the_planned_values():
 
 
 def test_seed_runs_once_and_sets_the_default(monkeypatch):
-    engine = _engine()
+    engine = _engine(databricks=True)
     [row] = _htmlit(engine)
     assert row["is_default"] and row["is_active"] and row["name"] == "html-it deck"
     assert sum(bool(r["is_default"]) for r in _rows(engine)) == 1
@@ -194,7 +195,7 @@ def test_a_soft_deleted_row_blocks_the_seed_even_without_the_migration_record():
 
 
 def test_a_name_clash_takes_a_suffixed_name():
-    engine = _engine()
+    engine = _engine(databricks=True)
     _forget_seed(engine)
     _add_ds(engine, name="html-it deck", created_by="someone")
     db_mod._run_migrations(engine)
@@ -206,7 +207,7 @@ def test_a_name_clash_takes_a_suffixed_name():
 
 
 def test_two_clashes_take_the_third_name():
-    engine = _engine()
+    engine = _engine(databricks=True)
     _forget_seed(engine)
     _add_ds(engine, name="html-it deck", created_by="someone")
     _add_ds(engine, name="html-it deck (built in)", created_by="someone")
@@ -216,7 +217,7 @@ def test_two_clashes_take_the_third_name():
 
 
 def test_a_tombstoned_name_does_not_clash():
-    engine = _engine()
+    engine = _engine(databricks=True)
     _forget_seed(engine)
     _add_ds(engine, name="html-it deck", created_by="someone", is_active=False)
     db_mod._run_migrations(engine)
@@ -353,7 +354,7 @@ def client_and_engine(monkeypatch):
     from src.api.main import app
     from src.api.routes import _authz
 
-    engine = _engine()
+    engine = _engine(databricks=True)
     # An ordinary row whose manifest merely claims the kind: identity is
     # created_by alone, so this one must report deck_kind None.
     _add_ds(engine, name="Impostor", created_by="someone@x",
