@@ -87,6 +87,9 @@ pytestmark = [
 ]
 
 STORY = json.loads((pathlib.Path(__file__).parent / "fixtures/htmlit_stories/demo_example.json").read_text())
+# Task 17a: the gate steps a hand translate through every one of html-it's own builds, so the deck is pinned to builds
+# level On (Medium, the default, merges the big picture to two builds; test_htmlit_builds_medium_browser.py covers it).
+STORY["deck"]["builds"] = {"level": "on"}
 FRAME_NAME = "htmlit-deck"
 FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
 SESSION = "box-layout-check"
