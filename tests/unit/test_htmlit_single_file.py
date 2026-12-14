@@ -67,6 +67,12 @@ FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
 DEMO = json.loads((FIX / "demo_example.json").read_text())  # 10 topics
 POV = json.loads((FIX / "pov_example.json").read_text())  # 9 topics
 STORIES = [pytest.param(DEMO, id="demo"), pytest.param(POV, id="pov")]
+# Task 17a: the bake tests read lines on intro's builds, which builds level Medium (the default) shows whole, so they
+# pin their stories to level On, html-it's own builds. Medium's own line rules are in test_htmlit_builds_medium.py.
+_ON = {"level": "on"}
+DEMO_ON = dict(DEMO, deck=dict(DEMO["deck"], builds=_ON))
+POV_ON = dict(POV, deck=dict(POV["deck"], builds=_ON))
+ON_STORIES = [pytest.param(DEMO_ON, id="demo"), pytest.param(POV_ON, id="pov")]
 
 NAME = "deck_single_file.html"
 PLACEHOLDER = "__TELLR_PRESENTER_B64__"
@@ -298,18 +304,18 @@ REAL_LINES = {
 def test_the_real_deck_has_the_shapes_these_bake_tests_need():
     """Fixture drift guard for the next test: intro/1's first step has no data-say and a later one does, and the
     title topic has no data-whole-say."""
-    ev = _events(_deck(DEMO))
+    ev = _events(_deck(DEMO_ON))
     a, z = _section(ev, "intro")
     ones = [ev[i][2] for i in range(a, z) if ev[i][0] == "start" and ev[i][2].get("data-b") == "1"
             and "step" in _classes(ev[i][2])]
     assert len(ones) >= 2 and "data-say" not in ones[0] and any("data-say" in s for s in ones[1:])
     a, _ = _section(ev, "title")
     assert "data-whole-say" not in ev[a][2]
-    assert set(REAL_LINES) <= htmlit_deck.line_ids(_deck(DEMO))
+    assert set(REAL_LINES) <= htmlit_deck.line_ids(_deck(DEMO_ON))
 
 
 def test_bake_lines_sets_each_line_where_the_kit_would_and_nothing_else():
-    deck = _deck(DEMO)
+    deck = _deck(DEMO_ON)
     baked = htmlit_deck.bake_lines(deck, REAL_LINES)
     assert _events(baked) == _expect(_events(deck), REAL_LINES)
     # read back the way Tellr reads a built deck
@@ -319,7 +325,7 @@ def test_bake_lines_sets_each_line_where_the_kit_would_and_nothing_else():
     assert by_id["title"].whole_say == REAL_LINES["title/whole"]
 
 
-@pytest.mark.parametrize("story", STORIES)
+@pytest.mark.parametrize("story", ON_STORIES)
 def test_the_single_file_shows_a_person_s_lines(story):
     story = _with_lines(story, REAL_LINES)
     single = htmlit_deck.single_file_html(story)
@@ -341,7 +347,7 @@ def test_the_single_file_shows_a_person_s_lines(story):
 
 
 def test_a_line_with_markup_is_escaped_and_never_becomes_markup():
-    deck = _deck(DEMO)
+    deck = _deck(DEMO_ON)
     found = {"intro/settled": NASTY, "intro/0": NASTY, "intro/notes": NASTY + "\n\n" + NASTY}
     baked = htmlit_deck.bake_lines(deck, found)
     escaped = html.escape(NASTY, quote=True)
