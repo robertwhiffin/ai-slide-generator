@@ -34,6 +34,20 @@ from tests.unit.test_htmlit_story_writer import (  # noqa: F401 — fixtures
 
 FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
 POV = json.loads((FIX / "pov_example.json").read_text())
+
+
+# Task 17a (contract C1): every story a turn or a Story view save stores carries its effective deck.builds. A story
+# with no field builds as Medium, on big-picture and story.
+MEDIUM = {"level": "medium", "topics": ["big-picture", "story"]}
+
+
+def _medium(story: dict) -> dict:
+    """*story* as it is stored after a turn or a Story view save: with exactly the Medium default deck.builds."""
+    out = copy.deepcopy(story)
+    out.setdefault("deck", {})["builds"] = copy.deepcopy(MEDIUM)
+    return out
+
+
 GOV = json.loads((FIX / "governance_pov.json").read_text())
 AWS_ROOT = "https://docs.databricks.com/aws/en/"
 AZURE_ROOT = "https://learn.microsoft.com/en-us/azure/databricks/"
@@ -645,7 +659,7 @@ def test_a_written_story_is_saved_with_docs_on_every_product(writer_env):
     assert saved["products"] and [p.get("docs") for p in saved["products"]] == [
         htmlit_deck.docs_page(p["name"]) for p in saved["products"]]
     assert all(p["docs"].startswith(AWS_ROOT) for p in saved["products"])
-    assert saved == htmlit_deck.with_product_docs(bare)
+    assert saved == _medium(htmlit_deck.with_product_docs(bare))
 
 
 def test_a_revised_story_is_saved_with_docs_on_every_product(writer_env):
