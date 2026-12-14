@@ -12,7 +12,7 @@ HTML. Instead:
 1. **The story.** A build or edit turn on an html-it deck routes from the
    architect to the story writer node (``src/services/graph/story_writer.py``),
    which yields ONE html-it ``demo_story.json`` (``demo_story.schema.json``). A
-   message that already is a story (a tool such as Solution Builder hands one
+   message that already is a story (a tool such as an upstream deck builder hands one
    over) is checked and saved as is, with no model call. Otherwise the node
    builds a payload from the turn's state (the request, the architect's outline
    or the edit's changes, the analyst's data, and the current story) and makes
@@ -29,7 +29,7 @@ HTML. Instead:
    the story, and ``build_demo_runbook.py`` its talk-track runbook. The
    presenter view is html-it's ``template-present-notes.html``. All three are
    vendored unchanged in ``src/vendor/html_it`` (see its PROVENANCE.md),
-   loaded in process the way Enrich loads them (``modules/pov_deck.py``).
+   loaded in process the way another host app loads them (``modules/pov_deck.py``).
 3. **The platform.** Tellr stores the story (``HtmlitDeck``), versions it in
    its save points, checks access with its session permissions, and serves
    the three built files from one folder path, so the deck opens its
