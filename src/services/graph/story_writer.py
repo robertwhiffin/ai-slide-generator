@@ -110,6 +110,10 @@ def _with_docs(story: Any, current: Optional[dict]) -> Any:
     if (isinstance(story, dict) and isinstance(stored, dict) and "docs_cloud" in stored
             and isinstance(story.get("deck", {}), dict) and "docs_cloud" not in story.get("deck", {})):
         story = dict(story, deck=dict(story.get("deck") or {}, docs_cloud=stored["docs_cloud"]))
+    # A revise that drops deck.builds keeps the stored one; one that writes it keeps its own (Task 17a).
+    if (isinstance(story, dict) and isinstance(stored, dict) and "builds" in stored
+            and isinstance(story.get("deck", {}), dict) and "builds" not in story.get("deck", {})):
+        story = dict(story, deck=dict(story.get("deck") or {}, builds=stored["builds"]))
     return htmlit_deck.with_product_docs(story, keep_from=current)
 
 
@@ -238,6 +242,8 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
 
     if check.errors:
         raise htmlit_deck.HtmlitStoryNotBuiltError(check.errors)
+    # The effective deck.builds is stored (Task 17a). A correction becomes a reply line, never a retry or a failure.
+    story, builds_lines = htmlit_deck.with_builds(story)
     report_phase(TurnPhase.BUILDING_DECK)
     # A person's own edits (deck.lines and the other PERSON_EDIT_KEYS) survive every turn, in code. save_story reads
     # them when it writes, not from `current`, so an edit saved while the model was thinking is kept.
@@ -258,5 +264,7 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         reply += "\n\n" + DOCS_GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in docs_gaps)
     if check.warnings:
         reply += "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {w}" for w in htmlit_deck.plain_warnings(story))
+    if builds_lines:
+        reply += "\n\n" + "\n".join(builds_lines)
     _persist_reply(state, reply)
     return {"htmlit_saved": scoped(turn_id, True)}

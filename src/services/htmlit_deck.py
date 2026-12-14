@@ -518,7 +518,8 @@ def check_story(story: Any, *, links: bool = False) -> StoryCheck:
     except ValueError as exc:
         return StoryCheck([f"build: {exc}"], [])
     ids = [t.id for t in topics_from_deck(deck)]
-    gaps = [f"{sid}: no whole-slide script (deck.whole_say)" for sid in kit()["deck"].whole_say_gaps(deck)]
+    # A topic Medium shows whole still needs its whole-slide script: the gaps come from the On deck (Task 17a).
+    gaps = [f"{sid}: no whole-slide script (deck.whole_say)" for sid in kit()["deck"].whole_say_gaps(on_deck(story))]
     stray = sorted(set(((story.get("deck") or {}).get("whole_say") or {})) - set(ids))
     gaps += [f"whole_say.{k}: names no topic in the deck" for k in stray]
     if links:
@@ -987,15 +988,23 @@ def with_line(story: dict, line_id: Any, text: Any) -> dict:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if len(text) > LINE_MAX:
         raise ValueError(f"A line is at most {LINE_MAX} characters.")
-    if line_id not in line_ids(render(story, "deck.html")):
+    # An id is checked against the On deck, so a line for a build Medium shows whole is kept (Task 17a).
+    if line_id not in line_ids(on_deck(story)):
         raise ValueError("That is not a line of this deck.")
+    ids = [line_id]
+    topic, part = line_id.split("/")
+    if part in ("settled", "whole") and not any(
+            i.startswith(topic + "/") and i.split("/")[1].isdigit() for i in line_ids(render(story, "deck.html"))):
+        # A topic with no builds in the deck as built has one line: its whole-slide and settled scripts are one.
+        ids = [f"{topic}/settled", f"{topic}/whole"]
     out = copy.deepcopy(story)
     deck = out.setdefault("deck", {})
     found = dict(lines(out))
-    if text.strip():
-        found[line_id] = text
-    else:
-        found.pop(line_id, None)
+    for one in ids:
+        if text.strip():
+            found[one] = text
+        else:
+            found.pop(one, None)
     if found:
         deck["lines"] = found
     else:
@@ -1063,6 +1072,69 @@ def with_text(story: dict, text_id: Any, old: Any, text: Any) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Builds: Medium, On and Off (Task 17a)
+# ---------------------------------------------------------------------------
+BUILDS_LEVELS = ("medium", "on", "off")
+
+
+def on_deck(story: dict) -> str:
+    """The story's ``deck.html`` built with ``deck.builds`` at level On: html-it's own deck, every build in it. Line
+    ids, whole-slide script gaps and the code rules for ``deck.builds.topics`` are all checked against it."""
+    out = copy.deepcopy(story)
+    if not isinstance(out.get("deck"), dict):
+        out["deck"] = {}
+    out["deck"]["builds"] = {"level": "on"}
+    return render(out, "deck.html")
+
+
+def builds_level(story: Any) -> str:
+    """The level the story's own ``deck.builds`` builds at: ``medium`` unless it names ``on`` or ``off``."""
+    deck = story.get("deck") if isinstance(story, dict) else None
+    value = deck.get("builds") if isinstance(deck, dict) else None
+    return kit()["deck"].builds_choice(value, [], set())[0]
+
+
+def _builds_line(note: tuple) -> str:
+    kind = note[0]
+    if kind == "level":
+        return "Builds: the level was not medium, on or off, so the deck builds as Medium."
+    if kind == "unknown":
+        return f"Builds: left out {json.dumps(note[1], ensure_ascii=False)}, which is not a slide in this deck."
+    if kind == "never":
+        return f"Builds: left out {note[1]}, which always shows whole."
+    if kind == "no-builds":
+        return f"Builds: left out {note[1]}, which has no builds."
+    if kind == "cap":
+        return f"Builds: kept 2 of the {note[2]} slides chosen ({', '.join(note[1])})."
+    if note[1]:
+        return f"Builds: no slide chosen can build, so these build: {', '.join(note[1])}."
+    return "Builds: no slide chosen can build, so every slide shows whole."
+
+
+def with_builds(story: Any) -> Tuple[Any, List[str]]:
+    """*story* with its effective ``deck.builds`` (``level`` and ``topics``, nothing else) and the plain reply lines
+    for each correction the code rules made. ``topics`` is always the list Medium would build. A story the kit cannot
+    build is returned unchanged with no lines. Never raises for a bad ``deck.builds``."""
+    if not isinstance(story, dict):
+        return story, []
+    try:
+        deck_html = on_deck(story)
+    except ValueError:
+        return story, []
+    sections = topic_sections(deck_html)
+    ids = list(sections)
+    built = {sid for sid, sec in sections.items() if _BUILD_NUMBER.search(sec)}
+    deck = story.get("deck")
+    value = deck.get("builds") if isinstance(deck, dict) else None
+    level, topics, notes = kit()["deck"].builds_choice(copy.deepcopy(value), ids, built)
+    out = copy.deepcopy(story)
+    if not isinstance(out.get("deck"), dict):
+        out["deck"] = {}
+    out["deck"]["builds"] = {"level": level, "topics": list(topics)}
+    return out, [_builds_line(n) for n in notes]
+
+
 def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
     """*story* with the stored story's lines put back: a model never replaces, adds or drops a person's line.
 
@@ -1077,7 +1149,7 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
         return out
     deck.pop("lines", None)
     if merged:
-        valid = line_ids(render(out, "deck.html"))
+        valid = line_ids(on_deck(out))
         merged = {k: v for k, v in merged.items() if k in valid}
     if merged:
         deck["lines"] = merged
@@ -1151,6 +1223,7 @@ def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[
         # Every listed product's docs link is set from its name, and a person's own link on an unlisted name is kept,
         # before the checks, as on a turn (Task 13).
         story = with_product_docs(story, keep_from=story)
+        story, _ = with_builds(story)
         checked = check_story(story, links=True)
         if checked.errors:
             raise ValueError(checked.errors)
@@ -2349,6 +2422,20 @@ Follow html-it's story guide, its JSON Schema, and its worked example below.
 - Write "deck.whole_say" for every topic that has builds: two to four short
   spoken beats for the slide shown whole, ending on the topic's settled
   question. Key each entry by the topic's id.
+- Write "deck.builds". Use "level": "medium" unless the REQUEST asks for builds
+  on every slide ("on") or for no builds ("off").
+- With "medium", list in "topics" at most two topic ids whose builds carry the
+  message. Every other topic shows whole, and the presenter reads its whole_say.
+- Choose only from big-picture, story, live-demo, one-decision and platform.
+  Never list title, intro, phases, close or end.
+- Choose a topic only when it is a story turn (a later card changes how the
+  earlier ones read, such as the signal and then the stakes) or when it reveals
+  something new to this audience.
+- Prefer the topic that carries the story's main turn. one-decision and
+  platform reveal items of equal weight, so choose them only when one of their
+  parts is new to this audience.
+- Still write deck.whole_say for every topic that has builds in the full deck.
+  It is the script for every topic that shows whole.
 - Use only names and figures from DATA and REQUEST. Never invent one.
 
 Return ONLY the JSON object. No prose, no code fences.
@@ -2361,6 +2448,8 @@ When CHANGES names target positions, they are topics in deck order, counting
 from 0. Change those topics and keep every other topic exactly as it is.
 deck.lines holds lines a person wrote for the presenter. Keep it exactly as it
 is; it overrides the line it names, so write the rest around it.
+Keep "deck.builds" exactly as it is unless the REQUEST asks to change which
+slides build, or to build every slide or none.
 Return ONLY the full revised JSON object, in the same shape. No prose, no code
 fences.
 """
