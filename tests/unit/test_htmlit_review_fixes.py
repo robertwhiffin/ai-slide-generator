@@ -55,6 +55,19 @@ FIX = pathlib.Path(__file__).parent / "fixtures" / "htmlit_stories"
 DEMO = json.loads((FIX / "demo_example.json").read_text())  # 10 topics
 POV = json.loads((FIX / "pov_example.json").read_text())  # 9 topics
 
+
+# Task 17a (contract C1): every story a turn or a Story view save stores carries its effective deck.builds. A story
+# with no field builds as Medium, on big-picture and story.
+MEDIUM = {"level": "medium", "topics": ["big-picture", "story"]}
+
+
+def _medium(story: dict) -> dict:
+    """*story* as it is stored after a turn or a Story view save: with exactly the Medium default deck.builds."""
+    out = copy.deepcopy(story)
+    out.setdefault("deck", {})["builds"] = copy.deepcopy(MEDIUM)
+    return out
+
+
 STORY_URL = "/api/slides/htmlit/story"
 MY_LINES = {"title/settled": "Mine.", "close/notes": "Also mine."}
 
@@ -146,7 +159,7 @@ def test_a_story_view_put_cannot_add_a_look_when_none_is_stored(app_client):
     own = _with(DEMO, look={"design_system_id": ds_id})
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(DEMO, keep_from=own)
+    assert htmlit_deck.load(app.sid)["story"] == _medium(htmlit_deck.with_product_docs(DEMO, keep_from=own))
 
 
 def test_a_story_view_put_cannot_add_lines_when_none_are_stored(app_client):
@@ -156,7 +169,7 @@ def test_a_story_view_put_cannot_add_lines_when_none_are_stored(app_client):
     assert htmlit_deck.lines(own) == MY_LINES, "positive control: every line id is one the deck has"
     r = app.client.put(STORY_URL, json={"session_id": app.sid, "story": own, "expected_version": v1})
     assert r.status_code == 200, r.text
-    assert htmlit_deck.load(app.sid)["story"] == htmlit_deck.with_product_docs(DEMO, keep_from=own)
+    assert htmlit_deck.load(app.sid)["story"] == _medium(htmlit_deck.with_product_docs(DEMO, keep_from=own))
 
 
 # --- M7: a turn keeps the edits stored when it writes ---------------------------------------------------------
@@ -186,7 +199,7 @@ def test_an_edit_saved_during_the_turn_survives_it(writer_env, monkeypatch):
     assert run.updates == {"htmlit_saved": scoped(run.turn_id, True)}
 
     stored = htmlit_deck.load(run.session_id)
-    expected = htmlit_deck.with_product_docs(copy.deepcopy(revised))
+    expected = _medium(htmlit_deck.with_product_docs(copy.deepcopy(revised)))
     expected["deck"]["lines"] = MY_LINES
     expected["deck"]["text"] = during
     expected["deck"]["look"] = {"design_system_id": 77}
