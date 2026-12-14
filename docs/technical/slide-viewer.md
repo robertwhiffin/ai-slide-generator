@@ -315,6 +315,8 @@ An html-it deck is shown whole in one sandboxed frame (`HtmlitDeckFrame`), not o
 
 **The talk track prints on the light theme.** Whatever theme is on screen, printing the talk track (the deck bar's Talk track link, then Print, or save as a Portable Document Format (PDF) file) gives dark ink on a white page. The kit patch `reading_doc_print.py` adds a white `html, body` to html-it's reading-doc print rule, and a `beforeprint` listener that switches to the light theme. An `afterprint` listener puts the reader's own theme back. The deck already printed light, so every html-it print now matches.
 
+**The shipped kit holds no internal material.** The last kit patch, `scrub_internal.py`, runs after every other patch. It turns html-it 0.5.3's positioning pack into an illustrative example pack, checked by its SHA-256. The pack keeps the same layers, 4 C's, verticals, key performance indicators (KPIs) and one decision each, and drops source addresses, dates, the fiscal-year version and value-at-stake figures. It also takes the fiscal-year framing, figures and internal tool and document names out of the builders' default notes, the story guide and the worked examples. It checks every passage before it writes, and it refuses a pack it has not reviewed. `tests/unit/test_htmlit_kit_no_internal.py` scans every shipped kit file.
+
 ### Security Invariant — `buildSlideDocument`
 
 All slide iframes — both the full-size stage iframe and each ribbon thumbnail — are rendered via `buildSlideDocument` in `frontend/src/services/slideDocument.ts`. This function injects a Content-Security-Policy `<meta>` tag that blocks outbound network requests from LLM-generated slide content (`connect-src 'none'`, `form-action 'none'`, restricted `script-src`).
