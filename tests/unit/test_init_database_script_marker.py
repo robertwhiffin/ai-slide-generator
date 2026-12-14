@@ -51,3 +51,23 @@ def test_the_script_writes_the_marker_in_init_db_before_the_styles_are_seeded(sc
     names = [name for name, _ in calls]
     assert calls[0] == ("init_db", {"databricks_install": True})
     assert names.index("init_db") < names.index("styles")
+
+
+class _Stop(Exception):
+    """Ends the script run at init_db, before the profile code the test does not mock."""
+
+
+def test_the_reset_branch_writes_the_marker_in_init_db_after_the_rebuild(script_calls, monkeypatch):
+    """M2: --reset rebuilds the tables, then must run init_db with the marker too, so the
+    html-it seed still makes html-it the default on a reset local database."""
+    script, calls = script_calls
+    monkeypatch.setattr(script, "reset_database", lambda: calls.append(("reset", None)))
+
+    def stop_after_init(**kw):
+        calls.append(("init_db", kw))
+        raise _Stop()
+
+    monkeypatch.setattr(script, "init_db", stop_after_init)
+    with pytest.raises(_Stop):
+        script.initialize_database(reset=True)
+    assert calls == [("reset", None), ("init_db", {"databricks_install": True})]
