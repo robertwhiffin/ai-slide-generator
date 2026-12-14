@@ -393,6 +393,42 @@ def test_typing_a_run_moves_no_sibling_and_an_unchanged_commit_leaves_the_exact_
     assert _dom(deck, container) == dom0
 
 
+@pytest.mark.parametrize("fixture, name", [("demo", "check-run"), ("demo", "head-run"), ("pov", "head-run")])
+def test_a_paste_into_a_run_lands_in_its_words_and_a_paste_over_the_element_beside_it_changes_nothing(
+        fixture, name, server, context):
+    """Rule 4 (Task 16e escalation): a paste changes only the run; one whose selection reaches the element beside it
+    is refused, so the sibling is never deleted."""
+    topic, container, eid, holder, run = TARGETS[name]
+    own = OWN[fixture][name]
+    word = own.split(" ")[0]
+    page, deck = _open(server, context, fixture, topic)
+    dom0 = _dom(deck, container)
+    _open_typing(page, deck, container, word)
+    # copy the run's first word (a trusted Cmd+C over a range inside the run), then paste it before the words
+    deck.evaluate("([s, needle]) => { " + _TEXT_NODES_JS + " var n = textNodes(document.querySelector(s), needle)[0],"
+                  " i = n.data.indexOf(needle), r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + needle.length);"
+                  " var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }", [container, word])
+    page.keyboard.press("Meta+c")
+    assert _caret_at_start(deck, container, word)
+    page.keyboard.press("Meta+v")
+    _round_trip(page)
+    assert _shown(deck, container, True) == word + own, "the paste lands in the run's words"
+    # a selection over the whole parent, sibling included (what Cmd+A gives in the heading): a paste over it is refused
+    deck.evaluate("(s) => { var r = document.createRange(); r.selectNodeContents(document.querySelector(s));"
+                  " var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); }", container)
+    page.keyboard.press("Meta+v")
+    _round_trip(page)
+    assert _shown(deck, container, True) == word + own
+    assert [k.replace(' contenteditable="false"', "") for k in _dom(deck, container)["kids"]] == dom0["kids"], \
+        "the element beside the run is still there, as built"
+    page.keyboard.press("Enter")
+    _round_trip(page)
+    assert _posted(page, TEXT_EDIT) == [_edit_msg(eid, own, own, word + own)]
+    after = _dom(deck, container)
+    assert after["kids"] == dom0["kids"] and after["attrs"] == dom0["attrs"]
+    assert after["nodes"] == _expected_nodes(name, dom0["nodes"], word + own), after
+
+
 @pytest.mark.parametrize("part, own", [(" .in", "4"), (" .ig", "▸")])
 def test_the_row_number_and_glyph_of_a_path_row_are_leaves_that_take_typing(part, own, server, context):
     page, deck = _open(server, context, "demo", "intro")
