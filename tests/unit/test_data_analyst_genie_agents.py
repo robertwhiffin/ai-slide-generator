@@ -659,7 +659,9 @@ def test_a_genie_agent_alone_gives_the_analyst_a_toolset(graph_env, monkeypatch)
     assert call.tool_texts[0].startswith('<untrusted-data source="genie_agent">')
     # No Genie One entry: no Genie One client.  No Gateway pass: no gateway_* key.
     assert genie_one_built == []
-    assert set(t.updates) == {"architect_message", "analyst_figures", "analyst_rounds"}
+    assert set(t.updates) == {
+        "architect_message", "analyst_figures", "analyst_rounds", "analyst_synthesis",
+    }
     assert t.updates["analyst_rounds"] == scoped(TURN, [{"answers": 1}])
 
 

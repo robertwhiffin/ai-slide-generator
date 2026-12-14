@@ -4,7 +4,15 @@
  * enums by src/utils/turnProgress.conformance.test.ts.
  * (Named SlideProgressStage, not SlideStage: SlideViewer/SlideStage.tsx is a component.)
  */
-export const TURN_PHASES = ['planning', 'gathering_data', 'checking_slides', 'building', 'reviewing_deck'] as const;
+export const TURN_PHASES = [
+  'planning',
+  'gathering_data',
+  'checking_slides',
+  'building',
+  'reviewing_deck',
+  'writing_story',
+  'building_deck',
+] as const;
 export type TurnPhase = (typeof TURN_PHASES)[number];
 
 export const SLIDE_PROGRESS_STAGES = ['building', 'reviewing', 'fixing', 'done'] as const;

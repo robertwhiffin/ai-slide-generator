@@ -1,0 +1,10 @@
+{
+  "request": "Build a deck for the fictional Marlowe Water executive team on leakage. The figures in this request are illustrative, not real data.\n\nThey want to see how leakage across the network could fall, and what a first step looks like for their operations and data teams.",
+  "analyst_synthesis": "Illustrative figures, not real data. Across the fictional Marlowe Water network, leakage is about 21% of treated water, roughly 38 megalitres a day. Smart meters cover 1.2 million homes, and a detected leak is repaired in 9 days on average.",
+  "analyst_figures": [
+    "21%",
+    "38 megalitres",
+    "1.2 million"
+  ],
+  "current_story": null
+}

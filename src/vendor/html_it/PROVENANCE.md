@@ -1,0 +1,33 @@
+# Vendored html-it kit
+
+These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr
+(`src/services/htmlit_deck.py`). They are copied from html-it unchanged, except for Tellr's local
+patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py scrub_internal.py). The first four
+change `examples/demo-package/DEMO_DECK.html` and `template-present-notes.html`. `scrub_internal.py` makes
+`positioning_data.json` an illustrative example pack and removes internal references from the other files.
+The checksums below are taken after the patches. Do not edit these files here: change html-it or a patch, then run
+`scripts/sync_html_it_kit.sh <html-it root>`.
+
+| | |
+|---|---|
+| Source | fe-html-it plugin, skills/html-it/resources |
+| Version | 0.5.3 |
+| Commit | 32c31cfc36f96158d5190cb2afa91ee81c557dfa |
+| Synced | 2026-12-14 |
+
+## Files
+
+| File | SHA-256 |
+|---|---|
+| `build_demo_deck.py` | `f581f2011727863deff4bcca2fb2bddb099cb799a5d52057dc0f354d53ec810e` |
+| `build_demo_runbook.py` | `6697a91ef665c26faf5de7061444df349e23f668b53db25164707e7a4d8b8e24` |
+| `prose_lint.py` | `0e25fad1b5c32a65706d62ebf3140d3d59863e3f983a3025521abd7ebe64898d` |
+| `banned-words.txt` | `a4d73bdd76e92ece6db4b7b264c8a33d0098daa87da82dd4591f43f40a746b2b` |
+| `positioning_data.json` | `d5dd316515a5d31ba5d03d728e3a5c945d8ddb22c0db2e5fcf4b8c5cda16b66a` |
+| `demo_story.schema.json` | `47ed30284575c2901182047ee193705bf0bef6b06a7ca2291626cc609d24e569` |
+| `DEMO_PACKAGE.md` | `a2a6f225a4b7c9e3c43ee2a8c2f5761273c5b153ca4fbc1596b304f72ddc9418` |
+| `template-present-notes.html` | `4d8c31ec66792c3a800e20f91d92857cbce86e86912b435ec9d8b8cc613bc744` |
+| `template-reading-doc.html` | `140a89c4b13b7744bce6100b028e082cf2e9601e8ff32deb3866e61888fc0f58` |
+| `examples/demo-package/DEMO_DECK.html` | `fbe7c71b4f950e9f247befb78e1bfb85be5d1f6397226a6339ac8630cc7eda35` |
+| `examples/demo-package/demo_story.json` | `b57b381d7a81d974dd10f4e4b4a4b05474ac7cfa9b228d0dd89d74c6fb4f3d51` |
+| `examples/pov-package/pov_story.json` | `3dda361aa0c498be806dba645520c443679028a2a1b6404b9fa04d9cdfd1ce2c` |

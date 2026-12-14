@@ -121,7 +121,9 @@ jobs:
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 25, not 15: the suite passed 20,500+ tests with 0 failures but was cancelled at
+    # 99% at the 15-minute limit on two runs (2026-12-07).
+    timeout-minutes: 25
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     # Six modules under tests/unit/ carry `pytest.mark.postgres` and a seventh

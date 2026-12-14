@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 from src.domain.slide_deck import SlideDeck
+from src.services import htmlit_deck
 from src.utils.ds_asset_utils import DS_ASSET_PLACEHOLDER_PATTERN
 from src.utils.preview_css import google_fonts_imports, strip_embedded_font_faces, trim_css
 from src.utils.preview_images import (
@@ -186,4 +187,24 @@ def build_deck_preview(
 
     return DeckPreview(
         None, 0, total, 0, "This deck is too large to preview here. Open the full deck in tellr."
+    )
+
+
+def build_htmlit_preview(deck_html: str, *, title: Optional[str], deck_url: str) -> DeckPreview:
+    """An html-it deck's preview: its title, its topics in order, and a link.
+
+    No slide HTML and no scripts: only each topic's headline, escaped.
+    """
+    labels = [t.label for t in htmlit_deck.topics_from_deck(deck_html)]
+    items = "".join(f"<li>{html_lib.escape(label)}</li>" for label in labels)
+    body = (
+        f"<h1>{html_lib.escape(title or 'html-it deck')}</h1><ol>{items}</ol>"
+        + _link_div(deck_url, "Preview: open the full html-it deck in tellr")
+    )
+    return DeckPreview(
+        html=body,
+        slides_shown=len(labels),
+        slides_total=len(labels),
+        images_hidden=0,
+        note=f"Showing the {len(labels)} topics of this html-it deck. Open the full deck in tellr.",
     )

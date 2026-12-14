@@ -405,11 +405,16 @@ def get_db_session() -> Generator[Session, None, None]:
         db.close()
 
 
-def init_db():
+def init_db(databricks_install: bool = False):
     """Create all tables in the database.
 
     For Lakebase deployments, ensures the schema is set correctly before
     creating tables. The schema is read from LAKEBASE_SCHEMA env var.
+
+    ``databricks_install`` is the deploy's Databricks flag. True writes the
+    Databricks-install marker before the migrations run, so the built-in html-it
+    design system seeds as the org default (see ``_seed_htmlit_design_system``).
+    False writes nothing and never clears a marker already set.
     """
     # Import all models to ensure they're registered with Base.metadata
     # This is necessary for create_all() to create all tables
@@ -435,6 +440,14 @@ def init_db():
                 table.schema = schema
     
     Base.metadata.create_all(bind=engine)
+
+    # The marker is written after create_all (the table may not exist on a fresh
+    # database until now) and before the migrations, which seed on it.
+    if databricks_install:
+        from src.services import workspace_settings
+
+        with engine.begin() as conn:
+            workspace_settings.record_databricks_install(conn, schema)
 
     # Run migrations for columns that create_all() won't add to existing tables
     _run_migrations(engine, schema)
@@ -595,6 +608,13 @@ def _run_migrations(engine, schema: str | None = None):
             conn, inspector, schema, _qual, is_sqlite
         )
 
+        # --- the built-in html-it design system: seeded once as the org default.
+        # --- AFTER the partial name index, so a tombstoned name does not clash. ---
+        # --- the Databricks-install marker, back-filled for installs made before it ---
+        # BEFORE the seed below, which reads the marker.
+        _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlite)
+        _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite)
+
         # --- row-per-slide schema: session_slides table + deck_spec columns ---
         # ORDERING: this must stay AFTER _migrate_rewrite_deck_image_placeholders.
         # That rewrite targets _DECK_PLACEHOLDER_COLUMNS only — deck_json and
@@ -669,6 +689,8 @@ def _run_migrations(engine, schema: str | None = None):
         # ORDERING: before _reassign_new_objects_to_shared_owner (below) so the new
         # table is re-homed onto the shared owner in the same boot.
         _migrate_generation_snapshots(conn, schema)
+        _migrate_generation_snapshot_htmlit(conn, inspector, schema, _qual, is_sqlite)
+        _migrate_session_htmlit_decks(conn, schema)
         _migrate_generation_rollback_columns(conn, inspector, schema, _qual, is_sqlite)
 
         # --- session_slides: per-slide speaker notes and their source ---
@@ -1544,6 +1566,42 @@ def _migrate_generation_snapshots(conn, schema: str | None = None) -> None:
     logger.info("Migration: generation_snapshots table ensured")
 
 
+def _migrate_generation_snapshot_htmlit(conn, inspector, schema, _qual, is_sqlite) -> None:
+    """Add ``generation_snapshots.htmlit_deck_json`` (nullable, idempotent).
+
+    The inspector predates :func:`_migrate_generation_snapshots`, so on an install
+    that just got the table it sees none; ``create_all``'s model already carries
+    the column there, and returning is right.
+    """
+    from sqlalchemy import text
+
+    try:
+        cols = {c["name"] for c in inspector.get_columns("generation_snapshots", schema=schema)}
+    except Exception:
+        return
+    if not cols or "htmlit_deck_json" in cols:
+        return
+    logger.info("Migration: adding htmlit_deck_json to generation_snapshots")
+    conn.execute(
+        text(f"ALTER TABLE {_qual('generation_snapshots')} ADD COLUMN htmlit_deck_json TEXT NULL")
+    )
+
+
+def _migrate_session_htmlit_decks(conn, schema: str | None = None) -> None:
+    """Ensure the ``session_htmlit_decks`` table exists (idempotent, dialect-safe).
+
+    ``create_all`` makes it on a fresh install; this earns its keep on databases
+    provisioned before html-it decks.
+    """
+    from src.database.models.htmlit_deck import HtmlitDeck
+
+    table = HtmlitDeck.__table__
+    if schema and table.schema is None:
+        table.schema = schema
+    table.create(bind=conn, checkfirst=True)
+    logger.info("Migration: session_htmlit_decks table ensured")
+
+
 def _migrate_generation_rollback_columns(
     conn, inspector, schema, _qual, is_sqlite
 ) -> None:
@@ -2119,6 +2177,173 @@ def _migrate_design_system_partial_name_index(
                 name,
                 exc_info=True,
             )
+
+
+_DATABRICKS_INSTALL_BACKFILL = "databricks_install_marker_backfill_v1"
+_DATABRICKS_BRAND_STYLE = "Databricks Brand"
+# Both seeders (init_default_profile.py and scripts/init_database.py) write created_by
+# "system". The settings API stores the caller's identity, so only a seeded row has it.
+_SEEDED_STYLE_CREATOR = "system"
+
+
+def _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlite) -> None:
+    """Set the Databricks-install marker on an install made before the marker existed.
+
+    The "Databricks Brand" slide style is seeded only with the Databricks defaults, so
+    its row marks an internal install. Each boot checks until the marker is set. Once it
+    is set, by the deploy flag or by this step, the migration is recorded and the check
+    stops, so an admin who later clears the marker is not overridden. A boot with no
+    style row records nothing and checks again next boot. Any failure rolls back only
+    this step and is logged; startup carries on.
+    """
+    from sqlalchemy import inspect, text
+
+    outer = None
+    try:
+        outer = conn.begin_nested()
+        insp = inspect(conn)
+        applied = _data_migration_applied(
+            conn, insp, schema, _qual, _DATABRICKS_INSTALL_BACKFILL
+        )
+        if applied:
+            outer.commit()
+            return
+        from src.services import workspace_settings
+
+        if not insp.has_table("workspace_settings", schema=schema):
+            outer.commit()
+            return
+        marked = workspace_settings.databricks_install(conn, schema)
+        if (
+            not marked
+            and insp.has_table("slide_style_library", schema=schema)
+            and conn.execute(
+                text(
+                    f"SELECT 1 FROM {_qual('slide_style_library')} "
+                    "WHERE name = :n AND created_by = :c"
+                ),
+                {"n": _DATABRICKS_BRAND_STYLE, "c": _SEEDED_STYLE_CREATOR},
+            ).first()
+        ):
+            workspace_settings.record_databricks_install(conn, schema)
+            marked = True
+            logger.info("Migration: set the Databricks-install marker from the Databricks Brand style")
+        # Record only once the marker is set. Until then the next boot checks again.
+        if marked and applied is False:
+            _record_data_migration(conn, _qual, _DATABRICKS_INSTALL_BACKFILL)
+        outer.commit()
+    except Exception:
+        try:
+            if outer is not None and outer.is_active:
+                outer.rollback()
+        except Exception:
+            logger.debug("Databricks-install back-fill: savepoint rollback failed", exc_info=True)
+        logger.exception("Databricks-install marker back-fill failed; startup continues")
+
+
+def _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite) -> None:
+    """Seed the built-in html-it design system, once, and make it the org default only
+    on a Databricks install.
+
+    The row is always seeded, but it becomes the default only when the Databricks-install
+    marker is set (``workspace_settings.databricks_install``) AND no other design system is
+    an active default. An install without the marker keeps its current default, or has
+    none, and never has one replaced. The seed never runs again after it has run
+    (data_migrations), and never while any row it made exists, active or soft-deleted.
+    With no data_migrations table (a hand-built schema;
+    create_all always makes it), a HARD delete of the row means the next boot seeds it
+    again. Any failure rolls back only this seed and is logged; startup carries on.
+
+    The row is identified by ``created_by = htmlit_deck.CREATED_BY`` alone. Its name
+    is the first of ``htmlit_deck.SEED_NAMES`` that no LIVE design system holds (the
+    live-name partial unique index decides, one SAVEPOINT per attempt).
+    """
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import IntegrityError
+    from src.database.models.design_system import DesignSystem
+    from src.services import htmlit_deck as h
+
+    outer = None
+    try:
+        outer = conn.begin_nested()
+        # A FRESH inspector, as the other data migrations here use: the shared one's
+        # reflection cache predates anything created earlier in this transaction.
+        insp = inspect(conn)
+        applied = _data_migration_applied(conn, insp, schema, _qual, h.SEED_MIGRATION)
+        if applied:
+            outer.commit()
+            return
+        exists = conn.execute(
+            text(f"SELECT 1 FROM {_qual('design_system')} WHERE created_by = :c"),
+            {"c": h.CREATED_BY},
+        ).first()
+        if exists:
+            if applied is False:
+                _record_data_migration(conn, _qual, h.SEED_MIGRATION)
+            outer.commit()
+            return
+        table = DesignSystem.__table__
+        # Match init_db()'s schema handling (it mutates the shared Table the same way).
+        if schema and table.schema is None:
+            table.schema = schema
+        for name in h.SEED_NAMES:
+            attempt = conn.begin_nested()
+            try:
+                new_id = conn.execute(
+                    table.insert().values(
+                        name=name,
+                        description="html-it decks: whole HTML decks with builds, a presenter, and a runbook.",
+                        manifest_json={"name": name, h.DECK_KIND_KEY: h.DECK_KIND},
+                        published=True,
+                        is_default=False,
+                        is_active=True,
+                        version=1,
+                        created_by=h.CREATED_BY,
+                        updated_by=h.CREATED_BY,
+                    )
+                ).inserted_primary_key[0]
+                attempt.commit()
+            except IntegrityError:
+                attempt.rollback()  # the live-name index: try the next name
+                logger.debug("html-it design system name %r is taken", name, exc_info=True)
+                continue
+            from sqlalchemy import select
+
+            from src.services import workspace_settings
+
+            active_default = conn.execute(
+                select(table.c.id).where(
+                    table.c.is_default == True,  # noqa: E712
+                    table.c.is_active == True,  # noqa: E712
+                    table.c.id != new_id,
+                )
+            ).first()
+            make_default = (
+                workspace_settings.databricks_install(conn, schema) and active_default is None
+            )
+            if make_default:
+                conn.execute(table.update().where(table.c.id != new_id).values(is_default=False))
+                conn.execute(table.update().where(table.c.id == new_id).values(is_default=True))
+            if applied is False:
+                _record_data_migration(conn, _qual, h.SEED_MIGRATION)
+            outer.commit()
+            logger.info(
+                "Migration: seeded the built-in html-it design system (default: %s)", make_default
+            )
+            return
+        outer.rollback()
+        logger.warning(
+            "html-it design system not seeded: every name is taken; the next boot tries again"
+        )
+    except Exception:
+        try:
+            if outer is not None and outer.is_active:
+                outer.rollback()
+        except Exception:
+            logger.debug("html-it design system seed: savepoint rollback failed", exc_info=True)
+        logger.exception(
+            "html-it design system seed failed; startup continues, the next boot tries again"
+        )
 
 
 def _reassign_new_objects_to_shared_owner(

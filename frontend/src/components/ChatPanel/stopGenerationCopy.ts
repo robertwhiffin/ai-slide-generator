@@ -21,12 +21,23 @@ export const STOP_FAILED_ERROR = "Couldn't stop the generation. It is still runn
 const DIALOG_TAIL =
   'If you stop now, every slide built so far is thrown away and the deck goes back to how it was before you sent this message.';
 
-export function stopDialogMessage(done: number, total: number): string {
+const HTMLIT_PHASES = new Set(['writing_story', 'building_deck']);
+export const HTMLIT_STOP_MESSAGE =
+  'Your deck is being written. If you stop now, the deck goes back to how it was before you sent this message.';
+
+export function stopDialogMessage(done: number, total: number, phase?: string): string {
+  if (phase && HTMLIT_PHASES.has(phase)) return HTMLIT_STOP_MESSAGE;
   const progress = total > 0 ? ` (${done} of ${total} done)` : '';
   return `Your slides are being built${progress}. ${DIALOG_TAIL}`;
 }
 
 /** Stopping while slides are being built (or the finished deck reviewed) throws work away: ask first. */
 export function stopNeedsConfirmation(progress: TurnProgress | null): boolean {
-  return progress?.phase === 'building' || progress?.phase === 'reviewing_deck';
+  const phase = progress?.phase;
+  return (
+    phase === 'building' ||
+    phase === 'reviewing_deck' ||
+    phase === 'writing_story' ||
+    phase === 'building_deck'
+  );
 }

@@ -38,7 +38,7 @@ import os
 import re
 import unicodedata
 from collections import OrderedDict
-from typing import Any, List, Optional, cast
+from typing import Any, List, Literal, Optional, cast
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
@@ -57,7 +57,7 @@ from src.database.models.design_system import (
     DesignSystemTemplate,
     DesignSystemToken,
 )
-from src.services import design_system_service
+from src.services import design_system_service, htmlit_deck
 from src.services.design_system_compiler import recompute_compiled_style_content
 from src.services.design_system_service import (
     DesignSystemImportError,
@@ -176,6 +176,9 @@ class DesignSystemSummary(BaseModel):
     font_families: List[str] = []
     created_at: str
     updated_at: str
+    # "htmlit" on the one built-in html-it design system (identified by created_by
+    # alone, never by its manifest); None on every user-uploaded one.
+    deck_kind: Optional[Literal["htmlit"]] = None
 
 
 class DesignSystemListResponse(BaseModel):
@@ -458,6 +461,7 @@ def _summary(
         font_families=_font_families(ds.font_mapping_json),
         created_at=ds.created_at.isoformat(),
         updated_at=ds.updated_at.isoformat(),
+        deck_kind="htmlit" if ds.created_by == htmlit_deck.CREATED_BY else None,
     )
 
 
@@ -706,6 +710,15 @@ def update_design_system(
                 detail=f"Design system {ds_id} not found",
             )
         _require_creator_or_admin(ds)
+        # The built-in html-it row has no tokens or manifest to edit: only a rename
+        # and a description change are allowed, and a bundled request is refused whole.
+        if ds.created_by == htmlit_deck.CREATED_BY and (
+            request.tokens is not None or request.manifest_json is not None
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The html-it design system is built in",
+            )
 
         if request.name and request.name != ds.name:
             # LIVE rows only, matching the partial unique index

@@ -88,6 +88,24 @@ def reset_singleton_client():
 
 
 @pytest.fixture(autouse=True)
+def no_real_tellr_config(tmp_path, monkeypatch):
+    """Point the Tellr config at an empty per-test path, never the developer's own.
+
+    ``get_system_client`` reads ``~/.tellr/config.yaml``, and a local Tellr setup writes
+    ``auth_type: external-browser`` there.  A test that reached the system client
+    without patching the path built a real browser sign-in client: under ``-n auto``
+    the workers opened Databricks sign-in tabs again and again, and the suite still
+    passed, because the callers log and swallow the failure.  Tests about the config
+    file patch ``TELLR_CONFIG_PATH`` themselves, which overrides this.
+    """
+    monkeypatch.setattr(
+        "src.core.databricks_client.TELLR_CONFIG_PATH",
+        tmp_path / "tellr-home" / "config.yaml",
+    )
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _image_generation_off_unless_marked(request, monkeypatch):
     """The architect's ``generate_image`` tool is unbound unless a test opts in.
 
@@ -111,6 +129,37 @@ def _image_generation_off_unless_marked(request, monkeypatch):
             monkeypatch.setattr(
                 nodes, "_image_generation_available", lambda: False, raising=False
             )
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _session_kind_slides_unless_htmlit(request, monkeypatch):
+    """Every deck is a Tellr slides deck, unless the test is about html-it decks.
+
+    ``htmlit_deck.session_kind`` reads the deck owner's rows through
+    ``src.core.database.get_db_session``. A unit test that has not patched that
+    reaches the per-worker throwaway SQLite file, which has no tables, so a kind
+    lookup on an existing path would fail closed and break every test written
+    before html-it decks existed (Ruling R1, PLAN-CORRECTIONS C12). So the lookup
+    answers ``"slides"``, except in a module whose name contains ``htmlit`` and in
+    a test marked ``@pytest.mark.htmlit_kind``, which get the real function.
+
+    ``raising=False``: the function may not exist yet. A ``htmlit_deck`` that
+    cannot be imported is left to the html-it tests to report.
+    """
+    path = getattr(request.node, "path", None)
+    module_name = path.stem if path is not None else ""
+    if "htmlit" in module_name or request.node.get_closest_marker("htmlit_kind") is not None:
+        yield
+        return
+    try:
+        from src.services import htmlit_deck
+    except Exception:  # noqa: BLE001 - reported by the html-it tests themselves
+        htmlit_deck = None
+    if htmlit_deck is not None:
+        monkeypatch.setattr(
+            htmlit_deck, "session_kind", lambda session_id, db=None: "slides", raising=False
+        )
     yield
 
 

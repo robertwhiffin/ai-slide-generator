@@ -1382,6 +1382,7 @@ _CONTENT_CONSTRUCTORS: dict[tuple[str, str], str] = {
     # The one classified EXCLUSION, C-5: a duplicate builds a NEW private root
     # and deck, so it mutates no shared deck and emits no event.
     ("src/api/services/session_manager.py", "new_deck = SessionSlideDeck("): "duplicate_session's NEW private deck — C-5 exclusion",
+    ("src/services/htmlit_deck.py", 'deck = SessionSlideDeck(session_id=owner.id, html_content="", slide_count=0, version=1)'): "htmlit_deck.save_story seam, reaches record_shared_deck_mutation",
 }
 
 #: Every production construction of ``UserSession``, with its classification.
@@ -1401,6 +1402,7 @@ _ATTRIBUTION_WRITERS = {
     "src/api/services/deck_level_writer.py",
     "src/api/services/slide_repository.py",
     "src/api/services/session_manager.py",
+    "src/services/htmlit_deck.py",
 }
 
 
@@ -1424,7 +1426,7 @@ def test_content_writer_audit_finds_no_unclassified_constructor():
     )
     # LITERAL 7, so a sweep that silently stopped discovering sites fails rather
     # than passing over a shrinking universe.
-    assert len(discovered) == 9, sorted(discovered)
+    assert len(discovered) == 10, sorted(discovered)
 
     # And every module holding a classified writer seam really does call the
     # attribution function.

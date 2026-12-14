@@ -209,6 +209,8 @@ Real-model runs; results are logged to MLflow.
   python -m evals.intent_report --run-id ID [--cases a,b] [--json]
   ```
 
+The story writer has its own deterministic eval: see `evals/story_writer/README.md` (`python -m evals.run_eval story_writer`).
+
 ## Running a sweep
 
 Run from the repo root:

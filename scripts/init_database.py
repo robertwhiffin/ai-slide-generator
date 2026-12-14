@@ -128,11 +128,14 @@ def initialize_database(reset: bool = False):
     
     if reset:
         reset_database()
-    else:
-        # Ensure tables exist (safe to call multiple times)
-        print("Ensuring database tables exist...")
-        init_db()
-        print("✓ Tables ready")
+
+    # Ensure tables exist (safe to call multiple times). This runs after a reset too,
+    # so the html-it seed runs on a reset database. The script seeds the Databricks
+    # Brand style below, so it is a Databricks-content database: the marker is written
+    # here, before the html-it seed reads it.
+    print("Ensuring database tables exist...")
+    init_db(databricks_install=True)
+    print("✓ Tables ready")
 
     # Drop legacy config_ai_infra table (idempotent)
     from sqlalchemy import text

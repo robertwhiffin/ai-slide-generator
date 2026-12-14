@@ -61,6 +61,7 @@ _SNAPSHOT_SPEC = {
     "session_fields_json": ("TEXT", None, False),
     "checkpoint_id": ("VARCHAR", 255, True),
     "mutation_watermark": ("INTEGER", None, True),
+    "htmlit_deck_json": ("TEXT", None, True),
     "state": ("VARCHAR", 20, False),
     "created_at": ("DATETIME", None, False),
 }
@@ -195,6 +196,7 @@ def _snapshot_row(request_id: str, **overrides) -> dict:
         "session_fields_json": '{"title": "Q3 review"}',
         "checkpoint_id": "1ef-checkpoint",
         "mutation_watermark": 42,
+        "htmlit_deck_json": None,
         "state": "active",
         "created_at": "2026-11-12 09:30:00.000000",
     }

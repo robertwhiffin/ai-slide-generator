@@ -89,6 +89,12 @@ def architect_router(state: dict) -> str:
         )
         return END
 
+    # An html-it deck has no slides to build: the story writer writes or revises
+    # its story instead.  After the describe-only guard, so the arc-review
+    # sweeper never rebuilds an html-it deck either.
+    if destination == "foreman" and scoped_vals(state, "htmlit_deck"):
+        return "story_writer"
+
     return destination
 
 

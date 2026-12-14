@@ -611,6 +611,15 @@ def _maybe_create_session(request: ChatRequest, session_manager) -> bool:
                         UserSession.session_id == request.session_id
                     ).first()
                     if session:
+                        from src.services import htmlit_deck
+
+                        # A Legacy deck never keeps the html-it row. An unlocked
+                        # deck sent with deck_mode "legacy" counts as Legacy: the
+                        # lock runs later in this same request.
+                        owner = get_session_manager()._get_deck_owner_session(db, session)
+                        agent_config_data = htmlit_deck.strip_for_legacy(
+                            agent_config_data, owner.deck_mode or request.deck_mode, db
+                        )
                         session.agent_config = agent_config_data
                         logger.info(
                             "Synced agent_config from chat request",

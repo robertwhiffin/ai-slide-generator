@@ -124,9 +124,11 @@ def get_default_design_system_id() -> Optional[int]:
     supplied.
 
     There is deliberately no ``is_system`` fallback (the slide-style helper's
-    mid-migration safety net): design systems are all user-uploaded, so "no
-    default configured" is a normal state that must resolve to ``None`` rather
-    than to an arbitrary bundle. Swallows errors for pre-migration databases
+    mid-migration safety net): every design system is user-uploaded except the one
+    built-in html-it row (``created_by = "system:htmlit"``), which the startup seed
+    makes the default once and an admin may un-default or delete like any other.
+    So "no default configured" is a normal state that must resolve to ``None``
+    rather than to an arbitrary bundle. Swallows errors for pre-migration databases
     where the column may not exist yet, matching the slide-style helper.
     """
     from src.database.models import DesignSystem

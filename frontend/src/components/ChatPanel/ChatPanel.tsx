@@ -635,6 +635,10 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
     // The stored mode wins on a locked deck; otherwise lock optimistically with the selection.
     // Set only now: a send that never goes out must not lock the deck.
     const deckMode = storedDeckMode ?? selectedDeckMode;
+    // The first Legacy send strips the html-it design system from the stored config on the server
+    // (when the turn starts), so the config is re-read once when this turn ends, complete or failed.
+    // On complete, the existing refresh is that one read.
+    const locksLegacy = storedDeckMode === null && deckMode === 'legacy';
     if (storedDeckMode === null) {
       setStoredDeckMode(deckMode);
     }
@@ -791,6 +795,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
           if (event.metadata?.position == null) {
             refetchDeckAfterError(sentTo, seq);
             reconcileDeckModeAfterError(sentTo, seq);
+            if (locksLegacy) refreshConfig();
           }
           break;
 
@@ -908,6 +913,7 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
         refreshMessageIds(sentTo, seq);
         refetchDeckAfterError(sentTo, seq);
         reconcileDeckModeAfterError(sentTo, seq);
+        if (locksLegacy) refreshConfig();
       },
       imageIds,
       configIsForThisSession ? agentConfig : undefined,
@@ -1056,7 +1062,11 @@ export const ChatPanel = forwardRef<ChatPanelHandle, ChatPanelProps>(({
       <ConfirmDialog
         open={stopDialogOpen && canStop}
         title={STOP_DIALOG_TITLE}
-        message={stopDialogMessage(turnProgress?.slides.done.length ?? 0, turnProgress?.slides.total ?? 0)}
+        message={stopDialogMessage(
+          turnProgress?.slides.done.length ?? 0,
+          turnProgress?.slides.total ?? 0,
+          turnProgress?.phase,
+        )}
         confirmLabel={STOP_CONFIRM_LABEL}
         cancelLabel={STOP_KEEP_LABEL}
         variant="danger"

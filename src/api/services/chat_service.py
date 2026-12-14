@@ -56,6 +56,9 @@ from src.services.conversation_pins import (
     ConversationSessionNotFoundError,
 )
 from src.services.generation_fence import TurnFencedError, TurnStopped, turn_is_live
+from src.services import htmlit_deck
+from src.services.htmlit_deck import HtmlitStoryNotBuiltError
+from src.services.graph.state import scoped_vals
 from src.services.persisted_graph_release import (
     PersistedConfigurationUnavailableError,
     PersistedRuntimeError,
@@ -2140,7 +2143,8 @@ class ChatService:
                 if abandoned(e):
                     return
                 # The traceback (server-side only) keeps the cause; the client
-                # gets the code-owned message, never ``str(e)``.
+                # gets the code-owned message, never ``str(e)`` (except
+                # HtmlitStoryNotBuiltError below).
                 logger.error(
                     "Graph turn failed",
                     extra={"session_id": session_id, "error_class": type(e).__name__},
@@ -2149,14 +2153,22 @@ class ChatService:
                 if isinstance(e, SessionNotFoundError):
                     # The routes map this type to their own code-owned text.
                     error_container["error"] = e
+                    client_text = GRAPH_TURN_FAILED_MESSAGE
+                elif isinstance(e, HtmlitStoryNotBuiltError):
+                    # The one exception to "never str(e)": this text is built by
+                    # htmlit_deck from html-it's schema and build errors, at most
+                    # eight, each cut to 300 characters. The only story text it can
+                    # quote is the story's own values, the deck content the user
+                    # asked for, so it carries no provider internals.
+                    error_container["error"] = e
+                    client_text = str(e)
                 else:
                     failure = GraphTurnFailedError()
                     failure.__cause__ = e
                     error_container["error"] = failure
+                    client_text = GRAPH_TURN_FAILED_MESSAGE
                 event_queue.put(
-                    StreamEvent(
-                        type=StreamEventType.ERROR, error=GRAPH_TURN_FAILED_MESSAGE
-                    )
+                    StreamEvent(type=StreamEventType.ERROR, error=client_text)
                 )
             finally:
                 # Signal completion by putting None
@@ -2295,17 +2307,36 @@ class ChatService:
         # This thread never has the request id bound, so it is passed explicitly.
         # The turn is sealed, so a stop can no longer end it; the fence still
         # refuses the save point of a turn a failure path (a timeout) ended since.
+        final = state_container.get("state") or {}
         try:
-            deck_for_save_point = self._get_or_load_deck(session_id)
-            if deck_for_save_point is not None:
-                self.create_save_point(
-                    session_id=session_id,
-                    description=(
-                        f"Generated {len(deck_for_save_point.slides)} slide(s)"
-                    ),
-                    deck=deck_for_save_point,
-                    request_id=request_id,
-                )
+            if scoped_vals(final, "htmlit_deck"):
+                # An html-it turn: its save point carries the story, and only a
+                # turn that saved one mints it.  No kind lookup on this path.
+                if scoped_vals(final, "htmlit_saved"):
+                    loaded = htmlit_deck.load(session_id)
+                    if loaded is not None:
+                        get_session_manager().create_version(
+                            session_id=session_id,
+                            description=(
+                                "html-it deck: wrote the story"
+                                if loaded["version"] == 1
+                                else "html-it deck: revised the story"
+                            ),
+                            deck_dict=htmlit_deck.save_point_snapshot(loaded["story"]),
+                            verification_map={},
+                            request_id=request_id,
+                        )
+            else:
+                deck_for_save_point = self._get_or_load_deck(session_id)
+                if deck_for_save_point is not None:
+                    self.create_save_point(
+                        session_id=session_id,
+                        description=(
+                            f"Generated {len(deck_for_save_point.slides)} slide(s)"
+                        ),
+                        deck=deck_for_save_point,
+                        request_id=request_id,
+                    )
         except TurnFencedError:
             # The turn was stopped: no save point, and not a turn failure.
             logger.info(
@@ -2319,15 +2350,17 @@ class ChatService:
                 exc_info=True,
             )
 
+        complete_metadata = {
+            "engine_mode": "graph",
+            "architect_intent": final.get("architect_intent"),
+        }
+        if scoped_vals(final, "htmlit_deck"):
+            complete_metadata["htmlit_deck"] = True
+            complete_metadata["htmlit_saved"] = bool(scoped_vals(final, "htmlit_saved"))
         yield StreamEvent(
             type=StreamEventType.COMPLETE,
             slides=self.get_slides(session_id),
-            metadata={
-                "engine_mode": "graph",
-                "architect_intent": (state_container.get("state") or {}).get(
-                    "architect_intent"
-                ),
-            },
+            metadata=complete_metadata,
         )
 
         logger.info(

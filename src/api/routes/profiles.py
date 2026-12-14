@@ -269,9 +269,14 @@ async def load_profile_into_session(session_id: str, profile_id: int):
         # Legacy profile rows may still carry a template_id from before the
         # session-scoped rule; never let it enter the target session.
         config.template_id = None
-        session.agent_config = config.model_dump()
+        # A Legacy deck never keeps the html-it row: strip against the owner's mode.
+        from src.services import htmlit_deck
 
-    return {"status": "loaded", "agent_config": config.model_dump()}
+        owner = get_session_manager()._get_deck_owner_session(db, session)
+        stored = htmlit_deck.strip_for_legacy(config.model_dump(), owner.deck_mode, db)
+        session.agent_config = stored
+
+    return {"status": "loaded", "agent_config": stored}
 
 
 @router.put("/{profile_id}")

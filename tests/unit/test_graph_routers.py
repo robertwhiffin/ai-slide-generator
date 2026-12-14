@@ -397,3 +397,63 @@ class TestBuildBranchPayload:
             "slide_style_id": None,
         }
         assert payload["design_system_active"] is True
+
+
+# ---------------------------------------------------------------------------
+# architect_router on an html-it deck (Task 8)
+# ---------------------------------------------------------------------------
+
+
+class TestArchitectRouterHtmlit:
+    """A foreman destination on an html-it deck goes to the story writer instead.
+
+    The destinations are the real ``_INTENT_ROUTES`` values; ``htmlit_deck`` is
+    turn-scoped, read with ``scoped_vals`` as ``describe_only`` is.
+    """
+
+    @pytest.mark.parametrize(
+        "intent,htmlit,expected",
+        [
+            ("build", True, "story_writer"),
+            ("edit", True, "story_writer"),
+            ("build", False, "foreman"),
+            ("edit", False, "foreman"),
+            ("discuss", True, END),
+            ("ask_data", True, "data_analyst"),
+            ("confirm_design_contract", True, END),
+        ],
+    )
+    def test_architect_router_html_it(self, intent, htmlit, expected):
+        state = {"turn_id": "t", "architect_intent": intent, "htmlit_deck": scoped("t", htmlit)}
+        assert architect_router(state) == expected
+
+    @pytest.mark.parametrize("intent", ["build", "edit"])
+    def test_describe_only_never_reaches_the_story_writer(self, intent):
+        state = {
+            "turn_id": "t",
+            "architect_intent": intent,
+            "htmlit_deck": scoped("t", True),
+            "describe_only": scoped("t", True),
+        }
+        assert architect_router(state) == END
+
+    def test_a_flag_from_a_previous_turn_does_not_route_to_the_story_writer(self):
+        state = {"turn_id": "t", "architect_intent": "build", "htmlit_deck": scoped("old", True)}
+        assert architect_router(state) == "foreman"
+
+    def test_an_unroutable_intent_still_ends_an_html_it_turn(self):
+        state = {"turn_id": "t", "architect_intent": "rebuild", "htmlit_deck": scoped("t", True)}
+        assert architect_router(state) == END
+
+
+def test_build_graph_has_story_writer_to_end():
+    from src.services.graph.builder import build_graph
+
+    assembled = build_graph(checkpointer=False).builder
+    assert "story_writer" in assembled.nodes
+    assert ("story_writer", END) in assembled.edges
+    # The architect's one conditional-edge set names the story writer as a destination.
+    [branch] = assembled.branches["architect"].values()
+    assert branch.ends["story_writer"] == "story_writer"
+    # And the story writer has no conditional edges of its own (one static edge to END).
+    assert "story_writer" not in assembled.branches

@@ -50,6 +50,7 @@ NODE_NAMES = {
     "slide_pipeline",
     "placeholder",
     "deck_reviewer",
+    "story_writer",
 }
 
 
@@ -65,16 +66,17 @@ def assembled():
 
 
 class TestTopology:
-    def test_exactly_six_nodes_and_no_seventh(self, assembled):
+    def test_exactly_seven_nodes(self, assembled):
         assert set(assembled.nodes) == NODE_NAMES
 
-    def test_the_static_edges_are_exactly_these_five(self, assembled):
+    def test_the_static_edges_are_exactly_these_six(self, assembled):
         assert set(assembled.edges) == {
             (START, "architect"),
             ("data_analyst", "architect"),
             ("slide_pipeline", "foreman"),
             ("placeholder", "foreman"),
             ("deck_reviewer", END),
+            ("story_writer", END),
         }
 
     def test_slide_pipeline_to_foreman_is_static(self, assembled):
@@ -200,6 +202,7 @@ def fake_graph(monkeypatch):
         return _PinnedSession()
 
     monkeypatch.setattr(builder_module, "get_session_local", lambda: factory)
+    monkeypatch.setattr(builder_module, "load_deck_kind", lambda factory, sid: "slides")
     monkeypatch.setattr(builder_module, "_compiled_graph", fake)
     yield fake
     set_event_emitter(None)

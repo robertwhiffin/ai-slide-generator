@@ -30,7 +30,7 @@ def test_init_database_runs_profile_and_session_migrations(monkeypatch):
     calls = []
 
     monkeypatch.setattr(
-        "src.core.database.init_db", lambda: calls.append(("init_db", None))
+        "src.core.database.init_db", lambda **_: calls.append(("init_db", None))
     )
     monkeypatch.setattr("src.core.database.get_session_local", lambda: "SESSION_FACTORY")
     monkeypatch.setattr(
@@ -99,7 +99,7 @@ def test_init_database_bootstrap_failure_aborts_before_later_stages(monkeypatch)
     run = _load_run_module()
     calls = []
     monkeypatch.setattr(
-        "src.core.database.init_db", lambda: calls.append(("init_db", None))
+        "src.core.database.init_db", lambda **_: calls.append(("init_db", None))
     )
     monkeypatch.setattr("src.core.database.get_session_local", lambda: "SESSION_FACTORY")
 
@@ -142,7 +142,7 @@ def test_init_database_ship_failure_is_logged_and_startup_continues(
     run = _load_run_module()
     calls = []
     monkeypatch.setattr(
-        "src.core.database.init_db", lambda: calls.append(("init_db", None))
+        "src.core.database.init_db", lambda **_: calls.append(("init_db", None))
     )
     monkeypatch.setattr("src.core.database.get_session_local", lambda: "SESSION_FACTORY")
     monkeypatch.setattr(
@@ -220,7 +220,7 @@ def test_init_database_logs_an_invalid_ship_as_a_warning_and_a_block_as_info(
     )
 
     run = _load_run_module()
-    monkeypatch.setattr("src.core.database.init_db", lambda: None)
+    monkeypatch.setattr("src.core.database.init_db", lambda **_: None)
     monkeypatch.setattr("src.core.database.get_session_local", lambda: "SESSION_FACTORY")
     monkeypatch.setattr(
         "src.services.graph_configuration.bootstrap_graph_configuration",
@@ -271,7 +271,7 @@ def test_init_database_exits_1_when_profile_migration_fails(monkeypatch):
 
     run = _load_run_module()
 
-    monkeypatch.setattr("src.core.database.init_db", lambda: None)
+    monkeypatch.setattr("src.core.database.init_db", lambda **_: None)
     monkeypatch.setattr("src.core.database.get_session_local", lambda: "SESSION_FACTORY")
     monkeypatch.setattr(
         "src.services.graph_configuration.bootstrap_graph_configuration",
@@ -339,7 +339,7 @@ def test_init_database_no_longer_backfills_pins(monkeypatch):
 
         run = _load_run_module()
         calls = []
-        monkeypatch.setattr("src.core.database.init_db", lambda: calls.append("init_db"))
+        monkeypatch.setattr("src.core.database.init_db", lambda **_: calls.append("init_db"))
         monkeypatch.setattr("src.core.database.get_session_local", lambda: factory)
         monkeypatch.setattr(
             "src.services.graph_configuration.bootstrap_graph_configuration",

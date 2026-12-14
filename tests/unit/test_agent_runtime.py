@@ -1686,6 +1686,7 @@ def test_run_published_baseline_resolves_exactly_as_run_does():
         return [ast.dump(stmt) for stmt in statements]
 
     assert resolution(AgentRuntime.run_published_baseline) == resolution(AgentRuntime.run)
+    assert resolution(AgentRuntime.run_code_owned_prompt) == resolution(AgentRuntime.run)
     assert len(resolution(AgentRuntime.run)) == 2
 
 

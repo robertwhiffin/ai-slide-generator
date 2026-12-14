@@ -17,6 +17,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import * as copy from './stopGenerationCopy';
+import { stopDialogMessage, stopNeedsConfirmation } from './stopGenerationCopy';
+import type { TurnProgress } from '../../types/turnProgress';
 
 const DIALOG_TAIL =
   'If you stop now, every slide built so far is thrown away and the deck goes back to how it was before you sent this message.';
@@ -59,5 +61,35 @@ describe('stopGenerationCopy', () => {
     expect(copy.stopDialogMessage(0, 0)).toBe(
       'Your slides are being built. If you stop now, every slide built so far is thrown away and the deck goes back to how it was before you sent this message.',
     );
+  });
+
+  // Task 15 (html-it decks): the story writer's phases ask before stopping, with their own message.
+  // SABOTAGE: leave either html-it phase instant -> RED; keep the slides message for an html-it phase
+  // -> RED; show the html-it message for a slides phase or with no phase -> the controls RED.
+  it('asks before stopping an html-it deck being written', () => {
+    expect(stopNeedsConfirmation({ phase: 'writing_story' } as TurnProgress)).toBe(true);
+    expect(stopNeedsConfirmation({ phase: 'building_deck' } as TurnProgress)).toBe(true);
+    expect(stopDialogMessage(0, 0, 'writing_story')).toBe(
+      'Your deck is being written. If you stop now, the deck goes back to how it was before you sent this message.');
+    expect(stopDialogMessage(2, 5)).toBe(
+      'Your slides are being built (2 of 5 done). If you stop now, every slide built so far is thrown away and the deck goes back to how it was before you sent this message.');
+  });
+
+  it('the html-it message is the same for both html-it phases and ignores any slide counts', () => {
+    const HTMLIT = 'Your deck is being written. If you stop now, the deck goes back to how it was before you sent this message.';
+    expect(stopDialogMessage(0, 0, 'building_deck')).toBe(HTMLIT);
+    expect(stopDialogMessage(2, 5, 'writing_story')).toBe(HTMLIT);
+    expect(stopDialogMessage(2, 5, 'building_deck')).toBe(HTMLIT);
+  });
+
+  it('a slides phase passed as the third argument keeps the slides message (negative control)', () => {
+    expect(stopDialogMessage(2, 5, 'building')).toBe(`Your slides are being built (2 of 5 done). ${DIALOG_TAIL}`);
+    expect(stopDialogMessage(5, 5, 'reviewing_deck')).toBe(`Your slides are being built (5 of 5 done). ${DIALOG_TAIL}`);
+    expect(stopDialogMessage(0, 0, undefined)).toBe(`Your slides are being built. ${DIALOG_TAIL}`);
+  });
+
+  it('the html-it stop message is exported copy', () => {
+    expect(stringsIn({ ...copy })).toContain(
+      'Your deck is being written. If you stop now, the deck goes back to how it was before you sent this message.');
   });
 });

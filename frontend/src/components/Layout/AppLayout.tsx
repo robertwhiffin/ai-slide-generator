@@ -30,7 +30,9 @@ import { ProfileProvider } from '../../contexts/ProfileContext';
 import { useVersionCheck } from '../../hooks/useVersionCheck';
 import { useToast } from '../../contexts/ToastContext';
 import { useGoogleOAuthPopup } from '../../hooks/useGoogleOAuthPopup';
-import { api } from '../../services/api';
+import { api, type HtmlitDeckInfo } from '../../services/api';
+import { HtmlitDeckFrame } from '../HtmlitDeck/HtmlitDeckFrame';
+import { HTMLIT_EXPORT_LINES, openHtmlitPresenter } from '../HtmlitDeck/presentBridge';
 import { configApi } from '../../api/config';
 import { applyFindingRequest, discussFindingRequest } from '../../utils/findingText';
 import { Button } from '@/ui/button';
@@ -158,7 +160,8 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     if (serverVersion != null) {
       deckVersionRef.current = serverVersion;
     }
-    setSlideDeck(newDeck);
+    // A deck always carries a slides list, so no reader can crash on a partial response.
+    setSlideDeck(Array.isArray(newDeck.slides) ? newDeck : { ...newDeck, slides: [] });
     // Refresh version list whenever deck version bumps (covers reorder, delete, duplicate)
     if (versionBumped || force) {
       loadVersionsRef.current?.();
@@ -225,6 +228,30 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
   sessionIdRef.current = sessionId;
   const { updateAvailable, latestVersion, updateType, dismissed, dismiss } = useVersionCheck();
   const { showToast } = useToast();
+  // The built html-it deck behind this session (null for a slides deck). Re-read when a turn ends,
+  // because a turn may have built a new version.
+  const [htmlit, setHtmlit] = useState<HtmlitDeckInfo | null>(null);
+  const htmlitFrameRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (!sessionId) {
+      setHtmlit(null);
+      return;
+    }
+    if (isGenerating) return;
+    let cancelled = false;
+    // Wrapped in a promise chain so a synchronous failure also lands in the catch.
+    Promise.resolve()
+      .then(() => api.getSlides(sessionId))
+      .then((result) => {
+        if (!cancelled) setHtmlit(result?.htmlit ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setHtmlit(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, isGenerating]);
   const { openOAuthPopup } = useGoogleOAuthPopup();
   const { showSurvey, closeSurvey, onGenerationComplete, onGenerationStart } = useSurveyTrigger();
 
@@ -489,7 +516,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     const sessionInfo = await api.getSession(id);
     if (isCancelled()) return;
 
-    const { slideDeck: restoredDeck, rawHtml: restoredRawHtml } = await switchSession(
+    const { slideDeck: restoredDeck, rawHtml: restoredRawHtml, htmlit: restoredHtmlit } = await switchSession(
       id,
       {
         title: sessionInfo.title,
@@ -508,6 +535,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       } else {
         setSlideDeck(null);
       }
+      setHtmlit(restoredHtmlit);
       setRawHtml(restoredRawHtml);
       setLastSavedTime(new Date());
       setViewMode('main');
@@ -683,6 +711,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       const latest = await api.createSession({ graphCapable: true });
       const restored = await switchSession(latest.session_id, latest);
       setSlideDeck(restored.slideDeck);
+      setHtmlit(restored.htmlit);
       setRawHtml(restored.rawHtml);
       setLastSavedTime(new Date());
       setSessionsRefreshKey(prev => prev + 1);
@@ -811,6 +840,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       setRevertTargetVersion(null);
       setLastSavedTime(new Date());
       setSessionsRefreshKey((k) => k + 1);
+      // A restore can put back an html-it deck's story (a new story version), and the frame is
+      // keyed on that version, so re-read the html-it block. The restore itself already
+      // succeeded: a failed re-read keeps the current frame rather than reporting a failed revert.
+      try {
+        const slides = await api.getSlides(sessionId);
+        setHtmlit(slides?.htmlit ?? null);
+      } catch (readErr) {
+        console.error('Failed to re-read the html-it deck after a revert:', readErr);
+      }
       await loadVersions();
     } catch (err) {
       console.error('Failed to revert:', err);
@@ -958,9 +996,36 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     }
   }, [sessionId, slideDeck, showToast, openOAuthPopup]);
 
-  const handlePresent = useCallback(() => {
-    slideViewerRef.current?.openPresentationMode();
+  // A line saved from the drawer or the presenter made a new story version: keep it, so the next save is not stale.
+  const handleHtmlitLineVersion = useCallback((version: number) => {
+    setHtmlit((current) => (current ? { ...current, version } : current));
   }, []);
+
+  const handlePresent = useCallback(() => {
+    if (htmlit) {
+      // An html-it deck presents from its own presenter; never fall back to Tellr's presentation mode.
+      const frame = htmlitFrameRef.current;
+      if (!frame) {
+        showToast('The deck is not loaded yet.', 'error');
+        return;
+      }
+      // The presenter's "deck: linked" comes back to this tab, and opens this session again if the tab has moved on.
+      const homePath = sessionId
+        ? `/sessions/${encodeURIComponent(sessionId)}/${viewOnly ? 'view' : 'edit'}`
+        : undefined;
+      // canEdit: the presenter shows its Read aloud and notes editor, which saves through the deck frame.
+      openHtmlitPresenter(
+        frame,
+        homePath ? { homePath, onBack: (path) => navigate(path), canEdit: !isReadOnly } : undefined,
+      ).catch(
+        (err: unknown) => {
+          showToast(err instanceof Error ? err.message : 'Could not open the presenter.', 'error');
+        },
+      );
+      return;
+    }
+    slideViewerRef.current?.openPresentationMode();
+  }, [htmlit, showToast, sessionId, viewOnly, navigate, isReadOnly]);
 
   const handleViewChange = useCallback(
     (view: ViewMode) => {
@@ -1071,15 +1136,26 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
   const getStageSlide = (): StageSlideContext | undefined =>
     showSpec || previewVersion != null ? undefined : slideViewerRef.current?.getStageSlide();
 
-  // App tour bridge: switch the main panel between Slides and Spec.
+  // An html-it deck has no Spec view: it never saves the architect's plan
+  // (`deck_spec_json`) by design, so Spec could only say "No deck spec yet".
+  // The toggle is not rendered for it, and a deck that becomes html-it while
+  // Spec is open goes back to the slides.
+  const isHtmlitDeck = htmlit != null;
+  useEffect(() => {
+    if (isHtmlitDeck) setShowSpec(false);
+  }, [isHtmlitDeck]);
+
+  // App tour bridge: switch the main panel between Slides and Spec. On an
+  // html-it deck the switch to 'spec' does nothing.
   useEffect(() => {
     const handler = (e: Event) => {
       const { view } = (e as CustomEvent<{ view?: 'slides' | 'spec' }>).detail ?? {};
+      if (view === 'spec' && isHtmlitDeck) return;
       if (view === 'spec' || view === 'slides') setShowSpec(view === 'spec');
     };
     window.addEventListener('tour:show-view', handler);
     return () => window.removeEventListener('tour:show-view', handler);
-  }, []);
+  }, [isHtmlitDeck]);
 
   // The spec is read-only; every edit to it is conversational, so Discuss hands
   // the user to the conversation rather than opening an editor.  It expands the
@@ -1169,11 +1245,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                 isDuplicating={isDuplicating}
                 duplicateTitle={duplicateTitle}
                 duplicateHint={duplicateHint}
-                onExportPPTX={slideDeck ? handleExportPPTX : undefined}
-                onExportPDF={slideDeck ? handleExportPDF : undefined}
-                onExportHTML={slideDeck ? handleExportHTML : undefined}
-                onExportGoogleSlides={slideDeck ? handleExportGoogleSlides : undefined}
-                onPresent={slideDeck ? handlePresent : undefined}
+                onExportPPTX={slideDeck && !htmlit ? handleExportPPTX : undefined}
+                onExportPDF={slideDeck && !htmlit ? handleExportPDF : undefined}
+                onExportHTML={slideDeck && !htmlit ? handleExportHTML : undefined}
+                onExportGoogleSlides={slideDeck && !htmlit ? handleExportGoogleSlides : undefined}
+                exportNote={htmlit ? HTMLIT_EXPORT_LINES : undefined}
+                onPresent={slideDeck || htmlit ? handlePresent : undefined}
                 isGenerating={isGenerating}
                 viewOnly={viewOnly}
                 exportStatus={exportStatus}
@@ -1236,7 +1313,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     className={collapsed.chat ? 'hidden' : 'flex flex-col flex-1 min-h-0'}
                   >
                     <div className="shrink-0 relative z-10 overflow-visible" data-tour="agent-config">
-                      <AgentConfigBar />
+                      <AgentConfigBar
+                        htmlitDeck={htmlit != null}
+                        deckHasSlides={(slideDeck?.slides.length ?? 0) > 0}
+                      />
                     </div>
                     {!isLegacyDeck && (
                       <GraphVersionStatus
@@ -1344,15 +1424,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     >
                       Slides
                     </Button>
-                    <Button
-                      data-testid="view-toggle-spec"
-                      size="sm"
-                      variant={showSpec ? 'secondary' : 'ghost'}
-                      aria-pressed={showSpec}
-                      onClick={() => setShowSpec(true)}
-                    >
-                      Spec
-                    </Button>
+                    {/* No Spec on an html-it deck: it has no deck spec to show. */}
+                    {!isHtmlitDeck && (
+                      <Button
+                        data-testid="view-toggle-spec"
+                        size="sm"
+                        variant={showSpec ? 'secondary' : 'ghost'}
+                        aria-pressed={showSpec}
+                        onClick={() => setShowSpec(true)}
+                      >
+                        Spec
+                      </Button>
+                    )}
                   </div>
 
                   {/* HIDDEN, NEVER UNMOUNTED — the same rule as the chat panel,
@@ -1377,6 +1460,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     // had — width from the block, height from h-full.
                     className={showSpec ? 'hidden' : 'min-h-0 flex-1'}
                   >
+                    {htmlit && sessionId ? (
+                      <HtmlitDeckFrame
+                        ref={htmlitFrameRef}
+                        sessionId={sessionId}
+                        info={htmlit}
+                        onPresent={handlePresent}
+                        readOnly={isReadOnly}
+                        onVersion={handleHtmlitLineVersion}
+                      />
+                    ) : (
                     <SlideViewer
                       ref={slideViewerRef}
                       key={versionKey}
@@ -1406,6 +1499,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                       imageGenerationAvailable={imageGenerationAvailable}
                       onStageActivity={markStageActivity}
                     />
+                    )}
                   </div>
 
                   {/* Also hidden rather than unmounted, so the two panes are
