@@ -2,9 +2,10 @@
 
 These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr
 (`src/services/htmlit_deck.py`). They are copied from html-it unchanged, except for Tellr's local
-patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py), which
-change `examples/demo-package/DEMO_DECK.html`, `template-present-notes.html`, `template-reading-doc.html` and `build_demo_deck.py`. The checksums below are
-taken after the patches. Do not edit these files here: change html-it or a patch, then run
+patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py scrub_internal.py). All but the last
+change `examples/demo-package/DEMO_DECK.html`, `template-present-notes.html`, `template-reading-doc.html` and `build_demo_deck.py`. `scrub_internal.py` makes
+`positioning_data.json` an illustrative example pack and removes internal references from the other files.
+The checksums below are taken after the patches. Do not edit these files here: change html-it or a patch, then run
 `scripts/sync_html_it_kit.sh <html-it root>`.
 
 | | |
@@ -18,15 +19,15 @@ taken after the patches. Do not edit these files here: change html-it or a patch
 
 | File | SHA-256 |
 |---|---|
-| `build_demo_deck.py` | `478915fe5a612480aa051d4dbcd64c0e57a4805b22e94e14e2aeef799a78891a` |
-| `build_demo_runbook.py` | `7b8adea8fe0a26d5eaa49e8f486dbff2e14919725887c756ca2abb8301894fd9` |
-| `prose_lint.py` | `2b892fdbd3e6504e0143d5b60d5ba7432b8c453dc9311d54bd798a898f18eab3` |
+| `build_demo_deck.py` | `12a17823367d30c3e9f631ffb5fb9b4435287bd67876f1d7f9643438572f22d2` |
+| `build_demo_runbook.py` | `6697a91ef665c26faf5de7061444df349e23f668b53db25164707e7a4d8b8e24` |
+| `prose_lint.py` | `0e25fad1b5c32a65706d62ebf3140d3d59863e3f983a3025521abd7ebe64898d` |
 | `banned-words.txt` | `a4d73bdd76e92ece6db4b7b264c8a33d0098daa87da82dd4591f43f40a746b2b` |
-| `positioning_data.json` | `ced616696d8d592620f02e2f83a6a61d99547a4a723eafad7259804c10c538a7` |
+| `positioning_data.json` | `d5dd316515a5d31ba5d03d728e3a5c945d8ddb22c0db2e5fcf4b8c5cda16b66a` |
 | `demo_story.schema.json` | `47ed30284575c2901182047ee193705bf0bef6b06a7ca2291626cc609d24e569` |
-| `DEMO_PACKAGE.md` | `18b11199a05e451ea2e9d4e67e4d7f34e47199c902b7216ea036e06974371861` |
-| `template-present-notes.html` | `87dc804cfffc5a2b47f9bea3619702be41e2ab6e7236d769aa9a1990bd0ac14d` |
-| `template-reading-doc.html` | `88403eb70082bbb274d464eb286662eeca4554dd9fd5f079187945c210af8b47` |
-| `examples/demo-package/DEMO_DECK.html` | `2e73a182264d9cb37648452ac909fa5a9e0c19ff178f42eae0a5a1a04ba92921` |
-| `examples/demo-package/demo_story.json` | `236f248460cddc06d70b236f1b97feb5853ef849eb96256ffc90baf41227fdba` |
-| `examples/pov-package/pov_story.json` | `7d334f616b2741a3e9ba1a136956feb5d5368ce7265b3de04a6828fa06bb1c48` |
+| `DEMO_PACKAGE.md` | `a2a6f225a4b7c9e3c43ee2a8c2f5761273c5b153ca4fbc1596b304f72ddc9418` |
+| `template-present-notes.html` | `0ff5afd7693fb17c675c68d6ef2e9889c7eeeec4264ef4a60a860268746a1e78` |
+| `template-reading-doc.html` | `3d8e6f061b726299a67bbd5862a51823553e73848c033c265627445060f94e32` |
+| `examples/demo-package/DEMO_DECK.html` | `e4dc1f930c807ed2314ee70101ca0af9114ce3120fab6ad9156d2d04d686ac39` |
+| `examples/demo-package/demo_story.json` | `b57b381d7a81d974dd10f4e4b4a4b05474ac7cfa9b228d0dd89d74c6fb4f3d51` |
+| `examples/pov-package/pov_story.json` | `3dda361aa0c498be806dba645520c443679028a2a1b6404b9fa04d9cdfd1ce2c` |

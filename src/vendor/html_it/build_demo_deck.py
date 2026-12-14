@@ -29,9 +29,9 @@ MODES = ("demo", "pov")
 # A point-of-view (POV) deck frames one use case for an account with no live demo, so it has no live-demo topic.
 POV_TOPICS = ["title", "big-picture", "intro", "story", "one-decision", "platform", "phases", "close", "end"]
 CS = ["Context", "Control", "Cost", "Choice"]
-# The four healthcare and life sciences verticals name their phases Augment, Automate, Re-imagine (pack section 5).
+# The four healthcare and life sciences verticals name their phases Augment, Automate, Re-imagine.
 HLS = {"Health plan", "Health system (provider)", "Biopharma", "Medical technology (MedTech)"}
-# Short product names per layer, for a layer the demo does not use (pack section 4).
+# Short product names per layer, for a layer the demo does not use.
 LAYER_SHORT = {
     "Open infrastructure": "Delta Lake and Apache Iceberg",
     "Agentic data": "Lakeflow · Lakehouse · Lakebase",
@@ -59,7 +59,7 @@ LAYER_GROUPS = [
      "Work and development: coworkers for every team, and custom agents.",
      "And at the top, the work itself: AI coworkers for every team, and custom agents built on the same data."),
 ]
-# The one-decision claims, two per need (pack section 5). A demo's `deck.one_decision.claims` overrides them.
+# The one-decision claims, two per need. A demo's `deck.one_decision.claims` overrides them.
 CLAIMS = {
     "Context": {"v": "Whole picture", "s": "Current enough to act",
                 "say": "First, context. The answer draws on all the relevant data, current enough to act on.",
@@ -79,7 +79,7 @@ CLAIMS = {
                           ("Change without rebuilding.", "Switch models without moving governed data.")]},
 }
 EVIDENCE_INTACT = {"Biopharma", "Medical technology (MedTech)"}
-PHASES = [  # key, default label (HLS label), default use cases, measure (pack section 3)
+PHASES = [  # key, default label (HLS label), default use cases, measure
     ("augment", "10X productivity", "Augment", "AI coworkers and personal agents", "Moves: speed and time to market"),
     ("automate", "Automate", "Automate", "Departmental agents and document intelligence", "Moves: operating expense"),
     ("reimagine", "Re-imagine", "Re-imagine", "Models on your own data, new experiences", "Moves: revenue"),
@@ -91,7 +91,7 @@ GLOSSARY = {
     "AI/BI": "artificial intelligence and business intelligence", "AI": "artificial intelligence", "BI": "business intelligence",
     "ML": "machine learning", "UC": "Unity Catalog",
     "SQL": "Structured Query Language", "KPI": "key performance indicator", "ROI": "return on investment",
-    "FY27": "fiscal year 2027", "SA": "solutions architect", "POV": "point of view", "LLM": "large language model",
+    "SA": "solutions architect", "POV": "point of view", "LLM": "large language model",
     "ETL": "extract, transform, load", "MCP": "Model Context Protocol", "API": "application programming interface",
     "PDF": "Portable Document Format", "RN": "registered nurse",
 }
@@ -444,7 +444,7 @@ class Deck:
                  f"{CAPTIONBAR}\n      " + notes("title", "Open the session", self.dd("notes", "title", default=title_note)))
         return topic("title", "Title", cap, say, inner, cls="slide title-topic active", active=True)
 
-    # 1. the big picture: the buyer's world before any product (Grow Your Accounts: outside in)
+    # 1. the big picture: the buyer's world before any product (outside in)
     def big_picture(self):
         st, kn = self.s["story"], self.s.get("key_numbers", [])
         company = st["company"]
@@ -567,7 +567,7 @@ class Deck:
                      "That is the plan for today. Before we start, is there a part you would like to spend the most time on? We can jump straight to it.",
                      inner, hz="1.15")
 
-    # 5. one decision, four reasons, each shown in this demo (the industry insert and the 4 C's in one topic)
+    # 5. one decision, four reasons, each shown in this demo (the vertical's decision and the 4 C's in one topic)
     def one_decision(self):
         cards, panels = [], []
         for i, c in enumerate(CS):
@@ -603,17 +603,17 @@ class Deck:
         governed = ((" The use case's tables, models, and documents are governed in Unity Catalog."
                      + (" The app's working tables in Lakebase keep their own Postgres roles, so describe access in those two parts."
                         if lakebase else " Access is set in one place.")) if uc else "")
-        pov_note = ((f"This is the Databricks fiscal year 2027 (FY27) one decision, four reasons for confidence slide for {self.vertical}, "
+        pov_note = ((f"This is the one decision, four reasons for confidence slide for {self.vertical}, "
                      "with the 4 C's frame: Context, Control, Cost, Choice. A card names where this use case meets that need. "
-                     f"Databricks' fiscal year 2027 messaging frames the {self.vertical} decision as: {pv['one_decision']} "
+                     f"The positioning pack frames the {self.vertical} decision as: {pv['one_decision']} "
                      if self.vertical else
-                     "This is the Databricks fiscal year 2027 (FY27) one decision, four reasons for confidence slide, with the 4 C's "
+                     "This is the one decision, four reasons for confidence slide, with the 4 C's "
                      "frame: Context, Control, Cost, Choice. A card names where this use case meets that need. ")
                     + "State each need as an industry need, never as a gap in their systems, and keep cost claims to what this "
                     "use case does. Do not add numbers here." + governed)
-        default_note = pov_note if self.pov else (f"This is the Databricks fiscal year 2027 (FY27) one decision, four reasons for confidence slide for {self.vertical}, "
+        default_note = pov_note if self.pov else (f"This is the one decision, four reasons for confidence slide for {self.vertical}, "
                         "with the 4 C's frame: Context, Control, Cost, Choice. A card names where the demo showed that need, when it did. "
-                        f"Databricks' fiscal year 2027 messaging frames the {self.vertical} decision as: {pv['one_decision']} State each need as an industry need, never as a gap "
+                        f"The positioning pack frames the {self.vertical} decision as: {pv['one_decision']} State each need as an industry need, never as a gap "
                         "in their systems, and keep cost claims to what the demo showed. Do not add numbers here."
                         # Lakebase tables keep Postgres roles beside Unity Catalog, so "one place" is only true without them
                         # (https://docs.databricks.com/aws/en/oltp/projects/register-uc).
@@ -827,7 +827,7 @@ class Deck:
         </div>
       </div>
 {CAPTIONBAR}
-      {notes("platform", "Place the use case in the whole platform" if self.pov else "Place the demo in the whole platform", self.dd("notes", "platform", default="These are the FY27 layer names on the Databricks Data + AI Platform. Several products differ in release status, so describe what each does on screen and check its status in the docs before the call."))}"""
+      {notes("platform", "Place the use case in the whole platform" if self.pov else "Place the demo in the whole platform", self.dd("notes", "platform", default="These are the positioning pack's layer names for the Databricks Data + AI Platform. Several products differ in release status, so describe what each does on screen and check its status in the docs before the call."))}"""
         used = "this use case uses" if self.pov else "this demo used"
         return topic("platform", "The platform underneath",
                      f"The layers {used} are lit. The rest are there when you need them.",
@@ -850,9 +850,9 @@ class Deck:
         foundation_say = ("Whichever you pick, it runs on the same governed data." if self.pov
                           else "Whichever you pick, it runs on the same governed data you just saw.")
         if self.vertical:
-            phases_note = f"The phases come from the FY27 pitch, which sizes the value at stake for {self.vertical} at {pv['value_at_stake']}. That is an estimate for an illustrative firm: resize it with their revenue before you say it, and keep it off the slide."
+            phases_note = f"The phases and the {self.vertical} framing come from the positioning pack. Keep any estimate of value off the slide, and size it only with their own published figures."
         else:
-            phases_note = "The phases come from the FY27 pitch. Keep any estimate of value off the slide, and size it only with their own published figures."
+            phases_note = "The phases come from the positioning pack. Keep any estimate of value off the slide, and size it only with their own published figures."
         phases_lead = self.dd("phases", "title_lead", default="Pick a phase,")
         phases_accent = self.dd("phases", "title_accent", default="see where it leads")
         inner = f"""{header("Where to start · three phases", phases_lead, phases_accent)}
@@ -915,7 +915,7 @@ class Deck:
         return topic("end", "Databricks", "Thank you.", "Thank you, everyone.", inner, cls="slide end-topic")
 
     def topics(self):
-        # The big picture first, then the details, then how it works (Grow Your Accounts: outside in)
+        # The big picture first, then the details, then how it works (outside in)
         live = [] if self.pov else [self.live_demo()]
         return [self.title(), self.big_picture(), self.intro(), self.story(), *live,
                 self.one_decision(), self.platform(), self.phases(), self.close(), self.end()]

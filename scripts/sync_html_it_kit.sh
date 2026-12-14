@@ -43,7 +43,7 @@ done
 
 # Tellr's local patches, in order, before PROVENANCE.md so it records the patched checksums.
 # Each fails loudly when html-it's passage changed; delete a patch once html-it ships it.
-PATCHES=(host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py)
+PATCHES=(host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py scrub_internal.py)
 for p in "${PATCHES[@]}"; do
   python3 -I "$REPO_ROOT/scripts/html_it_kit_patches/$p" "$DEST"
 done
@@ -56,9 +56,10 @@ COMMIT="$(git -C "$SRC" rev-parse HEAD 2>/dev/null || echo "none (plugin release
   echo
   echo "These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr"
   echo "(\`src/services/htmlit_deck.py\`). They are copied from html-it unchanged, except for Tellr's local"
-  echo "patches in \`scripts/html_it_kit_patches/\` (${PATCHES[*]}), which"
-  echo "change \`examples/demo-package/DEMO_DECK.html\`, \`template-present-notes.html\`, \`template-reading-doc.html\` and \`build_demo_deck.py\`. The checksums below are"
-  echo "taken after the patches. Do not edit these files here: change html-it or a patch, then run"
+  echo "patches in \`scripts/html_it_kit_patches/\` (${PATCHES[*]}). All but the last"
+  echo "change \`examples/demo-package/DEMO_DECK.html\`, \`template-present-notes.html\`, \`template-reading-doc.html\` and \`build_demo_deck.py\`. \`scrub_internal.py\` makes"
+  echo "\`positioning_data.json\` an illustrative example pack and removes internal references from the other files."
+  echo "The checksums below are taken after the patches. Do not edit these files here: change html-it or a patch, then run"
   echo "\`scripts/sync_html_it_kit.sh <html-it root>\`."
   echo
   echo "| | |"

@@ -156,8 +156,8 @@
  ],
  "next_step": "A one-day AI transformation workshop to map your highest-value use cases and check data readiness.",
  "sources": [
-  "Solution Builder reference demo: .claude/skills/databricks-solution-builder/tools/demo_references/healthcare-patient-readmissions/ (01-overview.md, 10-walkthrough.md)",
-  "html-it DATABRICKS_POSITIONING.md and positioning_data.json (Health system (provider) insert)"
+  "A fictional healthcare readmissions demo, written as the html-it worked example",
+  "The html-it example positioning pack, positioning_data.json (Health system (provider))"
  ],
  "keep_straight": [
   "<b>On privacy, point to the documented setup.</b> Databricks supports workloads under the Health Insurance Portability and Accountability Act (HIPAA) with the <a href=\"https://docs.databricks.com/aws/en/security/privacy/security-profile\" target=\"_blank\" rel=\"noopener\">compliance security profile</a>. See the <a href=\"https://docs.databricks.com/aws/en/security/privacy/hipaa\" target=\"_blank\" rel=\"noopener\">HIPAA page</a>. The source script says &ldquo;Databricks is HIPAA-compliant.&rdquo; Do not repeat that line. Check both pages before the call.",
@@ -367,11 +367,11 @@
   },
   "notes": {
    "intro": "The demo uses an AI/BI (business intelligence) dashboard, a Genie Agent, a Knowledge Assistant, and a supervisor agent. Keep names and quotes in these notes, never on a slide. The path cards jump straight to each part if the room wants to start somewhere else.",
-   "one-decision": "This is the Databricks fiscal year 2027 (FY27) one decision, four reasons for confidence slide for health systems, adapted to readmissions. The insert's own decision is disease-onset prevention; the frame is the same. Ask the question, then let them answer before you start the demo. The four claims come from the health system insert. Do not add numbers here.",
+   "one-decision": "This is the one decision, four reasons for confidence slide for health systems, adapted to readmissions. The example pack's own health system decision is disease-onset prevention; the frame is the same. Ask the question, then let them answer before you start the demo. Do not add numbers here.",
    "story": "Say once that the hospital is fictional and the data is synthetic. After settle, the signal card opens the demo numbers if the room asks. Never present these as the buyer's numbers. Then switch to the workspace.",
-   "four-cs": "This is the FY27 4 C's frame: Context, Control, Cost, Choice. State each one as an industry need, never as a gap in their systems. Keep cost claims to what the demo showed. This demo does not route through Unity AI Gateway, so do not claim per-team AI budgets from it.",
-   "platform": "These are the FY27 layer names on the Databricks Data + AI Platform. Genie Ontology is in Public Preview, so describe what it does rather than its status on screen. Agent Bricks components differ in status; name the Knowledge Assistant and supervisor agent rather than the umbrella, and check the docs before the call.",
-   "phases": "The callout uses plain words: productivity is augment, automation is automate, and a new service is re-imagine. The phases and use cases come from the FY27 health system insert. The grouping of use cases into phases is our reading of that slide, so confirm it against the insert before a high-stakes call. The insert also sizes the value at stake for a $10B-revenue system. That is an estimate for an illustrative system: resize it with their revenue before you say it, and keep it off the slide.",
+   "four-cs": "This is the 4 C's frame: Context, Control, Cost, Choice. State each one as an industry need, never as a gap in their systems. Keep cost claims to what the demo showed. This demo does not route through Unity AI Gateway, so do not claim per-team AI budgets from it.",
+   "platform": "These are the example pack's layer names for the Databricks Data + AI Platform. Genie Ontology is in Public Preview, so describe what it does rather than its status on screen. Agent Bricks components differ in status; name the Knowledge Assistant and supervisor agent rather than the umbrella, and check the docs before the call.",
+   "phases": "The callout uses plain words: productivity is augment, automation is automate, and a new service is re-imagine. The phases and use cases are illustrative examples for a health system, so confirm them with the room before a high-stakes call. Keep any estimate of value off the slide, and size it only with their own published figures.",
    "close": "Recap what the room said in the discovery moments. Name the owner and a date before you leave. The workshop is a discovery and assessment step, so do not imply a production commitment. Say plainly that clinicians keep every care decision: the agent drafts an outreach list, and people decide. The workshop confirms review, approval, and accountability with their clinical, legal, and compliance leads. Name what it confirms: the hard return of fewer avoidable readmissions, sized with their own numbers, and the strategic return of governed AI they can scale. Finish early."
   },
   "glossary": {
