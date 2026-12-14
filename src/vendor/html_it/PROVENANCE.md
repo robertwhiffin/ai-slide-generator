@@ -2,7 +2,7 @@
 
 These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr
 (`src/services/htmlit_deck.py`). They are copied from html-it unchanged, except for Tellr's local
-patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py), which
+patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py), which
 change `examples/demo-package/DEMO_DECK.html`, `template-present-notes.html`, `template-reading-doc.html` and `build_demo_deck.py`. The checksums below are
 taken after the patches. Do not edit these files here: change html-it or a patch, then run
 `scripts/sync_html_it_kit.sh <html-it root>`.
@@ -12,13 +12,13 @@ taken after the patches. Do not edit these files here: change html-it or a patch
 | Source | fe-html-it plugin, skills/html-it/resources |
 | Version | 0.5.3 |
 | Commit | 32c31cfc36f96158d5190cb2afa91ee81c557dfa |
-| Synced | 2026-12-12 |
+| Synced | 2026-12-14 |
 
 ## Files
 
 | File | SHA-256 |
 |---|---|
-| `build_demo_deck.py` | `44b4777dd161b4f60d450eeb409ed3e25dc8241c4d3729c726b9942db2ab998b` |
+| `build_demo_deck.py` | `478915fe5a612480aa051d4dbcd64c0e57a4805b22e94e14e2aeef799a78891a` |
 | `build_demo_runbook.py` | `7b8adea8fe0a26d5eaa49e8f486dbff2e14919725887c756ca2abb8301894fd9` |
 | `prose_lint.py` | `2b892fdbd3e6504e0143d5b60d5ba7432b8c453dc9311d54bd798a898f18eab3` |
 | `banned-words.txt` | `a4d73bdd76e92ece6db4b7b264c8a33d0098daa87da82dd4591f43f40a746b2b` |

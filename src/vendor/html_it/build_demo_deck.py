@@ -1037,6 +1037,139 @@ def build(story, notes_name):
     return head + topics + tail
 
 
+# tellr:builds_level
+# Tellr's local patch (scripts/html_it_kit_patches/builds_level.py): builds Medium, On and Off, by the story's
+# deck.builds = {"level": "medium" | "on" | "off", "topics": [...]}. html-it's own deck is the On deck.
+BUILDS_LEVELS = ("medium", "on", "off")
+BUILDS_NEVER = ("title", "intro", "phases", "close", "end")
+BUILDS_FALLBACK = ("big-picture", "story")
+BUILDS_MAX_TOPICS = 2
+BUILDS_MAX_STEPS = 2
+BUILDS_TURN_TOPICS = ("big-picture", "story", "live-demo")
+
+
+def builds_choice(value, ids, built):
+    """(level, topics, notes) for a story's deck.builds *value*, the deck's topic *ids* and the set *built* of ids
+    that have builds in the On deck. Never raises. Notes (Medium only): ("level",), ("unknown", entry),
+    ("never", id), ("no-builds", id), ("cap", kept, count), ("fallback", topics)."""
+    good = isinstance(value, dict) and isinstance(value.get("level"), str) and value["level"] in BUILDS_LEVELS
+    level = value["level"] if good else "medium"
+    notes = []
+    if value is not None and not good:
+        notes.append(("level",))
+    listed = value.get("topics") if isinstance(value, dict) else None
+    listed = listed if isinstance(listed, list) else []
+    valid = []
+    for entry in listed:
+        if not isinstance(entry, str) or entry not in ids:
+            notes.append(("unknown", entry))
+        elif entry in BUILDS_NEVER:
+            notes.append(("never", entry))
+        elif entry not in built:
+            notes.append(("no-builds", entry))
+        elif entry not in valid:
+            valid.append(entry)
+    topics = valid[:BUILDS_MAX_TOPICS]
+    if len(valid) > BUILDS_MAX_TOPICS:
+        notes.append(("cap", list(topics), len(valid)))
+    if not topics:
+        topics = [t for t in BUILDS_FALLBACK if t in built]
+        if listed:
+            notes.append(("fallback", list(topics)))
+    return level, topics, (notes if level == "medium" else [])
+
+
+_BUILDS_SECTION = re.compile(r"<section\b([^>]*)>(.*?)</section>", re.S)
+_BUILDS_STEP_TAG = re.compile(r"<[a-zA-Z][^>]*>")
+_BUILDS_B = re.compile(r'\sdata-b="(\d+)"')
+_BUILDS_SAID = ("data-say", "data-caption", "data-cue")
+
+
+def _builds_attr(tag, name):
+    m = re.search(r'\s' + re.escape(name) + r'="([^"]*)"', tag)
+    return m.group(1) if m else None
+
+
+def _builds_set(tag, name, value):
+    return re.sub(r'(\s' + re.escape(name) + r'=)"[^"]*"', lambda m: m.group(1) + '"' + value + '"', tag, count=1)
+
+
+def _builds_drop(tag, name):
+    return re.sub(r'\s' + re.escape(name) + r'="[^"]*"', "", tag, count=1)
+
+
+def _builds_whole(section):
+    """The section with every data-b removed and its settled script set to its whole-slide script, when it has one."""
+    opening = section[:section.index(">") + 1]
+    whole = _builds_attr(opening, "data-whole-say")
+    if whole is not None and _builds_attr(opening, "data-settled-say") is not None:
+        section = _builds_set(opening, "data-settled-say", whole) + section[len(opening):]
+    return _BUILDS_B.sub("", section)
+
+
+def _builds_merged(sid, section):
+    """The section with its builds merged to exactly two, when it has more than BUILDS_MAX_STEPS."""
+    tags = [(m, _BUILDS_B.search(m.group(0))) for m in _BUILDS_STEP_TAG.finditer(section)]
+    tags = [(m, int(b.group(1))) for m, b in tags if b]
+    count = max((b for _, b in tags), default=-1) + 1
+    if count <= BUILDS_MAX_STEPS:
+        return section
+    split = count - 1
+    if sid not in BUILDS_TURN_TOPICS:
+        split = 1
+    else:
+        for m, b in tags:
+            if "outcome" in (_builds_attr(m.group(0), "class") or "").split():
+                if 1 <= b <= count - 1:
+                    split = b
+                break
+    new_b = [0 if b < split else 1 for _, b in tags]
+    out, last = [], 0
+    for i, (m, b) in enumerate(tags):
+        tag = _builds_set(m.group(0), "data-b", str(new_b[i]))
+        group = [j for j in range(len(tags)) if new_b[j] == new_b[i]]
+        if len({tags[j][1] for j in group}) > 1:
+            ordered = sorted(group, key=lambda j: (tags[j][1], j))
+            for name in _BUILDS_SAID:
+                carriers = [j for j in group if _builds_attr(tags[j][0].group(0), name) is not None]
+                if i in carriers:
+                    if i == carriers[0]:
+                        values = dict.fromkeys(_builds_attr(tags[j][0].group(0), name) for j in ordered
+                                               if _builds_attr(tags[j][0].group(0), name) is not None)
+                        tag = _builds_set(tag, name, " ".join(values))
+                    else:
+                        tag = _builds_drop(tag, name)
+        out.append(section[last:m.start()] + tag)
+        last = m.end()
+    return "".join(out) + section[last:]
+
+
+_html_it_build = build
+
+
+def build(story, notes_name):
+    on = _html_it_build(story, notes_name)
+    sections = []
+    for m in _BUILDS_SECTION.finditer(on):
+        sid = re.search(r'\sdata-slide-id="([^"]*)"', m.group(1))
+        if sid:
+            sections.append((m, sid.group(1)))
+    ids = [sid for _, sid in sections]
+    built = {sid for m, sid in sections if _BUILDS_B.search(m.group(2))}
+    value = (story.get("deck") or {}).get("builds") if isinstance(story.get("deck"), dict) else None
+    level, topics, _ = builds_choice(value, ids, built)
+    out, last = [], 0
+    for m, sid in sections:
+        if sid in built and level != "on":
+            section = m.group(0)
+            new = _builds_merged(sid, section) if level == "medium" and sid in topics else _builds_whole(section)
+            out.append(on[last:m.start()] + new)
+            last = m.end()
+    on = "".join(out) + on[last:]
+    at = on.index("<body") + len("<body")
+    return on[:at] + ' data-builds-level="' + level + '"' + on[at:]
+
+
 def main():
     ap = argparse.ArgumentParser(description="Build a demo-package present deck from a demo_story.json.")
     ap.add_argument("story", type=pathlib.Path)
