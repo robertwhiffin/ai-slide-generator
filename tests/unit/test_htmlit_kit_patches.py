@@ -81,6 +81,9 @@ reading_doc_print = _patch_module("reading_doc_print")
 # Every Databricks name on the platform topic links to its own docs page (Task 13, Morgan 2026-12-11): html-it's
 # builder renders each quiet-row name as its own link from a module-level NAME_DOCS, which Tellr fills from its registry.
 platform_docs = _patch_module("platform_docs")
+# Builds Medium, On and Off (Task 17a, Morgan 2026-12-14): html-it's build() is wrapped so a topic the story's
+# deck.builds does not pick lands whole, a picked topic merges to two builds, and <body> says the level.
+builds_level = _patch_module("builds_level")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -97,11 +100,12 @@ PATCHES = [
     pytest.param(edit_state, DECK, id="edit_state"),
     pytest.param(reading_doc_print, READING_DOC, id="reading_doc_print"),
     pytest.param(platform_docs, BUILDER, id="platform_docs"),
+    pytest.param(builds_level, BUILDER, id="builds_level"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
          single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout, edit_state,
-         reading_doc_print, platform_docs)
+         reading_doc_print, platform_docs, builds_level)
 
 
 def _upstream(rel: str) -> str:
@@ -1224,13 +1228,13 @@ def test_every_inline_script_of_the_patched_runbook_parses(which_story, example_
         assert out.returncode == 0, f"runbook script {i}: {out.stderr}"
 
 
-def test_the_sync_runs_exactly_the_patches_in_order_with_platform_docs_last():
+def test_the_sync_runs_exactly_the_patches_in_order_with_builds_level_last():
     sync = (REPO / "scripts/sync_html_it_kit.sh").read_text(encoding="utf-8")
     m = re.search(r"^PATCHES=\(([^)]*)\)$", sync, re.M)
     assert m, "one PATCHES=(...) line"
     listed = m.group(1).split()
     assert listed == [mod.__name__.rsplit(".", 1)[-1] + ".py" for mod in ORDER]
-    assert listed[-2:] == ["reading_doc_print.py", "platform_docs.py"] and len(listed) == 14
+    assert listed[-3:] == ["reading_doc_print.py", "platform_docs.py", "builds_level.py"] and len(listed) == 15
 
 
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
@@ -1341,7 +1345,7 @@ def test_sync_runs_the_patches_after_the_copy_and_before_provenance():
             < sync.index("single_file_present_open.py") < sync.index("host_nav.py")
             < sync.index("builds_toggle.py") < sync.index("presenter_builds.py") < sync.index("text_edit.py")
             < sync.index("box_layout.py") < sync.index("edit_state.py") < sync.index("reading_doc_print.py")
-            < sync.index("platform_docs.py"))
+            < sync.index("platform_docs.py") < sync.index("builds_level.py"))
 
 
 def test_the_patches_readme_has_a_row_for_every_patch():
@@ -1470,13 +1474,29 @@ def test_with_name_docs_empty_the_patched_builder_builds_html_it_s_own_deck(fixt
     patched = _builder_module(vendored, tmp_path, "patched")
     upstream = _builder_module(_upstream(BUILDER), tmp_path, "upstream")
     assert patched.NAME_DOCS == {}
-    story = _story_fixture(fixture)
-    assert patched.build(copy_story(story), htmlit_deck.PRESENTER_NAME) == upstream.build(
-        copy_story(story), htmlit_deck.PRESENTER_NAME)
+    # Task 17a: at builds level On the patched builder is html-it's own deck but for the level on <body>
+    # (builds_level.py); Medium, the default, is that patch's own subject (test_htmlit_builds_medium.py).
+    story = _on_level(_story_fixture(fixture))
+    assert patched.build(copy_story(story), htmlit_deck.PRESENTER_NAME) == _with_level_attr(upstream.build(
+        copy_story(story), htmlit_deck.PRESENTER_NAME), "on")
 
 
 def copy_story(story: dict) -> dict:
     return json.loads(json.dumps(story))
+
+
+def _on_level(story: dict) -> dict:
+    """*story* pinned to builds level On (Task 17a), so the deck has html-it's own builds."""
+    out = copy_story(story)
+    out.setdefault("deck", {})["builds"] = {"level": "on"}
+    return out
+
+
+def _with_level_attr(deck_html: str, level: str) -> str:
+    """*deck_html* with ``data-builds-level`` right after its first ``<body``, as builds_level.py writes it."""
+    at = deck_html.index("<body")
+    assert deck_html[at:at + 6] == "<body>"
+    return deck_html[:at] + f'<body data-builds-level="{level}">' + deck_html[at + 6:]
 
 
 @pytest.mark.parametrize("cloud", ["aws", "azure"])
@@ -1487,11 +1507,11 @@ def test_with_name_docs_filled_only_the_quiet_rows_gain_links_for_the_deck_s_clo
     upstream = _builder_module(_upstream(BUILDER), tmp_path, "upstream")
     fake = {c: {n: f"https://example.com/{c}/{i}" for i, n in enumerate(QUIET_NAMES)} for c in ("aws", "azure")}
     patched.NAME_DOCS = fake
-    story = _story_fixture("governance_pov.json")
+    story = _on_level(_story_fixture("governance_pov.json"))   # Task 17a: html-it's own builds, as before
     if cloud == "azure":
         story["deck"]["docs_cloud"] = "azure"
     got = patched.build(copy_story(story), htmlit_deck.PRESENTER_NAME)
-    want = upstream.build(copy_story(story), htmlit_deck.PRESENTER_NAME)
+    want = _with_level_attr(upstream.build(copy_story(story), htmlit_deck.PRESENTER_NAME), "on")
     # Outside the platform topic nothing changes.
     assert got.replace(_section(got, "platform"), "") == want.replace(_section(want, "platform"), "")
     mine, theirs = _section(got, "platform"), _section(want, "platform")
@@ -1516,3 +1536,78 @@ def test_the_built_deck_carries_no_platform_docs_marker(tmp_path):
     finally:
         htmlit_deck.clear_build_cache()
     assert platform_docs.MARKER not in deck
+
+
+# --- builds_level.py (Task 17a): builds Medium, On and Off, by the story's deck.builds -------------------------------
+
+BUILDS_ANCHOR = "    return head + topics + tail\n\n\n"
+
+
+def test_builds_level_is_one_pair_between_html_it_s_build_and_main():
+    assert builds_level.TARGET == BUILDER
+    assert builds_level.MARKER == "# tellr:builds_level"
+    old, new, marker = builds_level.OLD, builds_level.NEW, builds_level.MARKER
+    assert isinstance(old, str) and isinstance(new, str), "one OLD/NEW pair"
+    assert old in (BUILDS_ANCHOR + "def main():", BUILDS_ANCHOR + "def main():\n")
+    assert new.startswith(BUILDS_ANCHOR + marker) and new.endswith(old[len(BUILDS_ANCHOR):])
+    assert new.count(marker) == 1 and marker not in old
+    upstream = _upstream(BUILDER)
+    assert upstream.count(old) == 1 and marker not in upstream
+    vendored = (KIT / BUILDER).read_text(encoding="utf-8")
+    assert vendored.count(new) == 1
+    assert vendored.index(platform_docs.NEW) < vendored.index(new), "after platform_docs.py's block"
+    for name in ("BUILDS_LEVELS", "BUILDS_NEVER", "BUILDS_FALLBACK", "BUILDS_MAX_TOPICS", "BUILDS_MAX_STEPS",
+                 "BUILDS_TURN_TOPICS", "_html_it_build = build"):
+        assert re.search(rf"^{re.escape(name)}\b", new, re.M), f"a module-level {name}"
+    assert re.search(r"^def builds_choice\(value, ids, built\):", new, re.M)
+    assert re.search(r"^def build\(story, notes_name\):", new, re.M), "the wrapper keeps html-it's signature"
+    compile(vendored, BUILDER, "exec")
+
+
+@pytest.mark.parametrize("old, new", [
+    ("\ndef shell():", "\ndef builds_choice(value, ids, built):\n    return 'medium', [], []\n\n\ndef shell():"),
+    ("\nNAME_DOCS = {}\n", "\nNAME_DOCS = {}\nBODY = '<body data-builds-level=\"medium\">'\n"),
+], ids=["own-builds-choice", "own-level-attribute"])
+def test_builds_level_refuses_a_builder_that_already_has_builds_levels_and_changes_nothing(old, new, kit_copy):
+    for earlier in ORDER[: ORDER.index(builds_level)]:
+        earlier.patch(kit_copy)
+    path = kit_copy / BUILDER
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    changed = text.replace(old, new, 1)
+    path.write_text(changed, encoding="utf-8")
+    with pytest.raises(ValueError, match="builds_level") as info:
+        builds_level.patch(kit_copy)
+    assert "delete" in str(info.value).lower(), "it says to delete this patch"
+    assert path.read_text(encoding="utf-8") == changed
+    script = REPO / "scripts" / "html_it_kit_patches" / "builds_level.py"
+    out = subprocess.run(["python3", "-I", str(script), str(kit_copy)], capture_output=True, text=True)
+    assert out.returncode == 1 and "builds_level" in out.stderr
+    assert path.read_text(encoding="utf-8") == changed
+
+
+def test_the_patches_readme_names_builds_level_s_target():
+    readme = (REPO / "scripts/html_it_kit_patches/README.md").read_text(encoding="utf-8")
+    assert "| `builds_level.py` | `build_demo_deck.py` |" in readme
+
+
+@pytest.mark.parametrize("fixture", ["pov_example.json", "demo_example.json"])
+def test_at_level_on_the_builder_is_its_build_without_builds_level_but_for_the_body(fixture, tmp_path):
+    vendored = (KIT / BUILDER).read_text(encoding="utf-8")
+    assert vendored.count(builds_level.NEW) == 1, "builds_level.py is applied to the vendored builder"
+    patched = _builder_module(vendored, tmp_path, "patched")
+    without = _builder_module(vendored.replace(builds_level.NEW, builds_level.OLD), tmp_path, "without")
+    story = _on_level(_story_fixture(fixture))
+    got = patched.build(copy_story(story), htmlit_deck.PRESENTER_NAME)
+    assert got == _with_level_attr(without.build(copy_story(story), htmlit_deck.PRESENTER_NAME), "on")
+    assert got == _with_level_attr(patched._html_it_build(copy_story(story), htmlit_deck.PRESENTER_NAME), "on")
+
+
+def test_the_built_deck_carries_no_builds_level_marker():
+    htmlit_deck.clear_build_cache()
+    try:
+        deck = htmlit_deck.render(_story_fixture("pov_example.json"), "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert builds_level.MARKER not in deck
+    assert deck.count("data-builds-level=") == 1
