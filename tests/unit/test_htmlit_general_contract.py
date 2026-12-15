@@ -85,9 +85,8 @@ def test_readers_work_on_a_built_preset_deck(which, pov, demo):
     assert "<html" in htmlit_deck.single_file_html(story)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError)
-def test_a_general_four_topic_story_does_not_pass_the_preset_check_yet():
-    """Flips to pass when the general path exists; strict, so it then forces removing this marker."""
+def test_a_general_four_topic_story_passes_check_story():
+    """A general story with no ids and no mode passes check_story through the general path (T8b), with no gaps."""
     story = {
         "title": "Quarterly review",
         "topics": [
@@ -97,4 +96,6 @@ def test_a_general_four_topic_story_does_not_pass_the_preset_check_yet():
             {"kind": "end"},
         ],
     }
-    assert htmlit_deck.check_story(story).ok is True
+    checked = htmlit_deck.check_story(story)
+    assert (checked.errors, checked.gaps) == ([], [])
+    assert checked.ok is True
