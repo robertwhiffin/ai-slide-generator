@@ -36,6 +36,7 @@ export class ApiError extends Error {
 export interface HtmlitDeckInfo {
   version: number;
   title?: string | null;
+  /** 'general' for a deck built from a topics list; a preset deck is 'pov' or 'demo'. */
   mode?: string;
   updated_at?: string | null;
   kit_version?: string;

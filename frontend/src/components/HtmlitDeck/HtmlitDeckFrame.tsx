@@ -367,6 +367,8 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
     ref,
   ) => {
     const frameRef = useRef<HTMLIFrameElement | null>(null);
+    // A general deck has no Databricks copy: its empty look is the install's default design system.
+    const defaultLookName = info.mode === 'general' ? 'Default look' : 'html-it (Databricks)';
     const setFrame = useCallback(
       (el: HTMLIFrameElement | null) => {
         frameRef.current = el;
@@ -1178,7 +1180,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
               </select>
             )}
             {readOnly ? (
-              <span data-testid="htmlit-look">Look: {info.look?.name ?? 'html-it (Databricks)'}</span>
+              <span data-testid="htmlit-look">Look: {info.look?.name ?? defaultLookName}</span>
             ) : (
               <select
                 aria-label="Look"
@@ -1189,7 +1191,7 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
                 disabled={lookSaving || lookDisabled}
                 onChange={(e) => changeLook(e.target.value)}
               >
-                <option value="">html-it (Databricks)</option>
+                <option value="">{defaultLookName}</option>
                 {designSystems.map((d) => (
                   <option key={d.id} value={String(d.id)}>
                     {d.name}
@@ -1201,14 +1203,16 @@ export const HtmlitDeckFrame = React.forwardRef<HTMLIFrameElement, HtmlitDeckFra
               </select>
             )}
           </div>
-          <a
-            className="shrink-0 underline"
-            href={htmlitFileUrl(sessionId, 'runbook.html')}
-            target="_blank"
-            rel="noopener"
-          >
-            Talk track
-          </a>
+          {info.mode !== 'general' && (
+            <a
+              className="shrink-0 underline"
+              href={htmlitFileUrl(sessionId, 'runbook.html')}
+              target="_blank"
+              rel="noopener"
+            >
+              Talk track
+            </a>
+          )}
         </div>
         <iframe
           // A new version reloads the frame, except one this frame's own line save made; the server sends

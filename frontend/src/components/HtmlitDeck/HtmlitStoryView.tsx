@@ -15,6 +15,7 @@ const HINT = 'Edit the words here. Adding or removing items is not available yet
 const DECK_KEYS = ['title', 'audience', 'decision', 'next_step', 'mode'];
 const STORY_KEYS = ['company', 'protagonist', 'challenge', 'journey', 'resolution', 'impact'];
 const LIST_SECTIONS: [string, string][] = [
+  ['topics', 'Slides'],
   ['key_numbers', 'Key numbers'],
   ['acts', 'Acts'],
   ['products', 'Products'],
@@ -75,8 +76,30 @@ function pathLabel(path: Path): string {
   return path.map((part) => (typeof part === 'number' ? String(part + 1) : labelOf(part))).join(' / ');
 }
 
+/** A slide's id, kind and every goto name other slides: renaming one would orphan saved lines or links. */
+function isLocked(path: Path): boolean {
+  const last = path[path.length - 1];
+  return path[0] === 'topics' && (last === 'id' || last === 'kind' || last === 'goto');
+}
+
+function Topics({ topics, ctx }: { topics: unknown[]; ctx: Ctx }) {
+  return (
+    <ol className="space-y-4">
+      {topics.map((topic, index) => (
+        <li key={index} className="space-y-1">
+          <div className="text-xs font-semibold">
+            {`Slide ${index + 1} \u00b7 ${isObject(topic) && typeof topic.kind === 'string' ? topic.kind : ''}`}
+          </div>
+          <Value value={topic} path={['topics', index]} ctx={ctx} />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function Value({ value, path, ctx }: { value: unknown; path: Path; ctx: Ctx }) {
   if (typeof value === 'string') {
+    if (isLocked(path)) return <span className="whitespace-pre-wrap break-words text-sm">{value}</span>;
     if (ctx.editing) {
       return (
         <textarea
@@ -286,7 +309,11 @@ export function HtmlitStoryView({ sessionId, info, readOnly, onSaved }: HtmlitSt
       if (story[key] === undefined) continue;
       sections.push(
         <Section key={key} title={title}>
-          <Value value={story[key]} path={[key]} ctx={ctx} />
+          {key === 'topics' && Array.isArray(story[key]) ? (
+            <Topics topics={story[key] as unknown[]} ctx={ctx} />
+          ) : (
+            <Value value={story[key]} path={[key]} ctx={ctx} />
+          )}
         </Section>
       );
     }
