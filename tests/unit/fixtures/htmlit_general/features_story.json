@@ -1,0 +1,134 @@
+{
+  "mode": "general",
+  "title": "Plan the team move together",
+  "topics": [
+    {
+      "kind": "title",
+      "id": "opening",
+      "eyebrow": "Planning session",
+      "title": "Plan the team move together",
+      "accent": "move together",
+      "subtitle": "Presenter name, and the date",
+      "notes": "Welcome the room and say who is presenting."
+    },
+    {
+      "kind": "points",
+      "id": "agenda",
+      "eyebrow": "Today's path",
+      "title": "Our plan for the hour",
+      "accent": "the hour",
+      "points": [
+        {"text": "Why we move", "sub": "The reasons, in order", "goto": "why"},
+        {"text": "The two paths", "goto": "paths"},
+        {"text": "First step", "sub": "Owner and date", "goto": "first-step"}
+      ],
+      "say": "That is the plan for the hour.",
+      "notes": "Name the parts in one breath."
+    },
+    {
+      "kind": "section",
+      "id": "why",
+      "title": "Why we move"
+    },
+    {
+      "kind": "points",
+      "id": "reasons",
+      "eyebrow": "Reasons",
+      "title": "Three reasons the team gains",
+      "accent": "the team gains",
+      "points": [
+        "More room for each squad",
+        {"text": "Shorter walks to the lab", "sub": "About half the distance"},
+        {"text": "One shared kitchen", "detail": "The kitchen sits between the two wings, so both teams share it."}
+      ],
+      "notes": "Keep each reason short."
+    },
+    {
+      "kind": "compare",
+      "id": "options",
+      "eyebrow": "Before and after",
+      "title": "The floor plan before and after",
+      "accent": "before and after",
+      "left": {
+        "label": "Today",
+        "title": "Two floors",
+        "points": ["Teams sit on separate floors", "Meetings need a booking"]
+      },
+      "change": "One open floor",
+      "right": {
+        "label": "Next",
+        "points": ["Teams sit side by side"],
+        "detail": "The open floor keeps quiet rooms at each end for focused work."
+      }
+    },
+    {
+      "kind": "figures",
+      "id": "inputs",
+      "title": "What the move takes",
+      "figures": [
+        {"label": "People", "value": "40", "note": "Across four squads"},
+        {"label": "Time", "value": "2.5 weeks"},
+        {"label": "Budget", "value": "Small", "note": "Illustrative only", "detail": "The budget covers desks and signs."}
+      ],
+      "cue": "Pause on the last figure and ask what would change it.",
+      "links": [
+        {"label": "Planning guide", "url": "https://example.com/guide"}
+      ]
+    },
+    {
+      "kind": "section",
+      "id": "choices",
+      "title": "Choose a path"
+    },
+    {
+      "kind": "compare",
+      "id": "paths",
+      "title": "Two ways to make the move",
+      "accent": "make the move",
+      "left": {
+        "label": "All at once",
+        "title": "One weekend",
+        "points": ["Every squad moves together"]
+      },
+      "right": {
+        "label": "In waves",
+        "title": "Four weekends",
+        "points": ["One squad moves at a time", "Each wave learns from the last"]
+      }
+    },
+    {
+      "kind": "close",
+      "id": "first-step",
+      "eyebrow": "Next step",
+      "title": "Agree the first step",
+      "accent": "first step",
+      "points": [
+        "Pick the path",
+        "Name an owner",
+        "Start with version 1.5 of the plan"
+      ]
+    },
+    {
+      "kind": "end",
+      "id": "thanks",
+      "title": "Thank you",
+      "subtitle": "Questions are welcome"
+    },
+    {
+      "kind": "section",
+      "id": "appendix",
+      "eyebrow": "Appendix",
+      "title": "More detail"
+    },
+    {
+      "kind": "points",
+      "id": "reading",
+      "title": "Further reading",
+      "accent": "Further reading",
+      "points": [
+        {"text": "The floor plan", "sub": "Drawn to scale"},
+        "The move checklist"
+      ]
+    }
+  ]
+}
