@@ -22,7 +22,7 @@ examples/demo-package/DEMO_DECK.html, copied byte for byte. The ten topics are g
 NEW = """The deck's shell (styles, toolbar, engine, presenter wiring, export block) is the worked example
 examples/demo-package/DEMO_DECK.html, copied byte for byte. A demo or POV story (the preset) builds ten topics from
 the story, and a general story (Tellr's patch, "mode": "general") builds one topic per entry. [tellr:general_docstring]
-For either kind, the"""
+For a demo or POV story, the"""
 
 
 def patch(root: pathlib.Path) -> list[tuple[str, str]]:

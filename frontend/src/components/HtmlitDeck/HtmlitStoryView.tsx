@@ -79,6 +79,7 @@ function pathLabel(path: Path): string {
 /** A slide's id, kind and every goto name other slides: renaming one would orphan saved lines or links. */
 function isLocked(path: Path): boolean {
   const last = path[path.length - 1];
+  if (path[0] === 'deck' && path[1] === 'builds' && path[2] === 'topics') return true;
   return path[0] === 'topics' && (last === 'id' || last === 'kind' || last === 'goto');
 }
 

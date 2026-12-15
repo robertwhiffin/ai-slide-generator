@@ -252,12 +252,16 @@ class GeneralDeck:
 
     def _content(self, t, tid, i, kind, stage, paragraphs):
         """A content section: the header, the stage, the links, the caption bar and the notes. Its default settled
-        script is the headline as one sentence, then each item as its own paragraph (R-whole)."""
+        script is the headline as one sentence, then each item as its own paragraph (R-whole). The whole-slide
+        script adds the topic's own say last."""
         text = _general_text(t, "title")
         inner = (_general_hd(_general_text(t, "eyebrow"), general_headline(t)) + "\n" + stage + "\n"
                  + _general_links(t) + f"\n{CAPTIONBAR}\n      " + notes(tid, "Talk track", _general_text(t, "notes")))
         say = "\n\n".join([_general_sentence(text)] + paragraphs)
-        self.whole[tid] = say
+        own = _general_text(t, "say").strip()
+        # At Medium and Off the whole-slide script replaces the settled one, so the topic's own say rides along as
+        # its last paragraph, unless it already is the default text (T12d, B3).
+        self.whole[tid] = say if not own or own == say else say + "\n\n" + own
         return self._topic(t, tid, i, kind, text, text, say, inner, "slide")
 
     def points(self, t, tid, i):

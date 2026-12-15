@@ -21,7 +21,7 @@ The checksums below are taken after the patches. Do not edit these files here: c
 
 | File | SHA-256 |
 |---|---|
-| `build_demo_deck.py` | `85c5ed7c010dbfc27347b15d932099896f51190952a73e28d4fa0636889bc2bd` |
+| `build_demo_deck.py` | `eb34377acc7aac094c94f03701067a82cdfd61a5a1e84c66d1f19df6b2e215ac` |
 | `build_demo_runbook.py` | `6697a91ef665c26faf5de7061444df349e23f668b53db25164707e7a4d8b8e24` |
 | `prose_lint.py` | `0e25fad1b5c32a65706d62ebf3140d3d59863e3f983a3025521abd7ebe64898d` |
 | `banned-words.txt` | `a4d73bdd76e92ece6db4b7b264c8a33d0098daa87da82dd4591f43f40a746b2b` |

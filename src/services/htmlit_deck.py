@@ -1370,6 +1370,19 @@ def databricks_install() -> bool:
         return False
 
 
+def _drop_stale_accents(story: dict) -> dict:
+    """A Story-view save only: drop ``accent`` from every topic whose title no longer ends with it, so a headline
+    edit saves and the kit falls back to ``split_title``. The writer path keeps the check's error (T12d, I2)."""
+    for topic in story.get("topics") or []:
+        if not isinstance(topic, dict) or "accent" not in topic:
+            continue
+        accent, title = topic.get("accent"), topic.get("title")
+        if not (isinstance(accent, str) and isinstance(title, str) and accent.strip()
+                and title.strip().endswith(accent.strip())):
+            del topic["accent"]
+    return story
+
+
 def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[int]) -> dict:
     """Save an edited story on the deck owner, outside any turn, with no model call and no save point.
 
@@ -1395,7 +1408,7 @@ def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[
             raise VersionConflictError(row.version, expected_version)
         # A general story gets its mode, title, title and end topics and ids first (correction 13).
         if GEN.is_general(story):
-            story = GEN.normalize_general(story)
+            story = _drop_stale_accents(GEN.normalize_general(story))
         # Every listed product's docs link is set from its name, and a person's own link on an unlisted name is kept,
         # before the checks, as on a turn (Task 13).
         from src.services import workspace_settings
