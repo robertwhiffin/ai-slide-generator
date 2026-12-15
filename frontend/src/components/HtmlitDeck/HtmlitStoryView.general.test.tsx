@@ -390,3 +390,52 @@ describe('editing a general story', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   });
 });
+
+/**
+ * Task 12d (REVIEW-midbuild-T11 I2, the T11 minor): `deck.builds.topics` names topic ids, so the Story view shows each
+ * entry as read-only text and never as an editable field, as it does a topic's id. The view renders `deck` under
+ * "On-screen copy" (`Entries` at path `['deck']`), and `builds` is not one of `STORY_HIDDEN_DECK_KEYS`.
+ *
+ * SABOTAGE: remove the `deck` / `builds` / `topics` lock from `isLocked` -> RED (textareas hold "options", "inputs").
+ */
+describe('the builds topics of a general story', () => {
+  const BUILT = ['options', 'inputs'];
+
+  function withBuilds(): Story {
+    return { ...generalStory(), deck: { builds: { level: 'medium', topics: [...BUILT] } } };
+  }
+
+  /** The "On-screen copy" section: the `<section>` holding that `<h3>` (or the heading's parent). */
+  function onScreenCopy(): HTMLElement {
+    const h3 = Array.from(root().querySelectorAll('h3')).find((h) => (h.textContent ?? '').trim() === 'On-screen copy');
+    expect(h3, 'an <h3> "On-screen copy" for the deck block').toBeTruthy();
+    return (h3!.closest('section') ?? h3!.parentElement) as HTMLElement;
+  }
+
+  it('shows each deck.builds.topics entry as read-only text, with no editable field, while editing', async () => {
+    getStory.mockImplementation(async () => ({ story: withBuilds(), version: 7 }));
+    await mount();
+    await clickButton('Edit');
+    const deck = onScreenCopy();
+    // The edit is open: the builds level is still an editable field, so the section is in its edit state.
+    expect(editables(deck).map(valueOf)).toContain('medium');
+    for (const el of editables()) {
+      expect(BUILT.includes(valueOf(el)), `an editable ${el.tagName.toLowerCase()} holds "${valueOf(el)}"`).toBe(false);
+      expect(/Builds\s*\/\s*Topics/i.test(labelOfControl(el)), `an editable field labelled "${labelOfControl(el)}"`).toBe(false);
+    }
+    const text = readOnlyText(deck);
+    for (const id of BUILT) expect(text, `"${id}" as read-only text under On-screen copy`).toContain(id);
+  });
+
+  it('saves an edit elsewhere with deck.builds.topics unchanged', async () => {
+    getStory.mockImplementation(async () => ({ story: withBuilds(), version: 7 }));
+    saveStory.mockResolvedValue({ version: 8 });
+    await mount();
+    await clickButton('Edit');
+    await change(slidesField(STRING_POINT), 'Every step has a named owner');
+    await clickButton('Save');
+    expect(saveStory).toHaveBeenCalledTimes(1);
+    const sent = saveStory.mock.calls[0][1] as Story;
+    expect((sent.deck as Story).builds).toStrictEqual({ level: 'medium', topics: BUILT });
+  });
+});
