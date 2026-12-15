@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from typing import List
 
 import pytest
@@ -508,3 +509,139 @@ def test_5_a_message_with_topics_and_no_general_mode_is_a_request_written_by_the
                          user_request=message)
     _assert_route(run, routes, ["general"])
     _assert_normalized(_saved(run))
+
+
+# ---------------------------------------------------------------------------
+# T12c (ruling M4, review B1): on the general route a malformed first answer gets a general retry
+# ---------------------------------------------------------------------------
+# The good answer in these tests is ``_four_raw()``, the neutral community-garden story above.
+PRESET_SCHEMA_WORDS = ("vertical", "acts", "products", "company", "protagonist")
+TOPICS_REQUIRED = "'topics' is a required property"
+
+
+def _not_general() -> str:
+    """``story_writer.NOT_GENERAL``, read at use, so its absence fails only the tests that need it."""
+    value = getattr(sw, "NOT_GENERAL", None)
+    assert isinstance(value, str) and value, "story_writer.NOT_GENERAL, a plain sentence beside NOT_A_STORY"
+    return value
+
+
+def _title_only() -> dict:
+    return {"title": "x"}
+
+
+def _double_wrapped() -> dict:
+    """A valid general story wrapped once more: the answer's story is ``{"story": {...}}``."""
+    inner = _four_raw()
+    assert htmlit_deck.check_story(G.normalize_general(inner), links=True).errors == []
+    return {"story": inner}
+
+
+MALFORMED = [pytest.param(_title_only, id="title-only"), pytest.param(_double_wrapped, id="double-wrapped")]
+
+
+def _whole_words(text: str, word: str) -> int:
+    return len(re.findall(rf"\b{re.escape(word)}\b", text))
+
+
+def _feedback(prompt: str) -> str:
+    """The retry's error block: from the feedback lead up to the next part of the prompt."""
+    assert FEEDBACK_LEAD in prompt
+    return prompt.split(FEEDBACK_LEAD, 1)[1].split("\n\n", 1)[0]
+
+
+def _assert_a_general_retry_saved_a_general_deck(run, routes) -> None:
+    assert run.model_calls == 2
+    _assert_route(run, routes, ["general", "general"])
+    assert run.built[0].errors is None
+    errors = run.built[1].errors
+    assert errors and any(TOPICS_REQUIRED in e for e in errors), f"the retry got preset errors: {errors}"
+    retry, first = run.prompts[1], run.prompts[0]
+    assert TOPICS_REQUIRED in _feedback(retry)
+    for word in PRESET_SCHEMA_WORDS:
+        assert not any(_whole_words(e, word) for e in errors), f"{word!r} fed back: {errors}"
+        assert _whole_words(_feedback(retry), word) == 0, f"{word!r} in the retry's errors"
+        assert _whole_words(retry, word) == _whole_words(first, word), f"the retry added {word!r} to the prompt"
+    saved = _saved(run)
+    assert G.is_general(saved) and saved.get("mode") == "general"
+    _assert_normalized(saved)
+    assert [t["id"] for t in saved["topics"]] == FOUR_IDS
+    assert _the_reply(run) == "Wrote the story and built the html-it deck: 4 topics."
+
+
+@pytest.mark.parametrize("malformed", MALFORMED)
+def test_t12c_1_a_malformed_first_answer_gets_one_general_retry_and_saves_a_general_deck(
+    writer_env, routes, malformed
+):
+    factory = writer_env.base.factory
+    _make_htmlit_the_default(factory)
+    assert htmlit_deck.databricks_install() is False
+    assert htmlit_deck.load(writer_env.session_id) is None
+    # A third answer is queued, so a second retry shows as a count, not a crash.
+    answers = [{"story": malformed()}, {"story": _four_raw()}, {"story": _four_raw()}]
+    unmarked = writer_env.run(answers=answers, intent="build")
+    _assert_a_general_retry_saved_a_general_deck(unmarked, routes)
+
+    _mark_install(factory)
+    assert htmlit_deck.databricks_install() is True
+    routes.clear()
+    other = writer_env.fresh()
+    answers = [{"story": malformed()}, {"story": _four_raw()}, {"story": _four_raw()}]
+    marked = other.run(answers=answers, intent="build")
+    _assert_a_general_retry_saved_a_general_deck(marked, routes)
+    assert marked.prompts == unmarked.prompts, "the retry never reads the install marker"
+
+
+@pytest.mark.parametrize("malformed", MALFORMED)
+@pytest.mark.parametrize("stored", ["fresh build", "revise of a general deck"])
+def test_t12c_2_a_preset_shaped_retry_after_a_malformed_answer_saves_no_deck(writer_env, routes, malformed, stored):
+    if stored == "revise of a general deck":
+        writer_env.store(_stored_general())
+        before = htmlit_deck.load(writer_env.session_id)
+        assert before is not None and G.is_general(before["story"])
+    else:
+        before = None
+        assert htmlit_deck.load(writer_env.session_id) is None
+    run = writer_env.run(
+        answers=[{"story": malformed()}, {"story": POV}, {"story": POV}],
+        intent="build" if before is None else "edit",
+        raises=htmlit_deck.HtmlitStoryNotBuiltError,
+    )
+    assert run.model_calls == 2
+    assert routes == ["general", "general"]
+    assert _not_general() in run.error.errors
+    after = htmlit_deck.load(run.session_id)
+    if before is None:
+        assert after is None, "a preset-shaped retry was saved as a new deck"
+    else:
+        assert after["version"] == before["version"] and after["story"] == before["story"]
+    assert run.mutation_events == [] and run.replies == []
+    assert run.updates is None
+
+
+def test_t12c_3_a_valid_preset_first_answer_on_the_general_route_is_saved_as_preset_in_one_call(writer_env, routes):
+    """M4's allowance (T15's known item): a preset-shaped first answer that builds is accepted as preset."""
+    assert htmlit_deck.check_story(htmlit_deck.with_product_docs(POV), links=True).ok
+    run = writer_env.run(answers=[{"story": POV}, {"story": POV}], intent="build")
+    assert run.model_calls == 1
+    _assert_route(run, routes, ["general"])
+    saved = _saved(run)
+    assert not G.is_general(saved) and saved["mode"] == POV["mode"]
+    assert saved == _medium(htmlit_deck.with_product_docs(POV))
+    assert _the_reply(run) == _wrote(POV)
+
+
+def test_t12c_4_a_revise_of_a_preset_story_keeps_preset_errors_in_its_retry(writer_env, routes):
+    """The general retry rule is general-route only: a stored preset story's revise is untouched."""
+    writer_env.store(POV)
+    broken = _title_only()
+    preset_errors = htmlit_deck.check_story(htmlit_deck.with_product_docs(broken, keep_from=POV), links=True).errors
+    assert any("'vertical' is a required property" in e for e in preset_errors)
+    run = writer_env.run(answers=[{"story": broken}, {"story": POV}, {"story": POV}], intent="edit")
+    assert run.model_calls == 2
+    _assert_route(run, routes, ["preset", "preset"])
+    assert run.built[1].errors == preset_errors
+    assert not any(TOPICS_REQUIRED in e for e in run.built[1].errors)
+    stored = htmlit_deck.load(run.session_id)
+    assert stored["version"] == 2 and not G.is_general(stored["story"])
+    assert stored["story"]["story"] == POV["story"]
