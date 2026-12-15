@@ -28,7 +28,7 @@ def _with(index, **changes):
 
 def test_kinds_cover_the_seven_kinds():
     assert set(g.KINDS) == {"title", "section", "points", "compare", "figures", "close", "end"}
-    assert g.KINDS["title"] == ("title", "subtitle")
+    assert g.KINDS["title"] == ("title",)
     assert g.KINDS["end"] == ()
 
 
@@ -56,7 +56,8 @@ def test_empty_topics():
 def test_too_many_topics():
     story = {"topics": [{"kind": "section", "title": "x"}] * 41}
     assert any("40" in e for e in g.check_general_story(story))
-    assert g.check_general_story({"topics": [{"kind": "section", "title": "x"}] * 40}) == []
+    assert g.check_general_story({"topics": [{"kind": "section", "title": "x"}] * 38}) == []
+    assert any("40" in e for e in g.check_general_story({"topics": [{"kind": "section", "title": "x"}] * 39}))
 
 
 def test_unknown_kind():
@@ -70,7 +71,7 @@ def test_topic_not_an_object():
     assert g.check_general_story(story)
 
 
-@pytest.mark.parametrize("index,field", [(0, "subtitle"), (1, "title"), (2, "title"), (2, "points"),
+@pytest.mark.parametrize("index,field", [(1, "title"), (2, "title"), (2, "points"),
                                          (3, "left"), (3, "right"), (4, "figures"), (5, "points")])
 def test_missing_required_field(index, field):
     story = copy.deepcopy(SAMPLE)
