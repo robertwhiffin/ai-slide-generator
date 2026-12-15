@@ -302,6 +302,10 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
                            and bool(check.errors))
         if must_be_general:
             check = _check(dict(story, mode="general"))
+            if check.ok:
+                # Topics beside a stray "story" key pass the general re-check but are still not general: never saved
+                # as is (the kit would build them as preset), so the answer gets the general retry.
+                check = htmlit_deck.StoryCheck([NOT_GENERAL], [])
         # A general deck's structure advice is listed in the reply, never retried or fed back (C-main-1).
         advice = set(htmlit_deck.advice(story)) if isinstance(story, dict) else set()
         findings = [w for w in check.warnings if w not in advice]
