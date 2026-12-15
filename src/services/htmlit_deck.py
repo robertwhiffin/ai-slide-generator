@@ -2517,11 +2517,14 @@ def docs_gaps(story: Any) -> List[str]:
 
 
 def _docs_errors(story: dict) -> List[str]:
-    """The ``links=True`` checks on the story: its docs cloud, and every listed name linked to its own page."""
+    """The ``links=True`` checks on the story: its docs cloud, and every listed name linked to its own page. A general
+    story has only the docs cloud check (ruling R-docs), even when it carries a stray ``products`` list."""
     deck = story.get("deck")
     if isinstance(deck, dict) and "docs_cloud" in deck and not (
             isinstance(deck["docs_cloud"], str) and deck["docs_cloud"] in DOCS_CLOUDS):
         return ['deck/docs_cloud: must be "aws" or "azure"']
+    if GEN.is_general(story):
+        return []
     products = story.get("products")
     if not isinstance(products, list):
         return []

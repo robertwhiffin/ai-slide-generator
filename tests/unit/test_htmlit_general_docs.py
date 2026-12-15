@@ -159,6 +159,23 @@ def test_1_a_general_story_passes_the_docs_check_as_written():
     assert htmlit_deck.docs_gaps(AZURE) == []
 
 
+@pytest.mark.parametrize("databricks", [True, False], ids=["marked", "unmarked"])
+def test_1_a_stray_products_list_on_a_general_story_is_no_docs_error_and_no_gap(databricks):
+    # The general schema does not forbid extra keys and the normalizer keeps them, so a general
+    # answer or paste may carry "products". The general link rule leaves them alone, so the preset
+    # products check must not run on them either (R-docs: a general deck never fails a docs check).
+    story = copy.deepcopy(AZURE)
+    story["products"] = [
+        {"name": "Unity Catalog"},
+        {"name": "Zorblax", "docs": WIKI},
+        {"name": "Q"},
+    ]
+    out = htmlit_deck.with_product_docs(story, keep_from=story, databricks=databricks)
+    assert out["products"] == story["products"]
+    assert htmlit_deck.check_story(out, links=True).errors == []
+    assert htmlit_deck.docs_gaps(out) == []
+
+
 def test_1_on_a_marked_install_the_exact_name_link_gets_the_registry_azure_page():
     before = copy.deepcopy(AZURE)
     out = htmlit_deck.with_product_docs(AZURE, databricks=True)
