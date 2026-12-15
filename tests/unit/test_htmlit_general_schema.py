@@ -313,6 +313,7 @@ CROSS_FAILS = [
     ("accent on end", [T(), P(), CL(), E(title="Thank you", accent="you")], 3),
     ("item with goto and detail", _agenda({"text": "Go", "goto": "wrap", "detail": "More about it"}), 1),
     ("close point as an object", [T(), P(), CL(points=[{"text": "Go"}]), E()], 2),
+    ("goto naming an end id the normalizer does not add", [P("Agenda", points=[{"text": "Go", "goto": "end-2"}]), CL()], 0),
 ]
 
 CROSS_PASSES = [
@@ -324,6 +325,9 @@ CROSS_PASSES = [
      [T("Deck title", accent="title"), P(accent="Points"), CMP(accent="Compare"), FIG(accent="Figures"),
       CL(accent="Close"), E()]),
     ("points object item", [T(), P(points=[{"text": "A", "sub": "b"}, "plain"]), CL(), E()]),
+    # R-agenda: the ids of the normalized story, so a goto may name the title and end topics the normalizer adds.
+    ("goto naming the title and end the normalizer adds",
+     [P("Agenda", points=[{"text": "Start", "goto": "title-1"}, {"text": "Finish", "goto": "end-1"}]), CL()]),
 ]
 
 
