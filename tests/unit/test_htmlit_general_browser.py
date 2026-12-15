@@ -40,7 +40,8 @@ Part 2 (plan Task 13b, tests 7 to 11; the module's own test 7 above is T13a's re
    page starting where the one before it ends with a page break after it, and Chromium's PDF has one page per topic.
 8. The canvas. Every kind at ``GENERAL_SCHEMA``'s limits (read from the schema; the story passes ``check_story``),
    including a six-item agenda with ``goto`` and ``sub``, lays out at 1360 by 765 with no overflow of the section,
-   its stage or an item card, on the live settled view and in the kit's PowerPoint capture.
+   its stage or an item card, on the live settled view and in the kit's PowerPoint capture. So does every shorter
+   agenda, points list and compare side with every string still at its longest (the CSS compacts by item count).
 9. Save as HTML. The single file, alone in its folder, opens from ``file://``, walks every topic and reads the saved
    lines in its own presenter.
 10. No Databricks (any case) in the served deck's visible text, names (aria-label, alt, title) or ``document.title``,
@@ -48,7 +49,8 @@ Part 2 (plan Task 13b, tests 7 to 11; the module's own test 7 above is T13a's re
 11. The logo. A look's logo shows (loaded, drawn) on the title and end topics only.
 
 RED at 7364ce13 (product gaps, see task-13b-tests-report.md): test 8 for the agenda, the points topic and the compare
-topic, live and in the capture.
+topic, live and in the capture. RED at 7a1e6ea6 (T13b review): the sub-maximum fit for four detail points (4 px), two
+compare points a side (40 px live) and a compare of three points against two (20 px live).
 
 Attach-only: the module skips unless ``SHARED_BROWSER_CDP`` is set (its own ``browser`` fixture, never a launch), one
 new context per test, closed after it. Every CSP violation and page error in a test's context fails it.
@@ -70,6 +72,11 @@ SABOTAGE (see task-13a-tests-report.md for the runs):
   - single_file_html skips bake_lines                             -> test 9 RED (Read aloud is the default line).
   - aria-label="Databricks" on a figures hero, or in the notes    -> test 10 RED.
   - apply_brand skips the general logo slot                       -> test 11 RED.
+  (T13b review, see task-13b-review-report.md)
+  - "databricks" in the general deck's <title> only, or alt="Databricks" on the look's logo -> test 10 RED.
+  - the logo slot on every content topic too                       -> test 11 RED.
+  - the compacted stage's padding rule dropped                     -> test 8 RED (max-points).
+  - the compare compaction scoped back to one card                 -> test 8 (fewer) RED (the sides' sizes differ).
 """
 from __future__ import annotations
 
@@ -822,8 +829,14 @@ def test_8_every_kind_at_its_schema_maximum_fits_the_1360_by_765_canvas(tid, vie
         assert len(t["title"]) == m["title"] and len(t["eyebrow"]) == m["eyebrow"] and len(t["links"]) == m["links"]
     if tid == "max-agenda":
         assert len(t["points"]) == m["points"] and all(p.get("goto") and p.get("sub") for p in t["points"])
-    session = _put(f"t13b-max-{tid}-{view}", copy.deepcopy(MAX_STORY))
-    page, deck = _host(server, context, f"?session={session}")
+    _assert_fits(server, context, MAX_STORY, tid, view, f"t13b-max-{tid}-{view}")
+
+
+def _assert_fits(server, context, story: dict, tid: str, view: str, session: str):
+    """Topic *tid* of *story*, settled in Tellr's 1360 by 765 frame (live, or in the PowerPoint capture), overflows
+    neither its section, its stage nor any item card."""
+    kind = topic_by_id(story, tid)["kind"]
+    page, deck = _host(server, context, f"?session={_put(session, copy.deepcopy(story))}")
     if view == "capture":
         deck.evaluate("() => { document.documentElement.classList.add('htmlit-capture');"
                       " window.HTMLIT_EXPORT.canvasMedia(true); document.body.classList.remove('show-notes'); }")
@@ -835,6 +848,40 @@ def test_8_every_kind_at_its_schema_maximum_fits_the_1360_by_765_canvas(tid, vie
     if view == "capture":
         assert got["deck"] == [1360, 765], f"exportSlides stops unless the deck is 1360 by 765: {got['deck']}"
     assert got["over"] == {}, f"{tid} ({kind}) at its limits overflows (CSS px past the box): {got['over']}"
+    return deck
+
+
+def _fewer(what: str, n: int):
+    """MAX_STORY with *n* items (every string still at its longest) in one list: the agenda's or the points topic's
+    items, both compare sides ("compare"), or the left side only with the right at its most ("compare-left")."""
+    story = copy.deepcopy(MAX_STORY)
+    t = {x["id"]: x for x in story["topics"]}
+    if what in ("agenda", "points"):
+        t[f"max-{what}"]["points"] = t[f"max-{what}"]["points"][:n]
+        return story, f"max-{what}"
+    for side in ("left", "right") if what == "compare" else ("left",):
+        t["max-compare"][side]["points"] = t["max-compare"][side]["points"][:n]
+    return story, "max-compare"
+
+
+_FEWER = ([(w, n) for w in ("agenda", "points") for n in range(1, _limits()["points"])]
+          + [(w, n) for w in ("compare", "compare-left") for n in range(1, _limits()["side_points"])])
+
+
+@pytest.mark.parametrize("view", ["live", "capture"])
+@pytest.mark.parametrize("what,n", _FEWER, ids=[f"{w}-{n}" for w, n in _FEWER])
+def test_8_every_item_count_under_the_maximum_fits_too(what, n, view, server, context):
+    """(T13b review) The general CSS compacts a card by how many items it holds, so the limits alone do not prove a
+    fit: an agenda or a points topic of every shorter length, and a compare with fewer points on both sides or on one,
+    every string still at its longest, also fits the 1360 by 765 canvas, live and in the capture."""
+    story, tid = _fewer(what, n)
+    assert htmlit_deck.check_story(copy.deepcopy(story)).errors == []
+    deck = _assert_fits(server, context, story, tid, view, f"t13b-fewer-{what}-{n}-{view}")
+    if what.startswith("compare"):   # both sides compact together, so their type matches
+        sizes = deck.evaluate("(s) => Array.prototype.map.call(document.querySelectorAll(s + ' .compare-card'),"
+                              " function (c) { return ['h2', 'p'].map(function (t) {"
+                              " return getComputedStyle(c.querySelector(t)).fontSize; }); })", _sec(tid))
+        assert len(sizes) == 2 and sizes[0] == sizes[1], f"the two sides' heading and point sizes: {sizes}"
 
 
 # --- test 9 (plan test 9): Save as HTML ------------------------------------------------------------------------------
