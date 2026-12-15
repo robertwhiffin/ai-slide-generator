@@ -87,6 +87,9 @@ builds_level = _patch_module("builds_level")
 # General-purpose decks (plan Task 6a): the builder's docstring says a demo or POV story builds ten topics and a
 # general story builds one topic per entry.
 general_docstring = _patch_module("general_docstring")
+# General-purpose decks (plan Task 6b): the builder's build() builds a general story (mode "general", or a topics list
+# and no preset story) one topic per entry, by kind, and hands every preset story to html-it's own build unchanged.
+topic_kinds = _patch_module("topic_kinds")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -105,11 +108,12 @@ PATCHES = [
     pytest.param(platform_docs, BUILDER, id="platform_docs"),
     pytest.param(builds_level, BUILDER, id="builds_level"),
     pytest.param(general_docstring, BUILDER, id="general_docstring"),
+    pytest.param(topic_kinds, BUILDER, id="topic_kinds"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
          single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout, edit_state,
-         reading_doc_print, platform_docs, builds_level, general_docstring)
+         reading_doc_print, platform_docs, builds_level, general_docstring, topic_kinds)
 
 
 def _upstream(rel: str) -> str:
@@ -1243,8 +1247,8 @@ def test_the_sync_runs_exactly_the_patches_in_order_with_builds_level_then_the_s
     listed = m.group(1).split()
     # scrub_internal.py (tests/unit/test_htmlit_kit_no_internal.py) runs after every passage patch here.
     assert listed == [mod.__name__.rsplit(".", 1)[-1] + ".py" for mod in ORDER] + ["scrub_internal.py"]
-    assert listed[-4:] == ["platform_docs.py", "builds_level.py", "general_docstring.py", "scrub_internal.py"]
-    assert len(listed) == 17
+    assert listed[-4:] == ["builds_level.py", "general_docstring.py", "topic_kinds.py", "scrub_internal.py"]
+    assert len(listed) == 18
 
 
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
