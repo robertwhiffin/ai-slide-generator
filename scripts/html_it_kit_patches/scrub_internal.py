@@ -17,6 +17,9 @@ What it does:
   glossary drops the fiscal-year entry, and comments drop the internal process and document-section names.
 * ``build_demo_runbook.py``, ``prose_lint.py``, ``DEMO_PACKAGE.md``: internal tool, process and document names go,
   and the story guide's rules stay.
+* ``WRITING_RULES.md`` (the writer prompt's rules): the two Grow Your Accounts sentences go.
+* ``template-present-deck.html``, only when the kit holds it (the sync scrubs it, then moves it to
+  tests/unit/fixtures/htmlit_general/): the four "Solution Builder" comments go.
 * The worked examples (``demo_story.json``, ``pov_story.json``, ``DEMO_DECK.html``) and the two templates: the
   internal source path and tool names go, the notes drop the fiscal-year framing and the value-at-stake figure, and
   the POV example's sources say they are fictional. Every example figure was already marked illustrative.
@@ -175,7 +178,22 @@ PASSAGES = {
          "followed (the name a host page gives its frame), and only", 1),
     ],
     READING: [_TOOLBAR_COMMENT, _LUCIDE],
+    "WRITING_RULES.md": [
+        (" Every client-facing asset, executive or not, also follows that file's section 9: the Grow Your Accounts "
+         "(GYA) story order, Why Change, then Why Now, then Why You, with at most three claims about Databricks per "
+         "topic.", "", 1),
+        (" This is the give-and-get technique behind the `gya-brief` skill, which builds strategic briefs for the "
+         "Grow Your Accounts (GYA) program, Databricks' executive engagement training; keep the wording consistent "
+         "with it.", "", 1),
+    ],
 }
+
+# html-it's template-present-deck.html carries the deck's first four passages (the toolbar comment, the lucide note and
+# the two host comments) and nothing else the scrub touches. The sync moves it to tests/unit/fixtures/htmlit_general/
+# once the patches ran, so a kit without it (the vendored one) is fine: its entry is skipped, and reports nothing.
+TEMPLATE = "template-present-deck.html"
+PASSAGES[TEMPLATE] = PASSAGES[DECK][:4]
+OPTIONAL = {TEMPLATE}
 
 
 def example_pack(upstream: dict) -> dict:
@@ -235,7 +253,8 @@ def _passages(root: pathlib.Path, rel: str, passages) -> tuple[str, str]:
 def patch(root: pathlib.Path) -> list[tuple[str, str]]:
     root = pathlib.Path(root)
     # Check every passage before writing anything, so a moved passage leaves the kit untouched.
-    for rel, passages in PASSAGES.items():
+    present = {rel: passages for rel, passages in PASSAGES.items() if rel not in OPTIONAL or (root / rel).is_file()}
+    for rel, passages in present.items():
         text = (root / rel).read_text(encoding="utf-8")
         for old, new, count in passages:
             n = text.count(old)
@@ -248,7 +267,7 @@ def patch(root: pathlib.Path) -> list[tuple[str, str]]:
     if (hashlib.sha256((root / PACK).read_bytes()).hexdigest() != PACK_UPSTREAM_SHA256
             and not (pack.get("positioning_version") == "example" and pack.get("note") == PACK_NOTE)):
         _pack(root)   # raises with the review message
-    return [_pack(root)] + [_passages(root, rel, passages) for rel, passages in PASSAGES.items()]
+    return [_pack(root)] + [_passages(root, rel, passages) for rel, passages in present.items()]
 
 
 if __name__ == "__main__":

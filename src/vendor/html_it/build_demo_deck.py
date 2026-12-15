@@ -3,7 +3,9 @@
 Usage: python3 build_demo_deck.py demo_story.json DEMO_DECK.html [--presenter DEMO_DECK_presenter.html]
 
 The deck's shell (styles, toolbar, engine, presenter wiring, export block) is the worked example
-examples/demo-package/DEMO_DECK.html, copied byte for byte. The ten topics are generated from the story: the
+examples/demo-package/DEMO_DECK.html, copied byte for byte. A demo or POV story (the preset) builds ten topics from
+the story, and a general story (Tellr's patch, "mode": "general") builds one topic per entry. [tellr:general_docstring]
+For either kind, the
 required fields carry the facts, and the optional `deck` block carries the short on-screen copy an agent writes
 for this demo. A missing `deck` field falls back to plain wording drawn from the story and the positioning pack.
 Nothing here invents a number: every figure on screen comes from `key_numbers`, the acts, or the pack.
