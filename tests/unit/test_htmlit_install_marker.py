@@ -123,12 +123,11 @@ def test_a_customer_boot_never_replaces_an_admin_default(monkeypatch):
     assert _defaults(engine) == ["Brand"]
 
 
-def test_a_databricks_boot_keeps_an_existing_active_admin_default(monkeypatch):
+def test_a_databricks_boot_replaces_an_existing_active_default_once(monkeypatch):
     engine = _engine()
     _add_ds(engine, name="Brand", is_default=True)
     _boot(monkeypatch, engine, databricks_install=True)
-    assert _defaults(engine) == ["Brand"]
-    assert not _htmlit(engine)[0]["is_default"]
+    assert _defaults(engine) == [_htmlit(engine)[0]["name"]]
 
 
 def test_a_databricks_boot_takes_the_default_from_a_soft_deleted_one(monkeypatch):
