@@ -82,6 +82,9 @@ FORMAT_SENTENCES = (
     'Spell out every acronym at first use, then use the short form, and list each domain acronym in '
     '"deck.glossary" as {"ACRONYM": "the words it stands for"}.',
     "Name a product or company only when the REQUEST or DATA names it.",
+    # Kept from the old general rules and the preset prompt (htmlit_deck.py, the "Short plain sentences" line):
+    # the six writing-rules blocks cover em dashes and superlatives, but not every dash, hype words or pay.
+    "Write short plain sentences, with no dashes in prose and no hype words. Never name a person's pay.",
     'Put every action for the presenter in "cue", never in "say" or "deck.whole_say".',
 )
 

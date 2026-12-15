@@ -47,6 +47,7 @@ An "accent" on a title or content topic is the exact last words of its "title".
 The schema below sets the limit on every field.
 Keep card headings to about 20 characters and subtitles to about 30; the schema limits are the ceiling, not the target.
 Use only names and figures from the REQUEST and DATA. Never invent one.
+Write short plain sentences, with no dashes in prose and no hype words. Never name a person's pay.
 Name a product or company only when the REQUEST or DATA names it.
 Spell out every acronym at first use, then use the short form, and list each domain acronym in "deck.glossary" as {"ACRONYM": "the words it stands for"}.
 Put every action for the presenter in "cue", never in "say" or "deck.whole_say".
