@@ -19,8 +19,12 @@ The content kinds follow html-it's template topics: ``points`` is one card of it
 that jumps to its topic, a ``detail`` item a button that opens its panel), ``compare`` two cards with the change
 between them (hidden, with no build, when unset), ``figures`` one card per figure and ``close`` one card per point.
 Each item is one build, every detail trigger is a ``<button type="button">``, and each content topic ends with its
-new-tab links. html-it's command line (``main()``) still calls ``story_warnings``, which reads preset fields, so it
-builds preset stories only; Tellr never calls ``main()``.
+new-tab links. Every content topic also gets a whole-slide script (``data-whole-say``): the story's
+``deck.whole_say`` entry, else its default settled say (the headline, then each item). The general ``build`` then
+applies ``deck.builds`` (Medium, On, Off) as the ``builds_level`` patch's wrapper does, with
+``general_builds_choice``: title, section and end topics never build, and the Medium fallback is the first two built
+topics that are not an agenda; it names the level on ``<body>``. html-it's command line (``main()``) still calls
+``story_warnings``, which reads preset fields, so it builds preset stories only; Tellr never calls ``main()``.
 
 Delete this patch, and its entry in scripts/sync_html_it_kit.sh, once a synced html-it release builds a general story
 itself.
@@ -191,6 +195,8 @@ class GeneralDeck:
         topics = story.get("topics")
         self.items = topics if isinstance(topics, list) else []
         self.ids = general_topic_ids(self.items)
+        # Each content topic's default whole-slide script, filled as topics() renders them (R-whole).
+        self.whole = {}
         # A section's eyebrow: its own, else "Part N", N counted over the sections before the end topic.
         self.eyebrows = {}
         n, seen_end = 0, False
@@ -250,6 +256,7 @@ class GeneralDeck:
         inner = (_general_hd(_general_text(t, "eyebrow"), general_headline(t)) + "\n" + stage + "\n"
                  + _general_links(t) + f"\n{CAPTIONBAR}\n      " + notes(tid, "Talk track", _general_text(t, "notes")))
         say = "\n\n".join([_general_sentence(text)] + paragraphs)
+        self.whole[tid] = say
         return self._topic(t, tid, i, kind, text, text, say, inner, "slide")
 
     def points(self, t, tid, i):
@@ -368,9 +375,13 @@ def _general_build(story, notes_name):
     style = deck.get("style") if isinstance(deck.get("style"), dict) else {}
     if style.get("shimmer") is False:
         head = head.replace('<html lang="en" data-theme="warm">', '<html lang="en" data-theme="warm" class="no-shimmer">', 1)
-    topics = "\n\n    ".join(GeneralDeck(story).topics())
+    general = GeneralDeck(story)
+    topics = "\n\n    ".join(general.topics())
+    # Every content topic gets a whole-slide script: the story's deck.whole_say entry when it has one, else its
+    # default settled say (R-whole). One map, so add_whole_say writes one attribute per section.
     whole = deck.get("whole_say")
-    topics = add_whole_say(topics, whole if isinstance(whole, dict) else None)
+    whole = {**general.whole, **{k: v for k, v in (whole.items() if isinstance(whole, dict) else ()) if v}}
+    topics = add_whole_say(topics, whole)
     asides = NOTES_ASIDE.findall(topics)
     topics = NOTES_ASIDE.sub("\x00NOTES\x00", topics)
     topics, _ = expand_acronyms(topics, glossary, seen)
@@ -389,13 +400,83 @@ def _general_build(story, notes_name):
     return head + topics + tail
 
 
+GENERAL_BUILDS_NEVER_KINDS = ("title", "section", "end")
+
+
+def general_builds_choice(value, ids, built, kinds, agenda=frozenset()):
+    """builds_choice for a general deck: (level, topics, notes) for deck.builds *value*, the deck's topic *ids*, the
+    set *built* of ids with builds in the On deck, *kinds* ({id: kind}) and the *agenda* ids (a points topic whose
+    items jump). Never raises; the same notes as builds_choice. "never" is every title, section and end id; the
+    Medium fallback is the first BUILDS_MAX_TOPICS built topics in deck order that are neither never nor an agenda
+    (an agenda is a map, not a story turn). An explicit entry naming an agenda is honoured."""
+    good = isinstance(value, dict) and isinstance(value.get("level"), str) and value["level"] in BUILDS_LEVELS
+    level = value["level"] if good else "medium"
+    notes = []
+    if value is not None and not good:
+        notes.append(("level",))
+    kinds = kinds if isinstance(kinds, dict) else {}
+    agenda = agenda or frozenset()
+    never = {t for t in ids if kinds.get(t) in GENERAL_BUILDS_NEVER_KINDS}
+    listed = value.get("topics") if isinstance(value, dict) else None
+    listed = listed if isinstance(listed, list) else []
+    valid = []
+    for entry in listed:
+        if not isinstance(entry, str) or entry not in ids:
+            notes.append(("unknown", entry))
+        elif entry in never:
+            notes.append(("never", entry))
+        elif entry not in built:
+            notes.append(("no-builds", entry))
+        elif entry not in valid:
+            valid.append(entry)
+    topics = valid[:BUILDS_MAX_TOPICS]
+    if len(valid) > BUILDS_MAX_TOPICS:
+        notes.append(("cap", list(topics), len(valid)))
+    if not topics:
+        topics = [t for t in ids if t in built and t not in never and t not in agenda][:BUILDS_MAX_TOPICS]
+        if listed:
+            notes.append(("fallback", list(topics)))
+    return level, topics, (notes if level == "medium" else [])
+
+
+def _general_levels(story, on):
+    """The On deck *on* at the story's deck.builds level, as the builds_level wrapper applies it, but with
+    general_builds_choice: kinds from each section's data-topic-kind, the agenda from data-goto in its body. A Medium
+    pick merges to two builds (general ids are never turn topics, so the split is the first item, then the rest);
+    every other built topic is whole. Then <body> names the level."""
+    sections = []
+    for m in _BUILDS_SECTION.finditer(on):
+        sid = re.search(r'\sdata-slide-id="([^"]*)"', m.group(1))
+        if sid:
+            sections.append((m, sid.group(1)))
+    ids = [sid for _, sid in sections]
+    built = {sid for m, sid in sections if _BUILDS_B.search(m.group(2))}
+    kinds = {}
+    for m, sid in sections:
+        kind = re.search(r'\sdata-topic-kind="([^"]*)"', m.group(1))
+        kinds[sid] = kind.group(1) if kind else None
+    agenda = frozenset(sid for m, sid in sections if "data-goto=" in m.group(2))
+    value = (story.get("deck") or {}).get("builds") if isinstance(story.get("deck"), dict) else None
+    level, topics, _ = general_builds_choice(value, ids, built, kinds, agenda)
+    out, last = [], 0
+    for m, sid in sections:
+        if sid in built and level != "on":
+            section = m.group(0)
+            new = _builds_merged(sid, section) if level == "medium" and sid in topics else _builds_whole(section)
+            out.append(on[last:m.start()] + new)
+            last = m.end()
+    on = "".join(out) + on[last:]
+    at = on.index("<body") + len("<body")
+    return on[:at] + ' data-builds-level="' + level + '"' + on[at:]
+
+
 _preset_build = build
 
 
 def build(story, notes_name):
     if not is_general(story):
         return _preset_build(story, notes_name)
-    return _general_build(story, notes_name)
+    return _general_levels(story, _general_build(story, notes_name))
 '''
 NEW = "\n\n" + _BLOCK + OLD
 
