@@ -48,32 +48,107 @@ The typeable-unit table (one row per kind, from the plan's kind table and the Ta
 The database is the rollback suite's file-backed SQLite (``env`` from ``tests/unit/test_generation_rollback.py``)
 through ``app_client`` of ``tests/unit/test_htmlit_routes.py``, as every html-it save test uses.
 
+Task 12b adds (plan numbering continues):
+
+4. Notes and the Do cue. ``with_line`` saves ``<tid>/notes``, ``<tid>/settled`` and ``<tid>/<n>`` on general topics
+   and refuses ids the deck lacks; the built deck's ``tellr-lines`` block, the single file's markup and
+   ``export_documents``' notes carry each saved line on its own topic. The topic's ``cue`` is its
+   ``data-settled-cue`` (the presenter's read-only "Do" line), never part of a read-aloud script, and a saved
+   settled line keeps it.
+5. The look. ``save_look`` on a general deck dresses the built and served deck in that design system's values. With no
+   ``deck.look``, on an install not marked ``databricks_install`` whose org default is a customer design system
+   (R-look), ``branded``, every ``topic_preview``, every ``export_documents`` page and the served deck and single
+   file wear that default, and the stored story still has no ``deck.look``. A marked install wears none.
+6. Exports. The PowerPoint and Google Slides routes, with the converter stubbed as
+   ``tests/unit/test_htmlit_export_routes.py`` stubs it, hand the converter one document per topic in deck order,
+   the appendix included. The deck the single file is made from carries exactly one presenter link and one presenter
+   placeholder; the single file has the presenter inside once and neither left. ``topic_preview`` (and its route)
+   opens every topic.
+7. The revise turn. ``architect_view`` of the general story follows ruling 15 field by field, and the architect
+   node's html-it branch runs an edit and a discuss turn on a stored general deck with a stubbed model and no
+   ``KeyError``.
+8. Latency. ``model_guard`` (autouse, so every test in this module, T12a's included, runs under it) records every
+   model entry point (``AgentRuntime.run`` and ``run_code_owned_prompt``, ``agent_runtime.get_agent_runtime``,
+   graph_env's ``SkillStub.run``, ``gateway_clients``' chat model and OpenAI client) with its caller. A call outside
+   a story writer or architect turn, a story writer call from anywhere but ``story_writer.py``, more than two calls
+   in one story writer turn, or more than the architect's own one call in an architect turn fails the test. The
+   general build, revise and retry turns each count their calls.
+
 SABOTAGE (for the supervisor and reviewer; see task-12a-tests-report.md for the runs):
   - ``with_builds`` takes the preset ``builds_choice`` for a general story   -> the with_builds tests RED (agenda).
   - ``_as_selected`` ignores the person's level                             -> the on and off level tests RED.
   - ``_with_hand_blocks`` drops the deleted block                           -> the test 2 block tests RED.
   - one kind's text wrapped in a ``<span>`` beside text (section ``h1``)     -> the section unit-count tests RED.
   - ``_ADDRESS`` accepts ``javascript:``                                     -> the href test RED.
+SABOTAGE (T12b; see task-12b-tests-report.md for the runs):
+  - the general topic's ``settled_cue`` dropped in the kit's ``_topic``     -> the test 4 cue tests RED.
+  - ``branded`` loses its R-look branch                                    -> the test 5 default tests RED.
+  - ``export_documents`` skips the appendix topics                         -> the test 6 route tests RED.
+  - the built deck carries a second presenter link                         -> the test 6 single-file tests RED.
+  - ``architect_view`` loses its general branch                            -> the test 7 tests RED (KeyError).
+  - a stray model call inside ``branded``                                  -> every test that brands a deck RED.
 """
 from __future__ import annotations
 
+import base64
 import copy
+import functools
 import html
 import html.parser
 import json
 import pathlib
 import re
+import sys
+from types import SimpleNamespace
 from typing import Dict, List, NamedTuple, Optional
+from unittest.mock import MagicMock
 
 import pytest
 
-from src.services import htmlit_deck, htmlit_general
+from src.api.routes import export as export_routes
+from src.api.routes import google_slides as gs_routes
+from src.domain.deck_spec import (
+    DeckSpec,
+    DesignContractRef,
+    ResolvedData,
+    ResolvedFigure,
+    SlideSpec,
+)
+from src.services import (
+    agent_runtime,
+    gateway_clients,
+    htmlit_deck,
+    htmlit_general,
+    pptx_from_html_huashu,
+)
+from src.services.graph import nodes
+from src.services.graph import story_writer as sw
+from src.services.graph.state import scoped_vals
+from tests.unit.conftest_graph import SkillStub, graph_env  # noqa: F401  (graph_env is a fixture)
 from tests.unit.test_generation_rollback import (  # noqa: F401  (fixtures)
     OWNER,
     _no_request_id_in_context,
     env,
 )
+from tests.unit.test_htmlit_architect import architect_harness  # noqa: F401  (a fixture)
+from tests.unit.test_htmlit_brand import (
+    BRIEF_TOKENS,
+    OPENING,
+    _brand_css,
+    _brand_module,
+    _brand_of,
+    _light,
+    _make_ds,
+)
+from tests.unit.test_htmlit_export_routes import PPTX, Recorder
+from tests.unit.test_htmlit_general_brand import _customer_default, _mark_install
 from tests.unit.test_htmlit_routes import app_client  # noqa: F401  (a fixture)
+from tests.unit.test_htmlit_storage import write_story_row
+from tests.unit.test_htmlit_story_writer import (  # noqa: F401  (fixtures)
+    RETRY_LEAD,
+    _no_turn_state_leaks,
+    writer_env,
+)
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "htmlit_general"
 FEATURES_STORY_PATH = FIXTURES / "features_story.json"
@@ -693,3 +768,560 @@ def test_3_a_link_href_saves_an_https_address_and_refuses_javascript(built):
     for bad in ("javascript:alert(1)", "JavaScript:alert(1)", " javascript:alert(1)", "data:text/html,x"):
         with pytest.raises(ValueError):
             htmlit_deck.with_text(story, link, old, bad)
+
+
+# ===============================================================================================================
+# Task 12b: notes and the Do cue, the look, the exports, the revise turn and the latency budget (tests 4 to 8)
+# ===============================================================================================================
+ALL_IDS = ["opening", "agenda", "why", "reasons", "options", "inputs", "choices", "paths", "first-step", "thanks",
+           "appendix", "reading"]
+TITLE = "Plan the team move together"
+#: The figures topic's own ``cue``: the presenter's "Do" line for its settled view.
+CUE = "Pause on the last figure and ask what would change it."
+
+#: What a person saves: a built topic at Medium (reasons), the whole topic with the Do cue (inputs) and the appendix's
+#: points topic (reading). ``reasons/1`` is a build's line; ``inputs/settled`` on a whole topic is its one line.
+SAVED_LINES = {
+    "reasons/settled": "Our own line for the reasons.",
+    "reasons/1": "Our own line for the second build.",
+    "reasons/notes": "Our own reasons note.",
+    "inputs/settled": "Our own line for the figures.",
+    "inputs/notes": "Our own figures note.",
+    "reading/notes": "Our own reading note.",
+}
+_DOC_TOPIC = re.compile(r"history\.replaceState\(null,'',\"#([^\"/]+)/settled\"\)")
+
+
+def _with_saved_lines(story: dict) -> dict:
+    for line_id, text in SAVED_LINES.items():
+        story = htmlit_deck.with_line(story, line_id, text)
+    return story
+
+
+def _doc_topic(page: str) -> str:
+    """The topic a topic document (an export page or a topic preview) opens on."""
+    found = _DOC_TOPIC.findall(page)
+    assert len(found) == 1, "a topic document opens on exactly one topic"
+    return found[0]
+
+
+def _section_tag(deck_html: str, tid: str) -> str:
+    return re.match(r"<section\b[^>]*>", htmlit_deck.topic_sections(deck_html)[tid]).group(0)
+
+
+def _notes_paragraphs(deck_html: str, tid: str) -> List[str]:
+    aside = re.search(r'<aside\b[^>]*class="notes"[^>]*>(.*?)</aside>', htmlit_deck.topic_sections(deck_html)[tid],
+                      re.S)
+    assert aside, f"{tid} has its notes block"
+    return [html.unescape(p) for p in re.findall(r"<p\b[^>]*>(.*?)</p>", aside.group(1), re.S)]
+
+
+def _notes_by_topic(documents: List[Dict[str, str]]) -> Dict[str, str]:
+    ids = [_doc_topic(d["html"]) for d in documents]
+    assert len(set(ids)) == len(ids)
+    return dict(zip(ids, (d["notes"] for d in documents)))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 8 (the guard every test in this module runs under). Defined first, because it wraps the turns tests 7 and 8 run.
+# ---------------------------------------------------------------------------------------------------------------
+_SRC = pathlib.Path(htmlit_deck.__file__).resolve().parents[1]
+_MODEL_PLUMBING = {"agent_runtime.py", "gateway_clients.py"}
+
+
+def _caller() -> str:
+    """``src/<path>:<function>`` of the nearest frame in ``src`` that is not the model plumbing itself."""
+    f = sys._getframe(2)
+    while f is not None:
+        p = pathlib.Path(f.f_code.co_filename).resolve()
+        if _SRC in p.parents and p.name not in _MODEL_PLUMBING:
+            return f"{p.relative_to(_SRC.parent).as_posix()}:{f.f_code.co_name}"
+        f = f.f_back
+    return "<outside src>"
+
+
+class _TrapRuntime:
+    """What a hidden ``get_agent_runtime()`` gets outside a story writer harness: every model call raises. The call
+    is already recorded, so code that swallows the error (``branded`` does) still turns the test red."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"a hidden model call: get_agent_runtime().{name}")
+
+
+class ModelGuard:
+    def __init__(self):
+        self.calls: List[SimpleNamespace] = []
+        self.turns: List[SimpleNamespace] = []
+        self._active: List[SimpleNamespace] = []
+
+    def record(self, kind: str, key: Optional[str]) -> None:
+        self.calls.append(SimpleNamespace(kind=kind, key=key, caller=_caller(),
+                                          turn=self._active[-1] if self._active else None))
+
+    def turn(self, node: str, fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            t = SimpleNamespace(node=node)
+            self.turns.append(t)
+            self._active.append(t)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                self._active.pop()
+        return wrapper
+
+    def calls_in(self, t) -> List[SimpleNamespace]:
+        return [c for c in self.calls if c.turn is t]
+
+    def turn_calls(self, node: str) -> List[int]:
+        """Model calls per turn of *node*, in turn order."""
+        return [len(self.calls_in(t)) for t in self.turns if t.node == node]
+
+    def problems(self) -> List[str]:
+        out = []
+        for c in self.calls:
+            if c.turn is None:
+                out.append(f"a model call outside any turn ({c.kind} {c.key}) from {c.caller}")
+            elif c.turn.node == "story_writer" and not (
+                    c.kind == "runtime" and c.caller.startswith("src/services/graph/story_writer.py:")):
+                out.append(f"a model call in a story writer turn from {c.caller} ({c.kind} {c.key})")
+            elif c.turn.node == "architect" and not (
+                    c.kind == "skill" and c.key == "architect" and c.caller == "src/services/graph/nodes.py:architect_node"):
+                out.append(f"a model call in an architect turn from {c.caller} ({c.kind} {c.key})")
+        for t in self.turns:
+            n = len(self.calls_in(t))
+            if t.node == "story_writer" and n > 2:
+                out.append(f"a story writer turn made {n} model calls: once plus at most one retry is the budget")
+            if t.node == "architect" and n > 1:
+                out.append(f"an architect turn made {n} model calls: its own one call is the budget")
+        return out
+
+
+@pytest.fixture(autouse=True)
+def model_guard(monkeypatch):
+    """Every model entry point records its caller; teardown fails the test on any call the latency budget forbids."""
+    guard = ModelGuard()
+
+    def wrap_method(cls, name, kind):
+        real = getattr(cls, name)
+
+        @functools.wraps(real)
+        def recorded(self, *args, **kwargs):
+            guard.record(kind, args[0] if args else kwargs.get("name") or kwargs.get("agent_key"))
+            return real(self, *args, **kwargs)
+        monkeypatch.setattr(cls, name, recorded)
+
+    wrap_method(agent_runtime.AgentRuntime, "run", "runtime")
+    wrap_method(agent_runtime.AgentRuntime, "run_code_owned_prompt", "runtime")
+    wrap_method(SkillStub, "run", "skill")
+
+    def trap_get_agent_runtime():
+        guard.record("get_agent_runtime", None)
+        return _TrapRuntime()
+    # The story writer harness installs its own runtime over this one; its calls reach AgentRuntime, recorded above.
+    monkeypatch.setattr(agent_runtime, "get_agent_runtime", trap_get_agent_runtime)
+
+    for name in ("gateway_chat_model", "gateway_openai_client"):
+        def trap(*_a, _name=name, **_k):
+            guard.record(_name, None)
+            raise AssertionError(f"a hidden model client: {_name}")
+        monkeypatch.setattr(gateway_clients, name, trap)
+
+    monkeypatch.setattr(sw, "story_writer_node", guard.turn("story_writer", sw.story_writer_node))
+    monkeypatch.setattr(nodes, "architect_node", guard.turn("architect", nodes.architect_node))
+    yield guard
+    problems = guard.problems()
+    assert problems == [], "the latency budget: " + "; ".join(problems)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 4. Notes and the Do cue
+# ---------------------------------------------------------------------------------------------------------------
+def test_4_with_line_saves_notes_settled_and_build_lines_on_general_topics():
+    out = _with_saved_lines(features_story())
+    # A whole topic has one line: its settled and whole scripts are one (with_line writes both).
+    assert htmlit_deck.lines(out) == {**SAVED_LINES, "inputs/whole": SAVED_LINES["inputs/settled"]}
+    assert out["topics"] == features_story()["topics"], "a line never changes the topics"
+    deck = htmlit_deck.render(out, "deck.html")
+    assert json_block(deck, htmlit_deck.LINES_BLOCK_ID) == htmlit_deck.lines(out)
+    assert json_block(htmlit_deck.render(features_story(), "deck.html"), htmlit_deck.LINES_BLOCK_ID) is None
+
+
+@pytest.mark.parametrize("line_id", ["intro/settled", "reasons/9", "why/0", "thanks/1", "reasons/cue", "reasons"])
+def test_4_with_line_refuses_a_line_the_general_deck_lacks(line_id):
+    with pytest.raises(ValueError):
+        htmlit_deck.with_line(features_story(), line_id, "A line")
+
+
+def test_4_the_do_cue_is_the_topic_settled_cue_and_never_read_aloud():
+    story = features_story()
+    deck = htmlit_deck.render(story, "deck.html")
+    cues = {tid: htmlit_deck._attr_of(_section_tag(deck, tid), "data-settled-cue") for tid in ALL_IDS}
+    assert {tid: c for tid, c in cues.items() if c} == {"inputs": CUE}, "only the topic with a cue carries one"
+    said = re.findall(r'\sdata-(?:settled-say|whole-say|say|caption|settled-caption)="([^"]*)"', deck)
+    assert said and all(CUE not in html.unescape(s) for s in said), "the Do cue is never part of a script"
+    # A saved settled line replaces the script, never the cue, in the deck and in the single file.
+    out = htmlit_deck.with_line(story, "inputs/settled", SAVED_LINES["inputs/settled"])
+    for built in (htmlit_deck.render(out, "deck.html"), htmlit_deck.single_file_html(out)):
+        assert htmlit_deck._attr_of(_section_tag(built, "inputs"), "data-settled-cue") == CUE
+    baked = _section_tag(htmlit_deck.single_file_html(out), "inputs")
+    assert htmlit_deck._attr_of(baked, "data-settled-say") == SAVED_LINES["inputs/settled"]
+
+
+def test_4_the_single_file_carries_each_saved_line_in_its_markup():
+    single = htmlit_deck.single_file_html(_with_saved_lines(features_story()))
+    reasons = _section_tag(single, "reasons")
+    assert htmlit_deck._attr_of(reasons, "data-settled-say") == SAVED_LINES["reasons/settled"]
+    build_one = re.findall(r'<[a-z]+\b[^>]*\sdata-b="1"[^>]*\sdata-say="([^"]*)"',
+                           htmlit_deck.topic_sections(single)["reasons"])
+    assert build_one == [SAVED_LINES["reasons/1"]]
+    for tid in ("reasons", "inputs", "reading"):
+        assert _notes_paragraphs(single, tid) == [SAVED_LINES[f"{tid}/notes"]]
+    inputs = _section_tag(single, "inputs")
+    assert htmlit_deck._attr_of(inputs, "data-settled-say") == htmlit_deck._attr_of(inputs, "data-whole-say") \
+        == SAVED_LINES["inputs/settled"]
+
+
+def test_4_export_notes_read_each_saved_script_line_on_its_own_topic(env):
+    plain = _notes_by_topic(htmlit_deck.export_documents(features_story()))
+    notes = _notes_by_topic(htmlit_deck.export_documents(_with_saved_lines(features_story())))
+    assert list(notes) == ALL_IDS
+    assert notes["reasons"].startswith(SAVED_LINES["reasons/settled"] + "\n\n")
+    assert notes["inputs"].startswith(SAVED_LINES["inputs/settled"] + "\n\n")
+    for tid, text in notes.items():
+        for line_id, line in SAVED_LINES.items():
+            if not line_id.startswith(tid + "/"):
+                assert line not in text, f"{line_id} leaked into {tid}'s notes"
+    for tid in set(ALL_IDS) - {"reasons", "inputs", "reading"}:
+        assert notes[tid] == plain[tid], f"{tid} has no saved line, so its notes are as before"
+
+
+def test_4_export_notes_carry_a_saved_notes_line_in_place_of_the_topic_own_notes(env):
+    """A saved ``<tid>/notes`` replaces the topic's notes paragraphs (as the deck's applyLine and ``bake_lines`` do),
+    so the exported speaker notes carry the person's note, not the model's."""
+    notes = _notes_by_topic(htmlit_deck.export_documents(_with_saved_lines(features_story())))
+    for tid in ("reasons", "inputs", "reading"):
+        assert SAVED_LINES[f"{tid}/notes"] in notes[tid], f"{tid}: the saved note reaches the export"
+    assert "Keep each reason short." not in notes["reasons"], "the saved note replaces the model's"
+
+
+def test_4_save_line_on_a_general_deck_serves_the_lines(app_client):
+    app = app_client
+    version = app.store_via_save_story(features_story())
+    for line_id, text in SAVED_LINES.items():
+        version = htmlit_deck.save_line(app.sid, line_id, text, expected_version=version)["version"]
+    loaded = htmlit_deck.load(app.sid)["story"]
+    assert htmlit_deck.lines(loaded) == {**SAVED_LINES, "inputs/whole": SAVED_LINES["inputs/settled"]}
+    r = app.get_file("deck.html")
+    assert r.status_code == 200, r.text
+    assert json_block(r.text, htmlit_deck.LINES_BLOCK_ID) == htmlit_deck.lines(loaded)
+    single = app.get_file(htmlit_deck.SINGLE_FILE_NAME)
+    assert single.status_code == 200
+    assert htmlit_deck._attr_of(_section_tag(single.text, "reasons"), "data-settled-say") \
+        == SAVED_LINES["reasons/settled"]
+    assert htmlit_deck._attr_of(_section_tag(single.text, "inputs"), "data-settled-cue") == CUE
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 5. The look, with R-look's default
+# ---------------------------------------------------------------------------------------------------------------
+#: BRIEF_TOKENS as the light theme's variables (tests/unit/test_htmlit_brand.py's mapping).
+BRIEF_LIGHT = {"--accent": "#0055AA", "--ink": "#222222", "--paper": "#FAFAFA", "--bg": "#F0F0F0"}
+
+
+def _wears(page: str, values: Dict[str, str] = BRIEF_LIGHT) -> bool:
+    light = _light(_brand_css(page))
+    return all(light.get(k) == v for k, v in values.items())
+
+
+@pytest.fixture
+def fresh_brand_cache():
+    _brand_module().clear_brand_cache()
+    yield
+    _brand_module().clear_brand_cache()
+
+
+def test_5_save_look_on_a_general_deck_dresses_the_built_and_served_deck(app_client, fresh_brand_cache):
+    app = app_client
+    ds_id = _make_ds(app.env, tokens=BRIEF_TOKENS)
+    v1 = app.store_via_save_story(features_story())
+    assert htmlit_deck.save_look(app.sid, ds_id, expected_version=v1) == {"design_system_id": ds_id,
+                                                                          "version": v1 + 1}
+    loaded = htmlit_deck.load(app.sid)["story"]
+    assert htmlit_deck.look_id(loaded) == ds_id
+    assert loaded["topics"] == features_story()["topics"]
+    plain = htmlit_deck.render(loaded, "deck.html")
+    assert OPENING not in plain, "the build cache never holds the branded copy"
+    dressed = htmlit_deck.branded(loaded, plain)
+    assert _wears(dressed)
+    assert dressed == _brand_module().apply_brand(plain, _brand_of(app.env, ds_id))
+    r = app.get_file("deck.html")
+    assert r.status_code == 200 and _wears(r.text)
+
+
+def test_5_with_no_look_an_unmarked_install_wears_the_org_default_everywhere(app_client, fresh_brand_cache):
+    app = app_client
+    ds_id = _customer_default(app.env)
+    app.store_via_save_story(features_story())
+    loaded = htmlit_deck.load(app.sid)["story"]
+    before = copy.deepcopy(loaded)
+    assert htmlit_deck.look_id(loaded) is None and "look" not in (loaded.get("deck") or {})
+    want = _brand_of(app.env, ds_id)
+    plain = htmlit_deck.render(loaded, "deck.html")
+
+    assert htmlit_deck.branded(loaded, plain) == _brand_module().apply_brand(plain, want)
+    for tid in ALL_IDS:
+        page = htmlit_deck.topic_preview(loaded, tid)
+        assert _wears(page), f"the {tid} preview wears the default"
+    documents = htmlit_deck.export_documents(loaded)
+    assert [_doc_topic(d["html"]) for d in documents] == ALL_IDS
+    assert all(_wears(d["html"]) for d in documents), "every export page wears the default"
+    for name in ("deck.html", htmlit_deck.SINGLE_FILE_NAME):
+        r = app.get_file(name)
+        assert r.status_code == 200 and _wears(r.text), name
+
+    assert loaded == before
+    stored = htmlit_deck.load(app.sid)["story"]
+    assert stored == before and "look" not in (stored.get("deck") or {}), "the default never writes deck.look"
+
+
+def test_5_a_marked_install_wears_html_it_s_own_look(app_client, fresh_brand_cache):
+    app = app_client
+    _customer_default(app.env)
+    _mark_install(app.env)
+    app.store_via_save_story(features_story())
+    loaded = htmlit_deck.load(app.sid)["story"]
+    plain = htmlit_deck.render(loaded, "deck.html")
+    assert htmlit_deck.branded(loaded, plain) == plain
+    assert OPENING not in htmlit_deck.topic_preview(loaded, "options")
+    assert all(OPENING not in d["html"] for d in htmlit_deck.export_documents(loaded))
+    assert OPENING not in app.get_file("deck.html").text
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 6. PDF, PowerPoint and Save as HTML
+# ---------------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def general_export(env, monkeypatch):
+    """A permitted html-it session whose stored story is the features story with saved lines, the pipeline up, as
+    tests/unit/test_htmlit_export_routes.py's ``htmlit_session`` sets one up. ``env`` backs ``branded``'s session."""
+    story = _with_saved_lines(features_story())
+    monkeypatch.setattr(export_routes, "_check_deck_permission_for_session", lambda *_: None)
+    monkeypatch.setattr(gs_routes, "_check_deck_permission_for_session", lambda *_: None)
+    monkeypatch.setattr(htmlit_deck, "session_kind", lambda *_a, **_k: "htmlit")
+    monkeypatch.setattr(htmlit_deck, "load", lambda *_: {"story": copy.deepcopy(story), "version": 3,
+                                                          "updated_at": "2026-12-15T00:00:00"})
+    monkeypatch.setattr(pptx_from_html_huashu, "is_available", lambda: True)
+    recorder = Recorder()
+    monkeypatch.setattr(pptx_from_html_huashu, "build_pptx_huashu", recorder)
+    return SimpleNamespace(story=story, recorder=recorder)
+
+
+def _assert_the_topic_documents(documents, story):
+    assert [_doc_topic(d["html"]) for d in documents] == ALL_IDS, "one document per topic, in deck order"
+    assert ALL_IDS[-2:] == ["appendix", "reading"] and len(documents) == htmlit_deck.topic_count(story) == 12
+    assert documents == htmlit_deck.export_documents(story)
+    notes = _notes_by_topic(documents)
+    assert notes["reasons"].startswith(SAVED_LINES["reasons/settled"])
+    assert notes["appendix"].startswith("More detail") and notes["reading"].startswith("Further reading")
+
+
+def test_6_the_powerpoint_route_gets_one_document_per_topic_with_the_appendix(general_export):
+    response = export_routes.export_pptx_huashu_htmlit(export_routes.ExportPPTXEditableRequest(session_id="s"))
+    [(args, kwargs)] = general_export.recorder.calls
+    assert args[0] == TITLE and kwargs == {"bypass_validation": True}
+    _assert_the_topic_documents(args[1], general_export.story)
+    assert response.body == PPTX
+    assert response.headers["X-Huashu-Total-Slides"] == "12"
+
+
+def test_6_the_google_slides_route_gets_one_document_per_topic_with_the_appendix(general_export, monkeypatch):
+    auth = MagicMock()
+    auth.is_authorized.return_value = True
+    monkeypatch.setattr(gs_routes, "_get_auth", lambda db: auth)
+    uploads = []
+
+    def upload(auth_, session_id, pptx_bytes, title, *, route):
+        uploads.append((session_id, pptx_bytes, title, route))
+        return "pres-1", "https://docs.google.com/presentation/d/pres-1", False
+    monkeypatch.setattr(gs_routes, "_upload_session_deck", upload)
+
+    result = gs_routes.export_google_slides_from_htmlit(gs_routes.GoogleSlidesFromHtmlitRequest(session_id="s"),
+                                                        db=MagicMock())
+    [(_args, kwargs)] = general_export.recorder.calls
+    assert kwargs["target"] == "gslides" and kwargs["title"] == TITLE
+    _assert_the_topic_documents(kwargs["slides_html"], general_export.story)
+    assert [u[1:3] for u in uploads] == [(PPTX, TITLE)]
+    assert result.total_slides == 12
+
+
+def test_6_the_single_file_holds_the_presenter_once_and_no_presenter_link(app_client):
+    app = app_client
+    story = _with_saved_lines(features_story())
+    app.store_via_save_story(story)
+    built = htmlit_deck.render(story, "deck.html")
+    quoted = f"'{htmlit_deck.PRESENTER_B64_PLACEHOLDER}'"
+    assert built.count(htmlit_deck._NOTES_URL_ATTR) == 1 and built.count("data-notes-url=") == 1
+    assert built.count(quoted) == 1
+    presenter = base64.b64encode(htmlit_deck.render(story, htmlit_deck.PRESENTER_NAME).encode("utf-8")).decode()
+    for single in (htmlit_deck.single_file_html(story), app.get_file(htmlit_deck.SINGLE_FILE_NAME).text):
+        assert single.count(presenter) == 1, "the presenter page is inside, once"
+        assert "data-notes-url=" not in single and quoted not in single
+        assert [t.id for t in htmlit_deck.topics_from_deck(single)] == ALL_IDS
+
+
+@pytest.mark.parametrize("tid", ALL_IDS)
+def test_6_topic_preview_opens_every_general_topic_settled(app_client, tid):
+    app = app_client
+    app.store_via_save_story(features_story())
+    page = htmlit_deck.topic_preview(features_story(), tid)
+    assert _doc_topic(page) == tid
+    assert "document.documentElement.classList.add('htmlit-capture')" in page
+    assert [t.id for t in htmlit_deck.topics_from_deck(page)] == ALL_IDS
+    r = app.client.get(f"/api/sessions/{app.sid}/htmlit/topics/{tid}.html")
+    assert r.status_code == 200, r.text
+    assert _doc_topic(r.text) == tid
+
+
+def test_6_topic_preview_refuses_a_topic_the_general_deck_lacks(app_client):
+    app = app_client
+    app.store_via_save_story(features_story())
+    with pytest.raises(ValueError):
+        htmlit_deck.topic_preview(features_story(), "intro")
+    assert app.client.get(f"/api/sessions/{app.sid}/htmlit/topics/intro.html").status_code == 404
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 7. The revise turn: architect_view through the architect node's html-it branch
+# ---------------------------------------------------------------------------------------------------------------
+def _ruling_15_view(story: dict, ds_id: Optional[int]) -> DeckSpec:
+    """Ruling 15, field by field, written from the fixture rather than from architect_view."""
+    ts = htmlit_deck.topics(story)
+    return DeckSpec(
+        title=TITLE,
+        audience="",
+        purpose="Presenter name, and the date",
+        argument=TITLE,
+        call_to_action="Start with version 1.5 of the plan",
+        narrative_arc=[t.label for t in ts],
+        design_contract=DesignContractRef(design_system_id=ds_id),
+        resolved_data=ResolvedData(synthesis="", gaps=[], figures=[
+            ResolvedFigure(key="People", value="40", source="html-it story"),
+            ResolvedFigure(key="Time", value="2.5 weeks", source="html-it story"),
+            ResolvedFigure(key="Budget", value="Small", source="html-it story"),
+        ]),
+        slides=[SlideSpec(position=i, purpose=t.label, content_brief=t.whole_say or t.settled_say or "", assumes="",
+                          hands_off="", data_references=[]) for i, t in enumerate(ts)],
+    )
+
+
+def test_7_architect_view_of_the_general_story_follows_ruling_15():
+    story = features_story()
+    spec = htmlit_deck.architect_view(story, 7)
+    assert spec.model_dump() == _ruling_15_view(story, 7).model_dump()
+    assert [s.purpose for s in spec.slides][3] == "Three reasons the team gains"
+    assert len(spec.slides) == 12 and spec.slides[-1].purpose == "Further reading"
+    with_audience = dict(story, audience="The move team")
+    assert htmlit_deck.architect_view(with_audience, 7).audience == "The move team"
+
+
+def test_7_an_edit_turn_on_a_general_deck_reaches_the_story_writer_with_no_key_error(architect_harness, graph_env,
+                                                                                       model_guard):
+    story = features_story()
+    write_story_row(graph_env.session_id, story)
+    run = architect_harness(htmlit=True, story=None, message="Change topic 4 to lead with the kitchen",
+                            answer={"intent": "edit", "target_positions": [3],
+                                    "operations": [{"op": "insert", "position": 4}]})
+    ds_id = htmlit_deck.htmlit_design_system_id()
+    assert run.model_calls == 1
+    assert run.updates["architect_intent"] == "edit" and run.updates["error_state"] is None
+    assert run.payload["committed_slide_count"] == 12
+    assert run.payload["slide_numbering"] == [{"slide_number": i + 1, "position": i} for i in range(12)]
+    assert run.payload["current_deck_spec"] == _ruling_15_view(story, ds_id).model_dump()
+    assert run.payload["current_deck_spec"]["slides"][3]["purpose"] == "Three reasons the team gains"
+    assert scoped_vals(run.state_after, "htmlit_changes") == {
+        "target_positions": [3], "operations": [{"op": "insert", "position": 4}], "deck_changes": None}
+    spec = run.updates["deck_spec"]
+    assert isinstance(spec, DeckSpec)
+    assert spec.model_dump() == _ruling_15_view(story, ds_id).model_dump()
+    assert run.session_slides_written == 0 and run.write_deck_level_columns_calls == 0
+    assert model_guard.turn_calls("architect") == [1], "the architect's own one call, and no other"
+    assert model_guard.problems() == []
+
+
+def test_7_a_discuss_turn_on_a_general_deck_sees_the_deck_as_it_is(architect_harness, graph_env):
+    story = features_story()
+    write_story_row(graph_env.session_id, story)
+    run = architect_harness(htmlit=True, story=None, message="What does slide 12 say?")
+    assert run.model_calls == 1
+    assert run.updates["architect_intent"] == "discuss" and run.updates["error_state"] is None
+    assert run.payload["current_deck_spec"]["call_to_action"] == "Start with version 1.5 of the plan"
+    assert run.payload["slide_references"][0]["positions"] == [11]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 8. Latency: the story writer's one call per turn, plus at most one retry, and no other
+# ---------------------------------------------------------------------------------------------------------------
+def _raw_features() -> dict:
+    return json.loads(FEATURES_STORY_PATH.read_text(encoding="utf-8"))
+
+
+#: A general-shaped answer the general check rejects (a kind the kit does not have), so the writer retries.
+BROKEN_GENERAL = {"mode": "general", "title": TITLE, "topics": [{"kind": "nope", "title": "Not a kind"}]}
+
+
+def test_8_a_general_build_turn_makes_one_model_call_in_the_story_writer(writer_env, model_guard):
+    run = writer_env.fresh().run(answers=[{"story": _raw_features()}], intent="build")
+    assert run.model_calls == 1
+    stored = htmlit_deck.load(run.session_id)["story"]
+    assert htmlit_general.is_general(stored) and [t["id"] for t in stored["topics"]] == ALL_IDS
+    assert model_guard.turn_calls("story_writer") == [1]
+    assert model_guard.problems() == []
+
+
+def test_8_a_general_revise_turn_makes_one_model_call_in_the_story_writer(writer_env, model_guard):
+    writer_env.store(features_story())
+    revised = _raw_features()
+    revised["topics"][3]["title"] = "Four reasons the team gains"
+    run = writer_env.run(answers=[{"story": revised}], intent="edit",
+                         htmlit_changes={"target_positions": [3], "operations": [], "deck_changes": None})
+    assert run.model_calls == 1
+    assert run.payloads[0]["current_story"] == features_story()
+    stored = htmlit_deck.load(run.session_id)["story"]
+    assert htmlit_general.is_general(stored) and stored["topics"][3]["title"] == "Four reasons the team gains"
+    assert model_guard.turn_calls("story_writer") == [1]
+    assert model_guard.problems() == []
+
+
+def test_8_a_broken_general_answer_gets_one_retry_and_never_a_second(writer_env, model_guard):
+    # A third answer is queued: a second retry would take it and be counted, not crash.
+    run = writer_env.fresh().run(answers=[{"story": BROKEN_GENERAL}, {"story": BROKEN_GENERAL},
+                                          {"story": _raw_features()}], intent="build",
+                                 raises=htmlit_deck.HtmlitStoryNotBuiltError)
+    assert run.model_calls == 2
+    assert RETRY_LEAD not in run.prompts[0] and RETRY_LEAD in run.prompts[1]
+    assert model_guard.turn_calls("story_writer") == [2]
+    ok = writer_env.fresh().run(answers=[{"story": BROKEN_GENERAL}, {"story": _raw_features()}], intent="build")
+    assert ok.model_calls == 2
+    assert model_guard.turn_calls("story_writer") == [2, 2]
+    assert model_guard.problems() == []
+
+
+def test_8_the_features_of_a_general_deck_make_no_model_call(app_client, model_guard, fresh_brand_cache):
+    """Tests 1 to 6 in one pass, so a hidden call shows here as well as in each test's teardown: builds, edits,
+    lines, look, the default look, every preview, every export page and the single file."""
+    app = app_client
+    _customer_default(app.env)
+    version = app.store_via_save_story(features_story())
+    version = htmlit_deck.save_builds_level(app.sid, "on", expected_version=version)["version"]
+    version = htmlit_deck.save_line(app.sid, "reasons/notes", "A note.", expected_version=version)["version"]
+    loaded = htmlit_deck.load(app.sid)["story"]
+    htmlit_deck.with_builds(loaded)
+    htmlit_deck.architect_view(loaded, 7)
+    for tid in ALL_IDS:
+        htmlit_deck.topic_preview(loaded, tid)
+    htmlit_deck.export_documents(loaded)
+    htmlit_deck.single_file_html(loaded)
+    for name in htmlit_deck.FILES:
+        assert app.get_file(name).status_code == 200
+    assert model_guard.calls == [] and model_guard.turns == []
