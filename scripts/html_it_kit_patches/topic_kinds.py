@@ -111,6 +111,8 @@ section[data-topic-kind] .links{flex:none; display:flex; flex-wrap:wrap; justify
 section[data-topic-kind] .links a{color:var(--accent-ink); text-decoration:none; border-bottom:1px dotted currentColor}
 section[data-topic-kind] .links a:hover{color:var(--accent)}
 section[data-topic-kind] .qs:empty,section[data-topic-kind] .is:empty,section[data-topic-kind] .node .s:empty,section[data-topic-kind] .compare-card h2:empty,section[data-topic-kind] .links:empty,section[data-topic-kind] .compare.two .change-card{display:none}
+section[data-topic-kind] :is(.eyebrow,.node .k,.compare-card .label,.iact .in,.iact .ig){font-family:inherit}
+section[data-topic-kind] .iact .in{color:var(--on-ground)}
 html.htmlit-capture section[data-topic-kind] .detail-open{display:none!important}
 @media print{section[data-topic-kind] .detail-open{display:none!important}}
 """
