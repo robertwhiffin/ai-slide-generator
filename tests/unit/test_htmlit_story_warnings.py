@@ -30,6 +30,7 @@ from typing import List
 import pytest
 
 from src.services import htmlit_deck
+from src.services import htmlit_general
 from src.services.graph import story_writer as sw
 from src.services.graph.state import scoped
 from tests.unit.test_htmlit_story_writer import (  # noqa: F401 (fixtures, stories and reply helpers)
@@ -435,16 +436,39 @@ def test_an_unlisted_docs_name_never_enters_a_warning_retry_s_feedback(writer_en
                           + _warnings_block(DMA_PLAIN))
 
 
+# T12c (ruling M4): a fresh build is on the general route, so a malformed first answer is checked as general and
+# must be followed by a general answer. The good answers are htmlit_general.GENERAL_EXAMPLE, clean, and the same
+# story with one hard finding (the unexpanded DMA on a compare point, the same DMA_LINE as on the POV deck).
+GENERAL = htmlit_general.GENERAL_EXAMPLE
+
+
+def _general_dma() -> dict:
+    out = copy.deepcopy(GENERAL)
+    out["topics"][3]["left"]["points"][0] = "Each DMA has a familiar way of working."
+    return out
+
+
+GENERAL_DMA = _general_dma()
+
+
+def _stored(story: dict) -> dict:
+    """*story* as a fresh build's turn stores it: a general story normalized, with its docs and its builds."""
+    if htmlit_general.is_general(story):
+        return htmlit_deck.with_builds(htmlit_deck.with_product_docs(htmlit_general.normalize_general(story)))[0]
+    return _medium(_docs(story))
+
+
 def test_a_story_with_errors_retries_on_its_errors_alone(writer_env):
     """Findings are computed only on a story that built: a first answer with errors feeds back its errors only."""
     bad = _bad_link(DMA)
-    errors = htmlit_deck.check_story(_docs(bad), links=True).errors
+    errors = htmlit_deck.check_story(dict(_docs(bad), mode="general"), links=True).errors
     assert errors and all("DMA" not in e for e in errors)
-    run = writer_env.run(answers=[{"story": bad}, {"story": POV}, {"story": POV}], intent="build")
+    run = writer_env.run(answers=[{"story": bad}, {"story": GENERAL}, {"story": GENERAL}], intent="build")
     assert run.model_calls == 2
     assert run.built[1].errors == errors
-    assert htmlit_deck.load(run.session_id)["story"] == _medium(_docs(POV))
-    assert run.replies[0].text == _wrote(POV)
+    assert DMA_LINE not in run.built[1].errors
+    assert htmlit_deck.load(run.session_id)["story"] == _stored(GENERAL)
+    assert run.replies[0].text == _wrote(GENERAL)
 
 
 def _gaps(story: dict) -> list:
@@ -457,7 +481,9 @@ _NO_WS_DMA = _dma(NO_WS)
 @pytest.mark.parametrize(
     "answers, feedback, saved, reply_tail",
     [
-        pytest.param([BROKEN, DMA], "errors", DMA, _warnings_block(DMA_PLAIN), id="errors-then-warnings"),
+        # T12c (ruling M4): after a malformed first answer the retry must be general.
+        pytest.param([BROKEN, GENERAL_DMA], "errors", GENERAL_DMA, _warnings_block(DMA_PLAIN),
+                     id="errors-then-warnings"),
         pytest.param([_NO_WS_DMA, _NO_WS_DMA], "gaps+warnings", _NO_WS_DMA, "gaps+warnings", id="gaps-plus-warnings"),
         pytest.param([DMA, BROKEN], [DMA_LINE], DMA, _warnings_block(DMA_PLAIN), id="warnings-then-errors"),
         pytest.param([DMA, DMA], [DMA_LINE], DMA, _warnings_block(DMA_PLAIN), id="warnings-twice"),
@@ -471,12 +497,12 @@ def test_the_retry_is_never_more_than_one(writer_env, answers, feedback, saved, 
                          intent="build")
     assert run.model_calls == 2
     if feedback == "errors":
-        feedback = htmlit_deck.check_story(BROKEN, links=True).errors
+        feedback = htmlit_deck.check_story(dict(BROKEN, mode="general"), links=True).errors
     elif feedback == "gaps+warnings":
         feedback = _gaps(_NO_WS_DMA) + [DMA_LINE]
     assert run.built[1].errors == feedback
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == _medium(_docs(saved))
+    assert stored["version"] == 1 and stored["story"] == _stored(saved)
     gaps_block = "\n\n" + GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in _gaps(saved))
     if reply_tail == "gaps+warnings":
         reply_tail = gaps_block + _warnings_block(DMA_PLAIN)
