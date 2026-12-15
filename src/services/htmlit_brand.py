@@ -307,7 +307,8 @@ def _style_block(brand: Brand) -> str:
 
 
 def apply_brand(deck_html: str, brand: Optional[Brand]) -> str:
-    """*deck_html* with the brand's style block before the first ``</head>`` and its logo for html-it's lockup.
+    """*deck_html* with the brand's style block before the first ``</head>`` and its logo for html-it's lockup
+    (a preset deck) or for the general deck's hidden logo slot (title and end topics; no logo leaves it hidden).
 
     None returns the input unchanged, and so does a document with no ``</head>``."""
     if brand is None:
@@ -319,4 +320,8 @@ def apply_brand(deck_html: str, brand: Optional[Brand]) -> str:
     if brand.logo_data_url:
         img = f'<img class="lockup" alt="{_html.escape(brand.name, quote=True)}" src="{brand.logo_data_url}">'
         out = out.replace(_LOCKUP, img)
+        from src.services import htmlit_deck
+
+        # A general deck's title and end topics carry the kit's hidden slot; the logo takes its place.
+        out = out.replace(htmlit_deck.kit()["deck"].GENERAL_LOGO_SLOT, img)
     return out

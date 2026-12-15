@@ -397,26 +397,55 @@ def _topic_document(deck_html: str, tid: str) -> str:
     return deck_html[:at] + "<head>" + head + deck_html[at + len("<head>"):]
 
 
+def _default_look_id(db) -> Optional[int]:
+    """The org's default design system id (``is_default`` and ``is_active``, lowest id), or None.
+
+    The same filter as ``settings_db.get_default_design_system_id``, on the caller's session."""
+    from src.database.models import DesignSystem
+
+    row = (
+        db.query(DesignSystem.id)
+        .filter(DesignSystem.is_default == True, DesignSystem.is_active == True)  # noqa: E712
+        .order_by(DesignSystem.id)
+        .first()
+    )
+    return row.id if row else None
+
+
 def branded(story: dict, html: str, *, db=None, fonts: bool = True) -> str:
     """*html* with the look the story names (``deck.look``), or unchanged.
 
-    A story with no look touches no database. A design system that is gone, inactive or the html-it row, or a
-    database error, leaves html-it's own look: a deck keeps serving rather than failing. The build cache never holds
-    the branded copy. With ``fonts=False`` the look's ``@font-face`` rules are left out (its colours, font family
-    and logo stay): a topic thumbnail needs no web font."""
+    A preset story with no look touches no database. A general story with no look, on an install not marked
+    ``databricks_install``, wears the org's default design system (an active one other than the html-it row); that
+    fallback is read in the session this function already uses and never writes ``deck.look``. A design system that
+    is gone, inactive or the html-it row, or a database error, leaves html-it's own look: a deck keeps serving rather
+    than failing. The build cache never holds the branded copy. With ``fonts=False`` the look's ``@font-face`` rules
+    are left out (its colours, font family and logo stay): a topic thumbnail needs no web font."""
     ds_id = look_id(story)
-    if ds_id is None:
+    if ds_id is None and not GEN.is_general(story):
         return html
     from src.services import htmlit_brand
 
+    def _brand(s):
+        did = ds_id
+        if did is None:
+            from src.services import workspace_settings
+
+            if workspace_settings.databricks_install_db(s):
+                return None
+            did = _default_look_id(s)
+            if did is None:
+                return None
+        return htmlit_brand.brand_from_design_system(s, did)
+
     try:
         if db is not None:
-            brand = htmlit_brand.brand_from_design_system(db, ds_id)
+            brand = _brand(db)
         else:
             from src.core.database import get_db_session
 
             with get_db_session() as s:
-                brand = htmlit_brand.brand_from_design_system(s, ds_id)
+                brand = _brand(s)
         if brand is not None and not fonts:
             brand = dataclasses.replace(brand, font_faces=())
         return htmlit_brand.apply_brand(html, brand)
