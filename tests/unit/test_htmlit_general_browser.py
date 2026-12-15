@@ -48,6 +48,25 @@ Part 2 (plan Task 13b, tests 7 to 11; the module's own test 7 above is T13a's re
     nor in ``export_documents``' notes and documents, on a non-Databricks install, with no look and with a look.
 11. The logo. A look's logo shows (loaded, drawn) on the title and end topics only.
 
+Part 3 (plan Task 13c, tests 12 to 15):
+
+12. A look's colours and font. With a look (a realistic ``Brand`` through ``branded`` and ``apply_brand``), in the
+    light theme, on every general kind: the headline accent (under ``html.no-shimmer``) is the look's accent, the
+    title topic's shapes are the accent, the title, section and end grounds are the look's ink with its surface as
+    their headline colour, a content headline is the ink, the agenda number is the surface, and the headline, an
+    eyebrow, a figure label, a compare label, the agenda number and its arrow are all set in the look's font. With
+    no look the same checks give the house values.
+13. The default look. On a non-Databricks install a general story with no look wears the org's default design
+    system, and test 12's look checks hold on the deck ``branded`` serves.
+14. Empty parts take no space: a compare with no change hides its change card and splits into two equal columns, a
+    title with no subtitle hides its byline, and an empty eyebrow, item sub, agenda sub, figure note, compare title,
+    links row and end subtitle each have a 0 by 0 box.
+15. Export chrome: under print media and in the PowerPoint capture, a compare side's Details button has a 0 by 0 box.
+
+RED at 55286142 (product gaps, see task-13c-tests-report.md): tests 12 (with a look) and 13, only on the font of the
+eyebrow, the figure label, the compare label, the agenda number and its arrow (the shell's ``font:`` shorthands name
+DM Sans), and on the agenda number's colour (the shell's ``#fff``).
+
 RED at 7364ce13 (product gaps, see task-13b-tests-report.md): test 8 for the agenda, the points topic and the compare
 topic, live and in the capture. RED at 7a1e6ea6 (T13b review): the sub-maximum fit for four detail points (4 px), two
 compare points a side (40 px live) and a compare of three points against two (20 px live).
@@ -77,6 +96,14 @@ SABOTAGE (see task-13a-tests-report.md for the runs):
   - the logo slot on every content topic too                       -> test 11 RED.
   - the compacted stage's padding rule dropped                     -> test 8 RED (max-points).
   - the compare compaction scoped back to one card                 -> test 8 (fewer) RED (the sides' sizes differ).
+  (part 3, see task-13c-tests-report.md)
+  - ``#FF3621`` back on the title topic's ``.brand-shapes i``        -> test 12 (a look) and 13 RED (the shapes).
+  - the ground's headline colour rule dropped    -> test 12 (a look) and 13 RED (white, not the surface).
+  - the light ``--on-ground`` rule dropped         -> test 12 (both) and 13 RED (the ground headlines).
+  - an added rule recolours ``h1 .g``, a section ground or a content ``h1``, or sets ``h1`` in DM Sans -> test 12 RED.
+  - ``.compare.two .change-card{display:none}`` or ``.compare.two``'s columns dropped -> test 14 RED.
+  - each ``:empty`` rule, or the byline's ``:has(> b:empty)`` rule, dropped          -> test 14 RED for that part.
+  - the ``html.htmlit-capture`` or the print ``.detail-open`` rule dropped          -> test 15 RED for that mode.
 """
 from __future__ import annotations
 
@@ -1101,3 +1128,212 @@ def test_11_a_look_s_logo_shows_on_the_title_and_end_topics_only(non_databricks_
     logo = {"complete": True, "natural": True, "w": True, "h": True, "shown": True, "alt": LOOK_NAME}
     assert seen == {tid: ([logo] if tid in ends else []) for tid in IDS}, seen
     assert deck.evaluate("document.querySelectorAll('img.lockup').length") == len(ends), "no logo outside a section"
+
+
+# === part 3 (plan Task 13c): a look's colours and fonts on every part, the default look, empty parts, export chrome ==
+
+# The house tokens (the shell's light :root, SHELL:39-46) and a look whose accent, ink, background, surface and font
+# all differ from them and from each other.
+HOUSE = {"accent": "#FF3621", "ink": "#1B3139", "bg": "#F9F7F4", "surface": "#FFFFFF", "family": "DM Sans"}
+LOOK = {"accent": "#7A3EF0", "ink": "#2A1B47", "bg": "#F2EEE6", "surface": "#FFF8E1", "family": "Acme Grotesk"}
+GROUND_KINDS = ("title", "section", "end")
+
+
+def _look_brand():
+    """A ``Brand`` as ``brand_from_design_system`` builds one: only kit variables ``_ROWS`` maps (the accent with its
+    companions, the ink with its companions, the background and the surface), and a font family ``_FAMILY`` accepts
+    that is not installed, so the computed ``font-family`` is the declared list and no font file is fetched."""
+    from src.services.htmlit_brand import _FAMILY, Brand
+
+    assert _FAMILY.fullmatch(LOOK["family"])
+    a, ink = LOOK["accent"], LOOK["ink"]
+    light = {"--accent": a, "--red": a, "--chart-1": a, "--logo-mark": a,
+             "--ink": ink, "--navy": ink, "--logo-word": ink, "--bg": LOOK["bg"], "--paper": LOOK["surface"]}
+    return Brand(design_system_id=DEFAULT_LOOK_ID, name=LOOK_NAME, light=light, accent_dark=None,
+                 font_family=LOOK["family"], font_faces=(), logo_data_url=None)
+
+
+def _rgb(hex_colour: str) -> str:
+    """A ``#RRGGBB`` colour as the browser computes it (S5: both sides compared as computed values)."""
+    h = hex_colour.lstrip("#")
+    return "rgb({}, {}, {})".format(*(int(h[n:n + 2], 16) for n in (0, 2, 4)))
+
+
+def _look_want(t: dict, v: dict) -> dict:
+    """What topic *t* must compute under the values *v* (``LOOK`` or ``HOUSE``)."""
+    kind = t["kind"]
+    want = {"h1 font": v["family"]}
+    if kind in GROUND_KINDS:   # the Navy ground is the look's ink, its headline the look's surface
+        want.update({"ground": _rgb(v["ink"]), "h1": _rgb(v["surface"])})
+    else:
+        want["h1"] = _rgb(v["ink"])
+    if kind not in ("section", "end"):   # every title and content headline carries the accent span
+        want["h1 .g"] = _rgb(v["accent"])
+    if kind == "title":
+        want["shapes"] = [_rgb(v["accent"])] * 3
+    if kind == "section" or (t.get("eyebrow") or "").strip():   # a section's eyebrow is its own or "Part N"
+        want["eyebrow font"] = v["family"]
+    if kind == "figures":
+        want["figure label font"] = v["family"]
+    if kind == "compare":
+        want["compare label font"] = v["family"]
+    if kind == "points" and any(isinstance(p, dict) and p.get("goto") for p in t["points"]):
+        want.update({"agenda number font": v["family"], "agenda number": _rgb(v["surface"]),
+                     "agenda arrow font": v["family"]})
+    return want
+
+
+# Every value test 12 reads from one settled section: computed colours, and the first family of computed fonts.
+_LOOK_JS = (
+    "(s) => { var sec = document.querySelector(s), out = {};"
+    " function cs(el) { return getComputedStyle(el); }"
+    " function fam(el) { return cs(el).fontFamily.split(',')[0].trim().replace(/^[\"']|[\"']$/g, ''); }"
+    " function one(sel) { return Array.prototype.find.call(sec.querySelectorAll(sel), function (el) {"
+    " return el.textContent.trim() !== ''; }) || null; }"
+    " var h1 = sec.querySelector('h1'), g = sec.querySelector('h1 .g'), n;"
+    " out.ground = cs(sec).backgroundColor; out.h1 = cs(h1).color; out['h1 font'] = fam(h1);"
+    " if (g) out['h1 .g'] = cs(g).color;"
+    " out.shapes = Array.prototype.map.call(sec.querySelectorAll('.brand-shapes i'), function (i) {"
+    " return cs(i).backgroundColor; });"
+    " if ((n = one('.hd .eyebrow'))) out['eyebrow font'] = fam(n);"
+    " if ((n = one('.node .k'))) out['figure label font'] = fam(n);"
+    " if ((n = one('.compare-card .label'))) out['compare label font'] = fam(n);"
+    " if ((n = one('.iact .in'))) { out['agenda number font'] = fam(n); out['agenda number'] = cs(n).color; }"
+    " if ((n = sec.querySelector('.iact .ig'))) out['agenda arrow font'] = fam(n);"
+    " return out; }")
+
+
+def _look_misses(server, context, story: dict, session: str, v: dict) -> list:
+    """Every check of test 12 that topic by topic does not hold on *story* as Tellr serves it, in the light theme
+    and under ``html.no-shimmer``; empty when all hold."""
+    page, deck = _host(server, context, f"?session={_put(session, story)}")
+    assert deck.evaluate("!!document.getElementById('tellr-brand')") is (v is LOOK), "the look is worn, or not"
+    deck.evaluate("() => { var h = document.documentElement; h.setAttribute('data-theme', 'warm');"
+                  " h.classList.add('no-shimmer'); }")
+    assert deck.evaluate("document.documentElement.getAttribute('data-theme')") != "dark"
+    misses, kinds = [], set()
+    for t in story["topics"]:
+        tid = t["id"]
+        _goto(page, deck, tid)
+        _settle(deck)
+        assert _active(deck) == tid
+        got, want = deck.evaluate(_LOOK_JS, _sec(tid)), _look_want(t, v)
+        kinds.add(t["kind"])
+        misses += [f"{tid} ({t['kind']}) {k}: {got.get(k)!r}, want {w!r}" for k, w in want.items() if got.get(k) != w]
+    assert kinds == {"title", "section", "points", "compare", "figures", "close", "end"}, f"fixture drift: {kinds}"
+    return misses
+
+
+@pytest.mark.parametrize("look", ["a look", "no look"])
+def test_12_a_look_s_colours_and_font_reach_every_part_of_every_kind(look, non_databricks_install, server, context):
+    """(B2, I1) With a look, in the light theme, on every general kind: ``h1 .g`` under ``html.no-shimmer`` is the
+    look's accent; the title topic's ``.brand-shapes i`` are the accent; the title, section and end grounds are the
+    look's ink and their ``h1`` its surface; a content ``h1`` is the ink; the computed ``font-family`` of ``h1``, an
+    eyebrow, a figure label (``.node .k``), a compare label, an agenda number (``.iact .in``) and its arrow
+    (``.iact .ig``) starts with the look's family; and the agenda number's colour is the surface. With no look the
+    same checks give the house values."""
+    story = copy.deepcopy(STORY)
+    v = HOUSE
+    if look == "a look":
+        story, v = htmlit_deck.with_look(story, DEFAULT_LOOK_ID), LOOK
+        non_databricks_install.brand = _look_brand()
+    misses = _look_misses(server, context, story, f"t13c-look-{look.replace(' ', '-')}", v)
+    assert misses == [], "the look does not reach every part:\n  " + "\n  ".join(misses)
+
+
+def test_13_a_general_story_with_no_look_wears_the_org_default_look(non_databricks_install, server, context):
+    """(R-look) On an install not marked ``databricks_install``, with the org's default design system set
+    (``_default_look_id`` and ``brand_from_design_system`` patched, the session a dummy), ``branded`` dresses a
+    general story that names no look in that look, and test 12's look checks hold on the deck it serves."""
+    non_databricks_install.brand = _look_brand()
+    story = copy.deepcopy(STORY)
+    assert htmlit_deck.look_id(story) is None, "the story names no look"
+    deck_html = htmlit_deck.render(story, "deck.html")
+    worn = htmlit_deck.branded(story, deck_html)
+    block = re.search(r'<style id="tellr-brand">.*?</style>', worn, re.S)
+    assert block and LOOK["accent"] in block.group(0) and LOOK["family"] in block.group(0), "branded wears the look"
+    assert htmlit_deck.look_id(story) is None, "the fallback never writes deck.look"
+    misses = _look_misses(server, context, story, "t13c-default-look", LOOK)
+    assert misses == [], "the default look does not reach every part:\n  " + "\n  ".join(misses)
+
+
+# --- test 14: empty parts take no space -------------------------------------------------------------------------------
+
+EMPTY_STORY = copy.deepcopy(STORY)
+topic_by_id(EMPTY_STORY, "opening").pop("subtitle", None)
+
+# part: (topic, the elements to measure inside its section, how each is empty). "empty" elements have no child node
+# at all, as the kit emits an unset part; "typed empty" is emptied in the page first, as a person deleting every word
+# would (the end topic's subtitle falls back to the neutral copy, so a story cannot leave it empty).
+EMPTY_PARTS = {
+    "change card": ("paths", ".compare.two > .change-card", "hidden"),
+    "byline": ("opening", ".byline", "empty b"),
+    "eyebrow": ("inputs", ".hd > .eyebrow", "empty"),
+    "item sub (.qs)": ("reasons", ".qs", "empty"),
+    "agenda sub (.is)": ("agenda", ".is", "empty"),
+    "figure note (.node .s)": ("inputs", ".node .s", "empty"),
+    "compare title (h2)": ("options", ".compare-card h2", "empty"),
+    "links": ("reasons", ".links", "empty"),
+    "end subtitle (.sub)": ("thanks", ".hd > .sub", "typed empty"),
+}
+
+_EMPTY_JS = (
+    "([s, sel, how]) => { var sec = document.querySelector(s), r = sec.getBoundingClientRect();"
+    " function box(el) { var b = el.getBoundingClientRect(); return [b.width, b.height]; }"
+    " var els = Array.prototype.slice.call(sec.querySelectorAll(sel)), before = null;"
+    " if (how === 'typed empty') { before = els.map(box); els.forEach(function (el) { el.textContent = ''; }); }"
+    " if (how === 'empty') els = els.filter(function (el) { return el.childNodes.length === 0; });"
+    " if (how === 'empty b') els = els.filter(function (el) { var b = el.querySelector(':scope > b');"
+    " return !!b && b.childNodes.length === 0; });"
+    " if (how === 'hidden') els = els.filter(function (el) { return el.hasAttribute('hidden'); });"
+    " return {section: [r.width, r.height], before: before, boxes: els.map(box)}; }")
+
+
+@pytest.mark.parametrize("part", list(EMPTY_PARTS))
+def test_14_an_empty_part_takes_no_space(part, server, context):
+    """(R-empty) Each empty optional part is emitted and has a 0 by 0 box on its settled topic: the change card of a
+    compare with no ``change`` (whose two sides then share two equal columns), the byline of a title with no
+    subtitle, an empty eyebrow, item sub, agenda sub, figure note, compare title, links row and end subtitle."""
+    tid, sel, how = EMPTY_PARTS[part]
+    session = _put("t13c-empty-" + re.sub("[^a-z]+", "-", part), copy.deepcopy(EMPTY_STORY))
+    page, deck = _host(server, context, f"?session={session}")
+    _goto(page, deck, tid)
+    _settle(deck)
+    got = deck.evaluate(_EMPTY_JS, [_sec(tid), sel, how])
+    assert got["section"][0] > 0 and got["section"][1] > 0, f"{tid} is drawn: {got}"
+    assert got["boxes"], f"fixture drift: {tid} emits no empty {part} ({sel})"
+    if how == "typed empty":
+        assert all(w > 0 and h > 0 for w, h in got["before"]), f"the {part} shows while it has words: {got}"
+    assert all(b == [0, 0] for b in got["boxes"]), f"an empty {part} on {tid} takes space: {got['boxes']}"
+    if part == "change card":
+        cols = deck.evaluate("(s) => { var c = document.querySelector(s + ' .compare.two');"
+                             " return {tracks: getComputedStyle(c).gridTemplateColumns.split(' '),"
+                             " cards: Array.prototype.map.call(c.querySelectorAll(':scope > .compare-card'),"
+                             " function (a) { return a.getBoundingClientRect().width; })}; }", _sec(tid))
+        assert len(cols["tracks"]) == 2 and cols["tracks"][0] == cols["tracks"][1], f"two equal columns: {cols}"
+        assert len(cols["cards"]) == 2 and abs(cols["cards"][0] - cols["cards"][1]) < 0.5, f"equal sides: {cols}"
+
+
+# --- test 15: export chrome -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["print", "capture"])
+def test_15_a_compare_side_s_details_button_takes_no_space_in_print_or_the_capture(mode, server, context):
+    """A compare side's ``button.detail-open`` shows on screen and has a 0 by 0 box under print media and in the
+    PowerPoint capture (``exportSlides``'s ``htmlit-capture`` class and canvas media)."""
+    tid = "options"
+    page, deck = _host(server, context, f"?session={_put(f't13c-chrome-{mode}', copy.deepcopy(STORY))}")
+    _goto(page, deck, tid)
+    _settle(deck)
+    sel = _sec(tid) + " .compare-card button.detail-open"
+    boxes = ("(s) => Array.prototype.map.call(document.querySelectorAll(s), function (b) {"
+             " var r = b.getBoundingClientRect(); return [r.width, r.height]; })")
+    shown = deck.evaluate(boxes, sel)
+    assert shown and all(w > 0 and h > 0 for w, h in shown), f"the Details button shows on screen: {shown}"
+    if mode == "print":
+        page.emulate_media(media="print")
+    else:
+        deck.evaluate("() => { document.documentElement.classList.add('htmlit-capture');"
+                      " window.HTMLIT_EXPORT.canvasMedia(true); }")
+    _settle(deck)
+    assert deck.evaluate(boxes, sel) == [[0, 0]] * len(shown), f"the Details button takes space under {mode}"
