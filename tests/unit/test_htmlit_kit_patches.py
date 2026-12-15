@@ -84,6 +84,9 @@ platform_docs = _patch_module("platform_docs")
 # Builds Medium, On and Off (Task 17a, Morgan 2026-12-14): html-it's build() is wrapped so a topic the story's
 # deck.builds does not pick lands whole, a picked topic merges to two builds, and <body> says the level.
 builds_level = _patch_module("builds_level")
+# General-purpose decks (plan Task 6a): the builder's docstring says a demo or POV story builds ten topics and a
+# general story builds one topic per entry.
+general_docstring = _patch_module("general_docstring")
 
 PATCHES = [
     pytest.param(host_toolbar, DECK, id="host_toolbar"),
@@ -101,11 +104,12 @@ PATCHES = [
     pytest.param(reading_doc_print, READING_DOC, id="reading_doc_print"),
     pytest.param(platform_docs, BUILDER, id="platform_docs"),
     pytest.param(builds_level, BUILDER, id="builds_level"),
+    pytest.param(general_docstring, BUILDER, id="general_docstring"),
 ]
 # The order sync_html_it_kit.sh runs them in: present_via_host anchors inside host_toolbar's block.
 ORDER = (host_toolbar, present_via_host, presenter_link, presenter_line_edit, single_file_presenter,
          single_file_present_open, host_nav, builds_toggle, presenter_builds, text_edit, box_layout, edit_state,
-         reading_doc_print, platform_docs, builds_level)
+         reading_doc_print, platform_docs, builds_level, general_docstring)
 
 
 def _upstream(rel: str) -> str:
@@ -1239,8 +1243,8 @@ def test_the_sync_runs_exactly_the_patches_in_order_with_builds_level_then_the_s
     listed = m.group(1).split()
     # scrub_internal.py (tests/unit/test_htmlit_kit_no_internal.py) runs after every passage patch here.
     assert listed == [mod.__name__.rsplit(".", 1)[-1] + ".py" for mod in ORDER] + ["scrub_internal.py"]
-    assert listed[-4:] == ["reading_doc_print.py", "platform_docs.py", "builds_level.py", "scrub_internal.py"]
-    assert len(listed) == 16
+    assert listed[-4:] == ["platform_docs.py", "builds_level.py", "general_docstring.py", "scrub_internal.py"]
+    assert len(listed) == 17
 
 
 def test_present_via_host_asks_the_host_only_after_its_handshake_and_only_for_a_real_click():
