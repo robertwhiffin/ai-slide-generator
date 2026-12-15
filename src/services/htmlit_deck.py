@@ -369,6 +369,10 @@ def _topic_says(body: str, tid: str, attrs: str, saved: Dict[str, str]) -> str:
 
 def _topic_notes(body: str, tid: str, attrs: str, saved: Dict[str, str]) -> str:
     """A topic's speaker notes as plain text: its script, then its notes block, as the kit's export writes them."""
+    # A saved "<tid>/notes" line replaces the topic's notes paragraphs, as the deck and bake_lines show it.
+    note = saved.get(f"{tid}/notes")
+    if isinstance(note, str) and note.strip():
+        body = _bake_notes(body, note)
     aside = _NOTES_ASIDE.search(body)
     extra = " ".join(_html.unescape(_ANY_TAG.sub(" ", aside.group(1))).split()) if aside else ""
     return "\n\n".join(part for part in (_topic_says(body, tid, attrs, saved), extra) if part)
