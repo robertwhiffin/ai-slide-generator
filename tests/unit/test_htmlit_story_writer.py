@@ -684,15 +684,23 @@ def test_revise_says_revised(writer_env):
 
 
 def test_a_schema_error_gets_one_retry_with_the_errors(writer_env):
+    # T12c (ruling M4): a fresh build is on the general route, so a malformed first answer is checked as general
+    # and must be followed by a general answer. The good answer is htmlit_general.GENERAL_EXAMPLE.
     broken = {"title": "x"}
-    run = writer_env.run(answers=[{"story": broken}, {"story": POV}], intent="build")
+    good = copy.deepcopy(htmlit_general.GENERAL_EXAMPLE)
+    run = writer_env.run(answers=[{"story": broken}, {"story": good}], intent="build")
     assert run.model_calls == 2
     assert RETRY_LEAD not in run.prompts[0]
     assert RETRY_LEAD in run.prompts[1]
-    for err in htmlit_deck.check_story(broken).errors:
+    errors = htmlit_deck.check_story(dict(broken, mode="general")).errors
+    assert errors
+    for err in errors:
         assert err in run.prompts[1]
-    assert htmlit_deck.load(run.session_id)["story"] == _medium(htmlit_deck.with_product_docs(POV))
-    assert run.replies[0].text == _wrote(POV)
+    # The retry's story is saved exactly as a clean write of it is.
+    clean = writer_env.fresh().run(answers=[{"story": copy.deepcopy(good)}], intent="build")
+    assert clean.model_calls == 1
+    assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.load(clean.session_id)["story"]
+    assert run.replies[0].text == clean.replies[0].text == _wrote(good)
 
 
 def test_gaps_get_one_retry_then_save_and_list(writer_env):
