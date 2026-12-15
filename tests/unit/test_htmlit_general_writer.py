@@ -645,3 +645,35 @@ def test_t12c_4_a_revise_of_a_preset_story_keeps_preset_errors_in_its_retry(writ
     stored = htmlit_deck.load(run.session_id)
     assert stored["version"] == 2 and not G.is_general(stored["story"])
     assert stored["story"]["story"] == POV["story"]
+
+
+def _stray_story_key() -> dict:
+    """A valid general topics list beside a stray preset ``story`` key, and no ``mode``: not general (T10b addendum).
+    Its preset check fails, and its general re-check passes, so the re-check alone would save it unnormalized."""
+    out = _four_raw()
+    out["story"] = copy.deepcopy(POV["story"])
+    assert not G.is_general(out)
+    assert htmlit_deck.check_story(htmlit_deck.with_product_docs(out), links=True).errors
+    assert htmlit_deck.check_story(dict(out, mode="general"), links=True).errors == []
+    return out
+
+
+@pytest.mark.parametrize("retry", ["general", "preset"])
+def test_t12c_review_a_stray_story_key_first_answer_gets_a_general_retry_never_a_save_as_is(writer_env, routes, retry):
+    """T12c review: a first answer that passes only the general re-check is still not general, so it is retried."""
+    good = _four_raw() if retry == "general" else POV
+    answers = [{"story": _stray_story_key()}, {"story": good}, {"story": good}]
+    if retry == "preset":
+        run = writer_env.run(answers=answers, intent="build", raises=htmlit_deck.HtmlitStoryNotBuiltError)
+        assert run.model_calls == 2 and routes == ["general", "general"]
+        assert _not_general() in run.error.errors
+        assert htmlit_deck.load(run.session_id) is None
+        return
+    run = writer_env.run(answers=answers, intent="build")
+    assert run.model_calls == 2
+    _assert_route(run, routes, ["general", "general"])
+    assert run.built[1].errors == [_not_general()]
+    saved = _saved(run)
+    assert G.is_general(saved) and "story" not in saved
+    _assert_normalized(saved)
+    assert [t["id"] for t in saved["topics"]] == FOUR_IDS
