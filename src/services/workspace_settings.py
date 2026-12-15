@@ -47,6 +47,12 @@ def record_databricks_install(conn, schema: str | None = None) -> None:
         key=DATABRICKS_INSTALL_KEY, value=True, updated_by="deploy"))
 
 
+def databricks_install_db(db: Session) -> bool:
+    """Is the Databricks-install marker set? The ORM reader, for code that already holds a session."""
+    row = db.get(WorkspaceSetting, DATABRICKS_INSTALL_KEY)
+    return row is not None and row.value is True
+
+
 def genie_one_default(db: Session) -> bool:
     row = db.get(WorkspaceSetting, GENIE_ONE_DEFAULT_KEY)
     return row is not None and row.value is True

@@ -1324,6 +1324,19 @@ def story_for_editing(story: dict) -> dict:
     return out
 
 
+def databricks_install() -> bool:
+    """Is this a marked Databricks install? Opens its own session; any error is logged and reads as False."""
+    try:
+        from src.core.database import get_db_session
+        from src.services import workspace_settings
+
+        with get_db_session() as session:
+            return workspace_settings.databricks_install_db(session)
+    except Exception:
+        logger.warning("databricks install marker read failed", exc_info=True)
+        return False
+
+
 def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[int]) -> dict:
     """Save an edited story on the deck owner, outside any turn, with no model call and no save point.
 
@@ -1352,7 +1365,11 @@ def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[
             story = GEN.normalize_general(story)
         # Every listed product's docs link is set from its name, and a person's own link on an unlisted name is kept,
         # before the checks, as on a turn (Task 13).
-        story = with_product_docs(story, keep_from=story)
+        from src.services import workspace_settings
+
+        story = with_product_docs(
+            story, keep_from=story,
+            databricks=GEN.is_general(story) and workspace_settings.databricks_install_db(db))
         story, _ = with_builds(story)
         checked = check_story(story, links=True)
         if checked.errors:
@@ -2423,14 +2440,43 @@ def name_docs() -> Dict[str, Dict[str, str]]:
     return out
 
 
-def with_product_docs(story: Any, *, keep_from: Any = None) -> Any:
+def with_general_link_docs(story: Any, *, databricks: bool) -> Any:
+    """A general story with its topic links' docs pages set by exact name, only on a Databricks install.
+
+    On a marked install (*databricks* True) a topic link whose label's exact key is a registry key gets that
+    entry's page for the deck's cloud. Only the exact key counts, never a whole-phrase match, so "Community groups"
+    keeps its URL. Every other link, and every story on an unmarked install, is kept as written. It never raises
+    and the argument is not changed."""
+    if not databricks or not isinstance(story, dict) or not isinstance(story.get("topics"), list):
+        return story
+    cloud = docs_cloud(story)
+    out = copy.deepcopy(story)
+    for topic in out["topics"]:
+        links = topic.get("links") if isinstance(topic, dict) else None
+        if not isinstance(links, list):
+            continue
+        for link in links:
+            if not isinstance(link, dict) or not isinstance(link.get("label"), str):
+                continue
+            entry = _ENTRY_BY_KEY.get(_doc_key(link["label"]))
+            page = _page(entry, cloud) if entry is not None else None
+            if page:
+                link["url"] = page
+    return out
+
+
+def with_product_docs(story: Any, *, keep_from: Any = None, databricks: bool = False) -> Any:
     """A copy of *story* with every product's ``docs`` set from its name (contract C4).
 
     A listed name (:func:`docs_page` gives a page for the deck's cloud) gets that page, whatever URL was there. An
     unlisted name loses ``docs``, except a person's own link: when *keep_from* has a product with the same name
     (by key) and the same ``docs``, it stays. A model answer passes the stored story, a paste and a Story view
     save pass themselves. Anything that is not a story with a list of products is returned unchanged. It never
-    raises, and neither argument is changed."""
+    raises, and neither argument is changed. A general story takes the narrow link rule of
+    :func:`with_general_link_docs` instead (*databricks* is the install marker, passed in); a preset story ignores
+    *databricks*."""
+    if GEN.is_general(story):
+        return with_general_link_docs(story, databricks=databricks)
     if not isinstance(story, dict) or not isinstance(story.get("products"), list):
         return story
     out = copy.deepcopy(story)
@@ -2454,7 +2500,9 @@ def with_product_docs(story: Any, *, keep_from: Any = None) -> Any:
 
 def docs_gaps(story: Any) -> List[str]:
     """The product names with no docs page in Tellr's list that end with no link, in product order, the first
-    spelling once per name. A person's own link kept on an unlisted name is no gap."""
+    spelling once per name. A person's own link kept on an unlisted name is no gap. A general story has none."""
+    if GEN.is_general(story):
+        return []
     if not isinstance(story, dict) or not isinstance(story.get("products"), list):
         return []
     cloud, seen, out = docs_cloud(story), set(), []

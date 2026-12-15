@@ -49,7 +49,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from src.api.schemas.streaming import StreamEventType
-from src.services import htmlit_deck
+from src.services import htmlit_deck, htmlit_general
 from src.services.graph import nodes
 from src.services.graph.nodes import _assembly_context
 from src.services.graph.progress import TurnPhase, report_phase
@@ -116,7 +116,9 @@ def _with_docs(story: Any, current: Optional[dict]) -> Any:
     if (isinstance(story, dict) and isinstance(stored, dict) and "builds" in stored
             and isinstance(story.get("deck", {}), dict) and "builds" not in story.get("deck", {})):
         story = dict(story, deck=dict(story.get("deck") or {}, builds=stored["builds"]))
-    return htmlit_deck.with_product_docs(story, keep_from=current)
+    return htmlit_deck.with_product_docs(
+        story, keep_from=current,
+        databricks=htmlit_general.is_general(story) and htmlit_deck.databricks_install())
 
 
 def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
@@ -266,7 +268,9 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
     pasted = htmlit_deck.story_in_message(scoped_vals(state, "user_request"))
     if pasted is not None:
         # The paste's own links on names Tellr does not list are kept; every listed name gets its own page.
-        story = htmlit_deck.with_product_docs(pasted, keep_from=pasted)
+        story = htmlit_deck.with_product_docs(
+            pasted, keep_from=pasted,
+            databricks=htmlit_general.is_general(pasted) and htmlit_deck.databricks_install())
         check = _with_findings(htmlit_deck.check_story(story, links=True), story)
         verb = WROTE
     else:
