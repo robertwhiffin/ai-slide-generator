@@ -15,8 +15,11 @@ entries), ``GENERAL_LOGO_SLOT`` (the empty span Tellr's look swaps for its logo)
 by ``_general_build``, which runs the same passes html-it's ``build`` runs (``clean_story``, the tab title, the notes
 asides, acronyms, the spoken lines, the whole-slide scripts and the rail) through their module names at call time.
 
-This task renders ``title``, ``section`` and ``end``; a content kind raises ``ValueError`` naming it until its
-renderer lands. html-it's command line (``main()``) still calls ``story_warnings``, which reads preset fields, so it
+The content kinds follow html-it's template topics: ``points`` is one card of items (a ``goto`` item is a path card
+that jumps to its topic, a ``detail`` item a button that opens its panel), ``compare`` two cards with the change
+between them (hidden, with no build, when unset), ``figures`` one card per figure and ``close`` one card per point.
+Each item is one build, every detail trigger is a ``<button type="button">``, and each content topic ends with its
+new-tab links. html-it's command line (``main()``) still calls ``story_warnings``, which reads preset fields, so it
 builds preset stories only; Tellr never calls ``main()``.
 
 Delete this patch, and its entry in scripts/sync_html_it_kit.sh, once a synced html-it release builds a general story
@@ -69,6 +72,24 @@ section[data-topic-kind].end-topic .hd{margin:auto; padding-right:0; text-align:
 section[data-topic-kind].end-topic h1{font-size:72px}
 section[data-topic-kind].end-topic .sub{margin:16px 0 0; font-size:24px; line-height:1.4; color:color-mix(in oklab, var(--on-ground) 78%, var(--navy))}
 section[data-topic-kind] .eyebrow:empty,section[data-topic-kind] .byline:has(> b:empty),section[data-topic-kind].end-topic .sub:empty{display:none}
+section[data-topic-kind] .icard.points{flex:0 1 auto; width:100%; max-width:880px; height:auto; padding:22px 28px}
+section[data-topic-kind] .icard.points .iq .qt{font-size:22px}
+section[data-topic-kind] .icard.points .iq .qs{font-size:16px}
+section[data-topic-kind] button.iq{display:block; width:100%; margin:0; padding:9px 0; font:inherit; color:currentColor; background:transparent; border:0; border-top:1px solid var(--line); border-radius:0; text-align:left; cursor:pointer}
+section[data-topic-kind] .icard.points > .iq:first-child{border-top:0; padding-top:0}
+section[data-topic-kind] .icard.points > .iq:not(:first-child){border-top:1px solid var(--line); padding-top:9px}
+section[data-topic-kind] .icard.points > .iact:first-child{margin-top:0}
+section[data-topic-kind] .icard.points > .iact:not(:first-child){margin-top:8px}
+section[data-topic-kind] .compare.two{grid-template-columns:1fr 1fr}
+section[data-topic-kind] .compare-card .detail-open{display:inline-block; margin-top:14px; padding:6px 12px; font:inherit; font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; color:var(--accent-ink); background:transparent; border:1px solid var(--line-strong); border-radius:999px; cursor:pointer}
+section[data-topic-kind="figures"] .hero{gap:32px}
+section[data-topic-kind="figures"] .hero>.node+.node::before{content:none}
+section[data-topic-kind] .links{flex:none; display:flex; flex-wrap:wrap; justify-content:center; gap:6px 20px; padding-top:6px; font-size:14px}
+section[data-topic-kind] .links a{color:var(--accent-ink); text-decoration:none; border-bottom:1px dotted currentColor}
+section[data-topic-kind] .links a:hover{color:var(--accent)}
+section[data-topic-kind] .qs:empty,section[data-topic-kind] .is:empty,section[data-topic-kind] .node .s:empty,section[data-topic-kind] .compare-card h2:empty,section[data-topic-kind] .links:empty,section[data-topic-kind] .compare.two .change-card{display:none}
+html.htmlit-capture section[data-topic-kind] .detail-open{display:none!important}
+@media print{section[data-topic-kind] .detail-open{display:none!important}}
 """
 
 
@@ -124,6 +145,41 @@ def general_headline(t):
 def _general_hd(eyebrow, h1):
     return (f'      <header class="hd">\n        <div class="eyebrow">{e(eyebrow)}</div>\n'
             f'        <h1>{h1}</h1>\n      </header>')
+
+
+def _general_list(d, key):
+    v = d.get(key) if isinstance(d, dict) else None
+    return v if isinstance(v, list) else []
+
+
+def _general_sentence(text):
+    """*text* as a sentence: a full stop added when it ends with no . ! or ?."""
+    t = (text or "").strip()
+    return t if not t or t[-1] in ".!?" else t + "."
+
+
+def _general_point(p):
+    """A points item as (text, sub, goto, detail); a string is its own text."""
+    if isinstance(p, dict):
+        return tuple(_general_text(p, k) for k in ("text", "sub", "goto", "detail"))
+    return (p.strip() if isinstance(p, str) else "", "", "", "")
+
+
+def _general_links(t):
+    """div.links: one new-tab link per entry of the topic's links, empty (nothing between its tags) with none."""
+    out = []
+    for link in _general_list(t, "links"):
+        url = _general_text(link, "url")
+        if url:
+            label = _general_text(link, "label") or url
+            out.append(f'<a href="{e(url)}" target="_blank" rel="noopener">{e(label)} ↗</a>')
+    return '      <div class="links">' + "".join(out) + "</div>"
+
+
+def _general_stage(body, panels):
+    """div.stage: the hero or compare, then one detail panel per detail, in item order."""
+    return ('      <div class="stage">\n' + body + "".join("\n        " + p for p in panels)
+            + "\n      </div>")
 
 
 class GeneralDeck:
@@ -186,6 +242,104 @@ class GeneralDeck:
                  + f"{GENERAL_BRAND_SHAPES}\n{CAPTIONBAR}\n      "
                  + notes(tid, "Mark the turn", _general_text(t, "notes")))
         return self._topic(t, tid, i, "section", text, text, text, inner, "slide section-topic")
+
+    def _content(self, t, tid, i, kind, stage, paragraphs):
+        """A content section: the header, the stage, the links, the caption bar and the notes. Its default settled
+        script is the headline as one sentence, then each item as its own paragraph (R-whole)."""
+        text = _general_text(t, "title")
+        inner = (_general_hd(_general_text(t, "eyebrow"), general_headline(t)) + "\n" + stage + "\n"
+                 + _general_links(t) + f"\n{CAPTIONBAR}\n      " + notes(tid, "Talk track", _general_text(t, "notes")))
+        say = "\n\n".join([_general_sentence(text)] + paragraphs)
+        return self._topic(t, tid, i, kind, text, text, say, inner, "slide")
+
+    def points(self, t, tid, i):
+        """One card of items: a plain item is div.iq, an item with a detail is button.iq (its panel follows the
+        hero), and an item with goto is a path card, button.iact, that jumps to its topic and shows its number."""
+        items, panels, paragraphs = [], [], []
+        for n, p in enumerate(_general_list(t, "points"), 1):
+            text, sub, goto, more = _general_point(p)
+            if goto:
+                at = self.ids.index(goto) + 1 if goto in self.ids else ""
+                items.append(f'<button type="button" class="step iact" data-goto="{e(goto)}" '
+                             f'{build_attrs(n - 1, f"point-{n}", text, text)}><span class="in">{at}</span>'
+                             f'<span><span class="it">{e(text)}</span><span class="is">{e(sub)}</span></span>'
+                             '<span class="ig">&#9656;</span></button>')
+            else:
+                panel = f"{tid}-{n}" if more else None
+                tag = "button" if more else "div"
+                opening = '<button type="button" class="step iq"' if more else '<div class="step iq"'
+                items.append(f'{opening} {build_attrs(n - 1, f"point-{n}", text, text, inspect=panel)}'
+                             + (' aria-expanded="false"' if more else "")
+                             + f'><span class="qt">{e(text)}</span><span class="qs">{e(sub)}</span></{tag}>')
+                if more:
+                    panels.append(detail(panel, text + " detail", e(more)))
+            paragraphs.append(_general_sentence(text) + (" " + _general_sentence(sub) if sub else ""))
+        body = ('        <div class="hero">\n          <div class="icard points">\n'
+                + "".join(f"            {x}\n" for x in items) + "          </div>\n        </div>")
+        return self._content(t, tid, i, "points", _general_stage(body, panels), paragraphs)
+
+    def _side(self, tid, side, s, b, bid, cls):
+        """One compare card: its label, its title (empty when unset) and one p per point; a side with a detail
+        ends with its Details button."""
+        label, title, more = (_general_text(s, k) for k in ("label", "title", "detail"))
+        pts = [p.strip() for p in _general_list(s, "points") if isinstance(p, str)]
+        say = label + ": " + " ".join(_general_sentence(p) for p in pts) if pts else label
+        parts = [f'<div class="label">{e(label)}</div>', f"<h2>{e(title)}</h2>"] + [f"<p>{e(p)}</p>" for p in pts]
+        if more:
+            parts.append(f'<button type="button" class="detail-open" data-inspect="{e(tid)}-{side}" '
+                         'aria-expanded="false">Details</button>')
+        card = (f'<article class="{cls}" {build_attrs(b, bid, say, say)}>\n            '
+                + "\n            ".join(parts) + "\n          </article>")
+        return card, say, (detail(f"{tid}-{side}", label + " detail", e(more)) if more else None)
+
+    def compare(self, t, tid, i):
+        """Two cards with the change between them. With no change the change card is still there, hidden and with
+        no build, so the right card never moves; .compare is then .two."""
+        left = t.get("left") if isinstance(t.get("left"), dict) else {}
+        right = t.get("right") if isinstance(t.get("right"), dict) else {}
+        change = _general_text(t, "change")
+        left_card, left_say, left_panel = self._side(tid, "left", left, 0, "current", "step compare-card")
+        right_card, right_say, right_panel = self._side(tid, "right", right, 2 if change else 1, "future",
+                                                        "step compare-card future")
+        if change:
+            middle = (f'<article class="step change-card" {build_attrs(1, "change", change, change)}>\n'
+                      f'            <span><span class="v">{vx(change)}</span></span>\n          </article>')
+        else:
+            middle = ('<article class="change-card" hidden>\n            <span><span class="v"></span></span>\n'
+                      "          </article>")
+        body = (f'        <div class="compare{"" if change else " two"}">\n          {left_card}\n          '
+                f"{middle}\n          {right_card}\n        </div>")
+        panels = [p for p in (left_panel, right_panel) if p]
+        paragraphs = [_general_sentence(left_say)] + ([_general_sentence(change)] if change else []) + [
+            _general_sentence(right_say)]
+        return self._content(t, tid, i, "compare", _general_stage(body, panels), paragraphs)
+
+    def figures(self, t, tid, i):
+        """One card per figure, made by the kit's node(): label, value and note; a figure with a detail is a
+        button whose panel follows the hero. No flow arrows: figures are independent numbers (GENERAL_CSS)."""
+        cards, panels, paragraphs = [], [], []
+        for n, f in enumerate(_general_list(t, "figures"), 1):
+            label, value, note, more = (_general_text(f, k) for k in ("label", "value", "note", "detail"))
+            say = f"{label}: {value}"
+            panel = f"{tid}-{n}" if more else None
+            cards.append(node(label, value, note, tag="button" if more else "div",
+                              attrs=build_attrs(n - 1, f"figure-{n}", say, say, inspect=panel)))
+            if more:
+                panels.append(detail(panel, label + " detail", e(more)))
+            paragraphs.append(_general_sentence(say))
+        body = '        <div class="hero">\n' + "".join(f"          {c}\n" for c in cards) + "        </div>"
+        return self._content(t, tid, i, "figures", _general_stage(body, panels), paragraphs)
+
+    def close(self, t, tid, i):
+        """One card per point, each only its value line; the last is the outcome. The shell's flow arrows stay."""
+        pts = [p.strip() for p in _general_list(t, "points") if isinstance(p, str)]
+        cards = []
+        for n, p in enumerate(pts, 1):
+            cls = "step node outcome" if n == len(pts) else "step node"
+            cards.append(f'<div class="{cls}" {build_attrs(n - 1, f"close-{n}", p, p)}>'
+                         f'<span><span class="v">{vx(p)}</span></span></div>')
+        body = '        <div class="hero">\n' + "".join(f"          {c}\n" for c in cards) + "        </div>"
+        return self._content(t, tid, i, "close", _general_stage(body, []), [_general_sentence(p) for p in pts])
 
     def end(self, t, tid, i):
         text = _general_text(t, "title") or GENERAL_END["title"]
