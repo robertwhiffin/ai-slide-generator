@@ -134,6 +134,20 @@ PARTS = {
         {"kind": "section", "id": "appendix", "eyebrow": "Appendix", "title": "Reference"},
     ],
 }
+# A section with no eyebrow after the appendix divider (a story T8a's check refuses, built here only to show that
+# neither the appendix divider nor any section after end advances N: N counts the sections before end).
+PARTS_AFTER_END = {
+    "mode": "general",
+    "title": "Quarterly plan",
+    "topics": [
+        {"kind": "title", "id": "opening", "title": "Quarterly plan"},
+        {"kind": "section", "id": "why", "title": "Why now"},
+        {"kind": "section", "id": "how", "title": "How it works"},
+        {"kind": "end", "id": "thanks"},
+        {"kind": "section", "id": "appendix", "eyebrow": "Appendix", "title": "Reference"},
+        {"kind": "section", "id": "extra", "title": "More reference"},
+    ],
+}
 OWN_EYEBROW = {
     "mode": "general",
     "title": "Quarterly plan",
@@ -152,6 +166,20 @@ ACRONYMS = {
         {"kind": "section", "id": "again", "title": "QBR timing"},
         {"kind": "section", "id": "bare", "title": "UC and RN rollout"},
         {"kind": "section", "id": "dash", "title": "Plan the launch — step by step"},
+        {"kind": "end", "id": "thanks"},
+    ],
+}
+# The notes and the spoken lines each take their own first uses (DECK:1015-1028), so a slide's first use never
+# hides the spelled-out term from the notes or the presenter's script.
+NOTES_ACRONYMS = {
+    "mode": "general",
+    "title": "Quarterly plan",
+    "deck": {"glossary": {"QBR": "quarterly business review"}},
+    "topics": [
+        {"kind": "title", "id": "opening", "title": "Plan the QBR agenda", "say": "The QBR sets the plan.",
+         "notes": "The QBR opens the year."},
+        {"kind": "section", "id": "again", "title": "QBR timing", "say": "Now the QBR timing.",
+         "notes": "Set the QBR date."},
         {"kind": "end", "id": "thanks"},
     ],
 }
@@ -634,6 +662,22 @@ def test_6_a_general_deck_spells_out_its_own_acronyms_once_and_never_the_databri
         assert full not in deck_sections
 
 
+def test_6_the_notes_and_the_spoken_lines_spell_out_an_acronym_at_their_own_first_use():
+    sections = _sections("NOTES_ACRONYMS")
+    glossary = NOTES_ACRONYMS["deck"]["glossary"]
+    spell = lambda text: _kit().expand_acronyms(text, glossary)[0]
+    assert "quarterly business review (QBR)" in spell("The QBR opens the year.")  # the oracle spells it out
+    # The slide's first use is the title's h1, yet the first note and the first spoken line still spell it out.
+    assert _squash(_tree(_inner(sections["opening"], "h1")).text) == _squash(spell("Plan the QBR agenda"))
+    assert html.unescape(_inner(sections["opening"], "p")) == spell("The QBR opens the year.")
+    assert html.unescape(_inner(sections["again"], "p")) == "Set the QBR date.", "only the first note spells it out"
+    # The spoken pass reads captions and says in attribute order: the title's settled caption is the first spoken use.
+    opening = _section_node(sections["opening"]).attrs
+    assert opening["data-settled-caption"] == spell("Plan the QBR agenda")
+    assert opening["data-settled-say"] == "The QBR sets the plan."
+    assert _section_node(sections["again"]).attrs["data-settled-say"] == "Now the QBR timing."
+
+
 def test_6_long_dashes_are_removed_from_every_story_string():
     deck = _deck("ACRONYMS")
     sections = htmlit_deck.topic_sections(deck)
@@ -685,6 +729,13 @@ def test_8_sections_count_parts_before_end_and_an_appendix_divider_shows_its_own
     assert set(_section_node(sections["appendix"]).classes) == {"slide", "section-topic"}
 
 
+def test_8_neither_the_appendix_divider_nor_a_later_section_advances_the_part_number():
+    sections = _sections("PARTS_AFTER_END")
+    assert [_eyebrow(sections[t]) for t in ("why", "how", "appendix", "extra")] == [
+        "Part 1", "Part 2", "Appendix", "Part 2"]
+    assert _part_numbers(PARTS_AFTER_END["topics"]) == ["Part 1", "Part 2", "Appendix", "Part 2"]
+
+
 def test_8_a_section_with_its_own_eyebrow_shows_it():
     assert _eyebrow(_sections("OWN_EYEBROW")["deep"]) == "Deep dive"
 
@@ -714,7 +765,9 @@ R_CSS_LINES = [279, 284, 286, 288, 294, 302, 303, 306]
 LITERAL = re.compile(r"#[0-9A-Fa-f]{3,8}\b|\brgba?\(|\bhsla?\(")
 KIND_CLASS = {"title": "title-topic", "section": "section-topic", "end": "end-topic"}
 COLOUR_PROPS = {"color", "background", "background-color"}
-KEYWORDS = {"transparent", "currentcolor", "inherit", "initial", "unset", "revert"}
+# Only the brief's keywords: inherit, initial, unset and revert can resolve to a browser default colour (canvastext,
+# buttontext) that no look reaches, which is what R-css rules out.
+KEYWORDS = {"transparent", "currentcolor"}
 
 
 def _split_top(text, sep=","):
