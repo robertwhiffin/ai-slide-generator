@@ -70,6 +70,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel
 
+from src.services import htmlit_general as GEN
+
 logger = logging.getLogger(__name__)
 
 KIT = pathlib.Path(__file__).resolve().parent.parent / "vendor" / "html_it"
@@ -180,7 +182,11 @@ def kit_version() -> str:
     return m.group(1) if m else "unknown"
 
 
-def _schema() -> dict:
+def _schema(story: Any = None) -> dict:
+    """The JSON schema *story* is checked against: ``GENERAL_SCHEMA`` for a general story, else html-it's demo
+    story schema (also with no story)."""
+    if GEN.is_general(story):
+        return GEN.GENERAL_SCHEMA
     return json.loads((KIT / "demo_story.schema.json").read_text(encoding="utf-8"))
 
 
@@ -232,8 +238,9 @@ def _build_all(story: dict) -> dict:
         deck_html = _with_text_block(deck_html, texts(story))
         deck_html = _with_layout_block(deck_html, layouts(story))
         deck_html = _with_hand_blocks(deck_html, added(story), deleted(story))
-        return {"deck.html": deck_html,
-                "runbook.html": k["runbook"].render(built, "deck.html")}
+        # A general story has no talk track page: a neutral page stands in, so every file route still serves.
+        runbook = GEN.NO_RUNBOOK_PAGE if GEN.is_general(story) else k["runbook"].render(built, "deck.html")
+        return {"deck.html": deck_html, "runbook.html": runbook}
     except SystemExit as exc:  # the builders report a bad story this way
         raise ValueError(str(exc)) from None
     except (KeyError, TypeError, IndexError, AttributeError, ValueError) as exc:
@@ -468,6 +475,8 @@ def architect_view(story: dict, htmlit_design_system_id: Optional[int]):
     )
 
     ts = topics(story)
+    if GEN.is_general(story):
+        return _general_architect_view(story, ts, htmlit_design_system_id)
     deck = story.get("deck") or {}
     figures = [
         ResolvedFigure(key=k["label"], value=k["value"], source=k.get("source") or "html-it story")
@@ -479,6 +488,53 @@ def architect_view(story: dict, htmlit_design_system_id: Optional[int]):
         purpose=story["decision"],
         argument=deck.get("headline") or story["title"],
         call_to_action=story["next_step"],
+        narrative_arc=[t.label for t in ts],
+        design_contract=DesignContractRef(design_system_id=htmlit_design_system_id),
+        resolved_data=ResolvedData(synthesis="", figures=figures, gaps=[]),
+        slides=[
+            SlideSpec(
+                position=i,
+                purpose=t.label,
+                content_brief=t.whole_say or t.settled_say or "",
+                assumes="",
+                hands_off="",
+                data_references=[],
+            )
+            for i, t in enumerate(ts)
+        ],
+    )
+
+
+def _general_architect_view(story: dict, ts: List[Topic], htmlit_design_system_id: Optional[int]):
+    """:func:`architect_view` for a general story (ruling 15): the story title, its ``audience`` or ``""``, the title
+    topic's subtitle as the purpose, the last ``close`` topic's last point as the call to action, the figures of every
+    ``figures`` topic, and one slide per topic of the built deck *ts*."""
+    from src.domain.deck_spec import (
+        DeckSpec,
+        DesignContractRef,
+        ResolvedData,
+        ResolvedFigure,
+        SlideSpec,
+    )
+
+    story = GEN.normalize_general(story)
+    tops = [t for t in story.get("topics") or [] if isinstance(t, dict)]
+    first = tops[0] if tops and tops[0].get("kind") == "title" else {}
+    closes = [t for t in tops if t.get("kind") == "close" and isinstance(t.get("points"), list) and t["points"]]
+    action = closes[-1]["points"][-1] if closes else ""
+    figures = [
+        ResolvedFigure(key=f["label"], value=f["value"], source="html-it story")
+        for t in tops if t.get("kind") == "figures" and isinstance(t.get("figures"), list)
+        for f in t["figures"] if isinstance(f, dict) and isinstance(f.get("label"), str)
+        and isinstance(f.get("value"), str)
+    ]
+    audience = story.get("audience")
+    return DeckSpec(
+        title=story["title"],
+        audience=audience if isinstance(audience, str) else "",
+        purpose=first.get("subtitle") if isinstance(first.get("subtitle"), str) else "",
+        argument=story["title"],
+        call_to_action=action if isinstance(action, str) else "",
         narrative_arc=[t.label for t in ts],
         design_contract=DesignContractRef(design_system_id=htmlit_design_system_id),
         resolved_data=ResolvedData(synthesis="", figures=figures, gaps=[]),
@@ -536,11 +592,14 @@ def check_story(story: Any, *, links: bool = False) -> StoryCheck:
         return StoryCheck(["the story must be one JSON object"], [])
     import jsonschema
 
-    validator = jsonschema.Draft202012Validator(_schema())
+    general = GEN.is_general(story)
+    validator = jsonschema.Draft202012Validator(_schema(story))
     errors = []
     for err in sorted(validator.iter_errors(story), key=lambda e: list(e.absolute_path)):
         where = "/".join(str(p) for p in err.absolute_path) or "(top level)"
         errors.append(f"{where}: {err.message[:MAX_ERROR_CHARS]}")
+    if general:
+        errors += GEN.check_general_story(story)
     errors += _url_errors(story)
     if links:
         errors += _docs_errors(story)
@@ -548,7 +607,8 @@ def check_story(story: Any, *, links: bool = False) -> StoryCheck:
         return StoryCheck(errors, [])
     try:
         deck = render(story, "deck.html")
-        render(story, "runbook.html")
+        if not general:  # a general story has no runbook (ruling 14)
+            render(story, "runbook.html")
     except ValueError as exc:
         return StoryCheck([f"build: {exc}"], [])
     ids = [t.id for t in topics_from_deck(deck)]
@@ -570,11 +630,13 @@ _LINT_HINTS = {
 
 
 def _lint_results(story: dict) -> List[tuple]:
-    """Hard prose-lint results as (file, rule, match), deck then runbook. A kit failure counts as none."""
+    """Hard prose-lint results as (file, rule, match), deck then runbook (the deck alone for a general story, which
+    has no runbook). A kit failure counts as none."""
     out = []
     try:
         k = kit()
-        for which in ("deck.html", "runbook.html"):
+        files = ("deck.html",) if GEN.is_general(story) else ("deck.html", "runbook.html")
+        for which in files:
             try:
                 text = k["lint"]._strip_html(render(story, which))
             except ValueError:
@@ -587,8 +649,22 @@ def _lint_results(story: dict) -> List[tuple]:
     return out
 
 
+def advice(story: Any) -> List[str]:
+    """The structure advice on a general story (``general_warnings`` on its normalized form), one plain line each, and
+    ``[]`` for anything else. These lines are listed in the reply but never spend the writer's retry (C-main-1).
+    Never raises."""
+    try:
+        if GEN.is_general(story):
+            return GEN.general_warnings(GEN.normalize_general(story))
+    except Exception:
+        logger.warning("html-it general advice failed; treating it as none", exc_info=True)
+    return []
+
+
 def _story_warnings(story: dict) -> List[str]:
     try:
+        if GEN.is_general(story):  # html-it's story_warnings reads preset fields (R-warnings)
+            return GEN.general_warnings(GEN.normalize_general(story))
         return list(kit()["deck"].story_warnings(story))
     except Exception:
         logger.warning("html-it story warnings failed; treating them as none", exc_info=True)
@@ -1172,7 +1248,12 @@ def with_builds(story: Any) -> Tuple[Any, List[str]]:
     built = {sid for sid, sec in sections.items() if _BUILD_NUMBER.search(sec)}
     deck = story.get("deck")
     value = deck.get("builds") if isinstance(deck, dict) else None
-    level, topics, notes = kit()["deck"].builds_choice(copy.deepcopy(value), ids, built)
+    if GEN.is_general(story):
+        # Title, section and end topics never build; the Medium fallback skips an agenda (ruling 6).
+        kinds, agenda = kit()["deck"].general_kinds_and_agenda(deck_html)
+        level, topics, notes = kit()["deck"].general_builds_choice(copy.deepcopy(value), ids, built, kinds, agenda)
+    else:
+        level, topics, notes = kit()["deck"].builds_choice(copy.deepcopy(value), ids, built)
     out = copy.deepcopy(story)
     if not isinstance(out.get("deck"), dict):
         out["deck"] = {}
@@ -1247,7 +1328,8 @@ def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[
     """Save an edited story on the deck owner, outside any turn, with no model call and no save point.
 
     Mirrors :func:`save_line`: the owner hop, a stale ``expected_version`` is ``VersionConflictError``, and
-    ``HtmlitStoryNotBuiltError`` when there is no story. The edit's docs links are set by name
+    ``HtmlitStoryNotBuiltError`` when there is no story. A general edit is normalized first
+    (:func:`htmlit_general.normalize_general`: its title and end topics and ids). The edit's docs links are set by name
     (:func:`with_product_docs`, keeping the edit's own links on unlisted names), then it is checked with
     ``links=True`` (``ValueError`` carrying the check's errors), then the stored person edits are put back over it.
     Returns ``{"version": int}``."""
@@ -1265,6 +1347,9 @@ def save_story_edit(session_id: str, story: dict, *, expected_version: Optional[
             raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
         if expected_version is not None and row.version != expected_version:
             raise VersionConflictError(row.version, expected_version)
+        # A general story gets its mode, title, title and end topics and ids first (correction 13).
+        if GEN.is_general(story):
+            story = GEN.normalize_general(story)
         # Every listed product's docs link is set from its name, and a person's own link on an unlisted name is kept,
         # before the checks, as on a turn (Task 13).
         story = with_product_docs(story, keep_from=story)
@@ -2107,8 +2192,13 @@ def _parse_json(text: str) -> Optional[Any]:
 
 def story_in_message(message: str) -> Optional[dict]:
     """A message that carries a whole html-it story (for example one Solution
-    Builder wrote) is used as is. It must look like a story: title and story."""
+    Builder wrote) is used as is. It must look like a story: title and story.
+    A general story is taken when its JSON has ``"mode": "general"`` and a
+    non-empty ``topics`` list, and comes back normalized (R-route)."""
     found = _parse_json(message)
+    if isinstance(found, dict) and found.get("mode") == "general" and isinstance(found.get("topics"), list) \
+            and found["topics"]:
+        return GEN.normalize_general(found)
     if isinstance(found, dict) and "title" in found and isinstance(found.get("story"), dict):
         return found
     return None

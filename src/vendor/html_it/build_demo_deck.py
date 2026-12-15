@@ -1614,11 +1614,28 @@ def general_builds_choice(value, ids, built, kinds, agenda=frozenset()):
     return level, topics, (notes if level == "medium" else [])
 
 
+def general_kinds_and_agenda(on):
+    """(kinds, agenda) for general_builds_choice, read from the On deck *on*: kinds is {id: kind} from each section's
+    data-topic-kind (None when absent), and agenda the ids whose body holds a path card, a data-goto="..." attribute.
+    Words that only mention data-goto in an item's text are escaped in the deck, so they never make an agenda. Tellr's
+    with_builds reads the same two values through this function."""
+    kinds, agenda = {}, set()
+    for m in _BUILDS_SECTION.finditer(on):
+        sid = re.search(r'\sdata-slide-id="([^"]*)"', m.group(1))
+        if not sid:
+            continue
+        kind = re.search(r'\sdata-topic-kind="([^"]*)"', m.group(1))
+        kinds[sid.group(1)] = kind.group(1) if kind else None
+        if re.search(r'\sdata-goto="', m.group(2)):
+            agenda.add(sid.group(1))
+    return kinds, frozenset(agenda)
+
+
 def _general_levels(story, on):
     """The On deck *on* at the story's deck.builds level, as the builds_level wrapper applies it, but with
-    general_builds_choice: kinds from each section's data-topic-kind, the agenda from data-goto in its body. A Medium
-    pick merges to two builds (general ids are never turn topics, so the split is the first item, then the rest);
-    every other built topic is whole. Then <body> names the level."""
+    general_builds_choice and the kinds and agenda of general_kinds_and_agenda. A Medium pick merges to two builds
+    (general ids are never turn topics, so the split is the first item, then the rest); every other built topic is
+    whole. Then <body> names the level."""
     sections = []
     for m in _BUILDS_SECTION.finditer(on):
         sid = re.search(r'\sdata-slide-id="([^"]*)"', m.group(1))
@@ -1626,11 +1643,7 @@ def _general_levels(story, on):
             sections.append((m, sid.group(1)))
     ids = [sid for _, sid in sections]
     built = {sid for m, sid in sections if _BUILDS_B.search(m.group(2))}
-    kinds = {}
-    for m, sid in sections:
-        kind = re.search(r'\sdata-topic-kind="([^"]*)"', m.group(1))
-        kinds[sid] = kind.group(1) if kind else None
-    agenda = frozenset(sid for m, sid in sections if "data-goto=" in m.group(2))
+    kinds, agenda = general_kinds_and_agenda(on)
     value = (story.get("deck") or {}).get("builds") if isinstance(story.get("deck"), dict) else None
     level, topics, _ = general_builds_choice(value, ids, built, kinds, agenda)
     out, last = [], 0
