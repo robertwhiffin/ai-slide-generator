@@ -302,6 +302,17 @@ def test_3_architect_view_with_no_close_and_no_figures():
     assert len(spec.slides) == 3
 
 
+def test_3_architect_view_on_a_raw_story_counts_the_slides_of_its_own_deck():
+    """The architect's turn (``nodes.py``) sets the committed positions from ``topic_count(story)`` on the stored
+    story as it is, so the view's slides follow the deck that story builds, never its normalized form."""
+    assert len(htmlit_deck.topics(RAW)) != len(NORMALIZED["topics"]), "the raw story lacks title and end topics"
+    spec = htmlit_deck.architect_view(copy.deepcopy(RAW), None)
+    labels = [t.label for t in htmlit_deck.topics(RAW)]
+    assert len(spec.slides) == htmlit_deck.topic_count(RAW) == len(labels)
+    assert spec.narrative_arc == labels
+    assert (spec.title, spec.argument, spec.call_to_action) == (RAW["title"], RAW["title"], "Set the date")
+
+
 # sha256 of json.dumps(architect_view(story, 7).model_dump(mode="json"), sort_keys=True, ensure_ascii=False), computed
 # at 83d76d20, where architect_view, topics() and deck_spec.py are byte-identical to dcde4fcf
 # (git diff dcde4fcf 83d76d20 -- src/services/htmlit_deck.py src/domain/deck_spec.py is empty) and T1's goldens pin
