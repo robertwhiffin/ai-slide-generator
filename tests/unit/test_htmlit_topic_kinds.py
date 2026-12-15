@@ -4,8 +4,9 @@ The patch gives the vendored builder a general path: a general story (``"mode": 
 and no preset ``story`` object) builds one ``<section>`` per topic, by its kind, through the kit's own ``topic()``,
 ``clean_story``, acronym passes and rail. Every preset story still goes to html-it's own ``build`` unchanged.
 
-This task renders the three brand kinds, ``title``, ``section`` and ``end`` (the content kinds arrive in Task 7a), so
-every story built here holds only those three. Until Tellr's general branches land (Task 8b), ``render`` and the
+Task 6b renders the three brand kinds, ``title``, ``section`` and ``end``, so every story of tests 1 to 11 holds only
+those three. Task 7a's section at the end of this file (tests ``test_7a_<n>_...``) adds the content kinds ``points``,
+``compare``, ``figures`` and ``close``. Until Tellr's general branches land (Task 8b), ``render`` and the
 other story-level readers still build a runbook from preset fields, so these tests build with
 ``htmlit_deck.kit()["deck"].build(story, htmlit_deck.PRESENTER_NAME)`` and read the deck only through the HTML
 readers (plan corrections 5, 6 and 8).
@@ -1138,3 +1139,1019 @@ def test_the_example_story_names_no_databricks_and_no_say_says_click(example):
     says += list(((example.get("deck") or {}).get("whole_say") or {}).values())
     assert says
     assert not [s for s in says if "click" in s.lower()]
+
+
+# ===============================================================================================================
+# Task 7a: the content kinds (points, compare, figures, close), with agenda jumps, reveal-detail and links.
+#
+# Same method as the brand kinds above: build with the kit's own build() and read the deck only through the HTML
+# readers (plan correction 5). Every story here that tests builds asks for Builds On (deck.builds.level "on"), so the
+# On deck is what Task 7b's levels leave in place; the EXAMPLE and NONE variants keep their own deck block, so test
+# 2 never reads data-b on them. Goldens (test 9): tests/unit/fixtures/htmlit_general/golden/<kind>_topic.html for the
+# four content kinds, written with HTMLIT_REGEN_GOLDENS=1 as for test 11.
+# ===============================================================================================================
+CONTENT_KINDS = ("points", "compare", "figures", "close")
+DETAIL_CLASSES = {"detail-panel", "close"}
+# The kind table's rows for the content kinds. "body" is the class set every section of the kind has; the field-
+# dependent classes ([brackets] in the table) are added by _expected_classes from the topic's own fields.
+CONTENT_TABLE = {
+    "points": {
+        "body": {"hd", "eyebrow", "g", "stage", "hero", "icard", "points", "step"},
+        "from_tpl": {"stage", "hero", "icard", "iq", "qt", "qs", "iact", "in", "it", "is", "ig"},
+        "adds": {"points"},
+        "drops": {"intro", "goal", "path", "decide", "farrow", "cap", "idec"},
+        "tpl_id": "intro",
+    },
+    "compare": {
+        "body": {"hd", "eyebrow", "g", "stage", "compare", "step", "compare-card", "label", "change-card", "future",
+                 "v"},
+        "from_tpl": {"stage", "compare", "compare-card", "future", "change-card", "label", "v"},
+        "adds": {"two", "detail-open"},
+        "drops": {"compare-controls", "explore-target", "s"},
+        "tpl_id": "compare",
+    },
+    "figures": {
+        "body": {"hd", "eyebrow", "g", "stage", "hero", "step", "node", "k", "v", "s"},
+        "from_tpl": {"stage", "hero", "node", "k", "v", "s"},
+        "adds": set(),
+        "drops": {"sim-controls", "outcome"},
+        "tpl_id": "simulate",
+    },
+    "close": {
+        "body": {"hd", "eyebrow", "g", "stage", "hero", "step", "node", "v", "outcome"},
+        "from_tpl": {"stage", "hero", "node", "outcome", "v"},
+        "adds": set(),
+        "drops": {"k", "s"},
+        "tpl_id": "close",
+    },
+}
+ON = {"builds": {"level": "on"}}
+# The parts the text editor never types in (text_edit.py NOT_TEXT, plus the page number).
+NOT_TYPED = {"notes", "toolbar", "rail", "dots", "hint", "captionbar", "detail-panel", "edit-panel", "pnum"}
+
+# Every optional field set at least once, on every content kind (and an & or < in the texts, so escaping shows).
+EVERY = {
+    "mode": "general",
+    "title": "Choose the first step together",
+    "deck": copy.deepcopy(ON),
+    "topics": [
+        {"kind": "title", "id": "opening", "title": "Choose the first step together"},
+        {"kind": "points", "id": "agenda", "eyebrow": "Today's path", "title": "Our plan for the time today",
+         "accent": "the time today",
+         "points": [
+             {"text": "The options", "sub": "Side by side", "goto": "options"},
+             {"text": "Costs & time", "sub": "Kept <illustrative>",
+              "detail": "Every figure is an estimate & a starting point, not a <quote>."},
+             {"text": "What we keep", "sub": "The parts that work"},
+             "A plain point & a short one",
+         ],
+         "say": "That is the plan for today. Which part matters most to you?", "cue": "Ask which part to start with",
+         "notes": "Name the parts in one breath & offer to jump.",
+         "links": [{"label": "Planning guide & notes", "url": "https://example.com/guide?a=1&b=2"},
+                   {"label": "Team page", "url": "https://example.org/team"}]},
+        {"kind": "compare", "id": "options", "eyebrow": "Decision & comparison",
+         "title": "Change the answer, not the layout", "accent": "not the layout",
+         "left": {"label": "Current strength", "title": "Known path",
+                  "points": ["A familiar way of working.", "It serves the constraints it was designed for."],
+                  "detail": "The known path keeps <every> landmark the team relies on."},
+         "change": "One change & a date",
+         "right": {"label": "Added capability", "title": "Future path",
+                   "points": ["The same foundation.", "A clearer route to the outcome."],
+                   "detail": "The future path adds one change & keeps the rest."},
+         "say": "Side by side, the difference is easy to see.", "cue": "Pause on the change",
+         "notes": "Respect the current design first.",
+         "links": [{"label": "Comparison notes", "url": "https://example.com/compare"}]},
+        {"kind": "figures", "id": "inputs", "eyebrow": "What it takes", "title": "What the first step takes",
+         "accent": "first step takes",
+         "figures": [
+             {"label": "People", "value": "3", "note": "Illustrative, a small group",
+              "detail": "Three people & one sponsor, as a <starting> point."},
+             {"label": "Weekly time", "value": "4 hours", "note": "Illustrative, per person"},
+         ],
+         "say": "These figures are illustrative.", "cue": "Ask what would change these numbers",
+         "notes": "Keep the figures illustrative.",
+         "links": [{"label": "Sizing notes", "url": "https://example.com/sizing"}]},
+        {"kind": "close", "id": "first-step", "eyebrow": "Close & next step", "title": "Finish on the decision",
+         "accent": "decision",
+         "points": ["Choose the first step", "Name the owner & the date", "Begin"],
+         "say": "So we agree the decision, the owner, and a date.", "cue": "Wait for a yes",
+         "notes": "Recap what was agreed.",
+         "links": [{"label": "Next steps", "url": "https://example.com/next"}]},
+        {"kind": "end", "id": "thanks"},
+    ],
+}
+# No optional field at all: no mode, no ids, no deck, no eyebrow, accent, sub, goto, detail, side title, change,
+# note, say, cue, notes or links.
+NONE = {
+    "title": "Plan the next quarter",
+    "topics": [
+        {"kind": "points", "title": "What we will cover", "points": ["The options", "What it takes", "First step"]},
+        {"kind": "compare", "title": "Two ways to start", "left": {"label": "Today", "points": ["A known path"]},
+         "right": {"label": "Next", "points": ["A clearer route"]}},
+        {"kind": "figures", "title": "What it takes", "figures": [{"label": "People", "value": "3"},
+                                                                   {"label": "Weeks", "value": "2"}]},
+        {"kind": "close", "title": "Agree the first step", "points": ["Choose the step", "Name the owner"]},
+    ],
+}
+EXAMPLE = json.loads(EXAMPLE_STORY.read_text(encoding="utf-8"))
+# A compare with no change (test 5).
+NO_CHANGE = {
+    "mode": "general",
+    "title": "Two ways to start",
+    "deck": copy.deepcopy(ON),
+    "topics": [
+        {"kind": "compare", "id": "two-ways", "title": "Two ways to start",
+         "left": {"label": "Today", "title": "Known path", "points": ["A known path"]},
+         "right": {"label": "Next", "title": "Future path", "points": ["A clearer route"]}},
+    ],
+}
+# An agenda that mixes path cards (goto) with plain items (test 6); one card has no sub.
+AGENDA = {
+    "mode": "general",
+    "title": "Quarterly plan",
+    "deck": copy.deepcopy(ON),
+    "topics": [
+        {"kind": "title", "id": "opening", "title": "Quarterly plan"},
+        {"kind": "points", "id": "agenda", "title": "Where today goes",
+         "points": [{"text": "The options", "goto": "options"}, {"text": "A plain item", "sub": "No jump"},
+                    "A plain string", {"text": "What it takes", "sub": "The inputs", "goto": "inputs"}]},
+        {"kind": "section", "id": "how", "title": "How it works"},
+        {"kind": "compare", "id": "options", "title": "Two ways to start",
+         "left": {"label": "Today", "points": ["A known path"]}, "right": {"label": "Next", "points": ["A route"]}},
+        {"kind": "figures", "id": "inputs", "title": "What it takes", "figures": [{"label": "People", "value": "3"}]},
+        {"kind": "end", "id": "thanks"},
+    ],
+}
+STORIES.update({"EVERY": EVERY, "NONE": NONE, "EXAMPLE": EXAMPLE, "NO_CHANGE": NO_CHANGE, "AGENDA": AGENDA})
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Helpers for the content kinds
+# ---------------------------------------------------------------------------------------------------------------
+_ONE: dict = {}
+
+
+def _build_one(story):
+    """The kit-built deck of an ad hoc story, cached by its JSON."""
+    key = json.dumps(story, sort_keys=True)
+    if key not in _ONE:
+        given = copy.deepcopy(story)
+        _ONE[key] = _kit().build(given, htmlit_deck.PRESENTER_NAME)
+        assert given == story, "build() must not change the story it is given"
+    return _ONE[key]
+
+
+def _topic_of(story, kind_or_id):
+    """(index, topic, tid) of the first topic with that id, else of that kind."""
+    ids = _ids(story)
+    for i, t in enumerate(story["topics"]):
+        if ids[i] == kind_or_id:
+            return i, t, ids[i]
+    for i, t in enumerate(story["topics"]):
+        if t["kind"] == kind_or_id:
+            return i, t, ids[i]
+    raise AssertionError(f"no topic {kind_or_id!r}")
+
+
+def _item_text(item):
+    return item if isinstance(item, str) else item["text"]
+
+
+def _field(item, key):
+    return "" if isinstance(item, str) else (item.get(key) or "")
+
+
+def _plain(text):
+    return _squash(text.replace(" ", " "))
+
+
+def _attrs_text(section_html):
+    return section_html[len("<section"):section_html.index(">")]
+
+
+def _steps(sec):
+    """Every element of the section that carries data-b, in document order."""
+    out = []
+
+    def walk(n):
+        for c in n.children:
+            if "data-b" in c.attrs:
+                out.append(c)
+            walk(c)
+    walk(sec)
+    return out
+
+
+def _all(sec):
+    out = []
+
+    def walk(n):
+        for c in n.children:
+            out.append(c)
+            walk(c)
+    walk(sec)
+    return out
+
+
+def _paths(sec):
+    """{child-index path: element} for every element under the section ("0", "1.0", ...), as text_edit.py's take()."""
+    out = {}
+
+    def walk(n, path):
+        for i, c in enumerate(n.children):
+            p = str(i) if path == "" else f"{path}.{i}"
+            out[p] = c
+            walk(c, p)
+    walk(sec, "")
+    return out
+
+
+def _typeable(sec):
+    """{path: ((tag, classes), text)} for every typeable unit of a section, by text_edit.py's rules: a leaf element
+    with words, and each run of words beside an element's children (``<path>~<k>``); nothing inside the notes, an
+    svg, the caption bar or a detail panel, and never the page number."""
+    out = {}
+
+    def walk(n, path, off):
+        for i, c in enumerate(n.children):
+            p = str(i) if path == "" else f"{path}.{i}"
+            skip = off or c.tag == "svg" or bool(set(c.classes) & NOT_TYPED)
+            if skip:
+                continue
+            if not c.children:
+                if _squash(c.text):
+                    out[p] = (_shape(c), _plain(c.text))
+                continue
+            runs, cur = [], None
+            for part in c.content:
+                if isinstance(part, str):
+                    if cur is None:
+                        cur = []
+                        runs.append(cur)
+                    cur.append(part)
+                else:
+                    cur = None
+            k = 0
+            for run in runs:
+                if _squash("".join(run)):
+                    out[f"{p}~{k}"] = (_shape(c), _plain("".join(run)))
+                    k += 1
+            walk(c, p, False)
+    walk(sec, "", False)
+    return out
+
+
+def _say_items(topic):
+    """The required words of each item's paragraph of the default script (R-whole), in item order."""
+    kind = topic["kind"]
+    if kind == "points":
+        return [[_item_text(p)] + ([_field(p, "sub")] if _field(p, "sub") else []) for p in topic["points"]]
+    if kind == "close":
+        return [[p] for p in topic["points"]]
+    if kind == "figures":
+        return [[f"{f['label']}: {f['value']}"] for f in topic["figures"]]
+    sides = [[topic["left"]["label"]] + list(topic["left"]["points"])]
+    if topic.get("change"):
+        sides.append([topic["change"]])
+    return sides + [[topic["right"]["label"]] + list(topic["right"]["points"])]
+
+
+def _assert_default_say(text, topic):
+    """R-whole's default: the headline as one sentence, then each item as its own paragraph (a blank line between)."""
+    paragraphs = text.split("\n\n")
+    items = _say_items(topic)
+    assert len(paragraphs) == 1 + len(items), f"the headline, then one paragraph per item: {text!r}"
+    assert paragraphs[0].startswith(topic["title"].strip()), paragraphs[0]
+    for paragraph, words in zip(paragraphs[1:], items):
+        at = 0
+        for w in words:
+            found = paragraph.find(w, at)
+            assert found >= 0, f"{w!r} is missing from {paragraph!r}, or out of order"
+            at = found + len(w)
+
+
+def _expected_classes(topic, first):
+    kind = topic["kind"]
+    out = {"slide"} | ({"active"} if first else set()) | CONTENT_TABLE[kind]["body"] | CHROME | {"links"}
+    if kind == "points":
+        if any(not _field(p, "goto") for p in topic["points"]):
+            out |= {"iq", "qt", "qs"}
+        if any(_field(p, "goto") for p in topic["points"]):
+            out |= {"iact", "in", "it", "is", "ig"}
+        if any(_field(p, "detail") for p in topic["points"]):
+            out |= DETAIL_CLASSES
+    elif kind == "compare":
+        if not topic.get("change"):
+            out |= {"two"}
+        if any(topic[side].get("detail") for side in ("left", "right")):
+            out |= {"detail-open"} | DETAIL_CLASSES
+    elif kind == "figures":
+        if any(f.get("detail") for f in topic["figures"]):
+            out |= DETAIL_CLASSES
+    return out
+
+
+def _n_details(topic):
+    kind = topic["kind"]
+    if kind == "points":
+        return sum(1 for p in topic["points"] if _field(p, "detail"))
+    if kind == "figures":
+        return sum(1 for f in topic["figures"] if f.get("detail"))
+    if kind == "compare":
+        return sum(1 for s in ("left", "right") if topic[s].get("detail"))
+    return 0
+
+
+def _check_empty_or_text(node, value):
+    """A part filled by *value*: its text when set, else nothing at all between its tags (correction 8)."""
+    if value:
+        assert _plain(node.text) == _plain(value), (node.text, value)
+    else:
+        assert node.content == [], f"an empty {node.tag}.{'.'.join(node.classes)} holds {node.content!r}"
+
+
+def _check_links(sec, topic):
+    links = sec.children[2]
+    assert _shape(links) == ("div", ("links",))
+    want = topic.get("links") or []
+    if not want:
+        assert links.content == [], "no links: the div holds nothing at all"
+    anchors = links.children
+    assert [a.tag for a in anchors] == ["a"] * len(want)
+    for a, link in zip(anchors, want):
+        assert a.attrs.get("href") == link["url"]
+        assert a.attrs.get("target") == "_blank" and a.attrs.get("rel") == "noopener"
+        assert a.text == f"{link['label']} ↗"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# T7a test 1. One .step[data-b] per item, consecutive, with the item's own text; line_ids per build
+# ---------------------------------------------------------------------------------------------------------------
+def _expected_steps(topic):
+    """[(build id prefix, say)] per step, in order (kind table, Steps column; "Each step's data-caption and data-say
+    are the item's own text")."""
+    kind = topic["kind"]
+    if kind == "points":
+        return [("point", _item_text(p)) for p in topic["points"]]
+    if kind == "close":
+        return [("close", p) for p in topic["points"]]
+    if kind == "figures":
+        return [("figure", f"{f['label']}: {f['value']}") for f in topic["figures"]]
+    out = [("current", None)]
+    if topic.get("change"):
+        out.append(("change", topic["change"]))
+    return out + [("future", None)]
+
+
+def _check_numbered(build_ids, prefix):
+    """Build ids <prefix>-<i> for consecutive i (from 0 or 1), the same base for every item. Returns the numbers."""
+    numbers = []
+    for bid in build_ids:
+        m = re.fullmatch(re.escape(prefix) + r"-(\d+)", bid or "")
+        assert m, f"build id {bid!r} is not {prefix}-<i>"
+        numbers.append(int(m.group(1)))
+    assert numbers and numbers[0] in (0, 1) and numbers == list(range(numbers[0], numbers[0] + len(numbers))), numbers
+    return numbers
+
+
+@pytest.mark.parametrize("kind", CONTENT_KINDS)
+def test_7a_1_each_item_is_one_step_with_consecutive_builds_and_its_own_text(kind):
+    deck = _deck("EVERY")
+    index, topic, tid = _topic_of(EVERY, kind)
+    section_html = htmlit_deck.topic_sections(deck)[tid]
+    sec = _section_node(section_html)
+    steps = _steps(sec)
+    want = _expected_steps(topic)
+    assert len(steps) == len(want), "exactly one step per item, and no decorative step"
+    assert [int(s.attrs["data-b"]) for s in steps] == list(range(len(want))), "consecutive data-b from 0"
+    for s in steps:
+        assert "step" in s.classes, f"a data-b element without the step class: {s.tag}.{'.'.join(s.classes)}"
+    assert [n for n in _all(sec) if "step" in n.classes] == steps, "every .step carries data-b"
+    for s, (prefix, say) in zip(steps, want):
+        if say is not None:
+            assert s.attrs.get("data-say") == say
+            assert s.attrs.get("data-caption") == say
+    if kind == "compare":
+        assert [s.attrs.get("data-build-id") for s in steps] == ["current", "change", "future"]
+        for s, side in ((steps[0], "left"), (steps[2], "right")):
+            say = s.attrs.get("data-say") or ""
+            at = 0
+            for w in [topic[side]["label"]] + topic[side]["points"]:
+                found = say.find(w, at)
+                assert found >= 0, f"a compare side reads its label then its points: {w!r} not in {say!r}"
+                at = found + len(w)
+    else:
+        _check_numbered([s.attrs.get("data-build-id") for s in steps], want[0][0])
+    assert {i for i in htmlit_deck.line_ids(deck) if i.startswith(tid + "/")} == (
+        {f"{tid}/{x}" for x in ("settled", "whole", "notes")} | {f"{tid}/{n}" for n in range(len(want))})
+
+
+def test_7a_1_line_ids_cover_every_section_of_a_general_deck():
+    deck = _deck("EVERY")
+    want = set()
+    for tid, section_html in htmlit_deck.topic_sections(deck).items():
+        want |= {f"{tid}/{x}" for x in ("settled", "whole", "notes")}
+        want |= {f"{tid}/{n}" for n in range(len(_steps(_section_node(section_html))))}
+    assert htmlit_deck.line_ids(deck) == want
+    assert any(re.fullmatch(r"agenda/\d+", i) for i in want), "the content kinds have builds"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# T7a test 2. The kind table for the content kinds, on example_story.json, every optional field, and none
+# ---------------------------------------------------------------------------------------------------------------
+CONTENT_CASES = [(name, i) for name in ("EXAMPLE", "EVERY", "NONE")
+                 for i, t in enumerate(STORIES[name]["topics"]) if t["kind"] in CONTENT_KINDS]
+
+
+@pytest.mark.parametrize("name, index", CONTENT_CASES,
+                         ids=[f"{n}-{STORIES[n]['topics'][i]['kind']}-{i}" for n, i in CONTENT_CASES])
+def test_7a_2_each_content_section_matches_the_kind_table(name, index, tpl_sections):
+    story = STORIES[name]
+    topic = story["topics"][index]
+    kind = topic["kind"]
+    row = CONTENT_TABLE[kind]
+    tid = _ids(story)[index]
+    section_html = _sections(name)[tid]
+    sec = _section_node(section_html)
+
+    # The section element.
+    assert set(sec.classes) == {"slide"} | ({"active"} if index == 0 else set())
+    assert sec.attrs["data-slide-id"] == tid and sec.attrs["data-topic-kind"] == kind
+    assert _opening(section_html).count(f'data-slide-id="{tid}" data-topic-kind="{kind}"') == 1
+    assert sec.attrs["aria-hidden"] == ("false" if index == 0 else "true")
+    assert sec.attrs["aria-label"] == topic["title"].strip()
+    assert f'aria-label="{html.escape(topic["title"].strip(), quote=True)}"' in _opening(section_html)
+    assert sec.attrs["data-settled-caption"] == topic["title"].strip()
+    if topic.get("cue"):
+        assert sec.attrs["data-settled-cue"] == topic["cue"]
+    else:
+        assert "data-settled-cue" not in sec.attrs
+    settled = sec.attrs["data-settled-say"]
+    builds = 'data-b="' in section_html
+    if not builds and "data-whole-say" in sec.attrs:
+        assert settled == sec.attrs["data-whole-say"], "a whole topic reads its whole-slide script (Task 7b)"
+    elif topic.get("say"):
+        assert settled == topic["say"], "the topic's own say is its settled script"
+    else:
+        _assert_default_say(settled, topic)
+    assert htmlit_deck._topic_says(section_html, tid, _attrs_text(section_html), {}) == settled
+
+    # Class set: exactly the formula's, no dropped class; every kept class is in TPL's section of the kind.
+    expected = _expected_classes(topic, index == 0)
+    assert sec.all_classes() == expected
+    assert not sec.all_classes() & row["drops"]
+    tpl_classes = _section_node(tpl_sections[row["tpl_id"]]).all_classes()
+    assert row["from_tpl"] <= tpl_classes
+    assert row["drops"] <= tpl_classes, "a dropped class is one TPL's section has"
+    assert expected - row["adds"] - DETAIL_CLASSES - {"links", "active"} <= tpl_classes
+    assert DETAIL_CLASSES <= _section_node(tpl_sections["cover"]).all_classes()
+    for n in _all(sec):
+        assert not [a for a in n.attrs if a.startswith(("data-sim-", "data-simulate", "data-compare"))], n.attrs
+
+    # Child order, and which field fills each part.
+    kids = sec.children
+    assert [_shape(k) for k in kids] == [
+        ("header", ("hd",)), ("div", ("stage",)), ("div", ("links",)), ("div", ("captionbar",)),
+        ("aside", ("notes",)), ("span", ("pnum",))]
+    hd = kids[0]
+    assert [_shape(k) for k in hd.children] == [("div", ("eyebrow",)), ("h1", ())]
+    _check_empty_or_text(hd.children[0], topic.get("eyebrow"))
+    assert _inner(section_html, "h1") == _expected_headline(topic), "R-accent: the accent whole in span.g"
+    stage = kids[1]
+    nd = _n_details(topic)
+    panels = stage.children[1:]
+    assert [_shape(p) for p in panels] == [("div", ("detail-panel",))] * nd, "panels after the hero, one per detail"
+
+    if kind == "points":
+        assert [_shape(k) for k in stage.children[:1]] == [("div", ("hero",))]
+        hero = stage.children[0]
+        assert [_shape(k) for k in hero.children] == [("div", ("icard", "points"))]
+        items = hero.children[0].children
+        assert len(items) == len(topic["points"])
+        for el, p in zip(items, topic["points"]):
+            if _field(p, "goto"):
+                assert _shape(el) == ("button", ("iact", "step")) and el.attrs.get("type") == "button"
+                assert el.attrs.get("data-goto") == p["goto"]
+                assert [_shape(k) for k in el.children] == [("span", ("in",)), ("span", ()), ("span", ("ig",))]
+                assert [_shape(k) for k in el.children[1].children] == [("span", ("it",)), ("span", ("is",))]
+                assert el.children[1].children[0].text == p["text"]
+                _check_empty_or_text(el.children[1].children[1], _field(p, "sub"))
+                assert el.children[2].text == "▸"
+            else:
+                tag = "button" if _field(p, "detail") else "div"
+                assert _shape(el) == (tag, ("iq", "step"))
+                assert [_shape(k) for k in el.children] == [("span", ("qt",)), ("span", ("qs",))]
+                assert el.children[0].text == _item_text(p)
+                _check_empty_or_text(el.children[1], _field(p, "sub"))
+    elif kind == "compare":
+        compare = stage.children[0]
+        assert _shape(compare) == ("div", ("compare",) if topic.get("change") else ("compare", "two"))
+        left, change, right = compare.children
+        assert _shape(left) == ("article", ("compare-card", "step"))
+        assert _shape(change) == ("article", ("change-card", "step") if topic.get("change") else ("change-card",))
+        assert _shape(right) == ("article", ("compare-card", "future", "step"))
+        for card, side in ((left, topic["left"]), (right, topic["right"])):
+            want = [("div", ("label",)), ("h2", ())] + [("p", ())] * len(side["points"])
+            want += [("button", ("detail-open",))] if side.get("detail") else []
+            assert [_shape(k) for k in card.children] == want
+            assert card.children[0].text == side["label"]
+            _check_empty_or_text(card.children[1], side.get("title"))
+            assert [p.text for p in card.children[2:2 + len(side["points"])]] == side["points"]
+        assert [_shape(k) for k in change.children] == [("span", ())]
+        assert [_shape(k) for k in change.children[0].children] == [("span", ("v",))]
+        _check_empty_or_text(change.children[0].children[0], topic.get("change"))
+        assert ("hidden" in change.attrs) == (not topic.get("change"))
+    elif kind == "figures":
+        hero = stage.children[0]
+        assert _shape(hero) == ("div", ("hero",))
+        assert len(hero.children) == len(topic["figures"])
+        for el, f in zip(hero.children, topic["figures"]):
+            assert _shape(el) == ("button" if f.get("detail") else "div", ("node", "step"))
+            assert [_shape(k) for k in el.children] == [("span", ())]
+            assert [_shape(k) for k in el.children[0].children] == [("span", ("k",)), ("span", ("v",)),
+                                                                    ("span", ("s",))]
+            k, v, s = el.children[0].children
+            assert k.text == f["label"]
+            assert _plain(v.text) == _plain(f["value"])
+            _check_empty_or_text(s, f.get("note"))
+        for f in topic["figures"]:
+            assert _kit().vx(f["value"]) in section_html, "a figure's value is written by the kit's vx()"
+    else:
+        hero = stage.children[0]
+        assert _shape(hero) == ("div", ("hero",))
+        n = len(topic["points"])
+        assert [_shape(k) for k in hero.children] == [("div", ("node", "step"))] * (n - 1) + [
+            ("div", ("node", "outcome", "step"))]
+        for el, p in zip(hero.children, topic["points"]):
+            assert [_shape(k) for k in el.children] == [("span", ())]
+            assert [_shape(k) for k in el.children[0].children] == [("span", ("v",))]
+            assert _plain(el.children[0].children[0].text) == _plain(p)
+
+    _check_links(sec, topic)
+    aside = kids[4]
+    assert aside.attrs["data-notes-for"] == tid
+    assert [_shape(k) for k in aside.children] == [("h2", ()), ("p", ())]
+    assert aside.children[0].text == "Talk track"
+    _check_empty_or_text(aside.children[1], topic.get("notes"))
+    assert section_html.rstrip().endswith('<span class="pnum"></span>\n    </section>')
+    assert section_html.count('<span class="pnum"></span>') == 1
+
+
+def test_7a_2_the_none_variant_emits_every_empty_part_with_nothing_between_its_tags():
+    sections = _sections("NONE")
+    joined = "".join(sections.values())
+    assert joined.count('<div class="eyebrow"></div>') == 4
+    assert joined.count('<div class="links"></div>') == 4
+    assert joined.count('<span class="qs"></span>') == 3
+    assert joined.count("<h2></h2>") == 2, "each compare side's empty title"
+    assert joined.count('<span class="s" style="text-wrap:balance"></span>') == 2, "each figure's empty note"
+    assert joined.count('<span class="v"></span>') == 1, "the hidden change card's empty value"
+
+
+def _tokens(compound):
+    """A compound selector's simple selectors, as a set (order does not matter)."""
+    compound = compound.replace("'", '"')
+    return frozenset(re.findall(r"::?[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?|\.[\w-]+|#[\w-]+|\[[^\]]*\]|^[\w*-]+",
+                                compound))
+
+
+def _ends(selector, want, scoped=True, kind=None):
+    """True when *selector* ends with the compounds *want* (each a set of simple selectors, matched as a subset; the
+    last one is the selector's last compound, the others appear before it in order), after a compound that scopes it
+    to a general section (``[data-topic-kind]``, or ``[data-topic-kind="<kind>"]``) when *scoped*."""
+    comps = _compounds(selector)
+    start = 0
+    if scoped:
+        at = [i for i, c in enumerate(comps) if "[data-topic-kind" in c
+              and (kind is None or f'data-topic-kind="{kind}"' in c.replace("'", '"'))]
+        if not at:
+            return False
+        start = at[-1] + 1
+    tail = [_tokens(c) for c in comps[start:]]
+    need = [_tokens(c) for c in want]
+    if not tail or not need[-1] <= tail[-1]:
+        return False
+    j = 0
+    for tokens in tail[:-1]:
+        if j < len(need) - 1 and need[j] <= tokens:
+            j += 1
+    return j == len(need) - 1
+
+
+def _decls_for(want, scoped=True, kind=None, css=None):
+    out = []
+    for selectors, decls, _ in _rules(css if css is not None else _need("GENERAL_CSS")):
+        if any(_ends(s, want, scoped, kind) for s in selectors):
+            out += decls
+    return out
+
+
+def _sets(want, prop, value, scoped=True, kind=None, css=None):
+    return any(p == prop and _norm(v) == _norm(value) for p, v in _decls_for(want, scoped, kind, css))
+
+
+@pytest.mark.parametrize("want", [[".eyebrow:empty"], [".qs:empty"], [".is:empty"], [".node", ".s:empty"],
+                                  [".compare-card", "h2:empty"], [".links:empty"], [".compare.two", ".change-card"]],
+                         ids=lambda w: " ".join(w))
+def test_7a_2_general_css_hides_each_empty_content_part(want):
+    assert _sets(want, "display", "none"), f"GENERAL_CSS hides no {' '.join(want)} in a general section (R-empty)"
+
+
+def test_7a_2_general_css_lays_a_two_card_compare_in_two_columns_and_drops_the_figure_arrows():
+    assert _sets([".compare.two"], "grid-template-columns", "1fr 1fr"), (
+        "a compare with no change lays its two cards in two columns (R-empty)")
+    assert _sets([".hero", ".node", ".node::before"], "content", "none", kind="figures"), (
+        "the shell's flow arrow between figures is dropped on figures sections only")
+    assert not _sets([".hero", ".node", ".node::before"], "content", "none", kind="close"), (
+        "close keeps the shell's flow arrows")
+    assert any(_ends(s, [".icard.points"]) or _ends(s, [".icard.points", "*"])
+               for selectors, _, _ in _rules(_need("GENERAL_CSS")) for s in selectors), "the .icard.points hook"
+
+
+def test_7a_2_general_css_restates_the_first_item_divider_by_position_not_by_tag():
+    decls = _decls_for([".icard.points", ".iq:first-child"])
+    assert any(p in ("border-top", "border-top-width", "border-top-style") and _norm(v) in ("0", "0px", "none")
+               for p, v in decls), "the first item of a points card has no top border, div or button alike"
+    restored = False
+    for selectors, decls, _ in _rules(_need("GENERAL_CSS")):
+        for s in selectors:
+            last = _compounds(s)[-1]
+            if "[data-topic-kind" not in s or ".iq" not in last or ":first-child" in last.replace(":not(:first-child)", ""):
+                continue
+            later = ":first-of-type" in last or ":not(:first-child)" in last or len(
+                [c for c in _compounds(s) if ".iq" in c]) >= 2
+            if later and any(p.startswith("border-top") and _norm(v) not in ("0", "0px", "none") for p, v in decls):
+                restored = True
+    assert restored, "a later .iq gets its top border back where the shell's :first-of-type took it"
+
+
+def test_7a_2_general_css_resets_a_button_trigger_to_look_like_its_div():
+    decls = _decls_for(["button.iq"])
+    props = {p for p, _ in decls}
+    for want in ("font", "color", "background", "border", "text-align", "width"):
+        assert any(p == want or p.startswith(want + "-") for p in props), f"button.iq does not reset {want}"
+
+
+def _media_bodies(css, query):
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    out = []
+    for m in re.finditer(r"@media\s+([^{]+)\{", css):
+        if query not in m.group(1):
+            continue
+        depth, j = 1, m.end()
+        while depth:
+            depth += {"{": 1, "}": -1}.get(css[j], 0)
+            j += 1
+        out.append(css[m.end():j - 1])
+    return out
+
+
+def test_7a_2_the_details_button_never_shows_in_print_or_in_an_export_capture():
+    css = _need("GENERAL_CSS")
+    assert any(_sets([".detail-open"], "display", "none", scoped=False, css=body)
+               for body in _media_bodies(css, "print")), "button.detail-open is hidden under @media print"
+    assert _sets([".htmlit-capture", ".detail-open"], "display", "none", scoped=False), (
+        "button.detail-open is hidden under html.htmlit-capture")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# T7a test 3. Links open in a new tab, with the address and the label escaped once
+# ---------------------------------------------------------------------------------------------------------------
+LINKS = [{"label": "Fish & chips <menu>", "url": 'https://example.com/a?b=1&c="2"'},
+         {"label": "Plain", "url": "https://example.org/"}]
+
+
+def _with_links(kind):
+    story = copy.deepcopy(EVERY)
+    for t in story["topics"]:
+        if t["kind"] == kind:
+            t["links"] = copy.deepcopy(LINKS)
+    return story
+
+
+@pytest.mark.parametrize("kind", CONTENT_KINDS)
+def test_7a_3_a_link_opens_in_a_new_tab_with_its_address_and_label_escaped_once(kind):
+    story = _with_links(kind)
+    _, topic, tid = _topic_of(story, kind)
+    section_html = htmlit_deck.topic_sections(_build_one(story))[tid]
+    sec = _section_node(section_html)
+    _check_links(sec, topic)
+    for link in LINKS:
+        raw = (f'<a href="{html.escape(link["url"], quote=True)}" target="_blank" rel="noopener">'
+               f'{html.escape(link["label"], quote=True)} ↗</a>')
+        assert section_html.count(raw) == 1, f"{raw} is not in the section exactly once"
+    links_html = re.search(r'<div class="links">(.*?)</div>', section_html, re.S).group(1)
+    assert "&amp;amp;" not in links_html and "&amp;lt;" not in links_html and "&amp;quot;" not in links_html
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# T7a test 4. Path stability: one layout for any item count; a detail and a later change move no typeable path
+# ---------------------------------------------------------------------------------------------------------------
+def _one_topic(topic):
+    return {"mode": "general", "title": "Path check", "deck": copy.deepcopy(ON),
+            "topics": [{"kind": "title", "id": "opening", "title": "Path check"}, topic, {"kind": "end", "id": "thanks"}]}
+
+
+def _typed(topic):
+    story = _one_topic(topic)
+    tid = _ids(story)[1]
+    sec = _section_node(htmlit_deck.topic_sections(_build_one(story))[tid])
+    return sec, _typeable(sec)
+
+
+POINT_ITEMS = [{"text": "The options", "sub": "Side by side"}, {"text": "What it takes", "sub": "The inputs"},
+               {"text": "First step", "sub": "Owner and date"}, {"text": "A fourth item", "sub": "One more"}]
+LINKS_ONE = [{"label": "Guide", "url": "https://example.com/guide"}]
+
+
+def _points_topic(n, detail_at=None):
+    items = copy.deepcopy(POINT_ITEMS[:n])
+    if detail_at is not None:
+        items[detail_at]["detail"] = "More on this item."
+    return {"kind": "points", "id": "list", "eyebrow": "Plan", "title": "Our plan for today", "points": items,
+            "links": copy.deepcopy(LINKS_ONE)}
+
+
+def _figures_topic(detail_at=None):
+    figures = [{"label": "People", "value": "3", "note": "A small group"},
+               {"label": "Weekly time", "value": "4 hours", "note": "Per person"},
+               {"label": "First review", "value": "2 weeks", "note": "From the start"}]
+    if detail_at is not None:
+        figures[detail_at]["detail"] = "More on this figure."
+    return {"kind": "figures", "id": "nums", "eyebrow": "Sizing", "title": "What it takes", "figures": figures,
+            "links": copy.deepcopy(LINKS_ONE)}
+
+
+def _compare_topic(change=True, detail_side=None):
+    t = {"kind": "compare", "id": "sides", "eyebrow": "Options", "title": "Two ways to start",
+         "left": {"label": "Today", "title": "Known path", "points": ["A known path", "It works"]},
+         "right": {"label": "Next", "title": "Future path", "points": ["A clearer route", "One change"]},
+         "links": copy.deepcopy(LINKS_ONE)}
+    if change:
+        t["change"] = "One change"
+    if detail_side:
+        t[detail_side]["detail"] = "More on this side."
+    return t
+
+
+def _under(path, root):
+    return path == root or path.startswith(root + ".") or path.startswith(root + "~")
+
+
+def test_7a_4_a_points_topic_has_one_layout_for_three_and_four_items():
+    sec3, three = _typed(_points_topic(3))
+    sec4, four = _typed(_points_topic(4))
+    for path, unit in three.items():
+        assert four.get(path) == unit, f"{path} {unit} moved when a fourth item was added"
+    icard = [p for p, n in _paths(sec4).items() if "icard" in n.classes]
+    assert len(icard) == 1
+    fourth = f"{icard[0]}.3"
+    extra = set(four) - set(three)
+    assert extra and all(_under(p, fourth) for p in extra), f"only the fourth item adds paths: {sorted(extra)}"
+    shape3 = {p: _shape(n) for p, n in _paths(sec3).items()}
+    shape4 = {p: _shape(n) for p, n in _paths(sec4).items()}
+    assert {p: s for p, s in shape4.items() if not _under(p, fourth)} == shape3, "one layout"
+
+
+@pytest.mark.parametrize("at", range(3))
+def test_7a_4_a_detail_on_any_point_moves_no_typeable_path(at):
+    _, plain = _typed(_points_topic(3))
+    _, detailed = _typed(_points_topic(3, detail_at=at))
+    assert detailed == plain
+
+
+@pytest.mark.parametrize("at", range(3))
+def test_7a_4_a_detail_on_any_figure_moves_no_typeable_path(at):
+    _, plain = _typed(_figures_topic())
+    _, detailed = _typed(_figures_topic(detail_at=at))
+    assert detailed == plain
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_7a_4_a_detail_on_either_compare_side_moves_no_typeable_path(side):
+    _, plain = _typed(_compare_topic())
+    sec, detailed = _typed(_compare_topic(detail_side=side))
+    for path, unit in plain.items():
+        assert detailed.get(path) == unit, f"{path} {unit} moved when a detail was added"
+    extra = {p: u for p, u in detailed.items() if p not in plain}
+    card = [p for p, n in _paths(sec).items() if "compare-card" in n.classes][0 if side == "left" else 1]
+    opener = f"{card}.{len(_paths(sec)[card].children) - 1}"
+    assert extra == {opener: (("button", ("detail-open",)), "Details")}, extra
+
+
+def test_7a_4_adding_a_change_keeps_the_right_card_and_every_other_path():
+    sec_without, without = _typed(_compare_topic(change=False))
+    sec_with, with_change = _typed(_compare_topic(change=True))
+    right = [p for p, n in _paths(sec_without).items() if "future" in n.classes]
+    assert right == [p for p, n in _paths(sec_with).items() if "future" in n.classes] and len(right) == 1
+    for path, unit in without.items():
+        assert with_change.get(path) == unit, f"{path} {unit} moved when a change was added"
+    change = [p for p, n in _paths(sec_with).items() if "change-card" in n.classes][0]
+    extra = set(with_change) - set(without)
+    assert extra and all(_under(p, change) for p in extra), sorted(extra)
+
+
+def _bare(kind):
+    return {"points": {"kind": "points", "id": "t", "title": "Our plan for today",
+                       "points": [{"text": "The options"}, {"text": "What it takes", "goto": "opening"}]},
+            "compare": {"kind": "compare", "id": "t", "title": "Two ways to start",
+                        "left": {"label": "Today", "points": ["A known path"]},
+                        "right": {"label": "Next", "points": ["A clearer route"]}},
+            "figures": {"kind": "figures", "id": "t", "title": "What it takes",
+                        "figures": [{"label": "People", "value": "3"}, {"label": "Weeks", "value": "2"}]},
+            "close": {"kind": "close", "id": "t", "title": "Agree the first step",
+                      "points": ["Choose the step", "Name the owner"]}}[kind]
+
+
+def _dressed(kind):
+    t = copy.deepcopy(_bare(kind))
+    t.update({"eyebrow": "An eyebrow", "notes": "Some notes.", "links": copy.deepcopy(LINKS_ONE)})
+    if kind == "points":
+        for p in t["points"]:
+            p["sub"] = "A sub line"
+    elif kind == "compare":
+        t["left"]["title"] = "Known path"
+        t["right"]["title"] = "Future path"
+    elif kind == "figures":
+        for f in t["figures"]:
+            f["note"] = "A note"
+    return t
+
+
+@pytest.mark.parametrize("kind", CONTENT_KINDS)
+def test_7a_4_filling_an_empty_optional_part_later_moves_no_typeable_path(kind):
+    _, bare = _typed(_bare(kind))
+    _, dressed = _typed(_dressed(kind))
+    for path, unit in bare.items():
+        assert dressed.get(path) == unit, f"{path} {unit} moved when the optional parts were filled"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# T7a test 5. A compare with no change keeps a hidden change card, so the right card is b1 at the same path
+# ---------------------------------------------------------------------------------------------------------------
+def test_7a_5_a_compare_with_no_change_keeps_a_hidden_change_card_and_two_columns():
+    section_html = _sections("NO_CHANGE")["two-ways"]
+    sec = _section_node(section_html)
+    compare = [n for n in _all(sec) if "compare" in n.classes]
+    assert len(compare) == 1 and set(compare[0].classes) == {"compare", "two"}
+    left, change, right = compare[0].children
+    assert change.tag == "article" and set(change.classes) == {"change-card"}
+    assert "hidden" in change.attrs, "the change card carries the hidden attribute"
+    assert "data-b" not in change.attrs and "data-build-id" not in change.attrs
+    assert "step" not in change.classes
+    assert left.attrs["data-b"] == "0" and left.attrs.get("data-build-id") == "current"
+    assert right.attrs["data-b"] == "1" and right.attrs.get("data-build-id") == "future"
+    assert [int(s.attrs["data-b"]) for s in _steps(sec)] == [0, 1]
+    assert htmlit_deck.line_ids(_deck("NO_CHANGE")) == {f"two-ways/{x}" for x in ("settled", "whole", "notes", "0", "1")}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# T7a test 6. An agenda item with goto is a path card button that names its target's position
+# ---------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["AGENDA", "EXAMPLE", "EVERY"])
+def test_7a_6_a_goto_item_is_a_path_card_button_and_any_other_item_a_div(name):
+    story = STORIES[name]
+    _, topic, tid = _topic_of(story, "points")
+    sections = _sections(name)
+    order = list(sections)
+    sec = _section_node(sections[tid])
+    icard = [n for n in _all(sec) if "icard" in n.classes][0]
+    assert len(icard.children) == len(topic["points"])
+    for el, p in zip(icard.children, topic["points"]):
+        goto = _field(p, "goto")
+        if goto:
+            assert el.tag == "button" and el.attrs.get("type") == "button"
+            assert {"step", "iact"} <= set(el.classes) and el.attrs.get("data-goto") == goto
+            assert "data-inspect" not in el.attrs
+            span_in = [n for n in el.children if "in" in n.classes]
+            assert len(span_in) == 1 and span_in[0].text == str(order.index(goto) + 1), "the target's rail number"
+            assert [n.text for n in _all(el) if "it" in n.classes] == [p["text"]]
+        elif _field(p, "detail"):
+            assert el.tag == "button" and "data-goto" not in el.attrs
+        else:
+            assert el.tag == "div" and {"step", "iq"} <= set(el.classes) and "data-goto" not in el.attrs
+
+
+def test_7a_6_the_agenda_numbers_match_the_rail_and_a_card_with_no_sub_has_an_empty_is():
+    deck = _deck("AGENDA")
+    sec = _section_node(htmlit_deck.topic_sections(deck)["agenda"])
+    cards = [n for n in _all(sec) if "iact" in n.classes]
+    assert [c.attrs["data-goto"] for c in cards] == ["options", "inputs"]
+    assert [[n.text for n in c.children if "in" in n.classes][0] for c in cards] == ["4", "5"]
+    nav = re.search(r'<nav class="rail".*?</nav>', deck, re.S).group(0)
+    assert '<span class="n">4</span>Two ways to start' in nav and '<span class="n">5</span>What it takes' in nav
+    first_is = [n for n in _all(cards[0]) if "is" in n.classes]
+    assert len(first_is) == 1 and first_is[0].content == []
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# T7a tests 7 and 8. Reveal-detail: a button trigger, one panel per detail, inside .stage after the hero or compare
+# ---------------------------------------------------------------------------------------------------------------
+def _detail_cases(story):
+    """[(tid, trigger element, panel id, panel label, detail text)] for every detail in the story."""
+    out = []
+    sections = htmlit_deck.topic_sections(_build_one(story))
+    ids = _ids(story)
+    for t, tid in zip(story["topics"], ids):
+        if t["kind"] not in ("points", "figures", "compare"):
+            continue
+        sec = _section_node(sections[tid])
+        if t["kind"] == "compare":
+            cards = [n for n in _all(sec) if "compare-card" in n.classes]
+            for card, side in zip(cards, ("left", "right")):
+                if t[side].get("detail"):
+                    out.append((tid, sec, card.children[-1], f"{tid}-{side}", t[side]["label"] + " detail",
+                                t[side]["detail"], card))
+            continue
+        steps = _steps(sec)
+        items = t["points"] if t["kind"] == "points" else t["figures"]
+        for el, item in zip(steps, items):
+            text = _item_text(item) if t["kind"] == "points" else item["label"]
+            if _field(item, "detail"):
+                number = re.search(r"-(\d+)$", el.attrs.get("data-build-id", "")).group(1)
+                out.append((tid, sec, el, f"{tid}-{number}", text + " detail", item["detail"], None))
+    return out
+
+
+def test_7a_7_each_detail_has_a_button_trigger_and_one_panel_with_the_same_id_inside_the_stage():
+    cases = _detail_cases(EVERY)
+    assert {(c[0]) for c in cases} == {"agenda", "options", "inputs"} and len(cases) == 4
+    sections = htmlit_deck.topic_sections(_deck("EVERY"))
+    for tid, sec, trigger, panel_id, label, detail_text, card in cases:
+        assert trigger.attrs.get("data-inspect") == panel_id, (trigger.attrs, panel_id)
+        assert trigger.attrs.get("aria-expanded") == "false"
+        panels = [n for n in _all(sec) if "detail-panel" in n.classes]
+        mine = [p for p in panels if p.attrs.get("data-detail-panel") == panel_id]
+        assert len(mine) == 1, f"one panel {panel_id!r} in {tid}"
+        stage = sec.children[1]
+        assert "stage" in stage.classes and mine[0] in stage.children[1:], "the panel sits in .stage after its hero"
+        assert stage.children[0].classes in (["hero"], ["compare"]) or set(stage.children[0].classes) == {
+            "compare", "two"}
+        want = _kit().detail(panel_id, label, html.escape(detail_text, quote=True))
+        assert sections[tid].count(want) == 1, f"the kit's detail() panel for {panel_id}, the text escaped once"
+        if card is not None:
+            opener = card.children[-1]
+            assert _shape(opener) == ("button", ("detail-open",)) and opener.attrs.get("type") == "button"
+            assert opener.text == "Details", "the compare side's opener is the article's last child"
+    for tid in ("agenda", "options", "inputs"):
+        sec = _section_node(sections[tid])
+        triggers = sorted(n.attrs["data-inspect"] for n in _all(sec) if "data-inspect" in n.attrs)
+        panels = sorted(n.attrs["data-detail-panel"] for n in _all(sec) if "data-detail-panel" in n.attrs)
+        assert triggers == panels, f"{tid}: every trigger opens one panel and every panel has its trigger"
+        order = [n.attrs["data-detail-panel"] for n in sec.children[1].children[1:]]
+        want_order = [c[3] for c in cases if c[0] == tid]
+        assert order == want_order, "panels in item order, the left side first"
+
+
+def test_7a_7_a_topic_with_no_detail_has_no_panel_and_no_trigger():
+    for name in ("NONE", "AGENDA", "NO_CHANGE"):
+        for section_html in _sections(name).values():
+            assert "data-inspect" not in section_html and "detail-panel" not in section_html
+            assert "detail-open" not in section_html
+
+
+@pytest.mark.parametrize("name", ["EVERY", "EXAMPLE", "NONE", "AGENDA", "NO_CHANGE"])
+def test_7a_8_every_inspect_trigger_is_a_button_and_an_item_without_detail_keeps_its_form(name):
+    story = STORIES[name]
+    sections = _sections(name)
+    for t, tid in zip(story["topics"], _ids(story)):
+        sec = _section_node(sections[tid])
+        for n in _all(sec):
+            if "data-inspect" in n.attrs:
+                assert n.tag == "button" and n.attrs.get("type") == "button", f"{tid}: a {n.tag} trigger"
+                assert n.attrs.get("aria-expanded") == "false"
+        if t["kind"] == "points":
+            for el, p in zip(_steps(sec), t["points"]):
+                if not _field(p, "detail") and not _field(p, "goto"):
+                    assert el.tag == "div" and "data-inspect" not in el.attrs
+        elif t["kind"] == "figures":
+            for el, f in zip(_steps(sec), t["figures"]):
+                if not f.get("detail"):
+                    assert el.tag == "div" and "data-inspect" not in el.attrs
+        elif t["kind"] == "compare":
+            cards = [n for n in _all(sec) if "compare-card" in n.classes]
+            for card, side in zip(cards, ("left", "right")):
+                assert card.tag == "article" and "data-inspect" not in card.attrs
+                if not t[side].get("detail"):
+                    assert not [n for n in card.children if "detail-open" in n.classes]
+        elif t["kind"] == "close":
+            assert all(el.tag == "div" for el in _steps(sec))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# T7a test 9. Goldens: one file per content kind, written once with HTMLIT_REGEN_GOLDENS=1, then frozen
+# ---------------------------------------------------------------------------------------------------------------
+CONTENT_GOLDENS = [("points", "agenda"), ("compare", "options"), ("figures", "inputs"), ("close", "first-step")]
+
+
+@pytest.mark.parametrize("kind, tid", CONTENT_GOLDENS, ids=[k for k, _ in CONTENT_GOLDENS])
+def test_7a_9_each_content_kind_section_equals_its_approved_golden(kind, tid):
+    section = _sections("EVERY")[tid]
+    path = GOLDEN / f"{kind}_topic.html"
+    if REGEN:
+        GOLDEN.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(section.encode("utf-8"))
+        pytest.fail(f"wrote {path}; read and approve it, then run again without HTMLIT_REGEN_GOLDENS")
+    assert path.is_file(), (f"{path} is missing: once tests 7a_1 to 7a_8 pass, write it with HTMLIT_REGEN_GOLDENS=1, "
+                            "read and approve it, then run again without the variable")
+    assert section == path.read_bytes().decode("utf-8")
