@@ -1417,9 +1417,14 @@ def _say_items(topic):
 
 
 def _assert_default_say(text, topic):
-    """R-whole's default: the headline as one sentence, then each item as its own paragraph (a blank line between)."""
+    """R-whole's default: the headline as one sentence, then each item as its own paragraph (a blank line between),
+    then the topic's own ``say`` as the last paragraph when it is set and differs from that text (Task 12d, B3)."""
     paragraphs = text.split("\n\n")
     items = _say_items(topic)
+    say = (topic.get("say") or "").strip()
+    if say and say != "\n\n".join(paragraphs[:1 + len(items)]):
+        assert "\n\n".join(paragraphs[1 + len(items):]) == say, f"the topic's own say is the last paragraph: {text!r}"
+        paragraphs = paragraphs[:1 + len(items)]
     assert len(paragraphs) == 1 + len(items), f"the headline, then one paragraph per item: {text!r}"
     assert paragraphs[0].startswith(topic["title"].strip()), paragraphs[0]
     for paragraph, words in zip(paragraphs[1:], items):
@@ -1588,8 +1593,12 @@ def test_7a_2_each_content_section_matches_the_kind_table(name, index, tpl_secti
         assert "data-settled-cue" not in sec.attrs
     settled = sec.attrs["data-settled-say"]
     builds = 'data-b="' in section_html
+    if tid not in ((story.get("deck") or {}).get("whole_say") or {}):
+        # The whole-slide script: the headline, each item, then the topic's own say when it differs (Task 12d, B3).
+        _assert_default_say(sec.attrs["data-whole-say"], topic)
     if not builds and "data-whole-say" in sec.attrs:
         assert settled == sec.attrs["data-whole-say"], "a whole topic reads its whole-slide script (Task 7b)"
+        _assert_default_say(settled, topic)
     elif topic.get("say"):
         assert settled == topic["say"], "the topic's own say is its settled script"
     else:
