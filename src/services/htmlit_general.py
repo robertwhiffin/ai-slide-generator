@@ -234,10 +234,11 @@ def _structure_errors(topics) -> List[str]:
 
 
 def _goto_targets(topics) -> set:
-    """Every id a ``goto`` may name: the ids after normalization, and a replaced own id that appeared once."""
-    dicts = [t for t in topics if isinstance(t, dict)]
-    ids = set(_kit_ids(dicts))
-    own = [t.get("id") for t in dicts if isinstance(t.get("id"), str)]
+    """Every id a ``goto`` may name: the ids of the normalized story (R-agenda), including a title or end topic the
+    normalizer adds, and a replaced own id that appeared once (the normalizer rewrites that ``goto``)."""
+    normalized = normalize_general({"topics": topics})["topics"]
+    ids = {t["id"] for t in normalized if isinstance(t, dict)}
+    own = [t.get("id") for t in topics if isinstance(t, dict) and isinstance(t.get("id"), str)]
     ids |= {o for o in own if own.count(o) == 1}
     return ids
 
