@@ -11,13 +11,18 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
   model, so a pasted story that fails its checks fails the turn at once.
 * **A written or revised story** comes from one code-owned model call
   (``AgentRuntime.run_code_owned_prompt``, the builder role's endpoint and limits
-  on the session's pin), with the prompt :func:`htmlit_deck.build_prompt` makes
-  from :func:`story_payload`. An answer that is not one JSON story object, or a
-  story with any check problem (gaps and stray whole-slide keys included), or a
-  story that built but has writer-fixable findings (html-it's hard prose-lint
-  results and its story warnings, :func:`htmlit_deck.warnings`), gets ONE retry
-  with the problems fed back. A clean story makes one call. Soft lint results are
-  never fed back or shown. Each answer first takes the stored
+  on the session's pin), with a prompt made from :func:`story_payload`. A new deck
+  on every install, and a revise of a stored general deck, use
+  :func:`htmlit_general.build_general_prompt`; a revise of a stored preset story
+  uses :func:`htmlit_deck.build_prompt`. Every general answer is normalized with
+  :func:`htmlit_general.normalize_general` before its checks and the save. An
+  answer that is not one JSON story object, or a story with any check problem (gaps and stray
+  whole-slide keys included), or a story that built but has writer-fixable
+  findings (html-it's hard prose-lint results and its story warnings,
+  :func:`htmlit_deck.warnings`), gets ONE retry, with the same prompt and the
+  problems fed back. A general deck's structure advice (:func:`htmlit_deck.advice`)
+  is listed in the reply, never retried or fed back. A clean story makes one
+  call. Soft lint results are never fed back or shown. Each answer first takes the stored
   story's ``deck.docs_cloud`` when it names none, then goes through
   :func:`htmlit_deck.with_product_docs`, so every listed product links to its
   own docs page whatever the model wrote, and only a link the person put on an
@@ -122,7 +127,8 @@ def _with_docs(story: Any, current: Optional[dict]) -> Any:
 
 
 def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
-    """One model call; the story, or None when the answer is not one story object.
+    """One model call; the story, or None when the answer is not one story object. A general answer is normalized
+    (:func:`htmlit_general.normalize_general`) before its docs links are set.
 
     An answer the runtime cannot parse or validate into ``StoryAnswer`` is a
     failed check, not a crash: it gets the retry. Every other error (an
@@ -147,9 +153,13 @@ def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
             logger.info("The story writer's answer did not parse; it counts as a failed check")
             return None
         raise
+    story = result.output.story
+    if htmlit_general.is_general(story):
+        # save_story does not normalize, so a written general story gets its mode, title, end topic and ids here.
+        story = htmlit_general.normalize_general(story)
     # Every product's docs link is set from its name in code, before the checks,
     # so the links never depend on the model.
-    return _with_docs(result.output.story, current)
+    return _with_docs(story, current)
 
 
 def _with_findings(check: htmlit_deck.StoryCheck, story: dict) -> htmlit_deck.StoryCheck:
@@ -275,11 +285,18 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         verb = WROTE
     else:
         payload = story_payload(state, current)
-        story = _call(state, htmlit_deck.build_prompt(payload), current)
+        # A new deck on every install, and a revise of a general deck, are general; a stored preset story stays preset.
+        general = current is None or htmlit_general.is_general(current)
+        # Module attributes at call time, never `from` imports, so a recorder on either builder sees the call.
+        build = htmlit_general.build_general_prompt if general else htmlit_deck.build_prompt
+        story = _call(state, build(payload), current)
         check = _check(story)
-        if check.errors or check.gaps or check.warnings:
-            feedback = check.errors + check.gaps + check.warnings
-            retry = _call(state, htmlit_deck.build_prompt(payload, feedback), current)
+        # A general deck's structure advice is listed in the reply, never retried or fed back (C-main-1).
+        advice = set(htmlit_deck.advice(story)) if isinstance(story, dict) else set()
+        findings = [w for w in check.warnings if w not in advice]
+        if check.errors or check.gaps or findings:
+            feedback = check.errors + check.gaps + findings
+            retry = _call(state, build(payload, feedback), current)
             retry_check = _check(retry)
             # Keep the first story when it built (gaps or findings only) and the retry broke it.
             if not (check.ok and not retry_check.ok):
