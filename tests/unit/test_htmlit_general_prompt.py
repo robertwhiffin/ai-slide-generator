@@ -21,6 +21,7 @@ Interface this file requires of ``src/services/htmlit_general.py``:
 import inspect
 import json
 import pathlib
+import re
 
 import pytest
 
@@ -83,8 +84,9 @@ FORMAT_SENTENCES = (
     '"deck.glossary" as {"ACRONYM": "the words it stands for"}.',
     "Name a product or company only when the REQUEST or DATA names it.",
     # Kept from the old general rules and the preset prompt (htmlit_deck.py, the "Short plain sentences" line):
-    # the six writing-rules blocks cover em dashes and superlatives, but not every dash, hype words or pay.
-    "Write short plain sentences, with no dashes in prose and no hype words. Never name a person's pay.",
+    # the six writing-rules blocks cover em dashes and superlatives, but not every dash or hype words.
+    # T12c (ruling M3): the pay clause is gone from the general prompt.
+    "Write short plain sentences, with no dashes in prose and no hype words.",
     'Put every action for the presenter in "cue", never in "say" or "deck.whole_say".',
 )
 
@@ -129,8 +131,35 @@ EDITS = (
     ('e.g. "Unity Catalog (UC)"', 'e.g. "key performance indicator (KPI)"'),
     ("For example, a source deck's Structured Query Language (SQL) may filter on a SELECT alias in a WHERE clause, "
      "which fails in Spark SQL; rewrite it as a common table expression. ", ""),
-    ("Two callout components carry this, and html-it styles both (`.callout.good-to-know` and "
-     "`.callout.worth-confirming`):", "Two kinds of line carry this:"),
+    # T12c (rulings M3 and M5): the audience-neutral cut. Each old verified once in the vendored WRITING_RULES.md.
+    # The give-and-get pair replaces T10a's callout pair, whose old lay inside it.
+    ("**Tone toward the client: respect the present, sell the future.**",
+     "**Tone: respect what exists, show the gain.**"),
+    ("the client's current system", "the audience's current way of working"),
+    (" The client and the new platform are partners, not a before-and-after.", ""),
+    ("a client's product term", "an organization's product term"),
+    ("- **Ask what you do not know; map what you do (the give-and-get rhythm).** Vary client-facing material "
+     "between giving and getting, so it captures discovery and qualification while still delivering value. Two "
+     "callout components carry this, and html-it styles both (`.callout.good-to-know` and "
+     "`.callout.worth-confirming`):\n"
+     '  - **"Good to know"** gives value without asking. State something we already know as a helpful mapping, '
+     "for example how a system the client already runs maps to the new approach. If we already know the answer, "
+     "it belongs here, not in a question.\n"
+     '  - **"Worth confirming"** gets discovery while still giving. Ask one genuine, open question about a '
+     "decision that is still open for this customer, framed so the question itself teaches something. Then "
+     "invite their answer.\n"
+     "  - Alternate the two so the rhythm is give, then get, then give. Never phrase a settled fact as a question "
+     '("good to know"), and never phrase an unsettled guess as a fact.',
+     "- **Ask what you do not know; state what you know.** Never phrase a settled fact as a question, and never "
+     "phrase an unsettled guess as a fact."),
+    ("Never hand the client their own numbers", "Never hand the audience their own numbers"),
+    ("Before a client-facing doc states a fact about the client's own system",
+     "Before a deck states a fact about the audience's own system"),
+    ("or the client's own words", "or the audience's own words"),
+    ("**Plain words on a client slide, and scripts you can read aloud.**",
+     "**Plain words on a slide, and scripts you can read aloud.**"),
+    ("Never quote or name the client's executive on screen.",
+     "Never quote or name a senior person from the audience on screen."),
     ('Keep "click", "toggle", "tap", and "on the slide" out of `data-say`, `data-settled-say`, and '
      "`data-whole-say`. Put the action in `data-cue` (per build) or `data-settled-cue` (for the settled view), "
      "which only the presenter sees.",
@@ -252,8 +281,23 @@ def test_3_each_edit_is_applied(old, new):
     if new:
         assert out.count(new) == 1
     else:
-        assert "Spark" not in out and "common table expression" not in out
-        assert "Generalize competitive numbers" in out, "only the sentence goes, the rest of the line stays"
+        assert KEPT_BESIDE[old] in out, "only the sentence goes, the rest of the line stays"
+        if "Spark" in old:
+            assert "Spark" not in out and "common table expression" not in out
+
+
+# For each edit that drops a sentence: the text on the same line that must stay.
+KEPT_BESIDE = {
+    EDITS[1][0]: "Generalize competitive numbers",
+    " The client and the new platform are partners, not a before-and-after.":
+        '- Prefer "integrated with" over "on top of", "extends" over "replaces", "adds" over "fixes".\n',
+}
+
+
+def _drift(old: str) -> str:
+    """*old* with its first inner space doubled (an inner one, so an old with a leading space still drifts)."""
+    at = old.index(" ", 1)
+    return old[:at] + " " + old[at:]
 
 
 @pytest.mark.parametrize("heading", HEADINGS)
@@ -268,7 +312,7 @@ def test_3_a_missing_heading_raises_naming_it(heading):
 @pytest.mark.parametrize("old,new", EDITS, ids=[f"edit-{i}" for i in range(1, len(EDITS) + 1)])
 def test_3_a_changed_edit_anchor_raises(old, new):
     raw = _raw()
-    drifted = raw.replace(old, old.replace(" ", "  ", 1))
+    drifted = raw.replace(old, _drift(old))
     assert drifted.count(old) == 0
     with pytest.raises(ValueError):
         g.writing_rules_text(drifted)
@@ -327,3 +371,78 @@ def test_6_a_first_build_prompt_carries_no_revise_rule():
     assert g.GENERAL_REVISE_RULES not in p
     assert [s for s in REVISE_SENTENCES if s in p] == []
     assert "Keep every topic `id`" not in p
+
+
+# ---------------------------------------------------------------------------
+# T12c (rulings M3 and M5, review B2 and I4): an audience-neutral prompt that ends on "Return ONLY".
+# ---------------------------------------------------------------------------
+
+RETURN_ONLY = "Return ONLY the JSON object. No prose, no code fences."
+
+# Field-sales and vendor framing that must never reach the general prompt (case-folded).
+T12C_BANNED_PHRASES = ("respect the present", "sell the future", "the new platform", "discovery and qualification",
+                       "for this customer", "good to know", "worth confirming", ".callout")
+# Whole words, case-insensitive, with their plural forms.
+T12C_BANNED_WORDS = ("client", "customer", "platform", "qualification", "sell", "pay")
+
+GIVE_AND_GET = ("Never phrase a settled fact as a question, and never phrase an unsettled guess as a fact.")
+
+
+def _t12c_prompts():
+    """The three prompts a general turn can send: a first build, a revise and a retry."""
+    return {
+        "first build": g.build_general_prompt(PAYLOAD),
+        "revise": g.build_general_prompt(_revise_payload()),
+        "retry": g.build_general_prompt(PAYLOAD, errors=["bad one"]),
+    }
+
+
+@pytest.mark.parametrize("which", ["first build", "revise", "retry"])
+def test_t12c_5_no_field_sales_phrase_in_any_general_prompt(which):
+    p = _t12c_prompts()[which].casefold()
+    assert [b for b in T12C_BANNED_PHRASES if b.casefold() in p] == []
+
+
+@pytest.mark.parametrize("which", ["first build", "revise", "retry"])
+def test_t12c_5_no_field_sales_word_in_any_general_prompt(which):
+    # Ruling 4's preset-ids sentence (T10a test 1) names the kit id "platform" as an id never to use. It is an id,
+    # not prose, so it is the one place the word may stand; it is taken out, once, before the scan.
+    p = _t12c_prompts()[which]
+    assert p.count(preset_ids_sentence()) == 1
+    p = p.replace(preset_ids_sentence(), "")
+    hits = {}
+    for word in T12C_BANNED_WORDS:
+        found = re.findall(rf"\b{word}s?\b", p, flags=re.IGNORECASE)
+        if found:
+            hits[word] = found
+    assert hits == {}, "client, customer, platform, qualification, sell or pay in the general prompt"
+
+
+def test_t12c_5_the_pay_clause_is_gone_and_the_writing_rule_stays():
+    p = g.build_general_prompt(PAYLOAD)
+    assert "Never name a person's pay." not in p
+    assert "Never name a person's pay." not in g.GENERAL_RULES
+    assert "Write short plain sentences, with no dashes in prose and no hype words." in p
+
+
+def test_t12c_6_the_give_and_get_rule_is_one_neutral_line_in_the_prompt():
+    p = g.build_general_prompt(PAYLOAD)
+    line = "- **Ask what you do not know; state what you know.** " + GIVE_AND_GET
+    assert p.count(line) == 1
+    assert p.count(GIVE_AND_GET) == 1
+    assert "**Tone: respect what exists, show the gain.**" in p
+
+
+@pytest.mark.parametrize("which", ["first build", "revise", "retry"])
+def test_t12c_7_the_example_comes_before_the_request_and_return_only_is_the_last_line(which):
+    p = _t12c_prompts()[which]
+    label = p.index(EXAMPLE_LABEL)
+    assert p.count(EXAMPLE_LABEL) == 1
+    assert label < p.index("REQUEST:\n"), "the example sits above the request"
+    assert p.index(_compact(g.GENERAL_SCHEMA)) < label, "the example follows the schema"
+    if which == "revise":
+        assert label < p.index(g.GENERAL_REVISE_RULES), "the revise parts follow the example"
+    if which == "retry":
+        assert label < p.index("Your last answer did not build."), "the retry errors follow the example"
+    assert p.split("\n")[-1] == RETURN_ONLY
+    assert p.endswith("\n\n" + RETURN_ONLY) and p.count(RETURN_ONLY) == 1
