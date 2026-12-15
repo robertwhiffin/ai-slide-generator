@@ -77,7 +77,7 @@ section[data-topic-kind].end-topic .hd{margin:auto; padding-right:0; text-align:
 section[data-topic-kind].end-topic h1{font-size:72px}
 section[data-topic-kind].end-topic .sub{margin:16px 0 0; font-size:24px; line-height:1.4; color:color-mix(in oklab, var(--on-ground) 78%, var(--navy))}
 section[data-topic-kind] .eyebrow:empty,section[data-topic-kind] .byline:has(> b:empty),section[data-topic-kind].end-topic .sub:empty{display:none}
-section[data-topic-kind] .icard.points{flex:0 1 auto; width:100%; max-width:880px; height:auto; padding:22px 28px}
+section[data-topic-kind] .icard.points{flex:0 1 auto; width:min(100%, 880px); height:auto; padding:22px 28px}
 section[data-topic-kind] .icard.points .iq .qt{font-size:22px}
 section[data-topic-kind] .icard.points .iq .qs{font-size:16px}
 section[data-topic-kind] button.iq{display:block; width:100%; margin:0; padding:9px 0; font:inherit; color:currentColor; background:transparent; border:0; border-top:1px solid var(--line); border-radius:0; text-align:left; cursor:pointer}
@@ -401,9 +401,15 @@ def _general_build(story, notes_name):
     head = re.sub(rail_pattern, lambda m: generated_rail, head, count=1, flags=re.DOTALL)
     tail = re.sub(rail_pattern, lambda m: generated_rail, tail, count=1, flags=re.DOTALL)
     at = head.index("</head>")
-    head = head[:at] + f'<style id="htmlit-general">{GENERAL_CSS}</style>\n' + head[at:]
+    head = head[:at] + f'<script id="htmlit-general-space">{GENERAL_SPACE_JS}</script>\n<style id="htmlit-general">{GENERAL_CSS}</style>\n' + head[at:]
     return head + topics + tail
 
+
+# Chrome drops a typed space when the editing host is itself a button (the compare card's Details), so it goes in by
+# hand. It runs on window in the capture phase, ahead of the editor's own listener, and only for a button being typed in.
+GENERAL_SPACE_JS = ("(function(){window.addEventListener('keydown',function(ev){var a=document.activeElement;"
+                    "if(ev.key!==' '||ev.isComposing||ev.ctrlKey||ev.metaKey||ev.altKey||!a||a.tagName!=='BUTTON'||"
+                    "!a.isContentEditable)return;ev.preventDefault();document.execCommand('insertText',false,' ');},true);})();")
 
 GENERAL_BUILDS_NEVER_KINDS = ("title", "section", "end")
 
