@@ -47,7 +47,7 @@ An "accent" on a title or content topic is the exact last words of its "title".
 The schema below sets the limit on every field.
 Keep card headings to about 20 characters and subtitles to about 30; the schema limits are the ceiling, not the target.
 Use only names and figures from the REQUEST and DATA. Never invent one.
-Write short plain sentences, with no dashes in prose and no hype words. Never name a person's pay.
+Write short plain sentences, with no dashes in prose and no hype words.
 Name a product or company only when the REQUEST or DATA names it.
 Spell out every acronym at first use, then use the short form, and list each domain acronym in "deck.glossary" as {"ACRONYM": "the words it stands for"}.
 Put every action for the presenter in "cue", never in "say" or "deck.whole_say".
@@ -97,8 +97,35 @@ _GENERAL_EDITS = (
     ('e.g. "Unity Catalog (UC)"', 'e.g. "key performance indicator (KPI)"'),
     ("For example, a source deck's Structured Query Language (SQL) may filter on a SELECT alias in a WHERE clause, "
      "which fails in Spark SQL; rewrite it as a common table expression. ", ""),
-    ("Two callout components carry this, and html-it styles both (`.callout.good-to-know` and "
-     "`.callout.worth-confirming`):", "Two kinds of line carry this:"),
+    # T12c (rulings M3 and M5): the audience-neutral cut. Each old verified once in the vendored WRITING_RULES.md.
+    # The give-and-get pair replaces T10a's callout pair, whose old lay inside it.
+    ("**Tone toward the client: respect the present, sell the future.**",
+     "**Tone: respect what exists, show the gain.**"),
+    ("the client's current system", "the audience's current way of working"),
+    (" The client and the new platform are partners, not a before-and-after.", ""),
+    ("a client's product term", "an organization's product term"),
+    ("- **Ask what you do not know; map what you do (the give-and-get rhythm).** Vary client-facing material "
+     "between giving and getting, so it captures discovery and qualification while still delivering value. Two "
+     "callout components carry this, and html-it styles both (`.callout.good-to-know` and "
+     "`.callout.worth-confirming`):\n"
+     '  - **"Good to know"** gives value without asking. State something we already know as a helpful mapping, '
+     "for example how a system the client already runs maps to the new approach. If we already know the answer, "
+     "it belongs here, not in a question.\n"
+     '  - **"Worth confirming"** gets discovery while still giving. Ask one genuine, open question about a '
+     "decision that is still open for this customer, framed so the question itself teaches something. Then "
+     "invite their answer.\n"
+     "  - Alternate the two so the rhythm is give, then get, then give. Never phrase a settled fact as a question "
+     '("good to know"), and never phrase an unsettled guess as a fact.',
+     "- **Ask what you do not know; state what you know.** Never phrase a settled fact as a question, and never "
+     "phrase an unsettled guess as a fact."),
+    ("Never hand the client their own numbers", "Never hand the audience their own numbers"),
+    ("Before a client-facing doc states a fact about the client's own system",
+     "Before a deck states a fact about the audience's own system"),
+    ("or the client's own words", "or the audience's own words"),
+    ("**Plain words on a client slide, and scripts you can read aloud.**",
+     "**Plain words on a slide, and scripts you can read aloud.**"),
+    ("Never quote or name the client's executive on screen.",
+     "Never quote or name a senior person from the audience on screen."),
     ('Keep "click", "toggle", "tap", and "on the slide" out of `data-say`, `data-settled-say`, and '
      "`data-whole-say`. Put the action in `data-cue` (per build) or `data-settled-cue` (for the settled view), "
      "which only the presenter sees.",
@@ -555,6 +582,7 @@ def build_general_prompt(payload: dict, errors: Optional[List[str]] = None) -> s
     rules = GENERAL_RULES.replace("__PRESET_IDS__", preset_ids).replace("__PARTS__", parts_rule)
     parts = [rules, "WRITING RULES:\n" + writing_rules_text(),
              "SCHEMA:\n" + json.dumps(GENERAL_SCHEMA, separators=(",", ":"))]
+    parts.append(EXAMPLE_LABEL + "\n" + json.dumps(GENERAL_EXAMPLE, separators=(",", ":")))
     current = payload.get("current_story")
     if current is not None:
         parts += [GENERAL_REVISE_RULES,
@@ -573,5 +601,4 @@ def build_general_prompt(payload: dict, errors: Optional[List[str]] = None) -> s
         parts.append("Your last answer did not build. Fix every one of these and return the whole story again:\n"
                      + "\n".join(f"- {e}" for e in errors))
     parts.append("Return ONLY the JSON object. No prose, no code fences.")
-    parts.append(EXAMPLE_LABEL + "\n" + json.dumps(GENERAL_EXAMPLE, separators=(",", ":")))
     return "\n\n".join(parts)
