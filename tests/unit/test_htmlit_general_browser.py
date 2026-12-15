@@ -34,6 +34,22 @@ What is pinned (each one behavioural, read from the live pages):
    trigger's ``aria-expanded="true"``); a second click, or the panel's close button, closes it; before the click the
    panel is not visible.
 
+Part 2 (plan Task 13b, tests 7 to 11; the module's own test 7 above is T13a's reviewer test):
+
+7. PDF. Under print media every section is drawn, every item of a content topic shows, each section is one 1360 by 765
+   page starting where the one before it ends with a page break after it, and Chromium's PDF has one page per topic.
+8. The canvas. Every kind at ``GENERAL_SCHEMA``'s limits (read from the schema; the story passes ``check_story``),
+   including a six-item agenda with ``goto`` and ``sub``, lays out at 1360 by 765 with no overflow of the section,
+   its stage or an item card, on the live settled view and in the kit's PowerPoint capture.
+9. Save as HTML. The single file, alone in its folder, opens from ``file://``, walks every topic and reads the saved
+   lines in its own presenter.
+10. No Databricks (any case) in the served deck's visible text, names (aria-label, alt, title) or ``document.title``,
+    nor in ``export_documents``' notes and documents, on a non-Databricks install, with no look and with a look.
+11. The logo. A look's logo shows (loaded, drawn) on the title and end topics only.
+
+RED at 7364ce13 (product gaps, see task-13b-tests-report.md): test 8 for the agenda, the points topic and the compare
+topic, live and in the capture.
+
 Attach-only: the module skips unless ``SHARED_BROWSER_CDP`` is set (its own ``browser`` fixture, never a launch), one
 new context per test, closed after it. Every CSP violation and page error in a test's context fails it.
 
@@ -48,9 +64,16 @@ SABOTAGE (see task-13a-tests-report.md for the runs):
   - a detail panel's id differs from its trigger's                 -> test 6 RED.
   - text_edit.py lets a click on words reach the deck              -> test 2 RED (the deck moves while typing).
   - box_layout.py's boot apply skips the stored layout             -> test 3 RED (on the reload check).
+  (part 2, see task-13b-tests-report.md)
+  - a print rule hides a general section, or drops its page break -> test 7 (part 2) RED.
+  - a GENERAL_CSS rule grows the headings, or widens figure cards -> test 8 RED for the kinds that fit.
+  - single_file_html skips bake_lines                             -> test 9 RED (Read aloud is the default line).
+  - aria-label="Databricks" on a figures hero, or in the notes    -> test 10 RED.
+  - apply_brand skips the general logo slot                       -> test 11 RED.
 """
 from __future__ import annotations
 
+import base64
 import copy
 import os
 import re
@@ -58,6 +81,7 @@ import re
 import pytest
 
 from src.services import htmlit_deck
+from tests.unit.conftest_design_system import png_bytes
 from tests.unit.test_htmlit_add_elements_browser import _hit_point
 from tests.unit.test_htmlit_box_layout_browser import STORIES as BOX_STORIES
 from tests.unit.test_htmlit_box_layout_browser import (
@@ -621,3 +645,412 @@ def test_7_with_edit_off_a_space_on_a_focused_detail_trigger_or_agenda_card_stil
     deck.wait_for_function("(t) => { var s = document.querySelector('section.slide.active');"
                            " return !!s && s.dataset.slideId === t; }", arg=target)
     assert _posted(page, "htmlit:typing") == [], "with Edit off a Space never types"
+
+
+# === part 2 (plan Task 13b): print, the canvas at the schema's limits, the single file, no Databricks, the logo =====
+
+
+def _deck_page(server, context, session: str):
+    """deck.html as Tellr's file route serves it (``branded`` included), opened as the top document."""
+    page = context.new_page()
+    page.goto(f"{server}/api/sessions/{session}/htmlit/deck.html", wait_until="domcontentloaded")
+    page.wait_for_function("() => !!(window.HTMLIT_DECK && window.HTMLIT_DECK.getState)")
+    return page
+
+
+# --- test 7 (plan test 7): PDF ----------------------------------------------------------------------------------------
+
+_PRINT_JS = (
+    "(items) => { " + _SHOWN_JS + " var deck = document.getElementById('deck').getBoundingClientRect();"
+    " return Array.prototype.map.call(document.querySelectorAll('section.slide'), function (s) {"
+    " var r = s.getBoundingClientRect(), cs = getComputedStyle(s), sel = items[s.dataset.topicKind];"
+    " return {id: s.dataset.slideId, kind: s.dataset.topicKind || null, shown: shown(s), display: cs.display,"
+    " top: Math.round(r.top - deck.top), w: Math.round(r.width), h: Math.round(r.height),"
+    " breakAfter: cs.breakAfter, items: sel ? Array.prototype.filter.call(s.querySelectorAll(sel), shown).length"
+    " : null}; }); }")
+
+
+def _pdf_pages(pdf: bytes) -> int:
+    return len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", pdf))
+
+
+def test_7_under_print_every_general_section_shows_whole_one_per_page(server, context):
+    """Ruling 16: the shell's print CSS prints a general deck one section per page. Under print media every section
+    is drawn (a box, not hidden, not faded), with every item of a content topic shown, at the 1360 by 765 page the
+    print CSS sets, each starting where the one before it ends with a page break after it; and the PDF Chromium
+    prints has exactly one page per topic."""
+    session = _put("t13b-print", copy.deepcopy(MEDIUM))
+    page = _deck_page(server, context, session)
+    page.emulate_media(media="print")
+    _settle(page)
+    page_size = page.evaluate(
+        "() => { for (const sheet of document.styleSheets) { let rules; try { rules = sheet.cssRules; } catch (e) {"
+        " continue; } for (const r of rules) { if (r.media && /print/.test(r.media.mediaText)) { for (const q of"
+        " r.cssRules) { if (q.type === CSSRule.PAGE_RULE) return q.style.getPropertyValue('size'); } } } }"
+        " return null; }")
+    assert page_size == "1360px 765px", f"the print CSS's page: {page_size!r}"
+    sections = page.evaluate(_PRINT_JS, {k: v.strip() for k, v in _ITEMS.items()})
+    assert [s["id"] for s in sections] == IDS, "one printed section per topic, in order"
+    assert all(s["kind"] for s in sections), "every section of a general deck names its kind"
+    for n, s in enumerate(sections):
+        assert s["shown"] and s["display"] != "none", f"{s['id']} is drawn under print: {s}"
+        assert (s["w"], s["h"]) == (1360, 765), f"{s['id']} is one 1360 by 765 page: {s}"
+        assert s["top"] == n * 765, f"{s['id']} starts where the section before it ends: {s}"
+        if n < len(sections) - 1:
+            assert s["breakAfter"] == "page", f"a page break follows {s['id']}: {s}"
+        if s["kind"] in CONTENT_KINDS:
+            assert s["items"] == _item_count(topic_by_id(STORY, s["id"])), f"{s['id']} prints every item: {s}"
+    pdf = page.pdf(prefer_css_page_size=True, print_background=True)
+    assert _pdf_pages(pdf) == len(IDS), f"the printed PDF has {_pdf_pages(pdf)} pages for {len(IDS)} topics"
+
+
+# --- test 8 (plan test 8): the PowerPoint canvas at every kind's schema maximum ---------------------------------------
+
+
+# Real words, title case, heavy in the widest letters (W, M, m, w): wider than ordinary prose, as a story at its limits
+# can be, yet text a writer could send. (All-capital "WWWWWWW" runs overflow far more: see task-13b-tests-report.md.)
+WIDE_WORDS = "Women Move Markets With Momentum "
+
+
+def _wide(n: int) -> str:
+    """Exactly *n* characters of WIDE_WORDS: wide, wrapping text, never blank at either end."""
+    s = (WIDE_WORDS * (n // len(WIDE_WORDS) + 2))[:n]
+    return s[:-1] + "W" if s.endswith(" ") else s
+
+
+def _limits() -> dict:
+    """Every limit test 8 fills, read from ``GENERAL_SCHEMA`` (so a lowered limit is the limit tested)."""
+    from src.services.htmlit_general import GENERAL_SCHEMA
+
+    item = GENERAL_SCHEMA["properties"]["topics"]["items"]
+    p = item["properties"]
+    rules = {r["if"]["properties"]["kind"]["const"]: r["then"].get("properties", {}) for r in item["allOf"]}
+    points, close = rules["points"]["points"], rules["close"]["points"]
+    point = points["items"]["oneOf"][1]["properties"]
+    side, figures = rules["compare"]["left"], rules["figures"]["figures"]
+    assert rules["compare"]["right"] == side, "both compare sides share one shape"
+    fig = figures["items"]["properties"]
+    return {
+        "eyebrow": p["eyebrow"]["maxLength"], "title": p["title"]["maxLength"], "accent": p["accent"]["maxLength"],
+        "subtitle": p["subtitle"]["maxLength"], "change": p["change"]["maxLength"],
+        "links": p["links"]["maxItems"], "link_label": p["links"]["items"]["properties"]["label"]["maxLength"],
+        "points": points["maxItems"], "point_text": point["text"]["maxLength"], "point_sub": point["sub"]["maxLength"],
+        "point_detail": point["detail"]["maxLength"],
+        "side_label": side["properties"]["label"]["maxLength"], "side_title": side["properties"]["title"]["maxLength"],
+        "side_detail": side["properties"]["detail"]["maxLength"],
+        "side_points": side["properties"]["points"]["maxItems"],
+        "side_point": side["properties"]["points"]["items"]["maxLength"],
+        "figures": figures["maxItems"], "fig_label": fig["label"]["maxLength"], "fig_value": fig["value"]["maxLength"],
+        "fig_note": fig["note"]["maxLength"], "fig_detail": fig["detail"]["maxLength"],
+        "close": close["maxItems"], "close_point": close["items"]["maxLength"],
+    }
+
+
+MAX_IDS = ("max-title", "max-agenda", "max-section", "max-points", "max-compare", "max-figures", "max-close", "max-end")
+
+
+def _max_story() -> dict:
+    """One general story with every kind at its schema maximum: every list at its most items and every string at its
+    longest, a points topic of detail items and an agenda of items that each have a ``goto`` and a ``sub``."""
+    m = _limits()
+    w = _wide
+
+    def headline():   # a title at its longest whose accent, at its longest, is its last words
+        return {"title": w(m["title"] - m["accent"] - 1) + " " + w(m["accent"]), "accent": w(m["accent"])}
+
+    def content(tid, kind, **fields):
+        links = [{"label": w(m["link_label"]), "url": f"https://example.com/guide-{n}"} for n in range(m["links"])]
+        return {"kind": kind, "id": tid, "eyebrow": w(m["eyebrow"]), **headline(), "links": links, **fields}
+
+    side = {"label": w(m["side_label"]), "title": w(m["side_title"]), "detail": w(m["side_detail"]),
+            "points": [w(m["side_point"]) for _ in range(m["side_points"])]}
+    targets = [t for t in MAX_IDS if t not in ("max-title", "max-agenda")]
+    assert len(targets) >= m["points"], "an agenda item per target topic"
+    return {"mode": "general", "title": w(m["title"]), "topics": [
+        {"kind": "title", "id": "max-title", "eyebrow": w(m["eyebrow"]), **headline(), "subtitle": w(m["subtitle"])},
+        content("max-agenda", "points", points=[
+            {"text": w(m["point_text"]), "sub": w(m["point_sub"]), "goto": targets[n]} for n in range(m["points"])]),
+        {"kind": "section", "id": "max-section", "eyebrow": w(m["eyebrow"]), "title": w(m["title"])},
+        content("max-points", "points", points=[
+            {"text": w(m["point_text"]), "sub": w(m["point_sub"]), "detail": w(m["point_detail"])}
+            for _ in range(m["points"])]),
+        content("max-compare", "compare", left=copy.deepcopy(side), right=copy.deepcopy(side), change=w(m["change"])),
+        content("max-figures", "figures", figures=[
+            {"label": w(m["fig_label"]), "value": w(m["fig_value"]), "note": w(m["fig_note"]),
+             "detail": w(m["fig_detail"])} for _ in range(m["figures"])]),
+        content("max-close", "close", points=[w(m["close_point"]) for _ in range(m["close"])]),
+        {"kind": "end", "id": "max-end", "title": w(m["title"]), "subtitle": w(m["subtitle"])},
+    ]}
+
+
+MAX_STORY = _max_story()
+
+# Each element whose box must hold its content: the section, its stage, and each item card of a content topic. A
+# closed detail panel is never drawn (visibility hidden) and out of flow (absolute), yet its resting box sits 16 px
+# low and would count as overflow; it is set display:none while measuring, which moves nothing else. Anything else
+# is measured as laid out.
+_OVERFLOW_JS = (
+    "([s, items]) => { var sec = document.querySelector(s), deck = document.getElementById('deck'), out = {};"
+    " var closed = Array.prototype.filter.call(sec.querySelectorAll('[data-detail-panel]'), function (p) {"
+    " return !p.classList.contains('on'); });"
+    " var bad = closed.filter(function (p) { var c = getComputedStyle(p);"
+    " return c.visibility !== 'hidden' || c.position !== 'absolute'; });"
+    " if (bad.length) return {error: 'a closed detail panel is drawn or in flow'};"
+    " closed.forEach(function (p) { p.style.setProperty('display', 'none', 'important'); });"
+    " function over(el, name) { if (!el || !el.getClientRects().length) return;"
+    " var dh = el.scrollHeight - el.clientHeight, dw = el.scrollWidth - el.clientWidth;"
+    " if (dh > 1 || dw > 1) out[name] = {down: dh, across: dw}; }"
+    " over(sec, 'section'); over(sec.querySelector(':scope > .stage'), '.stage');"
+    " if (items) sec.querySelectorAll(items).forEach(function (el, n) { over(el, 'item ' + (n + 1)); });"
+    " closed.forEach(function (p) { p.style.removeProperty('display'); });"
+    " return {deck: [deck.offsetWidth, deck.offsetHeight], kind: sec.dataset.topicKind, over: out}; }")
+
+
+@pytest.mark.parametrize("view", ["live", "capture"])
+@pytest.mark.parametrize("tid", MAX_IDS)
+def test_8_every_kind_at_its_schema_maximum_fits_the_1360_by_765_canvas(tid, view, server, context):
+    """Ruling 17: a topic of any kind at ``GENERAL_SCHEMA``'s limits (its most items, every string at its longest, a
+    six-item agenda with ``goto`` and ``sub``) lays out on the 1360 by 765 canvas with nothing overflowing the section,
+    its stage or any item card: on the live settled view, and in the kit's PowerPoint capture (``exportSlides``'s
+    ``htmlit-capture`` class and canvas media), where the deck must also be exactly 1360 by 765."""
+    m = _limits()
+    check = htmlit_deck.check_story(copy.deepcopy(MAX_STORY))
+    assert check.errors == [], f"the story is valid at the limits, not past them: {check.errors}"
+    t = topic_by_id(MAX_STORY, tid)
+    kind = t["kind"]
+    if kind in CONTENT_KINDS:   # the story really is at the maximum
+        assert len(t["title"]) == m["title"] and len(t["eyebrow"]) == m["eyebrow"] and len(t["links"]) == m["links"]
+    if tid == "max-agenda":
+        assert len(t["points"]) == m["points"] and all(p.get("goto") and p.get("sub") for p in t["points"])
+    session = _put(f"t13b-max-{tid}-{view}", copy.deepcopy(MAX_STORY))
+    page, deck = _host(server, context, f"?session={session}")
+    if view == "capture":
+        deck.evaluate("() => { document.documentElement.classList.add('htmlit-capture');"
+                      " window.HTMLIT_EXPORT.canvasMedia(true); document.body.classList.remove('show-notes'); }")
+    _goto(page, deck, tid)
+    _settle(deck)
+    assert _at(deck) == (tid, "settled")
+    got = deck.evaluate(_OVERFLOW_JS, [_sec(tid), _ITEMS[kind].strip() if kind in _ITEMS else None])
+    assert "error" not in got and got["kind"] == kind, got
+    if view == "capture":
+        assert got["deck"] == [1360, 765], f"exportSlides stops unless the deck is 1360 by 765: {got['deck']}"
+    assert got["over"] == {}, f"{tid} ({kind}) at its limits overflows (CSS px past the box): {got['over']}"
+
+
+# --- test 9 (plan test 9): Save as HTML ------------------------------------------------------------------------------
+
+SAVED_LINES = {
+    "opening/settled": "MK-GENERAL-TITLE: a person's own welcome line, read from the downloaded file.",
+    "reasons/0": "MK-GENERAL-STEP: a person's own line for the first build of the reasons.",
+    "inputs/whole": "MK-GENERAL-WHOLE: a person's own line for the whole figures topic.",
+}
+
+
+def test_9_the_single_file_opens_from_file_steps_through_every_topic_and_reads_the_saved_lines(tmp_path, context):
+    """The downloaded single file of a general deck, alone in its folder, opens from ``file://``; the Right key walks
+    it through every topic in order, each one laid out; and its own presenter reads a person's saved lines (a settled
+    line, a build's line, a whole topic's line) where the deck's default lines were."""
+    from tests.unit.test_htmlit_browser import _click_in_toolbar, _wait_active, _wait_linked
+
+    story = copy.deepcopy(MEDIUM)
+    story["deck"]["lines"] = dict(SAVED_LINES)
+    htmlit_deck.clear_build_cache()
+    try:
+        body = htmlit_deck.render(story, htmlit_deck.SINGLE_FILE_NAME)
+        plain = htmlit_deck.render(MEDIUM, "deck.html")
+    finally:
+        htmlit_deck.clear_build_cache()
+    assert not any(line in plain for line in SAVED_LINES.values()), "the lines are the person's, not the deck's"
+    assert '<script id="htmlit-general-space">' in body, "the single file keeps the general deck's typed-space script"
+    folder = tmp_path / "download"
+    folder.mkdir()
+    path = folder / "Team move.html"
+    path.write_text(body, encoding="utf-8")
+    assert [p.name for p in folder.iterdir()] == ["Team move.html"], "the file must be alone"
+    url = path.resolve().as_uri()
+    failed: list = []
+    context.on("requestfailed", lambda r: failed.append((r.url, r.failure or "")))
+
+    page = context.new_page()
+    page.goto(url)
+    page.wait_for_function("() => !!(window.HTMLIT_DECK && window.HTMLIT_DECK.getState)")
+    assert page.evaluate("document.querySelectorAll('section.slide[data-topic-kind]').length") == len(IDS)
+    assert page.evaluate("!!document.querySelector('[data-notes-url]')") is False, "no link to a presenter file"
+    _wait_active(page, IDS[0])
+    page.evaluate("() => window.focus()")
+    seen = [IDS[0]]
+    for _ in range(60):
+        box = page.locator("section.slide.active").bounding_box()
+        assert box and box["width"] > 100 and box["height"] > 50, (seen[-1], box)
+        if seen[-1] == IDS[-1] and page.evaluate("HTMLIT_DECK.getState().settled"):
+            break
+        before = page.evaluate("JSON.stringify(HTMLIT_DECK.getState())")
+        page.keyboard.press("ArrowRight")
+        page.wait_for_function("(b) => JSON.stringify(HTMLIT_DECK.getState()) !== b", arg=before)
+        now = page.evaluate("HTMLIT_DECK.getState().slideId")
+        if now != seen[-1]:
+            seen.append(now)
+    assert seen == IDS, "the Right key walks every topic, in order"
+
+    page.evaluate("() => HTMLIT_DECK.setState({topic: 0, build: 'settled'})")
+    _wait_active(page, IDS[0])
+    with context.expect_page() as popup:
+        _click_in_toolbar(page, "#btnPresent")
+    presenter = popup.value
+    presenter.wait_for_load_state("load")
+    assert presenter.url.startswith(url + "#presenter&htmlit="), "the presenter is this same file"
+    _wait_linked(presenter)
+    say = "document.getElementById('say').textContent.replace(/\\s+/g, ' ').trim()"
+    for line_id, line in SAVED_LINES.items():
+        tid, part = line_id.split("/")
+        build = "settled" if part in ("settled", "whole") else int(part)
+        page.evaluate("([t, b]) => HTMLIT_DECK.setState({topic: t, build: b})", [IDS.index(tid), build])
+        _wait_active(page, tid)
+        try:
+            presenter.wait_for_function(f"(t) => {say} === t", arg=line, timeout=5000)
+        except Exception:
+            pass
+        assert presenter.evaluate(say) == line, f"Read aloud at {line_id} is the person's saved line"
+    missing = [(u, e) for u, e in failed if "ERR_FILE_NOT_FOUND" in e]
+    assert not missing, missing
+
+
+# --- tests 10 and 11 (plan tests 10 and 11): no Databricks, and the logo ---------------------------------------------
+
+LOGO = "data:image/png;base64," + base64.b64encode(png_bytes(48, 24)).decode("ascii")
+LOOK_NAME = "Acme Field Team"
+DEFAULT_LOOK_ID = 7
+
+
+def _brand():
+    from src.services.htmlit_brand import Brand
+
+    return Brand(design_system_id=DEFAULT_LOOK_ID, name=LOOK_NAME, light={"--accent": "#0B6E4F"}, accent_dark=None,
+                 font_family=None, font_faces=(), logo_data_url=LOGO)
+
+
+class _NoDb:
+    """Stands in for the session ``branded`` opens: every read it makes is patched, so any other use fails."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"an unpatched database read: {name}")
+
+
+@pytest.fixture
+def non_databricks_install(monkeypatch):
+    """Tellr on an install not marked ``databricks_install``: ``branded`` runs its own path (the org default look),
+    with the default look this test sets (``look.brand``, None for no default). No model may be called."""
+    import contextlib
+
+    from src.services import agent_runtime, gateway_clients, htmlit_brand, workspace_settings
+
+    look = type("Look", (), {"brand": None})()
+    calls: list = []
+
+    @contextlib.contextmanager
+    def session():
+        yield _NoDb()
+
+    monkeypatch.setattr("src.core.database.get_db_session", session)
+    monkeypatch.setattr(workspace_settings, "databricks_install_db", lambda _db: False)
+    monkeypatch.setattr(htmlit_deck, "_default_look_id", lambda _db: DEFAULT_LOOK_ID if look.brand else None)
+    monkeypatch.setattr(htmlit_brand, "brand_from_design_system",
+                        lambda _db, ds_id: look.brand if ds_id == DEFAULT_LOOK_ID else None)
+    def trap(name):
+        def called(*_a, **_k):
+            calls.append(name)
+            raise AssertionError(f"a model call: {name}")
+        return called
+
+    for name in ("gateway_chat_model", "gateway_openai_client"):
+        monkeypatch.setattr(gateway_clients, name, trap(name))
+    monkeypatch.setattr(agent_runtime, "get_agent_runtime", trap("get_agent_runtime"))
+    yield look
+    assert calls == [], f"no model call: {calls}"
+
+
+# Every string a reader or a screen reader meets: the visible text of the page, the document's title, and the
+# aria-label, alt and title of every element (inside the general sections and outside them).
+_NAMES_JS = (
+    "() => { var out = {text: document.body.innerText, title: document.title, attrs: []};"
+    " document.querySelectorAll('[aria-label], [alt], [title]').forEach(function (el) {"
+    " ['aria-label', 'alt', 'title'].forEach(function (a) { var v = el.getAttribute(a);"
+    " if (v !== null) out.attrs.push({where: (el.closest('section[data-slide-id]') || {dataset: {}}).dataset.slideId"
+    " || el.localName, attr: a, value: v, general: !!el.closest('section[data-topic-kind]')}); }); });"
+    " return out; }")
+
+
+def _databricks_in(names: dict) -> list:
+    found = []
+    if re.search("databricks", names["text"], re.I):
+        found.append(("text", [ln for ln in names["text"].splitlines() if re.search("databricks", ln, re.I)]))
+    if re.search("databricks", names["title"], re.I):
+        found.append(("document.title", names["title"]))
+    found += [("attr", a) for a in names["attrs"] if re.search("databricks", a["value"], re.I)]
+    return found
+
+
+@pytest.mark.parametrize("look", ["no look", "a default look"])
+def test_10_no_databricks_in_the_text_the_names_or_the_powerpoint_input(look, non_databricks_install, server, context,
+                                                                     tmp_path):
+    """The general deck as Tellr serves it on a non-Databricks install (its file route, through ``branded``) has no
+    "Databricks" (any case) in any topic's visible text, in any aria-label, alt or title, or in the document's title.
+    Nor does the exact input the PowerPoint is built from (``export_documents``): each topic's notes, and each
+    document's visible text and names, in the browser."""
+    non_databricks_install.brand = _brand() if look == "a default look" else None
+    session = _put(f"t13b-names-{look.replace(' ', '-')}", copy.deepcopy(MEDIUM))
+    page, deck = _host(server, context, f"?session={session}")
+    assert deck.evaluate("!!document.getElementById('tellr-brand')") is (look == "a default look"), \
+        "the non-Databricks install path ran (the default look is worn only when it is set)"
+    assert deck.evaluate("document.querySelectorAll('section[data-topic-kind]').length") == len(IDS)
+    names = deck.evaluate(_NAMES_JS)
+    assert sum(1 for a in names["attrs"] if a["general"]) > len(IDS), "fixture drift: the sections carry names"
+    found = {"names": _databricks_in({**names, "text": ""})}
+    for tid in IDS:
+        _goto(page, deck, tid)
+        _settle(deck)
+        assert _active(deck) == tid
+        text = deck.evaluate("document.body.innerText")
+        found[tid] = _databricks_in({"text": text, "title": "", "attrs": []})
+    assert all(not v for v in found.values()), f"'Databricks' in the served deck: {found}"
+
+    documents = htmlit_deck.export_documents(copy.deepcopy(MEDIUM))
+    assert len(documents) == len(IDS)
+    bad = {}
+    for n, (tid, doc) in enumerate(zip(IDS, documents)):
+        if re.search("databricks", doc["notes"], re.I):
+            bad[f"{tid} notes"] = doc["notes"]
+        path = tmp_path / f"export-{n}.html"
+        path.write_text(doc["html"], encoding="utf-8")
+        p = context.new_page()
+        p.goto(path.resolve().as_uri(), wait_until="domcontentloaded")
+        p.wait_for_function("(id) => { var s = document.querySelector('section.slide.active');"
+                            " return !!s && s.dataset.slideId === id; }", arg=tid)
+        hits = _databricks_in(p.evaluate(_NAMES_JS))
+        if hits:
+            bad[f"{tid} document"] = hits
+        p.close()
+    assert bad == {}, f"'Databricks' in the PowerPoint input: {bad}"
+
+
+def test_11_a_look_s_logo_shows_on_the_title_and_end_topics_only(non_databricks_install, server, context):
+    """With a look that has a logo (a ``Brand`` worn through ``branded`` and ``apply_brand``, as Tellr's file route
+    serves the deck), the title and end topics each show one ``img.lockup`` that loads and is drawn larger than 0 by
+    0; no other topic has one."""
+    non_databricks_install.brand = _brand()
+    ends = [t["id"] for t in STORY["topics"] if t["kind"] in ("title", "end")]
+    assert ends == ["opening", "thanks"], f"fixture drift: {ends}"
+    session = _put("t13b-logo", copy.deepcopy(MEDIUM))
+    page, deck = _host(server, context, f"?session={session}")
+    seen = {}
+    for tid in IDS:
+        _goto(page, deck, tid)
+        _settle(deck)
+        seen[tid] = deck.evaluate(
+            "(s) => { " + _SHOWN_JS + " return Array.prototype.map.call(document.querySelectorAll(s + ' img.lockup'),"
+            " function (img) { var r = img.getBoundingClientRect(); return {complete: img.complete,"
+            " natural: img.naturalWidth > 0, w: r.width > 0, h: r.height > 0, shown: shown(img), alt: img.alt}; }); }",
+            _sec(tid))
+    logo = {"complete": True, "natural": True, "w": True, "h": True, "shown": True, "alt": LOOK_NAME}
+    assert seen == {tid: ([logo] if tid in ends else []) for tid in IDS}, seen
+    assert deck.evaluate("document.querySelectorAll('img.lockup').length") == len(ends), "no logo outside a section"
