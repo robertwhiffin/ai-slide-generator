@@ -1259,21 +1259,25 @@ section[data-topic-kind] .icard.points > .iq:first-child{border-top:0; padding-t
 section[data-topic-kind] .icard.points > .iq:not(:first-child){border-top:1px solid var(--line); padding-top:9px}
 section[data-topic-kind] .icard.points > .iact:first-child{margin-top:0}
 section[data-topic-kind] .icard.points > .iact:not(:first-child){margin-top:8px}
-section[data-topic-kind] .icard.points:has(> :nth-child(5)){width:min(100%, 1120px); padding:10px 24px}
-section[data-topic-kind] .icard.points:has(> :nth-child(5)) .iq .qt{font-size:18px; line-height:1.15}
-section[data-topic-kind] .icard.points:has(> :nth-child(5)) .iq .qs{font-size:14px; line-height:1.2; margin-top:0}
-section[data-topic-kind] .icard.points:has(> :nth-child(5)) > button.iq,section[data-topic-kind] .icard.points:has(> :nth-child(5)) > .iq:not(:first-child){padding-top:4px; padding-bottom:4px}
-section[data-topic-kind] .icard.points:has(> :nth-child(5)) > .iact:not(:first-child){margin-top:4px}
-section[data-topic-kind] .icard.points:has(> :nth-child(5)) > .iact{padding:4px 12px; gap:8px}
-section[data-topic-kind] .icard.points:has(> :nth-child(5)) > .iact .it{line-height:1.15}
-section[data-topic-kind] .icard.points:has(> :nth-child(5)) > .iact .is{line-height:1.2; margin-top:0}
+section[data-topic-kind] .icard.points:has(> :nth-child(4)){width:min(100%, 1120px); padding:10px 24px}
+section[data-topic-kind] .icard.points:has(> :nth-child(4)) .iq .qt{font-size:18px; line-height:1.15}
+section[data-topic-kind] .icard.points:has(> :nth-child(4)) .iq .qs{font-size:14px; line-height:1.2; margin-top:0}
+section[data-topic-kind] .icard.points:has(> :nth-child(4)) > button.iq,section[data-topic-kind] .icard.points:has(> :nth-child(4)) > .iq:not(:first-child){padding-top:4px; padding-bottom:4px}
+section[data-topic-kind] .icard.points:has(> :nth-child(4)) > .iact:not(:first-child){margin-top:4px}
+section[data-topic-kind] .icard.points:has(> :nth-child(4)) > .iact{padding:4px 12px; gap:8px}
+section[data-topic-kind] .icard.points:has(> :nth-child(4)) > .iact .it{line-height:1.15}
+section[data-topic-kind] .icard.points:has(> :nth-child(4)) > .iact .is{line-height:1.2; margin-top:0}
 section[data-topic-kind] .compare.two{grid-template-columns:1fr 1fr}
-section[data-topic-kind] .stage:has(.icard.points > :nth-child(5)),section[data-topic-kind] .stage:has(.compare-card p:nth-of-type(3)){padding:2px 0 0}
-section[data-topic-kind] .compare-card:has(p:nth-of-type(3)){min-height:0; padding:14px 18px}
-section[data-topic-kind] .compare-card:has(p:nth-of-type(3)) h2{font-size:24px; margin:6px 0 4px}
-section[data-topic-kind] .compare-card:has(p:nth-of-type(3)) p{font-size:15px; line-height:1.25}
-section[data-topic-kind] .compare-card:has(p:nth-of-type(3)) p + p{margin-top:4px}
-section[data-topic-kind] .compare-card:has(p:nth-of-type(3)) .detail-open{margin-top:8px}
+section[data-topic-kind] .stage:has(.icard.points > :nth-child(4)),section[data-topic-kind] .stage:has(.compare-card p:nth-of-type(2)){padding:2px 0 0}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(2)) .compare-card{min-height:0; padding:20px 22px}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(2)) .compare-card h2{font-size:28px; margin:10px 0 6px}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(2)) .compare-card p{line-height:1.3}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(2)) .compare-card .detail-open{margin-top:10px}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(3)) .compare-card{padding:14px 18px}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(3)) .compare-card h2{font-size:24px; margin:6px 0 4px}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(3)) .compare-card p{font-size:15px; line-height:1.25}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(3)) .compare-card p + p{margin-top:4px}
+section[data-topic-kind] .compare:has(.compare-card p:nth-of-type(3)) .compare-card .detail-open{margin-top:8px}
 section[data-topic-kind] .compare-card .detail-open{display:inline-block; margin-top:14px; padding:6px 12px; font:inherit; font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; color:var(--accent-ink); background:transparent; border:1px solid var(--line-strong); border-radius:999px; cursor:pointer}
 section[data-topic-kind="figures"] .hero{gap:32px}
 section[data-topic-kind="figures"] .hero>.node+.node::before{content:none}
