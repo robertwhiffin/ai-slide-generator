@@ -1,7 +1,10 @@
 """General html-it story: slide kinds, a validator and a writer prompt.
 
 This is the neutral, non-Databricks path. It holds no product names, verticals
-or layers. The preset writer prompt in ``htmlit_deck`` is not touched.
+or layers. The writer prompt states the story format, the general writing rules
+(six blocks of the kit's WRITING_RULES.md, edited into story terms), the deck
+structure rules and one worked example. The preset writer prompt in
+``htmlit_deck`` is not touched.
 """
 import copy
 import json
@@ -29,19 +32,187 @@ into the deck. You write only the story: never HTML, never styles.
 
 Write one topic per slide you need. Choose the number of topics that fits the content.
 Each topic is one slide kind: title, section, points, compare, figures, close or end.
-- title: "title", "subtitle".
+Return one JSON object: {"mode": "general", "title": "...", "topics": [...], "deck": {...}}.
+Give each topic a short unique "id" of lowercase letters, digits and dashes.
+__PRESET_IDS__
+- title: "title", and an optional "subtitle".
 - section: "title".
-- points: "title", "points" (a list of short strings).
-- compare: "title", "left" and "right", each with "label" and "points".
-- figures: "title", "figures" (a list of {"label", "value"}).
-- close: "title", "points".
+- points: "title", "points" (each item a short string, or {"text", "sub", "goto", "detail"} with "text" required).
+- compare: "title", "left" and "right", each with "label" and "points", and an optional "title" and "detail"; an optional "change" names the one change between them.
+- figures: "title", "figures" (a list of {"label", "value"}, with an optional "note" and "detail"; "value" is a string).
+- close: "title", "points" (one to three short strings).
 - end: no fields beyond "kind".
-Return {"topics": [...]}, at most 40 topics, each with a "kind".
+Any topic may also carry "eyebrow", "say", "cue", "notes" and "links" (a list of {"label", "url"}).
+An "accent" on a title or content topic is the exact last words of its "title".
+The schema below sets the limit on every field.
+Keep card headings to about 20 characters and subtitles to about 30; the schema limits are the ceiling, not the target.
 Use only names and figures from the REQUEST and DATA. Never invent one.
-Short plain sentences, no dashes, no hype words. Never name a person's pay.
+Name a product or company only when the REQUEST or DATA names it.
+Spell out every acronym at first use, then use the short form, and list each domain acronym in "deck.glossary" as {"ACRONYM": "the words it stands for"}.
+Put every action for the presenter in "cue", never in "say" or "deck.whole_say".
+In "deck.builds", set "level" to "medium" and list in "topics" at most two topic ids, chosen from the story turns among the points, compare, figures and close topics. Never list the agenda.
 
-Return ONLY the JSON object. No prose, no code fences.
+How the deck is built:
+End on a conclusion: the last content topic before "end" is a short "close".
+__PARTS__
+On a deck past about six topics, put an agenda right after the title: a "points" topic whose title states the takeaway and whose items name each part, each with a "goto" to the topic that opens it.
+Supporting detail a presenter may open on request goes in an item's "detail", not on the slide.
+Show real differences side by side in one "compare", never as two slides.
+Keep a headline on one line, and keep the accent phrase whole.
+Every line on a slide reads on the first pass; put caveats and assumptions in "say" or "notes".
+A question to the room offers two or three choices the slide already shows.
+A link names its source plainly.
+A "section" title states the outcome of its part, not a label.
+Put extra reference topics in one appendix after "end", opened by a "section" topic with "eyebrow": "Appendix".
 """
+
+# Rules of fe-html-it's deck-structure list that are left out of the prompt on purpose:
+# - rule 7 (release stages): it names Databricks release stages, and this path is neutral.
+# - rules 9, 20 and 21: they describe renderer behaviour, which the builder owns.
+# - rule 10 (brand topics): the brand topics are kept in code, not written by the model.
+# - rule 16: it needs an input kind the seven general kinds lack.
+# - rule 18: it conflicts with the bundled lint's unexpanded-acronym rule, which would spend the retry.
+
+GENERAL_REVISE_RULES = (
+    "Revise the story below to do what the REQUEST asks.\n"
+    "Keep everything the request does not touch exactly as it is.\n"
+    "Keep every topic `id` exactly as it is; a new topic gets a new id.\n"
+    "When CHANGES names target positions, they count topics in deck order from 0.\n"
+    'Keep "deck.lines" and "deck.builds" exactly as they are unless the REQUEST asks to change them.\n'
+    "Return ONLY the full revised JSON object."
+)
+
+_WRITING_HEADINGS = (
+    "**Structure: goal and takeaway first.**",
+    "**Sentences: easy for a high schooler.**",
+    "**Tone toward the client: respect the present, sell the future.**",
+    "**Mechanics.**",
+    "**Tighten and warm the message.**",
+    "**Plain words on a client slide, and scripts you can read aloud.**",
+)
+
+# (old, new): each old must occur exactly once. They make the writing rules speak in story terms with no product example.
+_GENERAL_EDITS = (
+    ('e.g. "Unity Catalog (UC)"', 'e.g. "key performance indicator (KPI)"'),
+    ("For example, a source deck's Structured Query Language (SQL) may filter on a SELECT alias in a WHERE clause, "
+     "which fails in Spark SQL; rewrite it as a common table expression. ", ""),
+    ("Two callout components carry this, and html-it styles both (`.callout.good-to-know` and "
+     "`.callout.worth-confirming`):", "Two kinds of line carry this:"),
+    ('Keep "click", "toggle", "tap", and "on the slide" out of `data-say`, `data-settled-say`, and '
+     "`data-whole-say`. Put the action in `data-cue` (per build) or `data-settled-cue` (for the settled view), "
+     "which only the presenter sees.",
+     'Keep "click", "toggle", "tap", and "on the slide" out of `say` and `deck.whole_say`. Put the action in the '
+     "topic's `cue`, which only the presenter sees."),
+    ("write `data-whole-say`", "write `deck.whole_say`"),
+)
+
+# Left out of the writing rules on purpose: "Selling to executives" (a Databricks sales framework), "External
+# documentation hyperlinks" (the renderer writes every link with target and rel) and "Databricks product accuracy".
+
+
+def writing_rules_text(text: Optional[str] = None) -> str:
+    """The general writing rules: six blocks of the kit's WRITING_RULES.md, edited into story terms.
+
+    ``text`` is a raw copy of the file (a test seam); by default the kit's own copy is read.
+    """
+    if text is None:
+        from src.services import htmlit_deck  # lazy: htmlit_deck imports this module
+        text = (htmlit_deck.KIT / "WRITING_RULES.md").read_text(encoding="utf-8")
+    lines = text.split("\n")
+    blocks = []
+    for heading in _WRITING_HEADINGS:
+        start = next((i for i, line in enumerate(lines) if line.startswith(heading)), None)
+        if start is None:
+            raise ValueError(f"WRITING_RULES.md has no block starting {heading.strip('*')!r}")
+        stop = start
+        while stop < len(lines) and lines[stop].strip():
+            stop += 1
+        blocks.append((start, "\n".join(lines[start:stop])))
+    out = "\n\n".join(b for _, b in sorted(blocks))
+    for old, new in _GENERAL_EDITS:
+        if out.count(old) != 1:
+            raise ValueError(f"WRITING_RULES.md edit anchor must occur exactly once, found {out.count(old)}: {old[:60]!r}")
+        out = out.replace(old, new)
+    return out
+
+
+EXAMPLE_LABEL = "EXAMPLE of the format, not of the content. Copy its shape, never its words or facts:"
+
+GENERAL_EXAMPLE = {'mode': 'general',
+ 'title': "Today's session, from goal to first step",
+ 'topics': [{'kind': 'title',
+             'id': 'opening',
+             'eyebrow': 'Team name · session name',
+             'title': "Today's session, from goal to first step",
+             'accent': 'from goal to first step',
+             'subtitle': 'Presenter name, and the date',
+             'say': 'Welcome, everyone. Thank you for the time today.',
+             'notes': 'Welcome the room and thank them for the time. Say who is presenting, then move to the '
+                      'plan.'},
+            {'kind': 'points',
+             'id': 'agenda',
+             'eyebrow': "Today's path",
+             'title': 'Our plan for the time today',
+             'accent': 'the time today',
+             'points': [{'text': 'The options', 'sub': 'Side by side', 'goto': 'options'},
+                        {'text': 'What it takes', 'sub': 'The inputs, kept illustrative', 'goto': 'inputs'},
+                        {'text': 'First step', 'sub': 'Owner and date', 'goto': 'first-step'}],
+             'say': 'That is the plan for today. Which part would you like to spend the most time on? We can '
+                    'go straight to it.',
+             'notes': 'Name the three parts in one breath. Offer to go straight to the part the room cares '
+                      'about.'},
+            {'kind': 'section',
+             'id': 'how-it-works',
+             'title': 'How it works',
+             'say': 'Now let us look at how it works.',
+             'notes': 'A short pause between parts. Name what comes next in one sentence.'},
+            {'kind': 'compare',
+             'id': 'options',
+             'eyebrow': 'Decision · comparison',
+             'title': 'Change the answer, not the layout',
+             'accent': 'not the layout',
+             'left': {'label': 'Current strength',
+                      'title': 'Known path',
+                      'points': ['A familiar way of working serves the constraints it was designed for.']},
+             'change': 'One change',
+             'right': {'label': 'Added capability',
+                       'title': 'Future path',
+                       'points': ['The same foundation gains a clearer route to the outcome.'],
+                       'detail': 'The future path keeps what works today and adds one change, so the team '
+                                 'keeps its landmarks while the outcome gets closer.'},
+             'say': 'Side by side, the difference is easy to see. Which of these matters most for your team?',
+             'notes': 'Respect the current design first. Then name the one change and the future path it '
+                      'opens.'},
+            {'kind': 'figures',
+             'id': 'inputs',
+             'eyebrow': 'Decision · what it takes',
+             'title': 'What the first step takes',
+             'figures': [{'label': 'People', 'value': '3', 'note': 'Illustrative, a small working group'},
+                         {'label': 'Weekly time', 'value': '4 hours', 'note': 'Illustrative, per person'},
+                         {'label': 'First review',
+                          'value': '2 weeks',
+                          'note': 'Illustrative, from the start date'}],
+             'say': 'These figures are illustrative. A small group, a few hours a week, and a first review '
+                    'after two weeks.',
+             'cue': 'Pause on the last figure and ask what would change these numbers.',
+             'notes': 'Keep the figures illustrative. Do not present them as a measured estimate.'},
+            {'kind': 'close',
+             'id': 'first-step',
+             'eyebrow': 'Close · next step',
+             'title': 'Finish on the decision',
+             'accent': 'decision',
+             'points': ['The decision: choose the first step',
+                        'The owner: who carries it forward',
+                        'A date to begin'],
+             'say': 'So we agree the decision, the owner, and a date for the first step. Does that work for '
+                    'everyone?',
+             'notes': 'Recap what was agreed. Name the owner and timing. Finish early.'},
+            {'kind': 'end',
+             'id': 'thanks',
+             'say': 'Thank you, everyone.',
+             'notes': 'Thank everyone for the time. Leave this on screen while questions finish.'}],
+ 'deck': {'builds': {'level': 'medium', 'topics': ['options']}}}
+
 
 
 PART_MAX_CONTENT = 13
@@ -376,11 +547,16 @@ def general_warnings(story) -> List[str]:
 
 def build_general_prompt(payload: dict, errors: Optional[List[str]] = None) -> str:
     """Writer prompt for a general deck, from the payload ``story_writer.story_payload`` builds."""
-    parts = [GENERAL_RULES]
+    from src.services import htmlit_deck  # lazy: htmlit_deck imports this module
+    parts_rule = (f'Past about ten topics, group them into at least two parts, each opened by a "section" topic, '
+                  f"with at most {PART_MAX_CONTENT} content topics in a row.")
+    preset_ids = "Never use one of these ids: " + ", ".join(htmlit_deck.kit()["deck"].PRESET_IDS) + "."
+    rules = GENERAL_RULES.replace("__PRESET_IDS__", preset_ids).replace("__PARTS__", parts_rule)
+    parts = [rules, "WRITING RULES:\n" + writing_rules_text(),
+             "SCHEMA:\n" + json.dumps(GENERAL_SCHEMA, separators=(",", ":"))]
     current = payload.get("current_story")
     if current is not None:
-        parts += ["Revise the story below to do what the REQUEST asks. Keep everything the request does not touch"
-                  " exactly as it is. Return ONLY the full revised JSON object.",
+        parts += [GENERAL_REVISE_RULES,
                   "CURRENT STORY:\n" + json.dumps(current, indent=1)]
         if payload.get("changes"):
             parts.append("CHANGES:\n" + json.dumps(payload["changes"], indent=1))
@@ -395,4 +571,6 @@ def build_general_prompt(payload: dict, errors: Optional[List[str]] = None) -> s
     if errors:
         parts.append("Your last answer did not build. Fix every one of these and return the whole story again:\n"
                      + "\n".join(f"- {e}" for e in errors))
+    parts.append("Return ONLY the JSON object. No prose, no code fences.")
+    parts.append(EXAMPLE_LABEL + "\n" + json.dumps(GENERAL_EXAMPLE, separators=(",", ":")))
     return "\n\n".join(parts)
