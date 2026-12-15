@@ -269,6 +269,22 @@ def test_4_the_save_keeps_every_accent_that_still_ends_its_title(app_client):
     assert re.findall(r'<span class="g">(.*?)</span>', h1.group(1)) == ["move together"]
 
 
+def test_4_an_accent_that_ends_its_title_after_stripping_is_kept(app_client):
+    """The strip compares stripped text, as the check does: a title or accent edited with stray outer spaces still
+    ends with its accent, so the accent stays (T12d review).
+
+    SABOTAGE: compare ``title.endswith(accent)`` unstripped in ``_drop_stale_accents`` -> RED (the accent is dropped).
+    """
+    app = app_client
+    v1 = app.store_via_save_story(features_story())
+    edit = features_story()
+    agenda = topic_by_id(edit, "agenda")
+    agenda["title"], agenda["accent"] = agenda["title"] + "  ", " " + agenda["accent"]
+    assert not htmlit_deck.check_story(edit, links=True).errors, "the check accepts the spaced accent"
+    assert htmlit_deck.save_story_edit(app.sid, edit, expected_version=v1) == {"version": v1 + 1}
+    assert topic_by_id(htmlit_deck.load(app.sid)["story"], "agenda").get("accent") == " the hour"
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # 5. The vendored builder's docstring is true of a general story
 # ---------------------------------------------------------------------------------------------------------------
