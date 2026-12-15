@@ -587,3 +587,37 @@ def test_6_on_the_settled_view_a_detail_trigger_opens_its_own_panel_and_closes_i
         assert _panel(deck, tid, text) == closed, f"the {close} closes it"
         assert _expanded(deck, trigger) == "false"
         assert _at(deck) == (tid, "settled")
+
+
+# --- test 7: a Space on a focused control, with Edit off (review: the typed-space script must stay out of the way) ----
+
+
+def _space_on(page, deck, selector: str) -> None:
+    deck.evaluate("(s) => document.querySelector(s).focus()", selector)
+    assert deck.evaluate("(s) => document.activeElement === document.querySelector(s)", selector), "it has the focus"
+    page.keyboard.press(" ")
+    _settle(deck)
+
+
+def test_7_with_edit_off_a_space_on_a_focused_detail_trigger_or_agenda_card_still_presses_it(server, context):
+    """The general deck's typed-space script (``GENERAL_SPACE_JS``) acts only while a button is being typed in: with
+    Edit off a Space on a focused button still presses it, so a detail opens and closes and an agenda card jumps."""
+    session = _put("t13a-space", copy.deepcopy(MEDIUM))
+    page, deck = _host(server, context, f"?session={session}")
+    for tid, trigger, text in DETAILS:
+        _goto(page, deck, tid)
+        _settle(deck)
+        assert _panel(deck, tid, text)["on"] is False
+        _space_on(page, deck, trigger)
+        assert _panel(deck, tid, text) == {"found": 1, "on": True, "shown": True}, f"{tid}: a Space opens the panel"
+        assert _expanded(deck, trigger) == "true" and _at(deck) == (tid, "settled")
+        _space_on(page, deck, trigger)
+        assert _panel(deck, tid, text)["on"] is False, f"{tid}: a second Space closes it"
+        assert _expanded(deck, trigger) == "false" and _at(deck) == (tid, "settled")
+    target = topic_by_id(STORY, "agenda")["points"][0]["goto"]
+    _goto(page, deck, "agenda")
+    _settle(deck)
+    _space_on(page, deck, f"{_sec('agenda')} .icard.points > button.iact:nth-child(1)")
+    deck.wait_for_function("(t) => { var s = document.querySelector('section.slide.active');"
+                           " return !!s && s.dataset.slideId === t; }", arg=target)
+    assert _posted(page, "htmlit:typing") == [], "with Edit off a Space never types"
