@@ -2,7 +2,7 @@
 
 These files build an html-it deck, its presenter view, and its talk-track runbook inside Tellr
 (`src/services/htmlit_deck.py`). They are copied from html-it unchanged, except for Tellr's local
-patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py general_docstring.py scrub_internal.py), which
+patches in `scripts/html_it_kit_patches/` (host_toolbar.py present_via_host.py presenter_link.py presenter_line_edit.py single_file_presenter.py single_file_present_open.py host_nav.py builds_toggle.py presenter_builds.py text_edit.py box_layout.py edit_state.py reading_doc_print.py platform_docs.py builds_level.py general_docstring.py topic_kinds.py scrub_internal.py), which
 change `examples/demo-package/DEMO_DECK.html`, `template-present-notes.html`, `template-reading-doc.html` and `build_demo_deck.py`. The last, `scrub_internal.py`, also makes
 `positioning_data.json` an illustrative example pack and removes internal references from the other files.
 html-it's `template-present-deck.html` is copied, scrubbed by the same patches, and moved to
@@ -21,7 +21,7 @@ The checksums below are taken after the patches. Do not edit these files here: c
 
 | File | SHA-256 |
 |---|---|
-| `build_demo_deck.py` | `aa6fd2c9f7c33c98158c86746923baa4176b58446057ec86297e0f8097bce0f8` |
+| `build_demo_deck.py` | `bc6426d2403f01f2828235f3b7561ddfd82e895ecee427240b6fff427c5679da` |
 | `build_demo_runbook.py` | `6697a91ef665c26faf5de7061444df349e23f668b53db25164707e7a4d8b8e24` |
 | `prose_lint.py` | `0e25fad1b5c32a65706d62ebf3140d3d59863e3f983a3025521abd7ebe64898d` |
 | `banned-words.txt` | `a4d73bdd76e92ece6db4b7b264c8a33d0098daa87da82dd4591f43f40a746b2b` |
