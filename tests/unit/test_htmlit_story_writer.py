@@ -73,7 +73,7 @@ from src.database.models.session import (
     SharedDeckMutationEvent,
     UserSession,
 )
-from src.services import htmlit_deck
+from src.services import htmlit_deck, htmlit_general
 from src.services.agent_runtime import AgentRuntime, ModelProviderUnavailableError
 from src.services.agent_runtime_identity import RecordingAgentInvocationIdentitySink
 from src.services.agent_schema_registry import AgentOutputValidationError
@@ -431,6 +431,18 @@ class WriterBase:
             return prompt
 
         monkeypatch.setattr(htmlit_deck, "build_prompt", recording_build_prompt)
+
+        # A fresh build (and a revise of a general deck) goes through the general prompt, so it records the same way.
+        real_build_general_prompt = htmlit_general.build_general_prompt
+
+        def recording_build_general_prompt(payload, errors=None):
+            prompt = real_build_general_prompt(payload, errors)
+            self.prompts.append(
+                SimpleNamespace(payload=copy.deepcopy(payload), errors=errors, prompt=prompt)
+            )
+            return prompt
+
+        monkeypatch.setattr(htmlit_general, "build_general_prompt", recording_build_general_prompt)
 
         for name in ("rename_session", "create_version"):
             real = getattr(SessionManager, name)
