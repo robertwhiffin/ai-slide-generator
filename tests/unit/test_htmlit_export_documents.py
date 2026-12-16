@@ -139,3 +139,20 @@ def test_on_a_topic_that_builds_the_notes_still_read_the_settled_line() -> None:
     story = _story(builds_level="on", lines={"big-picture/settled": "SETTLED-LINE", "big-picture/whole": "WHOLE-LINE"})
     docs = htmlit_deck.export_documents(story)
     assert docs[1]["notes"].startswith("SETTLED-LINE")
+
+
+POV = json.loads((FIX / "pov_example.json").read_text())
+
+
+def test_a_saved_notes_line_on_a_preset_pov_deck_reaches_the_export_notes() -> None:
+    """Final review M-d, ruling M6: a saved ``<tid>/notes`` line replaces the topic's notes in the export, on a
+    preset deck too, as the deck and bake_lines show it."""
+    tid = htmlit_deck.topics(POV)[1].id
+    own = "Our own talk track for this slide."
+    before = htmlit_deck.export_documents(POV)[1]["notes"]
+    assert "Open outside in" in before and own not in before
+    story = copy.deepcopy(POV)
+    story.setdefault("deck", {})["lines"] = {f"{tid}/notes": own}
+    notes = htmlit_deck.export_documents(story)[1]["notes"]
+    assert notes.endswith(own)
+    assert "Open outside in" not in notes
