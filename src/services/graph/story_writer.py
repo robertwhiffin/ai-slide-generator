@@ -71,6 +71,9 @@ NOT_A_STORY = "the answer was not one JSON story object"
 #: The check problem a general-route retry that is not a general story counts as.
 NOT_GENERAL = "the answer was not a general story with a topics list"
 
+#: The retry's feedback for a first answer whose topics list passed the general check beside a stray "story" key.
+STRAY_STORY_KEY = 'the answer had a stray "story" key beside its topics list. A general story has no "story" key'
+
 WROTE = "Wrote the story and built"
 REVISED = "Revised the story and rebuilt"
 GAPS_LEAD = (
@@ -305,8 +308,9 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
             check = _check(dict(story, mode="general"))
             if check.ok:
                 # Topics beside a stray "story" key pass the general re-check but are still not general: never saved
-                # as is (the kit would build them as preset), so the answer gets the general retry.
-                check = htmlit_deck.StoryCheck([NOT_GENERAL], [])
+                # as is (the kit would build them as preset), so the answer gets the general retry. Its feedback
+                # names the stray key when there is one, since the answer did have a topics list (M-e).
+                check = htmlit_deck.StoryCheck([STRAY_STORY_KEY if "story" in story else NOT_GENERAL], [])
         # Every general-route retry must be general (M4), but for M4's allowance: a preset-shaped first answer that
         # built may be retried for its gaps or findings and saved as preset.
         preset_ok_first = isinstance(story, dict) and not htmlit_general.is_general(story) and not check.errors

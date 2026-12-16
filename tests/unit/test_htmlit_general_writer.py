@@ -673,7 +673,7 @@ def test_t12c_review_a_stray_story_key_first_answer_gets_a_general_retry_never_a
     run = writer_env.run(answers=answers, intent="build")
     assert run.model_calls == 2
     _assert_route(run, routes, ["general", "general"])
-    assert run.built[1].errors == [_not_general()]
+    assert run.built[1].errors == [sw.STRAY_STORY_KEY]
     saved = _saved(run)
     assert G.is_general(saved) and "story" not in saved
     _assert_normalized(saved)
@@ -746,3 +746,14 @@ def test_f1_a_general_retry_after_a_general_answer_with_an_error_still_saves(wri
     saved = _saved(run)
     assert G.is_general(saved)
     assert [t["id"] for t in saved["topics"]] == FOUR_IDS
+
+
+def test_m_e_a_stray_story_key_first_answer_s_feedback_names_the_story_key(writer_env, routes):
+    """Final review M-e: the first answer had a topics list, so the retry's feedback names the stray "story" key
+    instead of saying the answer had no topics list."""
+    answers = [{"story": _stray_story_key()}, {"story": _four_raw()}]
+    run = writer_env.run(answers=answers, intent="build")
+    assert run.model_calls == 2
+    feedback = _feedback(run.prompts[1])
+    assert '"story" key' in feedback
+    assert _not_general() not in feedback
