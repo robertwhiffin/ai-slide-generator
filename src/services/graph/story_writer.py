@@ -23,7 +23,8 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
   problems fed back. A general deck's structure advice (:func:`htmlit_deck.advice`)
   is listed in the reply, never retried or fed back. On the general route a malformed first answer
   (a dict that is not general, with check errors) is re-checked as general, so its retry carries the general
-  errors, and a retry that is not a general story fails the turn with :data:`NOT_GENERAL`. A clean story makes one
+  errors. Every general-route retry that is not a general story fails the turn with :data:`NOT_GENERAL`, except
+  a retry after a preset-shaped first answer that built (M4's allowance). A clean story makes one
   call. Soft lint results are never fed back or shown. Each answer first takes the stored
   story's ``deck.docs_cloud`` when it names none, then goes through
   :func:`htmlit_deck.with_product_docs`, so every listed product links to its
@@ -67,7 +68,7 @@ logger = logging.getLogger(__name__)
 #: The check problem an answer that is not one story object counts as.
 NOT_A_STORY = "the answer was not one JSON story object"
 
-#: The check problem a retry that is not a general story counts as, after a malformed first answer on the general route.
+#: The check problem a general-route retry that is not a general story counts as.
 NOT_GENERAL = "the answer was not a general story with a topics list"
 
 WROTE = "Wrote the story and built"
@@ -306,6 +307,10 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
                 # Topics beside a stray "story" key pass the general re-check but are still not general: never saved
                 # as is (the kit would build them as preset), so the answer gets the general retry.
                 check = htmlit_deck.StoryCheck([NOT_GENERAL], [])
+        # Every general-route retry must be general (M4), but for M4's allowance: a preset-shaped first answer that
+        # built may be retried for its gaps or findings and saved as preset.
+        preset_ok_first = isinstance(story, dict) and not htmlit_general.is_general(story) and not check.errors
+        require_general = general and not preset_ok_first
         # A general deck's structure advice is listed in the reply, never retried or fed back (C-main-1).
         advice = set(htmlit_deck.advice(story)) if isinstance(story, dict) else set()
         findings = [w for w in check.warnings if w not in advice]
@@ -313,8 +318,9 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
             feedback = check.errors + check.gaps + findings
             retry = _call(state, build(payload, feedback), current)
             retry_check = _check(retry)
-            if must_be_general and not (isinstance(retry, dict) and htmlit_general.is_general(retry)):
-                own = _check(dict(retry, mode="general")).errors if isinstance(retry, dict) else []
+            # A retry that is not one story object already fails with NOT_A_STORY.
+            if require_general and isinstance(retry, dict) and not htmlit_general.is_general(retry):
+                own = _check(dict(retry, mode="general")).errors
                 retry_check = htmlit_deck.StoryCheck([NOT_GENERAL] + own, [])
             # Keep the first story when it built (gaps or findings only) and the retry broke it.
             if not (check.ok and not retry_check.ok):

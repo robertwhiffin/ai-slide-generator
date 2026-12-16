@@ -36,6 +36,7 @@ from tests.unit.conftest_graph import graph_env  # noqa: F401  (a fixture writer
 from tests.unit.test_htmlit_general_contract import PAYLOAD as T1_PAYLOAD
 from tests.unit.test_htmlit_general_contract import WRITER_PROMPT_SHA256
 from tests.unit.test_htmlit_story_writer import (  # noqa: F401  (fixtures)
+    NOT_STORY_ANSWERS,
     POV,
     _medium,
     _no_turn_state_leaks,
@@ -676,4 +677,72 @@ def test_t12c_review_a_stray_story_key_first_answer_gets_a_general_retry_never_a
     saved = _saved(run)
     assert G.is_general(saved) and "story" not in saved
     _assert_normalized(saved)
+    assert [t["id"] for t in saved["topics"]] == FOUR_IDS
+
+
+# ---------------------------------------------------------------------------
+# F1 (final review): every general-route retry must be general, but for M4's allowance
+# ---------------------------------------------------------------------------
+def _general_with_long_title() -> dict:
+    """A general-shaped answer with one schema error: a 200-character title on slide 2 (over its 90 limit)."""
+    story = _four_raw()
+    story["topics"][1]["title"] = "x" * 200
+    assert G.is_general(story)
+    assert htmlit_deck.check_story(G.normalize_general(story), links=True).errors
+    return story
+
+
+def _assert_no_preset_save(run, before) -> None:
+    assert run.model_calls == 2, "one call plus the single retry"
+    assert _prompt_kinds(run) == ["general", "general"]
+    assert _not_general() in run.error.errors
+    after = htmlit_deck.load(run.session_id)
+    if before is None:
+        assert after is None, "a preset-shaped retry was saved as a new deck"
+    else:
+        assert after["version"] == before["version"] and after["story"] == before["story"]
+    assert run.mutation_events == [] and run.replies == []
+
+
+def _prompt_kinds(run) -> List[str]:
+    return [_prompt_kind(p) for p in run.prompts]
+
+
+@pytest.mark.parametrize("stored", ["fresh build", "revise of a general deck"])
+def test_f1_a_preset_retry_after_a_general_answer_with_an_error_saves_no_deck(writer_env, routes, stored):
+    """F1 (a): the first answer is general-shaped with one error, and the retry is a valid preset story."""
+    if stored == "revise of a general deck":
+        writer_env.store(_stored_general())
+        before = htmlit_deck.load(writer_env.session_id)
+        assert before is not None and G.is_general(before["story"])
+    else:
+        before = None
+    assert htmlit_deck.check_story(htmlit_deck.with_product_docs(POV), links=True).ok
+    run = writer_env.run(
+        answers=[{"story": _general_with_long_title()}, {"story": POV}, {"story": POV}],
+        intent="build" if before is None else "edit",
+        raises=htmlit_deck.HtmlitStoryNotBuiltError,
+    )
+    assert routes == ["general", "general"]
+    _assert_no_preset_save(run, before)
+
+
+@pytest.mark.parametrize("make", list(NOT_STORY_ANSWERS.values()), ids=list(NOT_STORY_ANSWERS))
+def test_f1_a_preset_retry_after_an_answer_that_is_not_a_story_saves_no_deck(writer_env, routes, make):
+    """F1 (b), ledger 511: the first answer is not one story object, and the retry is a valid preset story."""
+    run = writer_env.run(
+        answers=[make(), {"story": POV}, {"story": POV}],
+        intent="build",
+        raises=htmlit_deck.HtmlitStoryNotBuiltError,
+    )
+    assert routes == ["general", "general"]
+    _assert_no_preset_save(run, None)
+
+
+def test_f1_a_general_retry_after_a_general_answer_with_an_error_still_saves(writer_env, routes):
+    """The rule blocks only a preset retry: a general retry after a general error builds and is saved."""
+    run = writer_env.run(answers=[{"story": _general_with_long_title()}, {"story": _four_raw()}], intent="build")
+    _assert_route(run, routes, ["general", "general"])
+    saved = _saved(run)
+    assert G.is_general(saved)
     assert [t["id"] for t in saved["topics"]] == FOUR_IDS
