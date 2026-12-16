@@ -40,19 +40,19 @@
       "title": "Change the answer, not the layout",
       "accent": "not the layout",
       "left": {
-        "label": "Current strength",
-        "title": "Known path",
-        "points": ["A familiar way of working serves the constraints it was designed for."]
+        "label": "Option A",
+        "title": "Weekly meeting",
+        "points": ["One meeting a week keeps everyone on the same page."]
       },
-      "change": "One change",
+      "change": "The difference",
       "right": {
-        "label": "Added capability",
-        "title": "Future path",
-        "points": ["The same foundation gains a clearer route to the outcome."],
-        "detail": "The future path keeps what works today and adds one change, so the team keeps its landmarks while the outcome gets closer."
+        "label": "Option B",
+        "title": "Weekly written update",
+        "points": ["A short note each week lets people read it when it suits them."],
+        "detail": "Option B trades a live talk for flexible timing, so questions move to a shared thread."
       },
-      "say": "Side by side, the difference is easy to see. Which of these matters most for your team?",
-      "notes": "Respect the current design first. Then name the one change and the future path it opens."
+      "say": "Side by side, the difference is easy to see. Which of these fits your team better?",
+      "notes": "Give each option a fair hearing. Name the one difference, then ask the room which fits."
     },
     {
       "kind": "figures",

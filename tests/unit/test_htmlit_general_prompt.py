@@ -134,7 +134,12 @@ EDITS = (
     # T12c (rulings M3 and M5): the audience-neutral cut. Each old verified once in the vendored WRITING_RULES.md.
     # The give-and-get pair replaces T10a's callout pair, whose old lay inside it.
     ("**Tone toward the client: respect the present, sell the future.**",
-     "**Tone: respect what exists, show the gain.**"),
+     "**Tone: respect what exists.**"),
+    # Final review F3 (ruling M5): the change-proposal frame goes too.
+    ("- Frame value as the gain from moving to the future state, not as fixing a broken present. Lead with what the "
+     "new approach makes easier or newly possible, not with what the old one lacks.\n", ""),
+    ("- When you must name a limitation, first state what the current state covers, then frame the change as an "
+     "improvement or extension, never as a rescue.\n", ""),
     ("the client's current system", "the audience's current way of working"),
     (" The client and the new platform are partners, not a before-and-after.", ""),
     ("a client's product term", "an organization's product term"),
@@ -291,6 +296,9 @@ KEPT_BESIDE = {
     EDITS[1][0]: "Generalize competitive numbers",
     " The client and the new platform are partners, not a before-and-after.":
         '- Prefer "integrated with" over "on top of", "extends" over "replaces", "adds" over "fixes".\n',
+    # The two whole-line drops (F3): the Tone bullets beside them stay.
+    EDITS[3][0]: "- Never write anything dismissive, condescending, or negative about the audience's current way",
+    EDITS[4][0]: '- Prefer "integrated with" over "on top of"',
 }
 
 
@@ -381,7 +389,13 @@ RETURN_ONLY = "Return ONLY the JSON object. No prose, no code fences."
 
 # Field-sales and vendor framing that must never reach the general prompt (case-folded).
 T12C_BANNED_PHRASES = ("respect the present", "sell the future", "the new platform", "discovery and qualification",
-                       "for this customer", "good to know", "worth confirming", ".callout")
+                       "for this customer", "good to know", "worth confirming", ".callout",
+                       # Final review F3 (ruling M5): the change-proposal frame, in the rules and in the example.
+                       "future state", "the new approach", "newly possible", "matters most", "show the gain")
+# The Mechanics rule that names "matters most" as a superlative to avoid: a ban, not a use, so it is taken out once
+# before the phrase scan.
+SUPERLATIVES_RULE = ('- Avoid presumptuous claims and superlatives (e.g. "matters most", "the best") unless the user '
+                     "has said so.")
 # Whole words, case-insensitive, with their plural forms.
 T12C_BANNED_WORDS = ("client", "customer", "platform", "qualification", "sell", "pay")
 
@@ -399,7 +413,9 @@ def _t12c_prompts():
 
 @pytest.mark.parametrize("which", ["first build", "revise", "retry"])
 def test_t12c_5_no_field_sales_phrase_in_any_general_prompt(which):
-    p = _t12c_prompts()[which].casefold()
+    p = _t12c_prompts()[which]
+    assert p.count(SUPERLATIVES_RULE) == 1
+    p = p.replace(SUPERLATIVES_RULE, "").casefold()
     assert [b for b in T12C_BANNED_PHRASES if b.casefold() in p] == []
 
 
@@ -430,7 +446,7 @@ def test_t12c_6_the_give_and_get_rule_is_one_neutral_line_in_the_prompt():
     line = "- **Ask what you do not know; state what you know.** " + GIVE_AND_GET
     assert p.count(line) == 1
     assert p.count(GIVE_AND_GET) == 1
-    assert "**Tone: respect what exists, show the gain.**" in p
+    assert "**Tone: respect what exists.**" in p
 
 
 @pytest.mark.parametrize("which", ["first build", "revise", "retry"])

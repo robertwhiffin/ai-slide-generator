@@ -100,7 +100,12 @@ _GENERAL_EDITS = (
     # T12c (rulings M3 and M5): the audience-neutral cut. Each old verified once in the vendored WRITING_RULES.md.
     # The give-and-get pair replaces T10a's callout pair, whose old lay inside it.
     ("**Tone toward the client: respect the present, sell the future.**",
-     "**Tone: respect what exists, show the gain.**"),
+     "**Tone: respect what exists.**"),
+    # Final review F3 (ruling M5): the change-proposal frame goes too, so a deck is not pushed toward selling a move.
+    ("- Frame value as the gain from moving to the future state, not as fixing a broken present. Lead with what the "
+     "new approach makes easier or newly possible, not with what the old one lacks.\n", ""),
+    ("- When you must name a limitation, first state what the current state covers, then frame the change as an "
+     "improvement or extension, never as a rescue.\n", ""),
     ("the client's current system", "the audience's current way of working"),
     (" The client and the new platform are partners, not a before-and-after.", ""),
     ("a client's product term", "an organization's product term"),
@@ -199,18 +204,18 @@ GENERAL_EXAMPLE = {'mode': 'general',
              'eyebrow': 'Decision · comparison',
              'title': 'Change the answer, not the layout',
              'accent': 'not the layout',
-             'left': {'label': 'Current strength',
-                      'title': 'Known path',
-                      'points': ['A familiar way of working serves the constraints it was designed for.']},
-             'change': 'One change',
-             'right': {'label': 'Added capability',
-                       'title': 'Future path',
-                       'points': ['The same foundation gains a clearer route to the outcome.'],
-                       'detail': 'The future path keeps what works today and adds one change, so the team '
-                                 'keeps its landmarks while the outcome gets closer.'},
-             'say': 'Side by side, the difference is easy to see. Which of these matters most for your team?',
-             'notes': 'Respect the current design first. Then name the one change and the future path it '
-                      'opens.'},
+             'left': {'label': 'Option A',
+                      'title': 'Weekly meeting',
+                      'points': ['One meeting a week keeps everyone on the same page.']},
+             'change': 'The difference',
+             'right': {'label': 'Option B',
+                       'title': 'Weekly written update',
+                       'points': ['A short note each week lets people read it when it suits them.'],
+                       'detail': 'Option B trades a live talk for flexible timing, so questions move to a '
+                                 'shared thread.'},
+             'say': 'Side by side, the difference is easy to see. Which of these fits your team better?',
+             'notes': 'Give each option a fair hearing. Name the one difference, then ask the room which '
+                      'fits.'},
             {'kind': 'figures',
              'id': 'inputs',
              'eyebrow': 'Decision · what it takes',
