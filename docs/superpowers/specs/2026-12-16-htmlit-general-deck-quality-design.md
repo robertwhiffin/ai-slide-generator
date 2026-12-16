@@ -1,0 +1,137 @@
+# html-it general decks at reference quality: design
+
+Date: 2026-12-16. Branch `feat/htmlit-tellr-export` (PR #416, draft), base `8ec0375a`.
+Approved by Morgan Williams section by section on 2026-12-16 ("go ahead with the design as we've discussed").
+
+## Goal
+
+Every general deck Tellr builds with html-it reaches the quality of Morgan's flagged html-it builds: diagram first, few words per node, one hero per slide, a clear arc, and a look that never turns gray or puts a dark logo on a dark ground.
+
+The trigger was a devloop deck ("Geodistance on Databricks for Air Traffic Control") that Morgan called "uncompelling, boring, and poorly visualized", with a gray end slide carrying a dark logo.
+
+Evidence and reasoning:
+- Evaluation pack: `/Users/morgan.williams/tellr-loop/2026-12-16-htmlit-deck-quality/` (`README.md`, `METRICS.md`, screenshots, contact sheets).
+- Round 1 study: `concepts_brief.md` in that folder (root causes).
+- Round 2 study: `concepts_brief_2.md` in that folder (what makes html-it work, constraints verified in code, architectures compared).
+- Morgan's answers: `DECISIONS.md` in that folder, items 1 to 16. This spec follows them; where they differ, `DECISIONS.md` wins.
+
+## Settled constraints (not re-opened)
+
+- Decks stay general purpose: no Databricks content directive, no required vertical, no positioning pack. A customer's own look still restyles a deck.
+- No new model calls: one writer call per turn plus the existing single retry. The architect's existing turn may ask a question instead of building.
+- Deck types come later through Deck Prompts. One engine.
+- The Databricks demo and point-of-view (POV) layout stays a preset for pasted stories, unchanged.
+- **No capability menu.** Nothing in the code, prompt or docs lists which slides or shapes html-it may build (Morgan: "we shouldn't be limiting what html-it can build").
+
+## Root causes being fixed
+
+1. **Look.** `_ROWS` in `src/services/htmlit_brand.py` maps a look's text colour onto `--navy`, which paints title, section and end grounds. The I7 fallback (`branded` in `src/services/htmlit_deck.py`) applies the org default look, whose dark image logo then sits on that dark ground.
+2. **Visuals.** The seven general kinds (`KINDS` in `src/services/htmlit_general.py`) are text layouts. Only `close` draws arrows. General decks have a diagram on 12% of content slides; the kit template has 80%, the references 61%.
+3. **Prompt.** `GENERAL_RULES` never says "diagram"; the model copies `GENERAL_EXAMPLE`.
+4. **Fit.** `GENERAL_CSS` shrinks text and never sets `--hz`, so slides float small.
+5. **No quality check**, so nothing catches a sequence written as bullet points.
+6. **Iteration.** html-it reaches its quality through render, fix and critic rounds. Tellr has one call and no render, so it needs a fit owned by the renderer, a deterministic check, and worked examples in place of that loop.
+
+## Section 1: look and logo
+
+- **No look picked.** A general deck takes the org's default design system when one is set (I7 stays). With no org default it wears html-it's own look.
+- **The logo decides the ground** of title, section and end slides:
+  - Look has a light or "on dark" logo, or no logo: those slides are dark. They use the look's darkest brand colour if white text passes a 4.5:1 contrast check on it, otherwise html-it navy `#1B3139`.
+  - Look's only logo is dark: those slides go light, on the look's background with its dark text and accent. The logo is never recoloured or plated.
+  - Light or dark is decided deterministically: the asset's name or kind first, then the image's average brightness. No model call.
+  - Section slides follow the title and end ground.
+- **A look's text colour never paints a ground.** The `_ROWS` mapping of text colour onto `--navy` is removed.
+- **html-it's own look:** on a `databricks_install` install, the light Databricks lockup on title and end slides. On a customer install, no logo.
+- **Tests:** browser tests fail on a gray ground, a dark logo on a dark slide, or white text under 4.5:1. They replace the tests that pinned the old mapping and the no-logo rule (`test_htmlit_general_brand.py::test_1_...`).
+
+## Section 2: slides built from kit parts, not picked from kinds
+
+**Contract.**
+- A content topic gains an optional `visual` field: a tree of the kit's own parts, nested and combined freely. The vocabulary is the parts the vendored shell (`src/vendor/html_it/examples/demo-package/DEMO_DECK.html`) already styles and drives: nodes (key, value, subtitle, role label), emphasis, order in a row (connectors are implied, never routed), layers and groups, compare sides, states (simulate), detail panels (inspect), callouts and chips, plus layout settings (columns, rows, spans, gap) as checked values.
+- Each part may carry a `step` number for builds, a role label and an emphasis flag. The model states the relationship ("four steps, step three is the point"); the renderer decides spacing and size.
+- No list of slide types exists. A shape the parts cannot draw is answered by adding a kit part or layout setting, the way fe-html-it grows.
+- Today's seven kinds stay for title, section, end and stored decks. The model may still write a `points` topic for a real list (decision 7), never for a sequence or a structure.
+- `GENERAL_SCHEMA` already allows extra topic fields, so old code ignores `visual` and degrades safely.
+
+**Renderer.**
+- One `render_visual()` in `scripts/html_it_kit_patches/topic_kinds.py`, built on the kit helpers `node()`, `build_attrs()`, `detail()` and `topic()`.
+- It owns `data-b`, `data-build-id`, aria labels, `data-sim-default`, and an automatic per-topic `--hz` fit to the 1360x765 canvas.
+- Every string goes through the kit's `e()` escaping. Values for layout, tone and role come from fixed sets. The model writes no HTML and no script.
+- Labels stay HTML (not SVG text), so PowerPoint export keeps them editable.
+- Colour comes only from kit tokens, so a look restyles every visual.
+
+**Frozen markup.**
+- Title, section and end renderers, today's seven kind renderers, and `_preset_build` keep their DOM byte for byte.
+- A golden-DOM test on stored fixtures guards this, because typed text and layout edits are keyed by DOM path (`_TEXT_ID`, `with_text`, `with_layout` in `htmlit_deck.py`), and stored decks re-render with current code.
+
+**Stable keys for new topics.**
+- Read-aloud lines for `visual` topics key on `data-build-id`, not the build index, so a revise that changes step count cannot move a line onto another build.
+- Each part gets a stable id. The Story view locks it the way it locks `topics/*/id` (`isLocked` in `frontend/src/components/HtmlitDeck/HtmlitStoryView.tsx`), hides the tree's structure fields, and keeps label strings editable. `save_story_edit` and `check_story` grow to validate the tree.
+
+**One "is a diagram" test, in one module.**
+- A topic counts as a diagram when its hero places two or more parts in a relation: order in a row, layer order, two compared sides, states, or an axis. Boxes alone do not count, so a list in cards cannot pass.
+- The same test drives the 60% proof bar, the quality check and Medium builds.
+
+**Builds (decision 10).**
+- On general decks, Medium is the default and every topic that passes the diagram test builds piece by piece with spotlight then settle. `points`, title, section and end show whole. Off and On keep their meaning.
+- A general-only builds constant replaces the shared `BUILDS_MAX_TOPICS = 2` (vendored `build_demo_deck.py`) for general decks. The preset keeps its current Medium.
+- The reply text `story_writer._BUILDS_DOES["medium"]` ("one or two slides") changes to match.
+
+**Opening (decision 9).** A general deck with five or more content slides opens with a map (goal, path, decision) right after the title, with a jump to each part. It replaces the points agenda. The map is renderer-owned. Shorter decks go straight to content.
+
+**Prompt.**
+- Replace the kinds prose in `GENERAL_RULES` and `GENERAL_EXAMPLE` with: rules for matching a shape to an idea (a sequence of 3 to 4 nodes gets order; a difference is shown side by side with rows aligned; a choice or what-if becomes states; one hero, one emphasised point; short words in nodes, the spoken line in the script), the kit parts, and two or three worked example stories rebuilt from the template's topics. About 6,000 to 8,000 characters in total.
+- The prompt says what slides are made of, never which slides may exist.
+
+## Section 3: think first, then check
+
+**Ask first, in Tellr's chat (decision 11).**
+- Before the first build of a general deck, the architect decides whether one missing number or fact would change the main visual or story. If so, it asks one short question through the existing "discuss" intent (`_INTENT_ROUTES` in `src/services/graph/routers.py`, saved as `llm_response`), and that turn skips the build. The next turn builds on the answer. Otherwise it builds straight away.
+- This adds no model call. The architect prompt (`src/core/skills/architect.py`, `INSTRUCTIONS`) is pinned per graph release, so it ships in a new graph release.
+- A figures, chart or simulate visual uses only numbers stated in the request or data. Numbers are never invented or "illustrative".
+
+**A deterministic check on every answer**, before render, with no model call. It plugs into the existing split in `story_writer.py` (`story_writer_node`, `_check`, `_with_findings`).
+- **Spend the single retry, with the reason fed back (decision 13):**
+  - no diagram topic on a deck with five or more content slides;
+  - a sequence written as points (numbered, or "first, then, finally" items);
+  - a figure with no source in the request or data.
+  These enter as **findings**, not hard errors. If the retry still fails them, the better answer is kept and the turn still builds; they never block a Story view save of a stored deck.
+- **Advice, listed after the build and never retried:** diagram share under about 60%, words per node over the template's limits, too many nodes in a row, not exactly one emphasised part, a long text block, two points slides in a row, and a missing map on a deck of five or more content slides.
+- **A dark logo on a dark slide** cannot come from the model, because section 1 decides the ground. It is a browser test, not a trigger.
+
+## Section 4: proof and scope
+
+**Proof before anyone sees it.**
+- **Openness test:** one hero panel from each of Morgan's nine flagged reference decks must be expressible as a `visual` tree. A failure adds a kit part, not a slide type.
+- **Same requests, side by side:** rerun the geodistance and school-board requests on devloop, plus two varied ones, and compare with today's decks.
+- **Metrics rerun** with the evaluation pack's scripts. The bar: at least 60% diagram topics by the diagram test, no gray or dark-logo grounds, a map opening on decks of five or more content slides.
+- **Turn time:** measure writer output size and turn time on five requests; Morgan sees the numbers before the prompt release ships.
+- **Fresh EGM verdict** on the new decks against the references.
+- **Morgan's sign-off** on real decks before #416 leaves draft.
+
+**Guards.**
+- Every test is sabotage-checked (break the guarded line, see red, restore, see green).
+- Regression run against `8ec0375a`, compared by failure cause.
+- Golden test: preset and stored decks keep identical markup.
+- No new model calls. Each turn logs one line with no content: whether the retry fired, error codes, diagram share, part counts, output tokens, latency per call.
+
+**Rollout and rollback.**
+1. Release A: the `visual` reader and `render_visual()`, the look and logo fix, the check, the stable keys and the frozen-markup tests. Old and new code both build stored decks.
+2. Release B: the prompt that writes `visual`, the architect's ask-first, behind a `src/services/workspace_settings.py` toggle.
+Each release is its own dev build on devloop. A rollback to code without the reader ignores `visual` and shows the topic's plain fields.
+
+**In scope:** sections 1 to 3 on #416's branch, as a chained build.
+
+**Later work (not limits on what html-it draws):**
+- Moving the tree schema and `render_visual()` upstream into fe-html-it as its general mode, then deleting the Tellr patch.
+- Deck types through Deck Prompts.
+- The preset's own Medium.
+- A sanitised raw-markup escape hatch, only if the openness test finds a whole class of heroes the parts cannot draw.
+
+**On hold:** message 2 to Robert Whiffin, until Morgan signs off on the new decks.
+
+## Open defaults (main-session calls, open to Morgan's override)
+
+- No raw-markup escape hatch in v1.
+- Section slides follow the title and end ground.
+- The preset keeps its current Medium.
