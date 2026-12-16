@@ -64,5 +64,11 @@
     "title": "You can add new boxes to a slide",
     "body": "Click Add text box or Add box in the toolbar above the slide, then drag the new one into place.",
     "screenshot": true
+  },
+  {
+    "id": "htmlit-deck-story",
+    "title": "html-it decks build as you present, from a story you can edit",
+    "body": "An html-it deck builds each slide step by step when you present, and Story beside Slides lets you read and edit its story.",
+    "screenshot": false
   }
 ]

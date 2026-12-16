@@ -4,7 +4,8 @@
  * Contract (binding ruling 3; spec "Viewing, presenting, and editing"):
  *   - The iframe is named `htmlit-deck` (HTMLIT_FRAME_NAME), sandboxed with HTMLIT_FRAME_SANDBOX (no
  *     allow-same-origin, no allow-forms), allows `clipboard-write`, and loads
- *     `htmlitFileUrl(sessionId, 'deck.html') + '?v=' + version`.
+ *     `htmlitFileUrl(sessionId, 'deck.html') + '?v=' + version + '&builds=off'` (Task 2, Robert point 7: the editor's
+ *     deck shows each slide finished; builds follow Present, HtmlitDeckFrame.builds.test.tsx).
  *   - It is keyed on the version: a new version is a new frame element on the new URL.
  *   - Its `ref` is the <iframe> element, so AppLayout can hand it to openHtmlitPresenter.
  *   - The header bar keeps the title, `Version N`, `html-it <kit_version>`, and a `Talk track` link to
@@ -52,17 +53,17 @@ describe('HtmlitDeckFrame', () => {
     expect(frame.getAttribute('sandbox')).not.toContain('allow-same-origin');
     expect(frame.getAttribute('sandbox')).not.toContain('allow-forms');
     expect(frame.getAttribute('allow') ?? '').toContain('clipboard-write');
-    expect(frame.getAttribute('src')).toBe(`${htmlitFileUrl('s1', 'deck.html')}?v=3`);
+    expect(frame.getAttribute('src')).toBe(`${htmlitFileUrl('s1', 'deck.html')}?v=3&builds=off`);
   });
 
   it('reloads on a new version: a new frame element on the new URL', () => {
     const { container, rerender } = render(<HtmlitDeckFrame sessionId="s1" info={INFO} />);
     const first = iframeIn(container);
-    expect(first.getAttribute('src')).toBe(`${htmlitFileUrl('s1', 'deck.html')}?v=3`);
+    expect(first.getAttribute('src')).toBe(`${htmlitFileUrl('s1', 'deck.html')}?v=3&builds=off`);
 
     rerender(<HtmlitDeckFrame sessionId="s1" info={{ ...INFO, version: 4 }} />);
     const second = iframeIn(container);
-    expect(second.getAttribute('src')).toBe(`${htmlitFileUrl('s1', 'deck.html')}?v=4`);
+    expect(second.getAttribute('src')).toBe(`${htmlitFileUrl('s1', 'deck.html')}?v=4&builds=off`);
     expect(second).not.toBe(first);
     expect(first.isConnected).toBe(false);
   });
@@ -96,7 +97,7 @@ describe('HtmlitDeckFrame', () => {
   it('encodes the session id in the frame URL', () => {
     const { container } = render(<HtmlitDeckFrame sessionId="a b/c" info={INFO} />);
     const src = iframeIn(container).getAttribute('src') ?? '';
-    expect(src).toBe(`${htmlitFileUrl('a b/c', 'deck.html')}?v=3`);
+    expect(src).toBe(`${htmlitFileUrl('a b/c', 'deck.html')}?v=3&builds=off`);
     expect(src).toContain('/api/sessions/a%20b%2Fc/htmlit/deck.html?v=3');
   });
 });

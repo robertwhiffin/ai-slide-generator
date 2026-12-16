@@ -1,0 +1,609 @@
+"""General html-it story: slide kinds, a validator and a writer prompt.
+
+This is the neutral, non-Databricks path. It holds no product names, verticals
+or layers. The writer prompt states the story format, the general writing rules
+(six blocks of the kit's WRITING_RULES.md, edited into story terms), the deck
+structure rules and one worked example. The preset writer prompt in
+``htmlit_deck`` is not touched.
+"""
+import copy
+import json
+from typing import List, Optional
+
+MAX_TOPICS = 40
+
+# kind id -> required fields (besides "kind").
+KINDS = {
+    "title": ("title",),
+    "section": ("title",),
+    "points": ("title", "points"),
+    "compare": ("title", "left", "right"),
+    "figures": ("title", "figures"),
+    "close": ("title", "points"),
+    "end": (),
+}
+
+NEUTRAL_TITLE = {"title": "Your title here", "subtitle": "A short line about this deck"}
+NEUTRAL_END = {"title": "Thank you", "subtitle": "Questions and next steps"}
+
+GENERAL_RULES = """\
+You write ONE story file as JSON for a presenter. A separate builder turns it
+into the deck. You write only the story: never HTML, never styles.
+
+Write one topic per slide you need. Choose the number of topics that fits the content.
+Each topic is one slide kind: title, section, points, compare, figures, close or end.
+Return one JSON object: {"mode": "general", "title": "...", "topics": [...], "deck": {...}}.
+Give each topic a short unique "id" of lowercase letters, digits and dashes.
+__PRESET_IDS__
+- title: "title", and an optional "subtitle".
+- section: "title".
+- points: "title", "points" (each item a short string, or {"text", "sub", "goto", "detail"} with "text" required).
+- compare: "title", "left" and "right", each with "label" and "points", and an optional "title" and "detail"; an optional "change" names the one change between them.
+- figures: "title", "figures" (a list of {"label", "value"}, with an optional "note" and "detail"; "value" is a string).
+- close: "title", "points" (one to three short strings).
+- end: no fields beyond "kind".
+Any topic may also carry "eyebrow", "say", "cue", "notes" and "links" (a list of {"label", "url"}).
+An "accent" on a title or content topic is the exact last words of its "title".
+The schema below sets the limit on every field.
+Keep card headings to about 20 characters and subtitles to about 30; the schema limits are the ceiling, not the target.
+Use only names and figures from the REQUEST and DATA. Never invent one.
+Write short plain sentences, with no dashes in prose and no hype words.
+Name a product or company only when the REQUEST or DATA names it.
+Spell out every acronym at first use, then use the short form, and list each domain acronym in "deck.glossary" as {"ACRONYM": "the words it stands for"}.
+Put every action for the presenter in "cue", never in "say" or "deck.whole_say".
+In "deck.builds", set "level" to "medium" and list in "topics" at most two topic ids, chosen from the story turns among the points, compare, figures and close topics. Never list the agenda.
+
+How the deck is built:
+End on a conclusion: the last content topic before "end" is a short "close".
+__PARTS__
+On a deck past about six topics, put an agenda right after the title: a "points" topic whose title states the takeaway and whose items name each part, each with a "goto" to the topic that opens it.
+Supporting detail a presenter may open on request goes in an item's "detail", not on the slide.
+Show real differences side by side in one "compare", never as two slides.
+Keep a headline on one line, and keep the accent phrase whole.
+Every line on a slide reads on the first pass; put caveats and assumptions in "say" or "notes".
+A question to the room offers two or three choices the slide already shows.
+A link names its source plainly.
+A "section" title states the outcome of its part, not a label.
+Put extra reference topics in one appendix after "end", opened by a "section" topic with "eyebrow": "Appendix".
+"""
+
+# Rules of fe-html-it's deck-structure list that are left out of the prompt on purpose:
+# - rule 7 (release stages): it names Databricks release stages, and this path is neutral.
+# - rules 9, 20 and 21: they describe renderer behaviour, which the builder owns.
+# - rule 10 (brand topics): the brand topics are kept in code, not written by the model.
+# - rule 16: it needs an input kind the seven general kinds lack.
+# - rule 18: it conflicts with the bundled lint's unexpanded-acronym rule, which would spend the retry.
+
+GENERAL_REVISE_RULES = (
+    "Revise the story below to do what the REQUEST asks.\n"
+    "Keep everything the request does not touch exactly as it is.\n"
+    "Keep every topic `id` exactly as it is; a new topic gets a new id.\n"
+    "When CHANGES names target positions, they count topics in deck order from 0.\n"
+    'Keep "deck.lines" and "deck.builds" exactly as they are unless the REQUEST asks to change them.\n'
+    "Return ONLY the full revised JSON object."
+)
+
+_WRITING_HEADINGS = (
+    "**Structure: goal and takeaway first.**",
+    "**Sentences: easy for a high schooler.**",
+    "**Tone toward the client: respect the present, sell the future.**",
+    "**Mechanics.**",
+    "**Tighten and warm the message.**",
+    "**Plain words on a client slide, and scripts you can read aloud.**",
+)
+
+# (old, new): each old must occur exactly once. They make the writing rules speak in story terms with no product example.
+_GENERAL_EDITS = (
+    ('e.g. "Unity Catalog (UC)"', 'e.g. "key performance indicator (KPI)"'),
+    ("For example, a source deck's Structured Query Language (SQL) may filter on a SELECT alias in a WHERE clause, "
+     "which fails in Spark SQL; rewrite it as a common table expression. ", ""),
+    # T12c (rulings M3 and M5): the audience-neutral cut. Each old verified once in the vendored WRITING_RULES.md.
+    # The give-and-get pair replaces T10a's callout pair, whose old lay inside it.
+    ("**Tone toward the client: respect the present, sell the future.**",
+     "**Tone: respect what exists.**"),
+    # Final review F3 (ruling M5): the change-proposal frame goes too, so a deck is not pushed toward selling a move.
+    ("- Frame value as the gain from moving to the future state, not as fixing a broken present. Lead with what the "
+     "new approach makes easier or newly possible, not with what the old one lacks.\n", ""),
+    ("- When you must name a limitation, first state what the current state covers, then frame the change as an "
+     "improvement or extension, never as a rescue.\n", ""),
+    ("the client's current system", "the audience's current way of working"),
+    (" The client and the new platform are partners, not a before-and-after.", ""),
+    ("a client's product term", "an organization's product term"),
+    ("- **Ask what you do not know; map what you do (the give-and-get rhythm).** Vary client-facing material "
+     "between giving and getting, so it captures discovery and qualification while still delivering value. Two "
+     "callout components carry this, and html-it styles both (`.callout.good-to-know` and "
+     "`.callout.worth-confirming`):\n"
+     '  - **"Good to know"** gives value without asking. State something we already know as a helpful mapping, '
+     "for example how a system the client already runs maps to the new approach. If we already know the answer, "
+     "it belongs here, not in a question.\n"
+     '  - **"Worth confirming"** gets discovery while still giving. Ask one genuine, open question about a '
+     "decision that is still open for this customer, framed so the question itself teaches something. Then "
+     "invite their answer.\n"
+     "  - Alternate the two so the rhythm is give, then get, then give. Never phrase a settled fact as a question "
+     '("good to know"), and never phrase an unsettled guess as a fact.',
+     "- **Ask what you do not know; state what you know.** Never phrase a settled fact as a question, and never "
+     "phrase an unsettled guess as a fact."),
+    ("Never hand the client their own numbers", "Never hand the audience their own numbers"),
+    ("Before a client-facing doc states a fact about the client's own system",
+     "Before a deck states a fact about the audience's own system"),
+    ("or the client's own words", "or the audience's own words"),
+    ("**Plain words on a client slide, and scripts you can read aloud.**",
+     "**Plain words on a slide, and scripts you can read aloud.**"),
+    ("Never quote or name the client's executive on screen.",
+     "Never quote or name a senior person from the audience on screen."),
+    ('Keep "click", "toggle", "tap", and "on the slide" out of `data-say`, `data-settled-say`, and '
+     "`data-whole-say`. Put the action in `data-cue` (per build) or `data-settled-cue` (for the settled view), "
+     "which only the presenter sees.",
+     'Keep "click", "toggle", "tap", and "on the slide" out of `say` and `deck.whole_say`. Put the action in the '
+     "topic's `cue`, which only the presenter sees."),
+    ("write `data-whole-say`", "write `deck.whole_say`"),
+)
+
+# Left out of the writing rules on purpose: "Selling to executives" (a Databricks sales framework), "External
+# documentation hyperlinks" (the renderer writes every link with target and rel) and "Databricks product accuracy".
+
+
+def writing_rules_text(text: Optional[str] = None) -> str:
+    """The general writing rules: six blocks of the kit's WRITING_RULES.md, edited into story terms.
+
+    ``text`` is a raw copy of the file (a test seam); by default the kit's own copy is read.
+    """
+    if text is None:
+        from src.services import htmlit_deck  # lazy: htmlit_deck imports this module
+        text = (htmlit_deck.KIT / "WRITING_RULES.md").read_text(encoding="utf-8")
+    lines = text.split("\n")
+    blocks = []
+    for heading in _WRITING_HEADINGS:
+        start = next((i for i, line in enumerate(lines) if line.startswith(heading)), None)
+        if start is None:
+            raise ValueError(f"WRITING_RULES.md has no block starting {heading.strip('*')!r}")
+        stop = start
+        while stop < len(lines) and lines[stop].strip():
+            stop += 1
+        blocks.append((start, "\n".join(lines[start:stop])))
+    out = "\n\n".join(b for _, b in sorted(blocks))
+    for old, new in _GENERAL_EDITS:
+        if out.count(old) != 1:
+            raise ValueError(f"WRITING_RULES.md edit anchor must occur exactly once, found {out.count(old)}: {old[:60]!r}")
+        out = out.replace(old, new)
+    return out
+
+
+EXAMPLE_LABEL = "EXAMPLE of the format, not of the content. Copy its shape, never its words or facts:"
+
+GENERAL_EXAMPLE = {'mode': 'general',
+ 'title': "Today's session, from goal to first step",
+ 'topics': [{'kind': 'title',
+             'id': 'opening',
+             'eyebrow': 'Team name · session name',
+             'title': "Today's session, from goal to first step",
+             'accent': 'from goal to first step',
+             'subtitle': 'Presenter name, and the date',
+             'say': 'Welcome, everyone. Thank you for the time today.',
+             'notes': 'Welcome the room and thank them for the time. Say who is presenting, then move to the '
+                      'plan.'},
+            {'kind': 'points',
+             'id': 'agenda',
+             'eyebrow': "Today's path",
+             'title': 'Our plan for the time today',
+             'accent': 'the time today',
+             'points': [{'text': 'The options', 'sub': 'Side by side', 'goto': 'options'},
+                        {'text': 'What it takes', 'sub': 'The inputs, kept illustrative', 'goto': 'inputs'},
+                        {'text': 'First step', 'sub': 'Owner and date', 'goto': 'first-step'}],
+             'say': 'That is the plan for today. Which part would you like to spend the most time on? We can '
+                    'go straight to it.',
+             'notes': 'Name the three parts in one breath. Offer to go straight to the part the room cares '
+                      'about.'},
+            {'kind': 'section',
+             'id': 'how-it-works',
+             'title': 'How it works',
+             'say': 'Now let us look at how it works.',
+             'notes': 'A short pause between parts. Name what comes next in one sentence.'},
+            {'kind': 'compare',
+             'id': 'options',
+             'eyebrow': 'Decision · comparison',
+             'title': 'Change the answer, not the layout',
+             'accent': 'not the layout',
+             'left': {'label': 'Option A',
+                      'title': 'Weekly meeting',
+                      'points': ['One meeting a week keeps everyone on the same page.']},
+             'change': 'The difference',
+             'right': {'label': 'Option B',
+                       'title': 'Weekly written update',
+                       'points': ['A short note each week lets people read it when it suits them.'],
+                       'detail': 'Option B trades a live talk for flexible timing, so questions move to a '
+                                 'shared thread.'},
+             'say': 'Side by side, the difference is easy to see. Which of these fits your team better?',
+             'notes': 'Give each option a fair hearing. Name the one difference, then ask the room which '
+                      'fits.'},
+            {'kind': 'figures',
+             'id': 'inputs',
+             'eyebrow': 'Decision · what it takes',
+             'title': 'What the first step takes',
+             'figures': [{'label': 'People', 'value': '3', 'note': 'Illustrative, a small working group'},
+                         {'label': 'Weekly time', 'value': '4 hours', 'note': 'Illustrative, per person'},
+                         {'label': 'First review',
+                          'value': '2 weeks',
+                          'note': 'Illustrative, from the start date'}],
+             'say': 'These figures are illustrative. A small group, a few hours a week, and a first review '
+                    'after two weeks.',
+             'cue': 'Pause on the last figure and ask what would change these numbers.',
+             'notes': 'Keep the figures illustrative. Do not present them as a measured estimate.'},
+            {'kind': 'close',
+             'id': 'first-step',
+             'eyebrow': 'Close · next step',
+             'title': 'Finish on the decision',
+             'accent': 'decision',
+             'points': ['The decision: choose the first step',
+                        'The owner: who carries it forward',
+                        'A date to begin'],
+             'say': 'So we agree the decision, the owner, and a date for the first step. Does that work for '
+                    'everyone?',
+             'notes': 'Recap what was agreed. Name the owner and timing. Finish early.'},
+            {'kind': 'end',
+             'id': 'thanks',
+             'say': 'Thank you, everyone.',
+             'notes': 'Thank everyone for the time. Leave this on screen while questions finish.'}],
+ 'deck': {'builds': {'level': 'medium', 'topics': ['options']}}}
+
+
+
+PART_MAX_CONTENT = 13
+CONTENT_KINDS = ("points", "compare", "figures", "close")
+_WARN_FROM = 10  # a deck of this many topics (up to its end topic) or fewer gets no structure advice
+
+NO_RUNBOOK_PAGE = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>No talk track page</title>'
+    "<style>body{font-family:system-ui,sans-serif;max-width:36rem;margin:15vh auto;padding:0 1.5rem;"
+    "color:#1B3139;background:#F9F7F4}</style></head><body><p>"
+    "This deck has no talk track page. Its script is in the presenter view and the speaker notes."
+    "</p></body></html>"
+)
+
+
+def _str(max_len=None, min_len=None) -> dict:
+    s = {"type": "string"}
+    if max_len is not None:
+        s["maxLength"] = max_len
+    if min_len is not None:
+        s["minLength"] = min_len
+    return s
+
+
+def _kind_rule(kind, required, **properties) -> dict:
+    then = {"required": list(required)}
+    if properties:
+        then["properties"] = properties
+    return {"if": {"properties": {"kind": {"const": kind}}, "required": ["kind"]}, "then": then}
+
+
+def _list(item, lo, hi) -> dict:
+    return {"type": "array", "minItems": lo, "maxItems": hi, "items": item}
+
+
+def _side() -> dict:
+    return {"type": "object", "required": ["label", "points"], "properties": {
+        "label": _str(40, 1), "title": _str(60), "detail": _str(400),
+        "points": _list(_str(90, 1), 1, 4)}}
+
+
+_POINT_ITEM = {"oneOf": [_str(120, 1), {
+    "type": "object", "required": ["text"], "properties": {
+        "text": _str(120, 1), "sub": _str(60), "goto": _str(), "detail": _str(400)}}]}
+
+_FIGURE = {"type": "object", "required": ["label", "value"], "properties": {
+    "label": _str(40, 1), "value": _str(16, 1), "note": _str(60), "detail": _str(400)}}
+
+_LINK = {"type": "object", "required": ["label", "url"], "properties": {"label": _str(60, 1), "url": _str(None, 1)}}
+
+_OBJECT = {"type": "object"}
+
+GENERAL_SCHEMA = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "required": ["topics"],
+    "properties": {
+        "mode": {"const": "general"},
+        "title": _str(90),
+        "topics": _list({
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+                "kind": {"enum": list(KINDS)},
+                "id": _str(),
+                "eyebrow": _str(40),
+                "title": _str(90),
+                "accent": _str(60),
+                "subtitle": _str(140),
+                "say": _str(),
+                "cue": _str(),
+                "notes": _str(),
+                "change": _str(60),
+                "links": _list(_LINK, 0, 3),
+            },
+            "allOf": [
+                _kind_rule("title", ["title"]),
+                _kind_rule("section", ["title"]),
+                _kind_rule("points", ["title", "points"], points=_list(_POINT_ITEM, 1, 6)),
+                _kind_rule("compare", ["title", "left", "right"], left=_side(), right=_side()),
+                _kind_rule("figures", ["title", "figures"], figures=_list(_FIGURE, 1, 4)),
+                _kind_rule("close", ["title", "points"], points=_list(_str(60, 1), 1, 3)),
+            ],
+        }, 1, MAX_TOPICS),
+        "deck": {
+            "type": "object",
+            "properties": {
+                "builds": {"type": "object", "properties": {
+                    "level": {"type": "string"}, "topics": {"type": "array", "items": {"type": "string"}}}},
+                "whole_say": {"type": "object", "additionalProperties": {"type": "string"}},
+                "lines": _OBJECT, "text": _OBJECT, "layout": _OBJECT, "look": _OBJECT,
+                "added": _OBJECT, "deleted": _OBJECT,
+                "builds_level": {"type": "string"},
+            },
+        },
+    },
+}
+
+
+def is_general(story) -> bool:
+    """True for a general story: "mode" is "general", or "topics" is a list and there is no preset "story" object.
+    Agrees with the kit's ``is_general`` (ruling 9)."""
+    if not isinstance(story, dict):
+        return False
+    return story.get("mode") == "general" or (isinstance(story.get("topics"), list) and "story" not in story)
+
+
+def _is_strings(v) -> bool:
+    return isinstance(v, list) and bool(v) and all(isinstance(s, str) for s in v)
+
+
+def _is_point_item(p) -> bool:
+    return isinstance(p, str) or (isinstance(p, dict) and isinstance(p.get("text"), str) and bool(p["text"]))
+
+
+def _check_topic(i: int, topic) -> List[str]:
+    where = f"topics[{i}]"
+    if not isinstance(topic, dict):
+        return [f"{where} must be an object"]
+    kind = topic.get("kind")
+    if kind not in KINDS:
+        return [f"{where} has unknown kind {kind!r}; use one of {', '.join(KINDS)}"]
+    errors = []
+    for field in KINDS[kind]:
+        if field not in topic or topic[field] in (None, "", [], {}):
+            errors.append(f"{where} ({kind}) is missing required field {field!r}")
+    if errors:
+        return errors
+    if kind == "points" and not (isinstance(topic["points"], list) and topic["points"]
+                                 and all(_is_point_item(p) for p in topic["points"])):
+        errors.append(f"{where} (points) field 'points' must be a non-empty list of strings or items with a 'text'")
+    if kind == "close" and not _is_strings(topic["points"]):
+        errors.append(f"{where} (close) field 'points' must be a non-empty list of strings")
+    if kind == "compare":
+        for side in ("left", "right"):
+            s = topic[side]
+            if not isinstance(s, dict) or not s.get("label") or not _is_strings(s.get("points")):
+                errors.append(f"{where} (compare) {side!r} needs a 'label' and a non-empty list of string 'points'")
+    if kind == "figures":
+        figs = topic["figures"]
+        if not isinstance(figs, list) or not all(
+                isinstance(f, dict) and f.get("label") and f.get("value") not in (None, "") for f in figs):
+            errors.append(f"{where} (figures) every figure needs a 'label' and a 'value'")
+    return errors
+
+
+def _is_appendix_divider(t) -> bool:
+    eyebrow = t.get("eyebrow")
+    return t.get("kind") == "section" and isinstance(eyebrow, str) and eyebrow.strip().casefold() == "appendix"
+
+
+def _kit_ids(topics):
+    from src.services import htmlit_deck
+    return htmlit_deck.kit()["deck"].general_topic_ids(topics)
+
+
+def _structure_errors(topics) -> List[str]:
+    """Title first, one end, the appendix part, unique ids (ruling 5, ruling 1). Reads only well-formed topics."""
+    errors: List[str] = []
+    ok = [(i, t) for i, t in enumerate(topics) if isinstance(t, dict) and t.get("kind") in KINDS]
+    for i, t in ok:
+        if t["kind"] == "title" and i > 0:
+            errors.append(f"topics[{i}] (title) must be the first topic; a deck has one title slide, at the start")
+    ends = [i for i, t in ok if t["kind"] == "end"]
+    for i in ends[1:]:
+        errors.append(f"topics[{i}] (end) is a second end slide; a deck has one, after the last part")
+    if ends:
+        first_end = ends[0]
+        after = [(i, t) for i, t in ok if i > first_end]
+        if first_end + 1 < len(topics):
+            nxt = topics[first_end + 1]
+            if not (isinstance(nxt, dict) and _is_appendix_divider(nxt)):
+                errors.append(f"topics[{first_end + 1}] comes after the end slide, so it must open an appendix: "
+                              "a section slide with the eyebrow 'Appendix'")
+            else:
+                for i, t in after:
+                    if i > first_end + 1 and t["kind"] in ("title", "section"):
+                        errors.append(f"topics[{i}] ({t['kind']}) is inside the appendix; "
+                                      "after its divider the appendix holds only content slides")
+    seen = {}
+    for i, t in ok:
+        tid = t.get("id")
+        if isinstance(tid, str) and tid:
+            if tid in seen:
+                errors.append(f"topics[{i}] ({t['kind']}) repeats the id {tid!r} used by topics[{seen[tid]}]; "
+                              "give each topic its own id")
+            else:
+                seen[tid] = i
+    return errors
+
+
+def _goto_targets(topics) -> set:
+    """Every id a ``goto`` may name: the ids of the normalized story (R-agenda), including a title or end topic the
+    normalizer adds, and a replaced own id that appeared once (the normalizer rewrites that ``goto``)."""
+    normalized = normalize_general({"topics": topics})["topics"]
+    ids = {t["id"] for t in normalized if isinstance(t, dict)}
+    own = [t.get("id") for t in topics if isinstance(t, dict) and isinstance(t.get("id"), str)]
+    ids |= {o for o in own if own.count(o) == 1}
+    return ids
+
+
+def _reference_errors(topics) -> List[str]:
+    errors: List[str] = []
+    targets = None
+    for i, t in enumerate(topics):
+        if not isinstance(t, dict) or t.get("kind") not in KINDS:
+            continue
+        kind = t["kind"]
+        where = f"topics[{i}] ({kind})"
+        if "accent" in t:
+            accent, title = t["accent"], t.get("title")
+            if kind not in ("title",) + CONTENT_KINDS:
+                errors.append(f"{where} cannot have an 'accent'; only the title slide and content slides take one")
+            elif not (isinstance(accent, str) and isinstance(title, str) and accent.strip()
+                      and title.strip().endswith(accent.strip())):
+                errors.append(f"{where} 'accent' must be the last words of its 'title', written the same way")
+        if kind == "points" and isinstance(t.get("points"), list):
+            for j, p in enumerate(t["points"]):
+                if not isinstance(p, dict):
+                    continue
+                if "goto" in p and "detail" in p:
+                    errors.append(f"{where} item {j + 1} has both 'goto' and 'detail'; an item does one or the other")
+                if "goto" in p:
+                    if targets is None:
+                        targets = _goto_targets(topics)
+                    if not (isinstance(p["goto"], str) and p["goto"] in targets):
+                        errors.append(f"{where} item {j + 1} has a 'goto' that names no topic id: {p['goto']!r}")
+    return errors
+
+
+def check_general_story(story) -> List[str]:
+    """Plain error strings; empty when the story is valid."""
+    topics = story.get("topics") if isinstance(story, dict) else None
+    if not isinstance(topics, list):
+        return ["story needs a 'topics' list"]
+    if not topics:
+        return ["'topics' must not be empty"]
+    first = topics[0]
+    total = (len(topics) + (0 if isinstance(first, dict) and first.get("kind") == "title" else 1)
+             + (0 if any(isinstance(t, dict) and t.get("kind") == "end" for t in topics) else 1))
+    if total > MAX_TOPICS:
+        return [f"'topics' has {len(topics)} entries, {total} once the title and end slides are added; "
+                f"the most allowed is {MAX_TOPICS}"]
+    errors: List[str] = []
+    for i, topic in enumerate(topics):
+        errors += _check_topic(i, topic)
+    return errors + _structure_errors(topics) + _reference_errors(topics)
+
+
+def _end_position(topics) -> int:
+    """Index to insert a missing ``end`` topic: right before a trailing appendix, else the end of the list."""
+    for i in range(len(topics) - 1, -1, -1):
+        t = topics[i]
+        if isinstance(t, dict) and _is_appendix_divider(t):
+            if not any(isinstance(u, dict) and u.get("kind") == "section" for u in topics[i + 1:]):
+                return i
+            break
+    return len(topics)
+
+
+def normalize_general(story) -> dict:
+    """A copy of *story* with ``mode``, a title, a first title topic, one end topic and an id on every topic
+    (rulings 4 and 5). Never changes its argument; a second call changes nothing."""
+    out = copy.deepcopy(story)
+    out["mode"] = "general"
+    topics = out.get("topics")
+    if not isinstance(topics, list):
+        return out
+    story_title = out.get("title")
+    if not (isinstance(story_title, str) and story_title.strip()):
+        story_title = next((t["title"] for t in topics if isinstance(t, dict) and t.get("kind") == "title"
+                            and isinstance(t.get("title"), str) and t["title"].strip()), NEUTRAL_TITLE["title"])
+    out["title"] = story_title
+    if not (topics and isinstance(topics[0], dict) and topics[0].get("kind") == "title"):
+        topics.insert(0, {"kind": "title", "title": story_title})
+    if not any(isinstance(t, dict) and t.get("kind") == "end" for t in topics):
+        topics.insert(_end_position(topics), {"kind": "end"})
+    old_own = [t.get("id") for t in topics if isinstance(t, dict) and isinstance(t.get("id"), str)]
+    dicts = [t for t in topics if isinstance(t, dict)]
+    renamed = {}
+    for t, new in zip(dicts, _kit_ids(dicts)):
+        old = t.get("id")
+        if isinstance(old, str) and old != new and old_own.count(old) == 1:
+            renamed[old] = new
+        t["id"] = new
+    if renamed:
+        for t in dicts:
+            if t.get("kind") == "points" and isinstance(t.get("points"), list):
+                for p in t["points"]:
+                    if isinstance(p, dict) and isinstance(p.get("goto"), str) and p["goto"] in renamed:
+                        p["goto"] = renamed[p["goto"]]
+        deck = out.get("deck")
+        if isinstance(deck, dict):
+            builds = deck.get("builds")
+            if isinstance(builds, dict) and isinstance(builds.get("topics"), list):
+                builds["topics"] = [renamed.get(x, x) if isinstance(x, str) else x for x in builds["topics"]]
+            if isinstance(deck.get("whole_say"), dict):
+                deck["whole_say"] = {renamed.get(k, k): v for k, v in deck["whole_say"].items()}
+    return out
+
+
+def general_warnings(story) -> List[str]:
+    """Advice on a long deck's parts, as plain sentences. Never errors. Counts the topics up to and including the
+    first end topic (the appendix part is left out) and says nothing for a deck of 10 or fewer."""
+    topics = story.get("topics") if isinstance(story, dict) else None
+    if not isinstance(topics, list):
+        return []
+    kinds = [t.get("kind") if isinstance(t, dict) else None for t in topics]
+    if "end" in kinds:
+        kinds = kinds[:kinds.index("end") + 1]
+    if len(kinds) <= _WARN_FROM:
+        return []
+    out: List[str] = []
+    sections = kinds.count("section")
+    if sections < 2:
+        have = "no section divider" if sections == 0 else "only one section divider"
+        out.append(f"This deck has {len(kinds)} slides and {have}. "
+                   "Group the slides into at least two parts, each opened by a section slide.")
+    longest = run = 0
+    for k in kinds:
+        run = run + 1 if k in CONTENT_KINDS else 0
+        longest = max(longest, run)
+    if longest > PART_MAX_CONTENT:
+        out.append(f"This deck has {longest} content slides in a row with no section slide between them. "
+                   f"Split them with a section slide so no part runs past {PART_MAX_CONTENT} slides.")
+    content = [k for k in kinds if k in CONTENT_KINDS]
+    if content and content[-1] != "close":
+        out.append("The last content slide before the end slide is not a close slide. "
+                   "Finish with a close slide that states the conclusion or the next step.")
+    return out
+
+
+def build_general_prompt(payload: dict, errors: Optional[List[str]] = None) -> str:
+    """Writer prompt for a general deck, from the payload ``story_writer.story_payload`` builds."""
+    from src.services import htmlit_deck  # lazy: htmlit_deck imports this module
+    parts_rule = (f'Past about ten topics, group them into at least two parts, each opened by a "section" topic, '
+                  f"with at most {PART_MAX_CONTENT} content topics in a row.")
+    preset_ids = "Never use one of these ids: " + ", ".join(htmlit_deck.kit()["deck"].PRESET_IDS) + "."
+    rules = GENERAL_RULES.replace("__PRESET_IDS__", preset_ids).replace("__PARTS__", parts_rule)
+    parts = [rules, "WRITING RULES:\n" + writing_rules_text(),
+             "SCHEMA:\n" + json.dumps(GENERAL_SCHEMA, separators=(",", ":"))]
+    parts.append(EXAMPLE_LABEL + "\n" + json.dumps(GENERAL_EXAMPLE, separators=(",", ":")))
+    current = payload.get("current_story")
+    if current is not None:
+        parts += [GENERAL_REVISE_RULES,
+                  "CURRENT STORY:\n" + json.dumps(current, indent=1)]
+        if payload.get("changes"):
+            parts.append("CHANGES:\n" + json.dumps(payload["changes"], indent=1))
+    elif payload.get("outline"):
+        parts.append("OUTLINE (the architect's plan; follow its order and points):\n"
+                     + json.dumps(payload["outline"], indent=1))
+    parts += [
+        "REQUEST:\n" + (payload.get("request") or ""),
+        "WHAT THE ARCHITECT TOLD THE USER:\n" + (payload.get("architect_message") or ""),
+        "DATA:\n" + json.dumps(payload.get("data") or {}, indent=1),
+    ]
+    if errors:
+        parts.append("Your last answer did not build. Fix every one of these and return the whole story again:\n"
+                     + "\n".join(f"- {e}" for e in errors))
+    parts.append("Return ONLY the JSON object. No prose, no code fences.")
+    return "\n\n".join(parts)

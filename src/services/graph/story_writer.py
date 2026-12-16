@@ -5,22 +5,48 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
 ``session_slides`` row, never renames the session, and never makes a save point.
 
 * **A pasted story** (the message itself is a story, for example one Solution
-  Builder wrote) is checked and saved as is. It is never sent to the model, so a
-  pasted story that fails its checks fails the turn at once.
+  Builder wrote) is checked and saved as is, except that its products' docs
+  links are set by name (:func:`htmlit_deck.with_product_docs`, keeping the
+  paste's own links on names Tellr does not list). It is never sent to the
+  model, so a pasted story that fails its checks fails the turn at once.
 * **A written or revised story** comes from one code-owned model call
   (``AgentRuntime.run_code_owned_prompt``, the builder role's endpoint and limits
-  on the session's pin), with the prompt :func:`htmlit_deck.build_prompt` makes
-  from :func:`story_payload`. An answer that is not one JSON story object, or a
-  story with any check problem (gaps and stray whole-slide keys included), gets
-  ONE retry with the problems fed back. Each answer first goes through
-  :func:`htmlit_deck.with_product_docs`, so every product carries a listed docs
-  page whatever the model wrote.
-* **A person's own lines** (``deck.lines``, saved from Tellr's drawer or the presenter) are put back over the
-  final story with :func:`htmlit_deck.keep_lines`: the model never replaces, adds or drops one, and a pasted story
-  keeps its own under the stored ones.
+  on the session's pin), with a prompt made from :func:`story_payload`. A new deck
+  on every install, and a revise of a stored general deck, use
+  :func:`htmlit_general.build_general_prompt`; a revise of a stored preset story
+  uses :func:`htmlit_deck.build_prompt`. Every general answer is normalized with
+  :func:`htmlit_general.normalize_general` before its checks and the save. An
+  answer that is not one JSON story object, or a story with any check problem (gaps and stray
+  whole-slide keys included), or a story that built but has writer-fixable
+  findings (html-it's hard prose-lint results and its story warnings,
+  :func:`htmlit_deck.warnings`), gets ONE retry, with the same prompt and the
+  problems fed back. A general deck's structure advice (:func:`htmlit_deck.advice`)
+  is listed in the reply, never retried or fed back. On the general route a malformed first answer
+  (a dict that is not general, with check errors) is re-checked as general, so its retry carries the general
+  errors. Every general-route retry that is not a general story fails the turn with :data:`NOT_GENERAL`, except
+  a retry after a preset-shaped first answer that built (M4's allowance). A general answer with a stray ``story`` key
+  fails its check with :data:`STRAY_STORY_KEY`, so it is retried as a first answer and fails the turn as a retry; it
+  is never saved with the key. A clean story makes one
+  call. Soft lint results are never fed back or shown. Each answer first takes the stored
+  story's ``deck.docs_cloud`` when it names none, then goes through
+  :func:`htmlit_deck.with_product_docs`, so every listed product links to its
+  own docs page whatever the model wrote, and only a link the person put on an
+  unlisted name survives. Every story is checked with ``links=True``.
+* **A person's own edits** (``deck.lines`` and the other ``htmlit_deck.PERSON_EDIT_KEYS``) are put back over the
+  final story with :func:`htmlit_deck.keep_person_edits`: the model never replaces, adds or drops one, and a pasted
+  story keeps its own lines under the stored ones.
+* **The select beats chat**: when a person's Builds select (``deck.builds_level``) differs from a level the turn asked
+  for in ``deck.builds.level``, the reply ends with :data:`BUILDS_SELECT_LINE`.
 * **After the retry** whole-slide gaps do not block the save: the reply lists
-  them. Schema, URL or build errors raise ``HtmlitStoryNotBuiltError``, and
-  ``chat_service`` fails the turn with html-it's message.
+  them, and then the product names with no docs page in Tellr's list
+  (:data:`DOCS_GAPS_LEAD`). Findings left after the retry, and the findings of a
+  paste (which is never retried), are listed under :data:`WARNINGS_LEAD` in plain
+  words (:func:`htmlit_deck.plain_warnings`) and never fail the turn. Schema, URL, docs-link or build errors raise
+  ``HtmlitStoryNotBuiltError``, and ``chat_service`` fails the turn with
+  html-it's message.
+* **A revise reply says what changed**: the deck built from the stored story
+  and the deck built from the saved one are compared topic by topic, with no
+  model call (:func:`change_lines`).
 
 Progress: ``WRITING_STORY`` when the node starts (the model call, the checks and
 the retry all run inside it), ``BUILDING_DECK`` once the final story has passed
@@ -33,7 +59,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from src.api.schemas.streaming import StreamEventType
-from src.services import htmlit_deck
+from src.services import htmlit_deck, htmlit_general
 from src.services.graph import nodes
 from src.services.graph.nodes import _assembly_context
 from src.services.graph.progress import TurnPhase, report_phase
@@ -44,12 +70,25 @@ logger = logging.getLogger(__name__)
 #: The check problem an answer that is not one story object counts as.
 NOT_A_STORY = "the answer was not one JSON story object"
 
+#: The check problem a general-route retry that is not a general story counts as.
+NOT_GENERAL = "the answer was not a general story with a topics list"
+
+#: The check problem of an answer with a topics list beside a stray "story" key: a general answer (``mode`` set) with
+#: one, or a first answer whose topics passed the general re-check beside one.
+STRAY_STORY_KEY = 'the answer had a stray "story" key beside its topics list. A general story has no "story" key'
+
 WROTE = "Wrote the story and built"
 REVISED = "Revised the story and rebuilt"
 GAPS_LEAD = (
     "These topics read their build lines with Builds off, because they have no "
     "whole-slide script yet:"
 )
+DOCS_GAPS_LEAD = (
+    "These names on the platform slide have no docs page in Tellr's list, so they "
+    "show without a link:"
+)
+WARNINGS_LEAD = "html-it's writing check still flags these on the slides or the talk track:"
+NOTHING_CHANGED = "Nothing on the slides changed."
 
 
 def story_payload(state: dict, current: Optional[dict]) -> Dict[str, Any]:
@@ -83,8 +122,25 @@ def story_payload(state: dict, current: Optional[dict]) -> Dict[str, Any]:
     }
 
 
-def _call(state: dict, prompt: str) -> Optional[dict]:
-    """One model call; the story, or None when the answer is not one story object.
+def _with_docs(story: Any, current: Optional[dict]) -> Any:
+    """A model answer with its docs links set by name. An answer that names no ``deck.docs_cloud`` keeps the stored
+    story's, so an Azure deck stays Azure across turns; one that names a value keeps its own."""
+    stored = (current.get("deck") or {}) if isinstance(current, dict) else {}
+    if (isinstance(story, dict) and isinstance(stored, dict) and "docs_cloud" in stored
+            and isinstance(story.get("deck", {}), dict) and "docs_cloud" not in story.get("deck", {})):
+        story = dict(story, deck=dict(story.get("deck") or {}, docs_cloud=stored["docs_cloud"]))
+    # A revise that drops deck.builds keeps the stored one; one that writes it keeps its own (Task 17a).
+    if (isinstance(story, dict) and isinstance(stored, dict) and "builds" in stored
+            and isinstance(story.get("deck", {}), dict) and "builds" not in story.get("deck", {})):
+        story = dict(story, deck=dict(story.get("deck") or {}, builds=stored["builds"]))
+    return htmlit_deck.with_product_docs(
+        story, keep_from=current,
+        databricks=htmlit_general.is_general(story) and htmlit_deck.databricks_install())
+
+
+def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
+    """One model call; the story, or None when the answer is not one story object. A general answer is normalized
+    (:func:`htmlit_general.normalize_general`) before its docs links are set.
 
     An answer the runtime cannot parse or validate into ``StoryAnswer`` is a
     failed check, not a crash: it gets the retry. Every other error (an
@@ -109,15 +165,79 @@ def _call(state: dict, prompt: str) -> Optional[dict]:
             logger.info("The story writer's answer did not parse; it counts as a failed check")
             return None
         raise
-    # Every product gets a listed docs page in code, before the checks, so the
-    # links never depend on the model.
-    return htmlit_deck.with_product_docs(result.output.story)
+    story = result.output.story
+    if htmlit_general.is_general(story):
+        # save_story does not normalize, so a written general story gets its mode, title, end topic and ids here.
+        story = htmlit_general.normalize_general(story)
+    # Every product's docs link is set from its name in code, before the checks,
+    # so the links never depend on the model.
+    return _with_docs(story, current)
+
+
+def _answer_check(story: Optional[dict]) -> htmlit_deck.StoryCheck:
+    """:func:`_check` on a model answer as it came. A general answer with a stray ``story`` key also fails with
+    :data:`STRAY_STORY_KEY`: the kit builds it as general, but the stray preset content would be stored and read back
+    into the next revise's prompt."""
+    check = _check(story)
+    if htmlit_general.is_general(story) and "story" in story:
+        return htmlit_deck.StoryCheck([STRAY_STORY_KEY] + check.errors, [])
+    return check
+
+
+def _with_findings(check: htmlit_deck.StoryCheck, story: dict) -> htmlit_deck.StoryCheck:
+    """*check* with html-it's findings on the story attached, only when the story built."""
+    if check.errors:
+        return check
+    return htmlit_deck.StoryCheck(check.errors, check.gaps, htmlit_deck.warnings(story))
 
 
 def _check(story: Optional[dict]) -> htmlit_deck.StoryCheck:
     if story is None:
         return htmlit_deck.StoryCheck([NOT_A_STORY], [])
-    return htmlit_deck.check_story(story)
+    return _with_findings(htmlit_deck.check_story(story, links=True), story)
+
+
+def _deck_or_empty(story: Optional[dict]) -> str:
+    """The built deck, or ``""`` when there is no story or the kit rejects it (an empty old deck)."""
+    if not isinstance(story, dict):
+        return ""
+    try:
+        return htmlit_deck.render(story, "deck.html")
+    except ValueError:
+        return ""
+
+
+def change_lines(current: Optional[dict], saved: dict, target_positions: Any) -> list:
+    """What a revise changed on the slides, one line per topic, by comparing the two built decks (contract C7).
+
+    A topic whose section differs, or whose id is new, is ``Changed: slide <N>, <headline>.``; on the platform topic
+    it also names the links added and changed. A targeted topic (positions in the stored deck's order) that did not
+    change is ``Slide <N>, <headline>, did not change.`` With neither, the line is :data:`NOTHING_CHANGED`. Slide
+    numbers and headlines are the saved deck's. A topic only in the old deck is not listed."""
+    old_html, new_html = _deck_or_empty(current), htmlit_deck.render(saved, "deck.html")
+    old, new = htmlit_deck.topic_sections(old_html), htmlit_deck.topic_sections(new_html)
+    old_ids = list(old)
+    targets = target_positions if isinstance(target_positions, list) else []
+    targeted = {old_ids[p] for p in targets
+                if isinstance(p, int) and not isinstance(p, bool) and 0 <= p < len(old_ids)}
+    labels = {t.id: t.label for t in htmlit_deck.topics_from_deck(new_html)}
+    lines = []
+    for n, (tid, section) in enumerate(new.items(), 1):
+        label = labels.get(tid, tid)
+        if old.get(tid) != section:
+            line = f"Changed: slide {n}, {label}."
+            if tid == "platform":
+                before, after = htmlit_deck.platform_links(old_html), htmlit_deck.platform_links(new_html)
+                added = [k for k in after if k not in before]
+                changed = [k for k in after if k in before and before[k] != after[k]]
+                if added:
+                    line += f" Links added: {', '.join(added)}."
+                if changed:
+                    line += f" Links changed: {', '.join(changed)}."
+            lines.append(line)
+        elif tid in targeted:
+            lines.append(f"Slide {n}, {label}, did not change.")
+    return lines or [NOTHING_CHANGED]
 
 
 def _persist_reply(state: dict, reply: str) -> None:
@@ -130,6 +250,46 @@ def _persist_reply(state: dict, reply: str) -> None:
     nodes._say(state, reply)
 
 
+#: Said when the Builds select in the deck bar overrides a level this turn asked for in chat.
+BUILDS_SELECT_LINE = (
+    "Builds: the Builds select in the deck bar is set to {label}, so the deck still {does}. "
+    "To change it, pick another level in that select."
+)
+_BUILDS_LABELS = {"medium": "Medium", "on": "On", "off": "Off"}
+_BUILDS_DOES = {
+    "medium": "builds the one or two slides that matter",
+    "on": "builds every slide",
+    "off": "shows every slide whole",
+}
+
+
+def _story_builds_level(story: Any) -> Optional[str]:
+    deck = story.get("deck") if isinstance(story, dict) else None
+    builds = deck.get("builds") if isinstance(deck, dict) else None
+    level = builds.get("level") if isinstance(builds, dict) else None
+    if isinstance(level, str) and level in htmlit_deck.BUILDS_SELECT_LEVELS:
+        return level
+    return None
+
+
+def _builds_select_line(session_id: str, asked: Optional[str], current: Optional[dict]) -> Optional[str]:
+    """The reply line when the select beats a level this turn asked for, else None. Never raises."""
+    try:
+        if asked is None:
+            return None
+        before = _story_builds_level(current) or "medium"
+        if asked == before:
+            return None
+        saved = htmlit_deck.load(session_id)
+        person = htmlit_deck.person_builds_level(saved["story"]) if saved else None
+        if person is None or asked == person:
+            return None
+        return BUILDS_SELECT_LINE.format(label=_BUILDS_LABELS[person], does=_BUILDS_DOES[person])
+    except Exception:
+        logger.warning("builds select line failed", exc_info=True)
+        return None
+
+
 def story_writer_node(state: dict) -> Dict[str, Any]:
     turn_id = state["turn_id"]
     session_id = state.get("actor_session_id") or state["session_id"]
@@ -139,29 +299,80 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
 
     pasted = htmlit_deck.story_in_message(scoped_vals(state, "user_request"))
     if pasted is not None:
-        story, check = pasted, htmlit_deck.check_story(pasted)
+        # The paste's own links on names Tellr does not list are kept; every listed name gets its own page.
+        story = htmlit_deck.with_product_docs(
+            pasted, keep_from=pasted,
+            databricks=htmlit_general.is_general(pasted) and htmlit_deck.databricks_install())
+        check = _with_findings(htmlit_deck.check_story(story, links=True), story)
         verb = WROTE
     else:
         payload = story_payload(state, current)
-        story = _call(state, htmlit_deck.build_prompt(payload))
-        check = _check(story)
-        if check.errors or check.gaps:
-            retry = _call(state, htmlit_deck.build_prompt(payload, check.errors + check.gaps))
-            retry_check = _check(retry)
-            # Keep the first story when it built with only gaps and the retry broke it.
+        # A new deck on every install, and a revise of a general deck, are general; a stored preset story stays preset.
+        general = current is None or htmlit_general.is_general(current)
+        # Module attributes at call time, never `from` imports, so a recorder on either builder sees the call.
+        build = htmlit_general.build_general_prompt if general else htmlit_deck.build_prompt
+        story = _call(state, build(payload), current)
+        check = _answer_check(story)
+        # General route, malformed first answer: check it as general so the retry carries the general errors, and
+        # require the retry to be general too (a preset-shaped retry is never saved as a new deck).
+        must_be_general = (general and isinstance(story, dict) and not htmlit_general.is_general(story)
+                           and bool(check.errors))
+        if must_be_general:
+            check = _check(dict(story, mode="general"))
+            if check.ok:
+                # Topics beside a stray "story" key pass the general re-check but are still not general: never saved
+                # as is (the kit would build them as preset), so the answer gets the general retry. Its feedback
+                # names the stray key when there is one, since the answer did have a topics list (M-e).
+                check = htmlit_deck.StoryCheck([STRAY_STORY_KEY if "story" in story else NOT_GENERAL], [])
+        # Every general-route retry must be general (M4), but for M4's allowance: a preset-shaped first answer that
+        # built may be retried for its gaps or findings and saved as preset.
+        preset_ok_first = isinstance(story, dict) and not htmlit_general.is_general(story) and not check.errors
+        require_general = general and not preset_ok_first
+        # A general deck's structure advice is listed in the reply, never retried or fed back (C-main-1).
+        advice = set(htmlit_deck.advice(story)) if isinstance(story, dict) else set()
+        findings = [w for w in check.warnings if w not in advice]
+        if check.errors or check.gaps or findings:
+            feedback = check.errors + check.gaps + findings
+            retry = _call(state, build(payload, feedback), current)
+            retry_check = _answer_check(retry)
+            # A retry that is not one story object already fails with NOT_A_STORY.
+            if require_general and isinstance(retry, dict) and not htmlit_general.is_general(retry):
+                own = _check(dict(retry, mode="general")).errors
+                retry_check = htmlit_deck.StoryCheck([NOT_GENERAL] + own, [])
+            # Keep the first story when it built (gaps or findings only) and the retry broke it.
             if not (check.ok and not retry_check.ok):
                 story, check = retry, retry_check
         verb = REVISED if current is not None else WROTE
 
     if check.errors:
         raise htmlit_deck.HtmlitStoryNotBuiltError(check.errors)
-    # A person's own lines (deck.lines) survive every turn, in code: the model never replaces, adds or drops one.
-    story = htmlit_deck.keep_lines(story, current, pasted=pasted is not None)
-
+    # The effective deck.builds is stored (Task 17a). A correction becomes a reply line, never a retry or a failure.
+    asked_level = _story_builds_level(story)  # before with_builds normalises it: only a level the turn named counts
+    story, builds_lines = htmlit_deck.with_builds(story)
     report_phase(TurnPhase.BUILDING_DECK)
-    htmlit_deck.save_story(session_id, story, graph_release_id=state["graph_release_id"])
+    # A person's own edits (deck.lines and the other PERSON_EDIT_KEYS) survive every turn, in code. save_story reads
+    # them when it writes, not from `current`, so an edit saved while the model was thinking is kept.
+    htmlit_deck.save_story(
+        session_id, story, graph_release_id=state["graph_release_id"], pasted=pasted is not None
+    )
     reply = f"{verb} the html-it deck: {htmlit_deck.topic_count(story)} topics."
+    if verb == REVISED:
+        # The outcome, not the plan: the stored and the saved story (read back, so person edits are in both), built.
+        saved = htmlit_deck.load(session_id)
+        changes = scoped_vals(state, "htmlit_changes")
+        targets = changes.get("target_positions") if isinstance(changes, dict) else None
+        reply += "\n" + "\n".join(change_lines(current, saved["story"] if saved else story, targets))
     if check.gaps:
         reply += "\n\n" + GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in check.gaps)
+    docs_gaps = htmlit_deck.docs_gaps(story)
+    if docs_gaps:
+        reply += "\n\n" + DOCS_GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in docs_gaps)
+    if check.warnings:
+        reply += "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {w}" for w in htmlit_deck.plain_warnings(story))
+    if builds_lines:
+        reply += "\n\n" + "\n".join(builds_lines)
+    line = _builds_select_line(session_id, asked_level, current)
+    if line:
+        reply += "\n\n" + line
     _persist_reply(state, reply)
     return {"htmlit_saved": scoped(turn_id, True)}

@@ -36,17 +36,64 @@ export class ApiError extends Error {
 export interface HtmlitDeckInfo {
   version: number;
   title?: string | null;
+  /** 'general' for a deck built from a topics list; a preset deck is 'pov' or 'demo'. */
   mode?: string;
   updated_at?: string | null;
   kit_version?: string;
+  /** The deck's topics in order, for the topic ribbon; empty when the kit cannot build the story. */
+  topics?: { id: string; label: string }[];
+  /** The design system whose look the deck wears, or none for html-it's own. */
+  look?: { design_system_id: number; name: string } | null;
+  /** The builds level the deck builds at and the Builds select shows. */
+  builds_level?: 'medium' | 'on' | 'off';
 }
 
 /** A file of a session's html-it deck, served sandboxed by the backend. */
 export function htmlitFileUrl(
   sessionId: string,
-  file: 'deck.html' | 'deck_presenter.html' | 'runbook.html',
+  file: 'deck.html' | 'deck_presenter.html' | 'runbook.html' | 'deck_single_file.html',
 ): string {
   return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/${file}`;
+}
+
+/** One topic of the deck, settled and without chrome: a topic ribbon thumbnail's page. */
+export function htmlitTopicUrl(sessionId: string, topicId: string): string {
+  return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/htmlit/topics/${encodeURIComponent(topicId)}.html`;
+}
+
+/** The `detail` of the session lock's 409 (slides.py): another request is running, so the save never started. */
+const HTMLIT_BUSY_DETAIL = 'Session is currently processing another request.';
+
+/** The body's `detail`, or undefined when the body is not JSON. */
+async function responseDetail(response: Response): Promise<unknown> {
+  try {
+    const body = await response.json();
+    return body?.detail;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The error every html-it save throws for a refusal. A 409 is busy (the session lock's detail) or stale (any other);
+ * 423 is the editing lock; a 400's non-empty string `detail` is the server's reason, when `reason400` is set.
+ * Anything else is `fallback`.
+ */
+async function htmlitSaveError(response: Response, fallback: string, reason400 = true): Promise<ApiError> {
+  let message = fallback;
+  if (response.status === 409) {
+    const detail = await responseDetail(response);
+    message =
+      typeof detail === 'string' && detail.startsWith(HTMLIT_BUSY_DETAIL)
+        ? 'Tellr is busy with this deck. Try again in a moment.'
+        : 'The deck changed. Reload it and try again.';
+  } else if (response.status === 423) {
+    message = 'Someone else is editing this deck.';
+  } else if (response.status === 400 && reason400) {
+    const detail = await responseDetail(response);
+    if (typeof detail === 'string' && detail) message = detail;
+  }
+  return new ApiError(response.status, message);
 }
 
 export type RollbackOutcome = 'rolled_back' | 'kept_foreign_change' | 'restore_failed';
@@ -950,12 +997,205 @@ export const api = {
     });
 
     if (!response.ok) {
-      const message =
-        response.status === 409
-          ? 'The deck changed. Reload it and try again.'
-          : response.status === 423
-            ? 'Someone else is editing this deck.'
-            : 'Could not save the line.';
+      throw await htmlitSaveError(response, 'Could not save the line.');
+    }
+
+    return response.json();
+  },
+
+  /**
+   * Save a person's typed text for one element of an html-it slide (`id` is `<topic id>/<child-index path>`), with no
+   * model call. `old` is html-it's own text there, so the deck shows the text only while the element still holds it;
+   * an empty `text` puts back html-it's own. Answers the saved `{id, text, version}`.
+   */
+  async saveHtmlitText(
+    sessionId: string,
+    id: string,
+    old: string,
+    text: string,
+    expectedVersion?: number
+  ): Promise<{ id: string; text: string; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/text`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, id, old, text, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the text.');
+    }
+
+    return response.json();
+  },
+
+  /**
+   * Save a person's moved or resized box on an html-it slide (`id` is `<topic id>/<child-index path>`), with no model
+   * call. `styles` holds its `translate`, `width` and `height` in whole canvas px, or is `null` to put the box back
+   * where html-it put it. Answers the saved `{id, styles, version}`.
+   */
+  async saveHtmlitLayout(
+    sessionId: string,
+    id: string,
+    styles: Record<string, string> | null,
+    expectedVersion?: number
+  ): Promise<{ id: string; styles: Record<string, string> | null; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/layout`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, id, styles, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the layout.');
+    }
+
+    return response.json();
+  },
+
+  /**
+   * Save one hand layout gesture that changed several elements (2 to 20) of an html-it deck in one request: each item
+   * is `{id, styles}`, `styles` the element's `translate`, `width` and `height`, or `null` to put it back. The server
+   * saves all of them or none. Answers the saved `{items, version}`.
+   */
+  async saveHtmlitLayouts(
+    sessionId: string,
+    items: { id: string; styles: Record<string, string> | null }[],
+    expectedVersion?: number
+  ): Promise<{ items: { id: string; styles: Record<string, string> | null }[]; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/layouts`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, items, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the layout.');
+    }
+
+    return response.json();
+  },
+
+  /**
+   * Save one hand gesture on an html-it deck (a Duplicate or a Delete: its layouts, copies and deletes) in one request.
+   * Answers the stored `{layout, added, deleted, version}`. Errors as `saveHtmlitLayouts`.
+   */
+  async saveHtmlitHand(
+    sessionId: string,
+    hand: {
+      layout: { id: string; styles: Record<string, string> | null }[];
+      added: { id: string; entry: Record<string, unknown> | null }[];
+      deleted: { id: string; entry: Record<string, unknown> | null }[];
+    },
+    expectedVersion?: number
+  ): Promise<{
+    layout: { id: string; styles: Record<string, string> | null }[];
+    added: { id: string; entry: Record<string, unknown> | null }[];
+    deleted: { id: string; entry: Record<string, unknown> | null }[];
+    version: number;
+  }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/hand`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: sessionId,
+        layout: hand.layout,
+        added: hand.added,
+        deleted: hand.deleted,
+        expected_version: expectedVersion,
+      }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the layout.');
+    }
+
+    return response.json();
+  },
+
+  /**
+   * Give an html-it deck a design system's look (`designSystemId`), or html-it's own look (`null`). Answers the saved
+   * `{design_system_id, version}`.
+   */
+  async saveHtmlitLook(
+    sessionId: string,
+    designSystemId: number | null,
+    expectedVersion?: number
+  ): Promise<{ design_system_id: number | null; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/look`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, design_system_id: designSystemId, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the look.');
+    }
+
+    return response.json();
+  },
+
+  /** Save an html-it deck's builds level (`medium`, `on` or `off`). Answers the saved `{builds_level, version}`. */
+  async saveHtmlitBuildsLevel(
+    sessionId: string,
+    level: 'medium' | 'on' | 'off',
+    expectedVersion?: number
+  ): Promise<{ builds_level: 'medium' | 'on' | 'off'; version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/builds`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, level, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      throw await htmlitSaveError(response, 'Could not save the builds level.');
+    }
+
+    return response.json();
+  },
+
+  /** Read an html-it deck's story (without a person's own edits) and the deck version it belongs to. */
+  async getHtmlitStory(sessionId: string): Promise<{ story: Record<string, unknown>; version: number }> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/slides/htmlit/story?session_id=${encodeURIComponent(sessionId)}`
+    );
+    if (!response.ok) {
+      throw new ApiError(response.status, 'Could not load the story.');
+    }
+    return response.json();
+  },
+
+  /** Save an edited story; the server checks it, rebuilds the deck and answers with the new version. */
+  async saveHtmlitStory(
+    sessionId: string,
+    story: Record<string, unknown>,
+    expectedVersion?: number
+  ): Promise<{ version: number }> {
+    const response = await fetch(`${API_BASE_URL}/api/slides/htmlit/story`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, story, expected_version: expectedVersion }),
+    });
+
+    if (!response.ok) {
+      const fallback = 'Could not save the story.';
+      if (response.status !== 400 && response.status !== 413) throw await htmlitSaveError(response, fallback, false);
+      let message = fallback;
+      if (response.status === 413) message = 'The story is too long to save.';
+      else {
+        try {
+          const body = await response.json();
+          const detail = body?.detail;
+          if (
+            Array.isArray(detail) &&
+            detail.length > 0 &&
+            detail.every((item: unknown) => typeof item === 'string')
+          ) {
+            message = detail.join('\n');
+          }
+        } catch {
+          // not JSON: keep the fallback
+        }
+      }
       throw new ApiError(response.status, message);
     }
 
@@ -1866,13 +2106,14 @@ export const api = {
     }
   },
 
-  async exportPptxHuashu(sessionId: string): Promise<{
+  async exportPptxHuashu(sessionId: string, route: 'from-html' | 'htmlit' = 'from-html'): Promise<{
     blob: Blob;
     totalSlides: number;
     succeeded: number;
     failures: Array<{ slide_index: number; error: string }>;
   }> {
-    const response = await fetch(`${API_BASE_URL}/api/export/pptx/editable/huashu/from-html`, {
+    // 'htmlit' builds an html-it deck's topics on the server (one slide per topic).
+    const response = await fetch(`${API_BASE_URL}/api/export/pptx/editable/huashu/${route}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ session_id: sessionId }),
@@ -2080,6 +2321,38 @@ export const api = {
     const { presentation_id, presentation_url, total_slides, succeeded, failures } =
       await response.json();
     onProgress?.(total, total, 'Done!');
+    return {
+      presentation_id,
+      presentation_url,
+      alreadyOpened: false,
+      totalSlides: total_slides ?? null,
+      succeeded: succeeded ?? null,
+      failures: Array.isArray(failures) ? failures : [],
+    };
+  },
+
+  /**
+   * Google Slides export of an html-it deck: one slide per topic, built on the server and converted by Drive,
+   * the same way exportToGoogleSlides converts a Tellr slides deck. No records fallback: an html-it deck has none.
+   */
+  async exportHtmlitToGoogleSlides(sessionId: string): Promise<{
+    presentation_id: string;
+    presentation_url: string;
+    alreadyOpened: boolean;
+    totalSlides: number | null;
+    succeeded: number | null;
+    failures: Array<{ slide_index: number; error: string }>;
+  }> {
+    const response = await fetch(`${API_BASE_URL}/api/export/google-slides/from-htmlit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new ApiError(response.status, error.detail || 'Google Slides export failed');
+    }
+    const { presentation_id, presentation_url, total_slides, succeeded, failures } = await response.json();
     return {
       presentation_id,
       presentation_url,

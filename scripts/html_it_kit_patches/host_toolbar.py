@@ -15,7 +15,9 @@ the map into the built deck as <script type="application/json" id="tellr-lines">
 starts, as plain text (setAttribute, and textContent for notes paragraphs; never markup), and an empty line puts back
 html-it's own text. The presenter payload also names the line Read aloud shows (sayId) and the notes' id and plain
 text (notesId, notesText), for presenter_line_edit.py. {cmd:'line', id, text} sets one line in place, so an open
-presenter shows it at once, and htmlit:host-where tells the host which line is on screen. The lines run in this host
+presenter shows it at once, and htmlit:host-where tells the host which line is on screen and carries ``cue``, html-it's
+own "Do" line for it (``cueFor``: the build's ``data-cue``, or the topic's ``data-settled-cue`` when settled; ``''`` when
+none), which Tellr's Notes drawer shows read-only (Task 16e). The lines run in this host
 block, so they apply to a deck framed by a page (Tellr's frame), not to the presenter's embedded previews, which show
 no script.
 
@@ -64,7 +66,7 @@ NEW = """      if(d.cmd === 'state'){ asked = true; tellHost(); }
       try{ window.parent.postMessage({type:'htmlit:host-where', version:1, slideId:sl.dataset.slideId,
         title:sl.getAttribute('aria-label') || sl.dataset.slideId, build:b > maxBuild[i] ? 'settled' : b,
         sayId:sayIdFor(i, b), say:sayFor(i, b), notesId:sl.dataset.slideId + '/notes',
-        notes:aside ? notesText(aside) : ''}, HOST_TARGET); }catch(e){}
+        notes:aside ? notesText(aside) : '', cue:cueFor(i, b)}, HOST_TARGET); }catch(e){}
     }
     document.addEventListener('htmlit:statechange', tellWhere);
     // A person's own Read aloud lines and notes, saved by Tellr in the story's deck.lines. Ids are

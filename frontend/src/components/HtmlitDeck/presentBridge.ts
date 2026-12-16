@@ -8,10 +8,6 @@
 export const HTMLIT_FRAME_NAME = 'htmlit-deck';
 export const HTMLIT_FRAME_SANDBOX =
   'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
-export const HTMLIT_EXPORT_LINES = [
-  'Export this deck from its Print menu: PowerPoint or PDF.',
-  'For Google Slides, download the PowerPoint file, then open it in Google Slides.',
-] as const;
 
 /** The presenter URL if it is the deck's own `deck_presenter.html`, else null. */
 function ownPresenterUrl(link: string, frameSrc: string): string | null {

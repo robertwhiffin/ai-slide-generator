@@ -1,0 +1,95 @@
+{
+  "mode": "general",
+  "title": "Today's session, from goal to first step",
+  "topics": [
+    {
+      "kind": "title",
+      "id": "opening",
+      "eyebrow": "Team name · session name",
+      "title": "Today's session, from goal to first step",
+      "accent": "from goal to first step",
+      "subtitle": "Presenter name, and the date",
+      "say": "Welcome, everyone. Thank you for the time today.",
+      "notes": "Welcome the room and thank them for the time. Say who is presenting, then move to the plan."
+    },
+    {
+      "kind": "points",
+      "id": "agenda",
+      "eyebrow": "Today's path",
+      "title": "Our plan for the time today",
+      "accent": "the time today",
+      "points": [
+        {"text": "The options", "sub": "Side by side", "goto": "options"},
+        {"text": "What it takes", "sub": "The inputs, kept illustrative", "goto": "inputs"},
+        {"text": "First step", "sub": "Owner and date", "goto": "first-step"}
+      ],
+      "say": "That is the plan for today. Which part would you like to spend the most time on? We can go straight to it.",
+      "notes": "Name the three parts in one breath. Offer to go straight to the part the room cares about."
+    },
+    {
+      "kind": "section",
+      "id": "how-it-works",
+      "title": "How it works",
+      "say": "Now let us look at how it works.",
+      "notes": "A short pause between parts. Name what comes next in one sentence."
+    },
+    {
+      "kind": "compare",
+      "id": "options",
+      "eyebrow": "Decision · comparison",
+      "title": "Change the answer, not the layout",
+      "accent": "not the layout",
+      "left": {
+        "label": "Option A",
+        "title": "Weekly meeting",
+        "points": ["One meeting a week keeps everyone on the same page."]
+      },
+      "change": "The difference",
+      "right": {
+        "label": "Option B",
+        "title": "Weekly written update",
+        "points": ["A short note each week lets people read it when it suits them."],
+        "detail": "Option B trades a live talk for flexible timing, so questions move to a shared thread."
+      },
+      "say": "Side by side, the difference is easy to see. Which of these fits your team better?",
+      "notes": "Give each option a fair hearing. Name the one difference, then ask the room which fits."
+    },
+    {
+      "kind": "figures",
+      "id": "inputs",
+      "eyebrow": "Decision · what it takes",
+      "title": "What the first step takes",
+      "figures": [
+        {"label": "People", "value": "3", "note": "Illustrative, a small working group"},
+        {"label": "Weekly time", "value": "4 hours", "note": "Illustrative, per person"},
+        {"label": "First review", "value": "2 weeks", "note": "Illustrative, from the start date"}
+      ],
+      "say": "These figures are illustrative. A small group, a few hours a week, and a first review after two weeks.",
+      "cue": "Pause on the last figure and ask what would change these numbers.",
+      "notes": "Keep the figures illustrative. Do not present them as a measured estimate."
+    },
+    {
+      "kind": "close",
+      "id": "first-step",
+      "eyebrow": "Close · next step",
+      "title": "Finish on the decision",
+      "accent": "decision",
+      "points": [
+        "The decision: choose the first step",
+        "The owner: who carries it forward",
+        "A date to begin"
+      ],
+      "say": "So we agree the decision, the owner, and a date for the first step. Does that work for everyone?",
+      "notes": "Recap what was agreed. Name the owner and timing. Finish early."
+    },
+    {
+      "kind": "end",
+      "id": "thanks",
+      "say": "Thank you, everyone.",
+      "notes": "Thank everyone for the time. Leave this on screen while questions finish."
+    }
+  ],
+  "deck": {
+    "builds": {"level": "medium", "topics": ["options"]}
+  }
+}

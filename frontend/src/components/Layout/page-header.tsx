@@ -27,7 +27,8 @@ interface PageHeaderProps {
   onExportPDF?: () => void
   onExportHTML?: () => void
   onExportGoogleSlides?: () => void
-  /** Plain lines the Export menu shows instead of export actions (an html-it deck exports from its own Print menu). */
+  /** Plain lines the Export menu shows instead of export actions. No caller sets it today: an html-it deck uses the
+   *  same four export actions as a Tellr slides deck. */
   exportNote?: readonly string[]
   onPresent?: () => void
   onTitleChange?: (newTitle: string) => void

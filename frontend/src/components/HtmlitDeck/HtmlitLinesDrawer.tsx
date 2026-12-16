@@ -10,6 +10,8 @@ export interface HtmlitWhere {
   say: string;
   notesId: string;
   notes: string;
+  /** html-it's own "Do" line for the build or settled state on screen (`cueFor`), or "" when it has none. */
+  cue: string;
 }
 
 /** Reads a `htmlit:host-where` message, or null when it is not one. */
@@ -28,6 +30,7 @@ export function readWhere(data: Record<string, unknown>): HtmlitWhere | null {
     say: text(data.say) ?? '',
     notesId,
     notes: text(data.notes) ?? '',
+    cue: text(data.cue) ?? '',
   };
 }
 
@@ -120,6 +123,13 @@ export function HtmlitLinesDrawer({ where, readOnly, onSave }: Props) {
       {open && (
         // pr-20 keeps the Edit and Save buttons clear of Tellr's floating feedback button (bottom-6 right-6, w-12).
         <div role="tabpanel" aria-label={label} className="max-h-48 min-h-20 overflow-y-auto pb-3 pl-3 pr-20">
+          {where && tab === 'notes' && where.cue !== '' && (
+            // html-it's own "Do" line, as the presenter shows it. Read-only: it is not a story field.
+            <p data-testid="htmlit-lines-cue" className="flex items-baseline gap-2 pt-2 text-xs text-foreground">
+              <b className="text-[10px] font-semibold uppercase tracking-wider text-primary">Do</b>
+              <span>{where.cue}</span>
+            </p>
+          )}
           {!where ? (
             <p className="py-3 text-xs text-muted-foreground">Step through the deck to see its lines here.</p>
           ) : editing && editing.tab === tab ? (

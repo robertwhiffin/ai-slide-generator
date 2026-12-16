@@ -1134,6 +1134,30 @@ async def get_session_slides(session_id: str):
         ) from e
 
 
+def _htmlit_topics(story: dict) -> list:
+    """The deck's topics in order for the ribbon; a story the kit rejects has none."""
+    try:
+        return [{"id": t.id, "label": t.label} for t in htmlit_deck.topics(story)]
+    except ValueError:
+        return []
+
+
+def _htmlit_look(story: dict) -> Optional[dict]:
+    """``{design_system_id, name}`` for the story's look when that design system is usable, else None."""
+    ds_id = htmlit_deck.look_id(story)
+    if ds_id is None:
+        return None
+    try:
+        from src.services import htmlit_brand
+
+        with get_db_session() as db:
+            brand = htmlit_brand.brand_from_design_system(db, ds_id)
+        return {"design_system_id": ds_id, "name": brand.name} if brand else None
+    except Exception:
+        logger.warning("html-it look could not be read", exc_info=True)
+        return None
+
+
 def _htmlit_block(session_id: str) -> Optional[dict]:
     """The slides read's ``htmlit`` block: the deck owner's stored story, or None.
 
@@ -1150,6 +1174,9 @@ def _htmlit_block(session_id: str) -> Optional[dict]:
             "mode": story.get("mode") or "demo",
             "updated_at": loaded["updated_at"],
             "kit_version": htmlit_deck.kit_version(),
+            "topics": _htmlit_topics(story),
+            "look": _htmlit_look(story),
+            "builds_level": htmlit_deck.effective_builds_level(story),
         }
     except Exception:  # the kit version or a misshapen stored story
         logger.warning(
@@ -1172,12 +1199,50 @@ _FALLBACK_PAGE = (
 )
 
 
+@router.get("/{session_id}/htmlit/topics/{topic_id}.html", response_class=HTMLResponse)
+async def get_htmlit_topic_preview(session_id: str, topic_id: str):
+    """One topic of the session's html-it deck, settled and without chrome: a topic ribbon thumbnail's page.
+
+    Served under the ``page`` policy, ``HTMLIT_PAGE_CSP``: the deck's sandbox policy plus ``frame-ancestors 'self'``
+    (with ``X-Frame-Options: SAMEORIGIN``), so the ribbon's frame works. An id that is not a plain topic id is refused before any permission check or story
+    read; an unknown topic is a 404; a story the kit no longer builds gets ``_FALLBACK_PAGE``.
+    """
+    if not htmlit_deck._TOPIC_ID.match(topic_id):
+        raise HTTPException(status_code=404)
+    await asyncio.to_thread(
+        _check_deck_permission_for_session, session_id, PermissionLevel.CAN_VIEW
+    )
+    try:
+        loaded = await asyncio.to_thread(htmlit_deck.load, session_id)
+    except Exception as exc:  # fail closed: the app's handler answers 503
+        raise htmlit_deck.HtmlitKindUnavailableError(str(exc)) from exc
+    if loaded is None:
+        raise HTTPException(status_code=404)
+    story = loaded["story"]
+    try:
+        deck_html = await asyncio.to_thread(htmlit_deck.render, story, "deck.html")
+    except ValueError:
+        logger.warning(
+            "html-it could not build the stored story; serving the fallback page",
+            exc_info=True,
+            extra={"session_id": session_id},
+        )
+        return HTMLResponse(
+            _FALLBACK_PAGE, headers={HTMLIT_DECK_MARKER: "page", "Cache-Control": "no-store"}
+        )
+    if topic_id not in {t.id for t in htmlit_deck.topics_from_deck(deck_html)}:
+        raise HTTPException(status_code=404)
+    body = await asyncio.to_thread(htmlit_deck.topic_preview, story, topic_id)
+    return HTMLResponse(body, headers={HTMLIT_DECK_MARKER: "page", "Cache-Control": "no-store"})
+
+
 @router.get("/{session_id}/htmlit/{file_name}", response_class=HTMLResponse)
 async def get_htmlit_file(session_id: str, file_name: str):
-    """One built file of the session's html-it deck: the deck, its presenter, or its runbook.
+    """One built file of the session's html-it deck: the deck, its presenter, its runbook, or the single file.
 
-    The three share this folder path, so the deck opens its presenter by the
-    relative name html-it wrote into ``data-notes-url``. The response carries
+    The first three share this folder path, so the deck opens its presenter by the
+    relative name html-it wrote into ``data-notes-url``. The single file is the
+    deck with its presenter inside, which Save as HTML downloads. The response carries
     ``HTMLIT_DECK_MARKER``, and ``SecurityHeadersMiddleware`` swaps in the
     sandboxed html-it policy and drops the marker. An unknown name is refused
     before any permission check or story read. A failed story read answers 503
@@ -1197,6 +1262,8 @@ async def get_htmlit_file(session_id: str, file_name: str):
     marker = "deck" if file_name == "deck.html" else "page"
     try:
         body = await asyncio.to_thread(htmlit_deck.render, loaded["story"], file_name)
+        if file_name in ("deck.html", htmlit_deck.SINGLE_FILE_NAME):
+            body = await asyncio.to_thread(htmlit_deck.branded, loaded["story"], body)
     except ValueError:
         logger.warning(
             "html-it could not build the stored story; serving the fallback page",

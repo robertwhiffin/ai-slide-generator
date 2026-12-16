@@ -614,6 +614,9 @@ def _run_migrations(engine, schema: str | None = None):
         # BEFORE the seed below, which reads the marker.
         _backfill_databricks_install_marker(conn, inspector, schema, _qual, is_sqlite)
         _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite)
+        # --- on a Databricks install, html-it replaces the org default ONE time ---
+        # AFTER the back-fill (it reads the marker) and the seed (it needs the row).
+        _replace_default_with_htmlit_once(conn, inspector, schema, _qual, is_sqlite)
 
         # --- row-per-slide schema: session_slides table + deck_spec columns ---
         # ORDERING: this must stay AFTER _migrate_rewrite_deck_image_placeholders.
@@ -2343,6 +2346,94 @@ def _seed_htmlit_design_system(conn, inspector, schema, _qual, is_sqlite) -> Non
             logger.debug("html-it design system seed: savepoint rollback failed", exc_info=True)
         logger.exception(
             "html-it design system seed failed; startup continues, the next boot tries again"
+        )
+
+
+_HTMLIT_DEFAULT_ONCE = "htmlit_default_replace_once_v1"
+
+
+def _replace_default_with_htmlit_once(conn, inspector, schema, _qual, is_sqlite) -> None:
+    """On a Databricks install, make the html-it design system the org default ONE time,
+    replacing whatever default is there.
+
+    The seed (``_seed_htmlit_design_system``) never replaces an existing default, so a
+    Databricks install made before html-it existed kept its old one. This step runs once,
+    after the marker back-fill and the seed on the same boot, so a marker set by the deploy
+    flag or by the back-fill both count. It is recorded in ``data_migrations``: an admin who
+    later picks another default keeps it. An install without the marker is never touched
+    and nothing is recorded, so the step waits for the marker.
+
+    The replaced default stays active, so an admin can pick it again. A soft-deleted
+    html-it row is an admin's choice: the step records itself and changes nothing. No
+    html-it row yet (the seed failed this boot) records nothing, so the next boot tries
+    again. With no data_migrations table (a hand-built schema) the step never runs.
+    Any failure rolls back only this step and is logged; startup carries on.
+    """
+    from sqlalchemy import inspect, select
+
+    from src.database.models.design_system import DesignSystem
+    from src.services import htmlit_deck as h
+    from src.services import workspace_settings
+
+    outer = None
+    try:
+        outer = conn.begin_nested()
+        insp = inspect(conn)
+        applied = _data_migration_applied(conn, insp, schema, _qual, _HTMLIT_DEFAULT_ONCE)
+        # No data_migrations table (a hand-built schema) means "once" cannot be recorded,
+        # so the step never runs there rather than overriding an admin on every boot.
+        if applied is not False or not workspace_settings.databricks_install(conn, schema):
+            outer.commit()
+            return
+        table = DesignSystem.__table__
+        if schema and table.schema is None:
+            table.schema = schema
+        row = conn.execute(
+            select(table.c.id, table.c.is_active)
+            .where(table.c.created_by == h.CREATED_BY)
+            .order_by(table.c.id)
+        ).first()
+        if row is None:
+            outer.commit()  # the seed has not made the row yet: the next boot tries again
+            return
+        htmlit_id, htmlit_active = row
+        if htmlit_active:
+            others = [
+                r[0]
+                for r in conn.execute(
+                    select(table.c.id).where(
+                        table.c.is_default == True,  # noqa: E712
+                        table.c.id != htmlit_id,
+                    )
+                )
+            ]
+            is_default = conn.execute(
+                select(table.c.is_default).where(table.c.id == htmlit_id)
+            ).scalar()
+            if others or not is_default:
+                conn.execute(
+                    table.update()
+                    .where(table.c.id != htmlit_id, table.c.is_default == True)  # noqa: E712
+                    .values(is_default=False)
+                )
+                conn.execute(
+                    table.update().where(table.c.id == htmlit_id).values(is_default=True)
+                )
+                logger.info(
+                    "Migration: html-it (id %s) replaced the org default design system %s",
+                    htmlit_id,
+                    others,
+                )
+        _record_data_migration(conn, _qual, _HTMLIT_DEFAULT_ONCE)
+        outer.commit()
+    except Exception:
+        try:
+            if outer is not None and outer.is_active:
+                outer.rollback()
+        except Exception:
+            logger.debug("html-it default replacement: savepoint rollback failed", exc_info=True)
+        logger.exception(
+            "html-it default replacement failed; startup continues, the next boot tries again"
         )
 
 

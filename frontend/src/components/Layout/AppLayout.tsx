@@ -30,9 +30,10 @@ import { ProfileProvider } from '../../contexts/ProfileContext';
 import { useVersionCheck } from '../../hooks/useVersionCheck';
 import { useToast } from '../../contexts/ToastContext';
 import { useGoogleOAuthPopup } from '../../hooks/useGoogleOAuthPopup';
-import { api, type HtmlitDeckInfo } from '../../services/api';
+import { api, htmlitFileUrl, type HtmlitDeckInfo } from '../../services/api';
 import { HtmlitDeckFrame } from '../HtmlitDeck/HtmlitDeckFrame';
-import { HTMLIT_EXPORT_LINES, openHtmlitPresenter } from '../HtmlitDeck/presentBridge';
+import { HtmlitStoryView } from '../HtmlitDeck/HtmlitStoryView';
+import { openHtmlitPresenter } from '../HtmlitDeck/presentBridge';
 import { configApi } from '../../api/config';
 import { applyFindingRequest, discussFindingRequest } from '../../utils/findingText';
 import { Button } from '@/ui/button';
@@ -922,14 +923,52 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
     isGenerating,
   );
 
-  const { handleExportPDF, handleExportPPTX, handleSaveAsHTML: handleExportHTML } = useDeckExport({
+  const {
+    handleExportPDF,
+    handleExportPPTX,
+    handleExportHtmlitPPTX,
+    handleSaveAsHTML: handleExportHTML,
+  } = useDeckExport({
     slideDeck: displayDeck,
     sessionId,
     onExportStatusChange: setExportStatus,
   });
 
-  const handleExportGoogleSlides = useCallback(async () => {
-    if (!sessionId || !slideDeck) return;
+  // The html-it deck's PowerPoint: one slide per topic, named for the deck.
+  const handleExportHtmlitPptx = useCallback(
+    () => handleExportHtmlitPPTX(htmlit?.title || 'slides'),
+    [handleExportHtmlitPPTX, htmlit?.title],
+  );
+
+  // The html-it deck's PDF: the deck prints itself. Tellr's PDF export reads slide records, and an html-it deck has
+  // none, so Tellr's menu item asks the deck frame (its host listener presses the deck's own PDF).
+  const handleExportHtmlitPdf = useCallback(async () => {
+    htmlitFrameRef.current?.contentWindow?.postMessage({ type: 'htmlit:host-cmd', cmd: 'pdf' }, '*');
+  }, []);
+
+  // The html-it deck's HTML: one file with its presenter inside, so it opens and presents from file://, named for the deck.
+  const handleExportHtmlitHtml = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      const response = await fetch(htmlitFileUrl(sessionId, 'deck_single_file.html'));
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const url = URL.createObjectURL(await response.blob());
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(htmlit?.title || 'deck').replace(/[^a-z0-9]+/gi, '_')}.html`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('[htmlit] HTML download failed:', err);
+      showToast('Could not download the deck as HTML. Please try again.', 'error');
+    }
+  }, [sessionId, htmlit?.title, showToast]);
+
+  // One Google Slides export for both deck kinds: a Tellr slides deck from its records, an html-it deck from its topics.
+  const runGoogleSlidesExport = useCallback(async (kind: 'slides' | 'htmlit') => {
+    if (!sessionId || (kind === 'slides' && !slideDeck)) return;
     try {
       const { authorized } = await api.checkGoogleSlidesAuth();
       if (!authorized) {
@@ -943,11 +982,13 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       }
 
       setExportStatus('Exporting to Google Slides…');
-      const { presentation_url, totalSlides, succeeded, failures } = await api.exportToGoogleSlides(
-        sessionId,
-        slideDeck,
-        (_progress, _total, status) => setExportStatus(status || 'Exporting…')
-      );
+      const { presentation_url, totalSlides, succeeded, failures } = kind === 'htmlit'
+        ? await api.exportHtmlitToGoogleSlides(sessionId)
+        : await api.exportToGoogleSlides(
+            sessionId,
+            slideDeck ?? undefined,
+            (_progress, _total, status) => setExportStatus(status || 'Exporting…')
+          );
       setExportStatus(null);
 
       // Partial export must be loud: the uploaded deck is missing slides,
@@ -995,11 +1036,29 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
       showToast(msg, 'error');
     }
   }, [sessionId, slideDeck, showToast, openOAuthPopup]);
+  const handleExportGoogleSlides = useCallback(() => runGoogleSlidesExport('slides'), [runGoogleSlidesExport]);
+  const handleExportHtmlitGoogleSlides = useCallback(() => runGoogleSlidesExport('htmlit'), [runGoogleSlidesExport]);
 
   // A line saved from the drawer or the presenter made a new story version: keep it, so the next save is not stale.
   const handleHtmlitLineVersion = useCallback((version: number) => {
     setHtmlit((current) => (current ? { ...current, version } : current));
   }, []);
+
+  // A story edit can change the title and topics as well as the version: read the whole block again.
+  // A failed read keeps the block that is showing. A read that answers after the person has moved to another
+  // session is dropped, so it never shows the old session's deck.
+  const refreshHtmlitBlock = useCallback(async () => {
+    const sid = sessionId;
+    if (!sid) return;
+    try {
+      const result = await api.getSlides(sid);
+      if (sessionIdRef.current !== sid) return;
+      setHtmlit(result?.htmlit ?? null);
+    } catch {
+      if (sessionIdRef.current !== sid) return;
+      showToast('Could not reload the deck.', 'error');
+    }
+  }, [sessionId, showToast]);
 
   const handlePresent = useCallback(() => {
     if (htmlit) {
@@ -1245,11 +1304,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                 isDuplicating={isDuplicating}
                 duplicateTitle={duplicateTitle}
                 duplicateHint={duplicateHint}
-                onExportPPTX={slideDeck && !htmlit ? handleExportPPTX : undefined}
-                onExportPDF={slideDeck && !htmlit ? handleExportPDF : undefined}
-                onExportHTML={slideDeck && !htmlit ? handleExportHTML : undefined}
-                onExportGoogleSlides={slideDeck && !htmlit ? handleExportGoogleSlides : undefined}
-                exportNote={htmlit ? HTMLIT_EXPORT_LINES : undefined}
+                onExportPPTX={htmlit ? handleExportHtmlitPptx : slideDeck ? handleExportPPTX : undefined}
+                onExportPDF={htmlit ? handleExportHtmlitPdf : slideDeck ? handleExportPDF : undefined}
+                onExportHTML={htmlit ? handleExportHtmlitHtml : slideDeck ? handleExportHTML : undefined}
+                onExportGoogleSlides={htmlit ? handleExportHtmlitGoogleSlides : slideDeck ? handleExportGoogleSlides : undefined}
                 onPresent={slideDeck || htmlit ? handlePresent : undefined}
                 isGenerating={isGenerating}
                 viewOnly={viewOnly}
@@ -1424,7 +1482,18 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     >
                       Slides
                     </Button>
-                    {/* No Spec on an html-it deck: it has no deck spec to show. */}
+                    {/* An html-it deck shows its Story where Spec would be. */}
+                    {isHtmlitDeck && (
+                      <Button
+                        data-testid="view-toggle-story"
+                        size="sm"
+                        variant={showSpec ? 'secondary' : 'ghost'}
+                        aria-pressed={showSpec}
+                        onClick={() => setShowSpec(true)}
+                      >
+                        Story
+                      </Button>
+                    )}
                     {!isHtmlitDeck && (
                       <Button
                         data-testid="view-toggle-spec"
@@ -1468,6 +1537,10 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                         onPresent={handlePresent}
                         readOnly={isReadOnly}
                         onVersion={handleHtmlitLineVersion}
+                        onBlockChanged={refreshHtmlitBlock}
+                        textEditable={!isReadOnly && !isGenerating}
+                        lookDisabled={isGenerating}
+                        onNotice={(message, kind) => showToast(message, kind)}
                       />
                     ) : (
                     <SlideViewer
@@ -1509,7 +1582,16 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ initialView = 'help', view
                     data-testid="spec-view-pane"
                     className={showSpec ? 'min-h-0 flex-1' : 'hidden'}
                   >
-                    <SpecView slideDeck={displayDeck} onDiscuss={handleDiscussSpec} reviewInProgress={reviewInProgress} />
+                    {htmlit && sessionId ? (
+                      <HtmlitStoryView
+                        sessionId={sessionId}
+                        info={htmlit}
+                        readOnly={isReadOnly || isGenerating}
+                        onSaved={refreshHtmlitBlock}
+                      />
+                    ) : (
+                      <SpecView slideDeck={displayDeck} onDiscuss={handleDiscussSpec} reviewInProgress={reviewInProgress} />
+                    )}
                   </div>
                 </div>
               </div>

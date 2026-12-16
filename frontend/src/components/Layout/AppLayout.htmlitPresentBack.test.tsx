@@ -3,8 +3,9 @@
  * (html-it tally items 52 and 53).
  *
  * Contract:
- *   - The page header's Present, the deck header bar's Present, and the deck's own Present (`htmlit:present` from the
- *     deck's frame) all run AppLayout's one Present: Tellr asks the deck for state and opens the presenter itself.
+ *   - The page header's Present and the deck's own Present (`htmlit:present` from the deck's frame) both run
+ *     AppLayout's one Present: Tellr asks the deck for state and opens the presenter itself. The deck header bar has
+ *     no Present (Morgan, 2026-12-09: one Present, Tellr's).
  *   - Before it opens the presenter, Tellr names its window `htmlit-deck-<token>`, and the presenter URL carries
  *     `home=<Tellr origin>/sessions/<id>/edit`, URL-encoded.
  *   - `htmlit:host-back` from that presenter window brings Tellr back to `/sessions/<id>/edit` when it shows another
@@ -13,7 +14,8 @@
  * The setup (mocks, providers, storage) is AppLayout.htmlit.test.tsx's, plus a probe that shows the router's path.
  *
  * SABOTAGE (for the reviewer):
- *   - drop onPresent from <HtmlitDeckFrame>          -> "bar's Present" and "deck's own Present" RED.
+ *   - drop onPresent from <HtmlitDeckFrame>          -> "deck's own Present" RED.
+ *   - put a Present button back in the deck's bar    -> "no Present of its own" RED.
  *   - pass no options to openHtmlitPresenter         -> "home" and "names" and "back" RED.
  *   - navigate on a host-back from any window        -> "another window" RED.
  */
@@ -292,15 +294,13 @@ describe('Present on an html-it deck', () => {
     expect(names).toEqual(['htmlit-deck-tok123']);
   });
 
-  it("the deck header bar's Present opens the same presenter the same way", async () => {
+  // The deck bar's Present is gone: the page header's Present (above) and the deck's own Present (below) open the
+  // presenter, and the bar has none of its own.
+  it('the deck header bar has no Present of its own; the page header is the one Present', async () => {
     await mountOn();
-    const { names } = fakePresenter();
     const bar = screen.getByRole('toolbar', { name: 'Deck toolbar' });
-    await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Present' })); });
-    await answerState(deckFrame()!);
-    expect(windowOpen()).toHaveBeenCalledTimes(1);
-    expect(windowOpen().mock.calls[0][0]).toBe(expectedUrl());
-    expect(names).toEqual(['htmlit-deck-tok123']);
+    expect(within(bar).queryByRole('button', { name: 'Present' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Present' })).toEqual([screen.getByTestId('present')]);
   });
 
   it("the deck's own Present (htmlit:present from its frame) opens the presenter from Tellr", async () => {

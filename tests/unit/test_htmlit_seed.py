@@ -130,20 +130,23 @@ def test_seed_runs_once_and_sets_the_default(monkeypatch):
     assert _htmlit(engine) == [row]
 
 
-def test_the_seed_never_replaces_an_admin_default_even_on_a_databricks_install():
+def test_a_databricks_install_replaces_an_admin_default_once():
+    # Morgan's decision (2026-12-15): on a marked install html-it replaces the org default
+    # one time (_replace_default_with_htmlit_once). Cases: test_htmlit_default_once.py.
     engine = _bare_engine()
     with engine.begin() as c:
         workspace_settings.record_databricks_install(c)
     _add_ds(engine, name="Old default", is_default=True)
     db_mod._run_migrations(engine)
-    # html-it is seeded, but the admin's active default keeps the org default.
-    assert _defaults(engine) == ["Old default"]
     [seeded] = _htmlit(engine)
-    assert seeded["is_active"] and not seeded["is_default"]
+    assert seeded["is_active"] and seeded["is_default"]
+    assert _defaults(engine) == [seeded["name"]]
     [old] = [r for r in _rows(engine) if r["name"] == "Old default"]
     assert old["is_active"]
 
-    # "Once": an admin's choice is left alone by the next boot.
+    # "Once": an admin who picks the old default again keeps it on the next boot.
+    with engine.begin() as c:
+        c.execute(text("update design_system set is_default = (name = :n)"), {"n": "Old default"})
     before = _rows(engine)
     db_mod._run_migrations(engine)
     assert _rows(engine) == before

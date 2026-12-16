@@ -314,13 +314,15 @@ def test_every_file_keeps_nosniff_and_hsts_and_never_shows_the_marker(app_client
 
 
 def test_each_file_is_its_own_build_of_the_stored_story(app_client):
-    """The bodies are html-it's builds of the stored story, each file its own."""
+    """The bodies are html-it's builds of the stored story, each file its own. The fourth is the single file
+    Save as HTML downloads (Requirement 1, 2026-12-09)."""
     app_client.store(POV)
     bodies = {name: app_client.get_file(name).text for name in htmlit_deck.FILES}
     for name, body in bodies.items():
         assert body == htmlit_deck.render(POV, name), name
-    assert len(set(bodies.values())) == 3
+    assert len(set(bodies.values())) == 4
     assert POV["title"] in bodies["deck.html"]
+    assert bodies["deck_single_file.html"] == htmlit_deck.render(POV, htmlit_deck.SINGLE_FILE_NAME)
 
 
 def test_the_file_follows_the_latest_story(app_client):
@@ -527,12 +529,20 @@ def test_slides_read_has_the_htmlit_block_and_never_fails_on_html_it(app_client,
 
 
 def test_the_htmlit_block_has_exactly_its_five_fields_from_the_stored_story(app_client):
+    """The block's fields, each from the stored story. Eight now: Task 4 (Robert point 1b, the topic ribbon) adds
+    ``topics``, Task 10 (Robert point 6, a design system's look) adds ``look``, and Task 17b adds ``builds_level``.
+    The name keeps "five" so the ledger and the PR body name one test (Correction 11)."""
     app_client.store(DEMO)  # carries no "mode"
     app_client.store(POV)  # version 2, a different story, mode "pov"
     r = app_client.slides()
     assert r.status_code == 200
     block = r.json()["htmlit"]
-    assert set(block) == {"version", "title", "mode", "updated_at", "kit_version"}
+    # Eight fields: the original five plus Task 4's topics, Task 10's look and Task 17b's builds_level.
+    assert set(block) == {"version", "title", "mode", "updated_at", "kit_version", "topics", "look", "builds_level"}
+    assert block["look"] is None, "a story with no deck.look has no look"
+    assert block["builds_level"] == "medium", "a story with no builds level builds at Medium"
+    assert block["topics"] == [{"id": t.id, "label": t.label} for t in htmlit_deck.topics(POV)]
+    assert block["topics"] != [{"id": t.id, "label": t.label} for t in htmlit_deck.topics(DEMO)]
     stored = htmlit_deck.load(app_client.sid)
     assert block["version"] == 2 == stored["version"]
     assert block["title"] == POV["title"] != DEMO["title"]
