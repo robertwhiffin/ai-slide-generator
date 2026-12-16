@@ -24,7 +24,9 @@ the foreman, and the node's one static edge goes to ``END``. It never writes a
   is listed in the reply, never retried or fed back. On the general route a malformed first answer
   (a dict that is not general, with check errors) is re-checked as general, so its retry carries the general
   errors. Every general-route retry that is not a general story fails the turn with :data:`NOT_GENERAL`, except
-  a retry after a preset-shaped first answer that built (M4's allowance). A clean story makes one
+  a retry after a preset-shaped first answer that built (M4's allowance). A general answer with a stray ``story`` key
+  fails its check with :data:`STRAY_STORY_KEY`, so it is retried as a first answer and fails the turn as a retry; it
+  is never saved with the key. A clean story makes one
   call. Soft lint results are never fed back or shown. Each answer first takes the stored
   story's ``deck.docs_cloud`` when it names none, then goes through
   :func:`htmlit_deck.with_product_docs`, so every listed product links to its
@@ -71,7 +73,8 @@ NOT_A_STORY = "the answer was not one JSON story object"
 #: The check problem a general-route retry that is not a general story counts as.
 NOT_GENERAL = "the answer was not a general story with a topics list"
 
-#: The retry's feedback for a first answer whose topics list passed the general check beside a stray "story" key.
+#: The check problem of an answer with a topics list beside a stray "story" key: a general answer (``mode`` set) with
+#: one, or a first answer whose topics passed the general re-check beside one.
 STRAY_STORY_KEY = 'the answer had a stray "story" key beside its topics list. A general story has no "story" key'
 
 WROTE = "Wrote the story and built"
@@ -169,6 +172,16 @@ def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
     # Every product's docs link is set from its name in code, before the checks,
     # so the links never depend on the model.
     return _with_docs(story, current)
+
+
+def _answer_check(story: Optional[dict]) -> htmlit_deck.StoryCheck:
+    """:func:`_check` on a model answer as it came. A general answer with a stray ``story`` key also fails with
+    :data:`STRAY_STORY_KEY`: the kit builds it as general, but the stray preset content would be stored and read back
+    into the next revise's prompt."""
+    check = _check(story)
+    if htmlit_general.is_general(story) and "story" in story:
+        return htmlit_deck.StoryCheck([STRAY_STORY_KEY] + check.errors, [])
+    return check
 
 
 def _with_findings(check: htmlit_deck.StoryCheck, story: dict) -> htmlit_deck.StoryCheck:
@@ -299,7 +312,7 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         # Module attributes at call time, never `from` imports, so a recorder on either builder sees the call.
         build = htmlit_general.build_general_prompt if general else htmlit_deck.build_prompt
         story = _call(state, build(payload), current)
-        check = _check(story)
+        check = _answer_check(story)
         # General route, malformed first answer: check it as general so the retry carries the general errors, and
         # require the retry to be general too (a preset-shaped retry is never saved as a new deck).
         must_be_general = (general and isinstance(story, dict) and not htmlit_general.is_general(story)
@@ -321,7 +334,7 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         if check.errors or check.gaps or findings:
             feedback = check.errors + check.gaps + findings
             retry = _call(state, build(payload, feedback), current)
-            retry_check = _check(retry)
+            retry_check = _answer_check(retry)
             # A retry that is not one story object already fails with NOT_A_STORY.
             if require_general and isinstance(retry, dict) and not htmlit_general.is_general(retry):
                 own = _check(dict(retry, mode="general")).errors

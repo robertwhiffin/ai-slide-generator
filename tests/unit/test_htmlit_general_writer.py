@@ -757,3 +757,66 @@ def test_m_e_a_stray_story_key_first_answer_s_feedback_names_the_story_key(write
     feedback = _feedback(run.prompts[1])
     assert '"story" key' in feedback
     assert _not_general() not in feedback
+
+
+# ---------------------------------------------------------------------------
+# Final fix wave 2, item 1: a general-route answer with mode "general" and a stray preset "story" key
+# ---------------------------------------------------------------------------
+def _general_mode_with_stray_story() -> dict:
+    """A valid general topics list with ``mode: "general"`` and a stray ``story`` key holding a whole POV preset story
+    (its Databricks vertical, products and docs links). ``mode`` makes it general, so the F1 retry gate alone lets it
+    through, and the general checks pass it."""
+    out = G.normalize_general(_four_raw())
+    out["story"] = htmlit_deck.with_product_docs(copy.deepcopy(POV))
+    assert G.is_general(out) and out["story"]["products"] and out["story"]["vertical"]
+    assert htmlit_deck.check_story(out, links=True).errors == []
+    return out
+
+
+def _preset_words() -> List[str]:
+    """Words only the stray POV story carries: Databricks, its vertical, its company and its product names."""
+    words = ["Databricks", POV["vertical"], "Brookfell"] + [p["name"] for p in POV["products"]]
+    assert all(isinstance(w, str) and w for w in words)
+    return words
+
+
+@pytest.mark.parametrize("stored", ["fresh build", "revise of a general deck"])
+@pytest.mark.parametrize("where", ["retry", "first answer"])
+def test_fix2_a_general_answer_with_a_stray_story_key_is_never_saved_with_it(writer_env, routes, stored, where):
+    """A general-mode answer beside a stray preset ``story`` key is not saved as is, on a first answer or a retry."""
+    if stored == "revise of a general deck":
+        writer_env.store(_stored_general())
+        before = htmlit_deck.load(writer_env.session_id)
+        assert before is not None and G.is_general(before["story"])
+    else:
+        before = None
+    intent = "build" if before is None else "edit"
+    stray = _general_mode_with_stray_story()
+    if where == "retry":
+        # The first answer does not build, so the stray answer is the retry and the turn's last chance.
+        run = writer_env.run(answers=[{"story": _title_only()}, {"story": stray}, {"story": stray}], intent=intent,
+                             raises=htmlit_deck.HtmlitStoryNotBuiltError)
+        assert run.model_calls == 2 and routes == ["general", "general"]
+        assert sw.STRAY_STORY_KEY in run.error.errors
+        after = htmlit_deck.load(run.session_id)
+        if before is None:
+            assert after is None, "a story with a stray preset story key was saved"
+        else:
+            assert after["version"] == before["version"] and after["story"] == before["story"]
+        assert run.mutation_events == [] and run.replies == []
+        return
+    # A first answer with the stray key gets the general retry, which names the key; the clean retry is saved.
+    run = writer_env.run(answers=[{"story": stray}, {"story": _four_raw()}, {"story": _four_raw()}], intent=intent)
+    assert run.model_calls == 2
+    _assert_route(run, routes, ["general", "general"])
+    assert run.built[1].errors == [sw.STRAY_STORY_KEY]
+    saved = _saved(run)
+    assert G.is_general(saved) and "story" not in saved
+    _assert_normalized(saved)
+    for word in _preset_words():
+        assert word not in json.dumps(saved), f"{word!r} from the stray story reached the saved story"
+    # The kit's own style comments name Databricks on every deck, so the deck is compared with a clean build's.
+    deck = htmlit_deck.render(saved, "deck.html")
+    clean = htmlit_deck.render(G.normalize_general(_four_raw()), "deck.html")
+    for word in _preset_words():
+        assert deck.count(word) == clean.count(word), f"{word!r} from the stray story reached the deck"
