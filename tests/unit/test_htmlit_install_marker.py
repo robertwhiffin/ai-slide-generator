@@ -246,3 +246,15 @@ def test_init_database_passes_the_flag_to_init_db(monkeypatch, flag):
     with pytest.raises(SystemExit):
         run.init_database(seed_databricks_defaults=flag)
     assert seen == {"databricks_install": flag}
+
+
+def test_both_marker_readers_read_a_missing_table_as_not_set():
+    """Final review M-c: the ORM reader agrees with the Core reader when ``workspace_settings`` is missing."""
+    from sqlalchemy.orm import Session
+
+    engine = _engine()
+    with engine.begin() as c:
+        c.execute(text("drop table workspace_settings"))
+    assert _marker(engine) is False
+    with Session(engine) as db:
+        assert ws.databricks_install_db(db) is False

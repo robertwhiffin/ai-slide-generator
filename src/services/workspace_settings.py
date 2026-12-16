@@ -48,7 +48,11 @@ def record_databricks_install(conn, schema: str | None = None) -> None:
 
 
 def databricks_install_db(db: Session) -> bool:
-    """Is the Databricks-install marker set? The ORM reader, for code that already holds a session."""
+    """Is the Databricks-install marker set? The ORM reader, for code that already holds a session. A missing
+    table reads as not set, as in :func:`databricks_install`."""
+    table = WorkspaceSetting.__table__
+    if not inspect(db.connection()).has_table(table.name, schema=table.schema):
+        return False
     row = db.get(WorkspaceSetting, DATABRICKS_INSTALL_KEY)
     return row is not None and row.value is True
 
