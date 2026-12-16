@@ -972,12 +972,31 @@ NOT_STORY_ANSWERS = {
 @pytest.mark.parametrize("make", list(NOT_STORY_ANSWERS.values()), ids=list(NOT_STORY_ANSWERS))
 def test_an_answer_without_a_story_object_gets_the_retry(writer_env, make):
     """Review Focus 5: the runtime's structured output fails to validate (or to parse);
-    that counts as a failed check and gets the one retry."""
-    run = writer_env.run(answers=[make(), {"story": POV}], intent="build")
+    that counts as a failed check and gets the one retry.
+
+    Final review F1 (ruling M4): a fresh build is on the general route, so the retry must be a general story; a
+    preset retry there is no longer saved. The good retry is htmlit_general.GENERAL_EXAMPLE."""
+    good = copy.deepcopy(htmlit_general.GENERAL_EXAMPLE)
+    run = writer_env.run(answers=[make(), {"story": good}], intent="build")
     assert run.model_calls == 2 and NOT_A_STORY in run.prompts[1]
     stored = htmlit_deck.load(run.session_id)
-    assert stored["version"] == 1 and stored["story"] == _medium(htmlit_deck.with_product_docs(POV))
-    assert run.replies[0].text == _wrote(POV)
+    # The retry's story is saved exactly as a clean write of it is.
+    clean = writer_env.fresh().run(answers=[{"story": copy.deepcopy(good)}], intent="build")
+    assert clean.model_calls == 1
+    assert stored["version"] == 1 and stored["story"] == htmlit_deck.load(clean.session_id)["story"]
+    assert run.replies[0].text == clean.replies[0].text == _wrote(good)
+
+
+@pytest.mark.parametrize("make", list(NOT_STORY_ANSWERS.values()), ids=list(NOT_STORY_ANSWERS))
+def test_an_answer_without_a_story_object_on_a_preset_revise_gets_a_preset_retry(writer_env, make):
+    """The preset counterpart: a revise of a stored preset story stays on the preset route, so a preset retry
+    after an answer that is not one story object is saved as the next version."""
+    writer_env.store(POV)
+    revised = dict(POV, title="New")
+    run = writer_env.run(answers=[make(), {"story": revised}], intent="edit")
+    assert run.model_calls == 2 and NOT_A_STORY in run.prompts[1]
+    stored = htmlit_deck.load(run.session_id)
+    assert stored["version"] == 2 and stored["story"] == _medium(htmlit_deck.with_product_docs(revised))
 
 
 @pytest.mark.parametrize("make", list(NOT_STORY_ANSWERS.values()), ids=list(NOT_STORY_ANSWERS))
