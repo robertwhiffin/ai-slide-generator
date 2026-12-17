@@ -1250,6 +1250,8 @@ def builds_level(story: Any) -> str:
 
 
 def _builds_line(note: tuple) -> str:
+    """The reply line for one builds note. A general deck only ever gives the ``level`` and ``unknown`` notes; the
+    rest are the preset's ``builds_choice`` notes."""
     kind = note[0]
     if kind == "level":
         return "Builds: the level was not medium, on or off, so the deck builds as Medium."
@@ -1282,9 +1284,11 @@ def with_builds(story: Any) -> Tuple[Any, List[str]]:
     deck = story.get("deck")
     value = deck.get("builds") if isinstance(deck, dict) else None
     if GEN.is_general(story):
-        # Title, section and end topics never build; the Medium fallback skips an agenda (ruling 6).
-        kinds, agenda = kit()["deck"].general_kinds_and_agenda(deck_html)
-        level, topics, notes = kit()["deck"].general_builds_choice(copy.deepcopy(value), ids, built, kinds, agenda)
+        # Medium builds every diagram topic with every step (decision 10); deck.builds.topics no longer chooses, and
+        # the only notes are a bad level and an unknown id.
+        kinds, _ = kit()["deck"].general_kinds_and_agenda(deck_html)
+        level, topics, notes = kit()["deck"].general_builds_choice(
+            copy.deepcopy(value), ids, built, kinds, diagrams=kit()["deck"].general_diagram_ids(story))
     else:
         level, topics, notes = kit()["deck"].builds_choice(copy.deepcopy(value), ids, built)
     out = copy.deepcopy(story)

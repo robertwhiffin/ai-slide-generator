@@ -21,10 +21,10 @@ between them (hidden, with no build, when unset), ``figures`` one card per figur
 Each item is one build, every detail trigger is a ``<button type="button">``, and each content topic ends with its
 new-tab links. Every content topic also gets a whole-slide script (``data-whole-say``): the story's
 ``deck.whole_say`` entry, else its default settled say (the headline, then each item). The general ``build`` then
-applies ``deck.builds`` (Medium, On, Off) as the ``builds_level`` patch's wrapper does, with
-``general_builds_choice``: title, section and end topics never build, and the Medium fallback is the first two built
-topics that are not an agenda (``general_kinds_and_agenda`` reads the kinds and the agenda ids from the On deck; Tellr's
-``with_builds`` calls it too); it names the level on ``<body>``. html-it's command line (``main()``) still calls
+applies ``deck.builds`` (Medium, On, Off) through the ``builds_level`` patch's ``general_levels``: at Medium every
+topic that passes the diagram test (``general_diagram_ids``) builds with every step, and every other topic shows whole
+(``general_kinds_and_agenda`` reads the kinds and the agenda ids from the On deck; Tellr's ``with_builds`` calls it
+too); it names the level on ``<body>``. html-it's command line (``main()``) still calls
 ``story_warnings``, which reads preset fields, so it builds preset stories only; Tellr never calls ``main()``.
 
 A content topic may also carry a ``visual``: a tree of the kit's parts (``GENERAL_PARTS``: node, row, group, stack,
@@ -1134,47 +1134,8 @@ GENERAL_SPACE_JS = ("(function(){window.addEventListener('keydown',function(ev){
                     "if(ev.key!==' '||ev.isComposing||ev.ctrlKey||ev.metaKey||ev.altKey||!a||a.tagName!=='BUTTON'||"
                     "!a.isContentEditable)return;ev.preventDefault();document.execCommand('insertText',false,' ');},true);})();")
 
-GENERAL_BUILDS_NEVER_KINDS = ("title", "section", "end")
-
-
-def general_builds_choice(value, ids, built, kinds, agenda=frozenset()):
-    """builds_choice for a general deck: (level, topics, notes) for deck.builds *value*, the deck's topic *ids*, the
-    set *built* of ids with builds in the On deck, *kinds* ({id: kind}) and the *agenda* ids (a points topic whose
-    items jump). Never raises; the same notes as builds_choice. "never" is every title, section and end id; the
-    Medium fallback is the first BUILDS_MAX_TOPICS built topics in deck order that are neither never nor an agenda
-    (an agenda is a map, not a story turn). An explicit entry naming an agenda is honoured."""
-    good = isinstance(value, dict) and isinstance(value.get("level"), str) and value["level"] in BUILDS_LEVELS
-    level = value["level"] if good else "medium"
-    notes = []
-    if value is not None and not good:
-        notes.append(("level",))
-    kinds = kinds if isinstance(kinds, dict) else {}
-    agenda = agenda or frozenset()
-    never = {t for t in ids if kinds.get(t) in GENERAL_BUILDS_NEVER_KINDS}
-    listed = value.get("topics") if isinstance(value, dict) else None
-    listed = listed if isinstance(listed, list) else []
-    valid = []
-    for entry in listed:
-        if not isinstance(entry, str) or entry not in ids:
-            notes.append(("unknown", entry))
-        elif entry in never:
-            notes.append(("never", entry))
-        elif entry not in built:
-            notes.append(("no-builds", entry))
-        elif entry not in valid:
-            valid.append(entry)
-    topics = valid[:BUILDS_MAX_TOPICS]
-    if len(valid) > BUILDS_MAX_TOPICS:
-        notes.append(("cap", list(topics), len(valid)))
-    if not topics:
-        topics = [t for t in ids if t in built and t not in never and t not in agenda][:BUILDS_MAX_TOPICS]
-        if listed:
-            notes.append(("fallback", list(topics)))
-    return level, topics, (notes if level == "medium" else [])
-
-
 def general_kinds_and_agenda(on):
-    """(kinds, agenda) for general_builds_choice, read from the On deck *on*: kinds is {id: kind} from each section's
+    """(kinds, agenda) read from the On deck *on*: kinds is {id: kind} from each section's
     data-topic-kind (None when absent), and agenda the ids whose body holds a path card, a data-goto="..." attribute.
     Words that only mention data-goto in an item's text are escaped in the deck, so they never make an agenda. Tellr's
     with_builds reads the same two values through this function."""
@@ -1190,40 +1151,15 @@ def general_kinds_and_agenda(on):
     return kinds, frozenset(agenda)
 
 
-def _general_levels(story, on):
-    """The On deck *on* at the story's deck.builds level, as the builds_level wrapper applies it, but with
-    general_builds_choice and the kinds and agenda of general_kinds_and_agenda. A Medium pick merges to two builds
-    (general ids are never turn topics, so the split is the first item, then the rest); every other built topic is
-    whole. Then <body> names the level."""
-    sections = []
-    for m in _BUILDS_SECTION.finditer(on):
-        sid = re.search(r'\sdata-slide-id="([^"]*)"', m.group(1))
-        if sid:
-            sections.append((m, sid.group(1)))
-    ids = [sid for _, sid in sections]
-    built = {sid for m, sid in sections if _BUILDS_B.search(m.group(2))}
-    kinds, agenda = general_kinds_and_agenda(on)
-    value = (story.get("deck") or {}).get("builds") if isinstance(story.get("deck"), dict) else None
-    level, topics, _ = general_builds_choice(value, ids, built, kinds, agenda)
-    out, last = [], 0
-    for m, sid in sections:
-        if sid in built and level != "on":
-            section = m.group(0)
-            new = _builds_merged(sid, section) if level == "medium" and sid in topics else _builds_whole(section)
-            out.append(on[last:m.start()] + new)
-            last = m.end()
-    on = "".join(out) + on[last:]
-    at = on.index("<body") + len("<body")
-    return on[:at] + ' data-builds-level="' + level + '"' + on[at:]
-
-
 _preset_build = build
 
 
 def build(story, notes_name):
     if not is_general(story):
         return _preset_build(story, notes_name)
-    return _general_levels(story, _general_build(story, notes_name))
+    # Medium builds every diagram topic piece by piece (builds_level.py's general_levels; decision 10).
+    diagrams = general_diagram_ids(story)
+    return general_levels(story, _general_build(story, notes_name), diagrams)
 '''
 NEW = "\n\n" + _BLOCK + OLD
 

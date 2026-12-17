@@ -256,8 +256,15 @@ BUILDS_SELECT_LINE = (
     "To change it, pick another level in that select."
 )
 _BUILDS_LABELS = {"medium": "Medium", "on": "On", "off": "Off"}
-_BUILDS_DOES = {
+#: What each level does on a preset (pasted demo or POV) deck.
+_BUILDS_DOES_PRESET = {
     "medium": "builds the one or two slides that matter",
+    "on": "builds every slide",
+    "off": "shows every slide whole",
+}
+#: What each level does on a general deck: Medium builds every diagram slide piece by piece (decision 10).
+_BUILDS_DOES_GENERAL = {
+    "medium": "builds each diagram slide piece by piece",
     "on": "builds every slide",
     "off": "shows every slide whole",
 }
@@ -284,7 +291,8 @@ def _builds_select_line(session_id: str, asked: Optional[str], current: Optional
         person = htmlit_deck.person_builds_level(saved["story"]) if saved else None
         if person is None or asked == person:
             return None
-        return BUILDS_SELECT_LINE.format(label=_BUILDS_LABELS[person], does=_BUILDS_DOES[person])
+        does = _BUILDS_DOES_GENERAL if htmlit_general.is_general(saved["story"]) else _BUILDS_DOES_PRESET
+        return BUILDS_SELECT_LINE.format(label=_BUILDS_LABELS[person], does=does[person])
     except Exception:
         logger.warning("builds select line failed", exc_info=True)
         return None
