@@ -1094,7 +1094,8 @@ def test_5_a_marked_install_wears_html_it_s_own_look(app_client, fresh_brand_cac
     app.store_via_save_story(features_story())
     loaded = htmlit_deck.load(app.sid)["story"]
     plain = htmlit_deck.render(loaded, "deck.html")
-    assert htmlit_deck.branded(loaded, plain) == plain
+    # Decision 4: on a databricks_install install the general deck in html-it's own look shows the light lockup.
+    assert htmlit_deck.branded(loaded, plain) == _brand_module().with_house_lockup(plain)
     assert OPENING not in htmlit_deck.topic_preview(loaded, "options")
     assert all(OPENING not in d["html"] for d in htmlit_deck.export_documents(loaded))
     assert OPENING not in app.get_file("deck.html").text
