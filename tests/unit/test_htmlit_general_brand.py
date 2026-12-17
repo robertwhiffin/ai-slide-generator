@@ -426,15 +426,27 @@ def test_2_the_lowest_active_default_wins(env):
 # 3. When the default does not apply, and when the look wins
 # ---------------------------------------------------------------------------
 def test_3_a_marked_install_gets_no_default(env):
+    """Decision 4: on a databricks_install install a general deck in html-it's own look shows the light lockup on
+    its title and end slides. The customer default still does not apply."""
     _customer_default(env)
     _mark_install(env)
     plain = _general_deck()
+    want = _brand_module().with_house_lockup(plain)
     out = htmlit_deck.branded(copy.deepcopy(GENERAL), plain)
     assert 'id="tellr-brand"' not in out
-    assert out == plain
+    assert out == want
+    assert SLOT not in out and out.count(LOCKUP) == 2
+
+    def is_lockup(node):
+        return node.tag == "svg" and "lockup" in _classes(node)
+
+    for sid, (kind, plain_sec) in _sections(plain).items():
+        sec = _sections(out)[sid][1]
+        want_paths = _paths(plain_sec, _is_slot) if kind in LOGO_KINDS else []
+        assert _paths(sec, is_lockup) == want_paths, f"the lockup sits only in the {kind} slot ({sid!r})"
     db = env.factory()
     try:
-        assert htmlit_deck.branded(copy.deepcopy(GENERAL), plain, db=db) == plain
+        assert htmlit_deck.branded(copy.deepcopy(GENERAL), plain, db=db) == want
     finally:
         db.close()
 
