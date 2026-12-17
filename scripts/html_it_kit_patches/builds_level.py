@@ -107,7 +107,7 @@ def general_builds_choice(value, ids, built, kinds, *, diagrams):
     return level, topics, (notes if level == "medium" else [])
 
 
-_BUILDS_SECTION =re.compile(r"<section\\b([^>]*)>(.*?)</section>", re.S)
+_BUILDS_SECTION = re.compile(r"<section\\b([^>]*)>(.*?)</section>", re.S)
 _BUILDS_STEP_TAG = re.compile(r"<[a-zA-Z][^>]*>")
 _BUILDS_B = re.compile(r'\\sdata-b="(\\d+)"')
 _BUILDS_SAID = ("data-say", "data-caption", "data-cue")
