@@ -1060,7 +1060,7 @@ def test_every_runtime_call_in_story_writer_passes_five_arguments_and_the_one_co
     ]
     assert len(calls) == 1
     [call] = calls
-    assert len(call.args) == 5 and call.keywords == []
+    assert len(call.args) == 5 and [k.arg for k in call.keywords] == ["observation"]
     ctx = call.args[4]
     assert (
         isinstance(ctx, ast.Call)
