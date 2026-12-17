@@ -36,7 +36,8 @@
  *   - render the visual topic's `points`                           -> the derived-points case RED.
  *   - label the visual topic by its kind                           -> the label case RED.
  *   - rebuild the visual on save, or drop a hidden field           -> the save case RED (whole-story equality).
- *   - hide every `kind` under topics (not only the callout's)      -> the kind-topic case RED.
+ *   - hide every `kind` under topics (not only the callout's)      -> the topic-kind case RED (the baseline case
+ *     compares two renders of the same code, so it stays green).
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -539,6 +540,22 @@ describe('a kind topic beside a visual topic', () => {
       const baseline = await kindItemsHtml(kindOnlyStory(), edit);
       const beside = await kindItemsHtml(visualStory(), edit);
       expect(beside, edit ? 'while editing' : 'read view').toStrictEqual(baseline);
+    }
+  });
+
+  it("GUARD: every topic's own kind (not under `visual`) still shows as locked plain text", async () => {
+    // The baseline comparison above renders both stories with the same code, so it cannot see a change that hides or
+    // unlocks a topic's own `kind` everywhere (for example `isVisualPath` matching every `topics/N` path).
+    await mount();
+    for (const where of ['read view', 'while editing']) {
+      if (where === 'while editing') await clickButton('Edit');
+      const items = topicItems();
+      const kinds = ['title', 'points', 'points', 'end'];
+      items.forEach((item, i) => {
+        expect(leavesReading(item, 'Kind'), `${where}: slide ${i + 1} shows one "Kind" label`).toHaveLength(1);
+        expect(leavesReading(item, kinds[i]).length, `${where}: slide ${i + 1}'s kind "${kinds[i]}" as plain text`).toBeGreaterThan(0);
+        expect(editables(item).map(valueOf), `${where}: slide ${i + 1}'s kind is a field`).not.toContain(kinds[i]);
+      });
     }
   });
 });
