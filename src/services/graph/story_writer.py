@@ -370,7 +370,7 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         story = htmlit_deck.with_product_docs(
             pasted, keep_from=pasted,
             databricks=htmlit_general.is_general(pasted) and htmlit_deck.databricks_install())
-        check = _with_findings(htmlit_deck.check_story(story, links=True), story)
+        check = _with_findings(htmlit_deck.check_story(story, links=True), story, sources=None, visuals=visuals)
         verb = WROTE
     else:
         payload = story_payload(state, current)
@@ -438,8 +438,8 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
     if docs_gaps:
         reply += "\n\n" + DOCS_GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in docs_gaps)
     if check.warnings:
-        listed = htmlit_deck.plain_warnings(story) + [
-            w for w in check.warnings if htmlit_quality.codes([w]) and w not in htmlit_deck.plain_warnings(story)]
+        plain = htmlit_deck.plain_warnings(story)
+        listed = plain + [w for w in check.warnings if htmlit_quality.codes([w]) and w not in plain]
         reply += "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {w}" for w in listed)
     quality_advice = htmlit_quality.advice(
         htmlit_general.normalize_general(story) if htmlit_general.is_general(story) else story,

@@ -42,9 +42,10 @@ _SEQUENCE_ITEM = re.compile(
     r"^(?:\d{1,2}[.)]\s|step\s+\d+\b|first\b|second\b|then\b|next\b|finally\b|lastly\b|after that\b)", re.I)
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _COMMA_IN_NUMBER = re.compile(r"(?<=\d),(?=\d)")
-# Keys whose strings are not on the slide as words.
+# Keys whose strings are not on the slide as words. "say" (the read-aloud line) and "cue" (the presenter's action)
+# show only in the presenter view.
 _NOT_ON_SCREEN = frozenset({"id", "kind", "part", "key", "default", "accent", "goto", "url", "href", "link",
-                            "links", "docs", "notes", "note", "emphasis", "step"})
+                            "links", "docs", "notes", "note", "emphasis", "step", "say", "cue"})
 
 
 def _kit() -> Any:

@@ -432,6 +432,20 @@ def test_4_one_step_short_of_each_rule_gives_no_advice():
         assert q.advice(story) == [], name
 
 
+def test_4_a_long_say_or_cue_is_not_on_the_slide_so_draws_no_advice():
+    # "say" (read aloud) and "cue" (the presenter's action) show only in the presenter view, never on the slide.
+    long_line = "We spoke about this at length last week, and the team agreed the first review should come before " \
+                "anything else is changed in the garden plan."
+    assert len(long_line) > 120
+    story = _base()
+    story["topics"][1]["say"] = long_line
+    story["topics"][2]["cue"] = long_line
+    q = _quality()
+    assert q.advice(_clean_build(story)) == []
+    story["topics"][1]["eyebrow"] = long_line  # on the slide: the rule still reads it
+    assert len(q.advice(G.normalize_general(story))) == 1
+
+
 def test_4_htmlit_deck_advice_warnings_and_plain_warnings_are_unchanged(monkeypatch):
     stories = [_clean_build(s) for s in list(_advice_variants().values()) + [
         _five_no_diagram(), _three_findings_deck("7 days"), _figure_deck("7 days")]]
