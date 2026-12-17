@@ -1,0 +1,98 @@
+{
+  "mode": "general",
+  "title": "Plan the new reading club",
+  "topics": [
+    {
+      "kind": "title",
+      "id": "opening",
+      "eyebrow": "Planning session",
+      "title": "Plan the new reading club",
+      "accent": "reading club",
+      "subtitle": "Presenter name, and the date",
+      "say": "Welcome, everyone. Today we plan the new reading club.",
+      "notes": "Welcome the room and say who is presenting."
+    },
+    {
+      "kind": "points",
+      "id": "goals",
+      "eyebrow": "Goals",
+      "title": "What the club gives its members",
+      "accent": "its members",
+      "points": [
+        {"text": "A book to share each month", "sub": "Chosen by the members"},
+        "A friendly place to talk about it",
+        {"text": "New friends across the town", "detail": "Members come from every part of town, so each meeting mixes them."}
+      ],
+      "say": "Here is what the club gives its members.",
+      "notes": "Keep each goal short."
+    },
+    {
+      "kind": "compare",
+      "id": "choices",
+      "eyebrow": "Before and after",
+      "title": "How members meet today and next",
+      "accent": "today and next",
+      "left": {
+        "label": "Today",
+        "title": "One large room",
+        "points": ["Everyone meets in the hall", "Talks run long"]
+      },
+      "change": "Small tables",
+      "right": {
+        "label": "Next",
+        "title": "Small tables",
+        "points": ["Each table talks about one chapter"],
+        "detail": "Small tables let every member speak, and each table shares one idea at the end."
+      },
+      "say": "Side by side, the change is small tables.",
+      "notes": "Name the one change, then ask the room what they think."
+    },
+    {
+      "kind": "figures",
+      "id": "sizing",
+      "eyebrow": "What it takes",
+      "title": "What the first season takes",
+      "figures": [
+        {"label": "Members", "value": "12", "note": "From the request"},
+        {"label": "Setup time", "value": "3 days", "note": "From the request"}
+      ],
+      "say": "Twelve members, and three days to set it up.",
+      "cue": "Pause on the setup time and ask who can help.",
+      "notes": "Both figures come from the request."
+    },
+    {
+      "kind": "points",
+      "id": "risks",
+      "eyebrow": "Watch points",
+      "title": "Things to plan for early",
+      "accent": "plan for early",
+      "points": [
+        "A quiet room for each meeting",
+        {"text": "Enough copies of each book", "sub": "Order a month ahead"},
+        "A reminder before each meeting"
+      ],
+      "notes": "Name each point once."
+    },
+    {
+      "kind": "close",
+      "id": "next-step",
+      "eyebrow": "Next step",
+      "title": "Agree the first meeting",
+      "accent": "first meeting",
+      "points": [
+        "Pick the first book",
+        "Name a host",
+        "Set the first date"
+      ],
+      "say": "So we pick the first book, name a host, and set a date.",
+      "notes": "Recap what was agreed and finish early."
+    },
+    {
+      "kind": "end",
+      "id": "thanks",
+      "title": "Thank you",
+      "subtitle": "Questions are welcome",
+      "say": "Thank you, everyone."
+    }
+  ]
+}
