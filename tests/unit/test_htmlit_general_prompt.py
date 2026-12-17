@@ -7,7 +7,7 @@ Interface this file requires of ``src/services/htmlit_general.py``:
 
 * ``build_general_prompt(payload, errors=None) -> str``: the rules (``GENERAL_RULES`` plus the structure rules) with
   the parts rule formatted from ``PART_MAX_CONTENT`` when the prompt is built (call time, so a changed constant
-  shows); ``json.dumps(GENERAL_SCHEMA, separators=(",", ":"))``; ``writing_rules_text()``; then ``EXAMPLE_LABEL``,
+  shows); ``prompt_schema(visuals=False)``; ``writing_rules_text()``; then ``EXAMPLE_LABEL``,
   a newline and the compact JSON of ``GENERAL_EXAMPLE`` (``separators=(",", ":")``, ASCII-escaped or not), after
   every rule. With ``current_story`` set it carries ``GENERAL_REVISE_RULES``; without, none of the revise rules.
 * ``writing_rules_text(text: Optional[str] = None) -> str``: with no argument, reads
@@ -228,7 +228,7 @@ def test_1_the_prompt_carries_the_writing_rules_and_the_compact_schema():
     p = g.build_general_prompt(PAYLOAD)
     rules = g.writing_rules_text()
     assert rules and rules in p
-    assert _compact(g.GENERAL_SCHEMA) in p
+    assert _compact(g.prompt_schema(visuals=False)) in p
 
 
 def test_1_the_example_is_compact_json_labelled_as_format_after_every_rule():
@@ -239,7 +239,7 @@ def test_1_the_example_is_compact_json_labelled_as_format_after_every_rule():
     at = p.index(shown[0])
     for s in (*T2_SENTENCES, *FORMAT_SENTENCES, *STRUCTURE_SENTENCES, g.writing_rules_text()):
         assert p.index(s) < at, f"the example comes after the rules: {s[:60]!r}"
-    assert p.index(_compact(g.GENERAL_SCHEMA)) < at
+    assert p.index(_compact(g.prompt_schema(visuals=False))) < at
 
 
 # 2. No Databricks, preset or renderer vocabulary in either prompt.
@@ -455,7 +455,7 @@ def test_t12c_7_the_example_comes_before_the_request_and_return_only_is_the_last
     label = p.index(EXAMPLE_LABEL)
     assert p.count(EXAMPLE_LABEL) == 1
     assert label < p.index("REQUEST:\n"), "the example sits above the request"
-    assert p.index(_compact(g.GENERAL_SCHEMA)) < label, "the example follows the schema"
+    assert p.index(_compact(g.prompt_schema(visuals=False))) < label, "the example follows the schema"
     if which == "revise":
         assert label < p.index(g.GENERAL_REVISE_RULES), "the revise parts follow the example"
     if which == "retry":
