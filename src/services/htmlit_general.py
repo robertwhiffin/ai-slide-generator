@@ -675,8 +675,8 @@ def _derived_points(topic: dict) -> List[str]:
 
 def _visual_errors(i: int, topic: dict, topics: list, cache: dict) -> List[str]:
     """What the schema cannot state about a topic's ``visual``: depth, part count, one ``states``, unique ids, step
-    nesting, a ``default`` that names an option, spans, ``goto``, and a part id that repeats a sides or states build
-    id."""
+    nesting, a ``default`` that names an option, spans, ``goto``, a ``source`` on a node that is a button, and a part
+    id that repeats a sides or states build id."""
     visual = topic.get("visual")
     hero = visual.get("hero") if isinstance(visual, dict) else None
     if not isinstance(hero, dict):
@@ -739,6 +739,13 @@ def _visual_errors(i: int, topic: dict, topics: list, cache: dict) -> List[str]:
                 if spans > len(p["axis"]):
                     errors.append(f"{where} a grid lane's spans add up to {spans}, past its {len(p['axis'])} "
                                   "axis labels")
+        if p.get("part") == "node" and "source" in p:
+            # A detail or goto makes the node a button, and a button holds no link.
+            for key in ("detail", "goto"):
+                if key in p:
+                    errors.append(f"{where} node {p.get('id') or p.get('value')!r} has both 'source' and '{key}'; "
+                                  "a node that opens a detail or jumps holds no link, so give the source to "
+                                  "another node")
         if p.get("part") == "node" and "goto" in p:
             if "detail" in p:
                 errors.append(f"{where} node {p.get('id') or p.get('value')!r} has both 'goto' and 'detail'; "

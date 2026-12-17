@@ -608,7 +608,9 @@ class _GeneralVisual:
                 attrs, tag = " ".join(x for x in (attrs, trigger) if x), "button"
             s_html = None
             if isinstance(p.get("source"), dict):
-                s_html = " ".join(x for x in (e(sub), _general_source_link(p["source"])) if x)
+                # A trigger is a button, and a button holds no link: it shows the source's label alone.
+                src = e(_general_text(p["source"], "label")) if trigger else _general_source_link(p["source"])
+                s_html = " ".join(x for x in (e(sub), src) if x)
             out = node(label, value, sub, extra=extra, cls=cls, tag=tag, attrs=_general_at(attrs, style).lstrip(),
                        s_html=s_html)
             # A jump is no disclosure, so its button carries no aria-expanded.

@@ -1650,3 +1650,54 @@ def test_18_a_part_id_equal_to_a_build_id_is_a_check_error(case, hero, clash):
 @pytest.mark.parametrize("case, hero", CLEAN_CASES, ids=[c[0] for c in CLEAN_CASES])
 def test_18_a_visual_without_the_clash_passes(case, hero):
     assert htmlit_deck.check_story(_clash_story(hero)).errors == []
+
+
+# =====================================================================================================================
+# 19. A4 review: a trigger never holds a link, and a stack layer's trigger is a button
+# =====================================================================================================================
+GUIDE = {"label": "Tool guide", "url": "https://example.org/tool-guide"}
+TRIGGER_SOURCE_CASES = [
+    ("detail-and-source", N("Ask at the desk", id="ask", detail="A volunteer shows each tool.", source=dict(GUIDE)),
+     "detail"),
+    ("goto-and-source", N("Read the rules", id="rules", goto="house-rules", source=dict(GUIDE)), "goto"),
+]
+
+
+@pytest.mark.parametrize("case, node, key", TRIGGER_SOURCE_CASES, ids=[c[0] for c in TRIGGER_SOURCE_CASES])
+def test_19_a_node_with_a_source_and_a_detail_or_goto_is_a_check_error(case, node, key):
+    story = _story(VT("both", ROW(N("Join"), node), title="Borrow a tool"), RULES_TOPIC)
+    errors = htmlit_deck.check_story(story).errors
+    hits = [e for e in errors if e.startswith(("topics[1].visual", "topics/1/visual")) and "'source'" in e
+            and f"'{key}'" in e]
+    assert hits, f"{case}: no topics[1].visual error names 'source' and {key!r}; got {errors}"
+
+
+@pytest.mark.parametrize("case, node, key", TRIGGER_SOURCE_CASES, ids=[c[0] for c in TRIGGER_SOURCE_CASES])
+def test_19_a_stored_trigger_with_a_source_holds_no_link(case, node, key):
+    """A tree the check refuses can still arrive from a stored story; its trigger button shows the source's label as
+    plain words, never a link inside the button (no interactive content inside a button)."""
+    story = _story(VT("both", ROW(N("Join"), node), title="Borrow a tool"), RULES_TOPIC)
+    sec = _sec(_on(story)["both"])
+    (btn,) = [n for n in _with(_hero_vis_of(sec), "node") if n.get("data-build-id") == node["id"]]
+    assert btn.tag == "button" and btn.get("type") == "button"
+    assert not [d for d in _desc(btn) if d.tag == "a"], "a link sits inside a trigger button"
+    assert "Tool guide" in _text(_node_inner(btn)[2])
+
+
+def test_19_a_stack_layer_with_a_detail_or_goto_is_a_layer_button():
+    hero = STACK(N("Tools", id="tools", label="Tools", detail="Drills, saws and ladders."),
+                 N("Rules", id="rules", label="Rules", goto="house-rules"), N("Members", id="members", label="Members"))
+    story = _story(VT("layers", hero, title="What the library holds"), RULES_TOPIC)
+    assert htmlit_deck.check_story(story).errors == []
+    sec = _sec(_on(story)["layers"])
+    layers = {d.get("data-build-id"): d for d in _desc(_hero_vis_of(sec)) if "layer" in _cls(d)}
+    tools, rules, members = layers["tools"], layers["rules"], layers["members"]
+    assert tools.tag == "button" and tools.get("type") == "button" and tools.get("aria-expanded") == "false"
+    assert tools.get("data-inspect") == "layers-tools"
+    assert rules.tag == "button" and rules.get("type") == "button" and rules.get("data-goto") == "house-rules"
+    assert rules.get("aria-expanded") is None and rules.get("data-inspect") is None
+    assert members.tag == "div" and members.get("data-inspect") is None and members.get("data-goto") is None
+    assert [(c.tag, _cls(c)) for c in _kids(tools)] == [("span", {"ln"}), ("span", {"lp"})]
+    panels = _panels_of(sec)
+    assert list(panels) == ["layers-tools"]
+    _assert_panel(panels["layers-tools"], "Drills, saws and ladders.")
