@@ -27,6 +27,12 @@ topics that are not an agenda (``general_kinds_and_agenda`` reads the kinds and 
 ``with_builds`` calls it too); it names the level on ``<body>``. html-it's command line (``main()``) still calls
 ``story_warnings``, which reads preset fields, so it builds preset stories only; Tellr never calls ``main()``.
 
+A content topic may also carry a ``visual``: a tree of the kit's parts (``GENERAL_PARTS``: node, row, group, stack,
+grid, sides, states). ``general_visual_ok`` says whether the renderer can read the tree; when it can, ``render_visual``
+draws the hero from the parts and owns the steps, build ids, spoken words and escaping, and the section gains
+``data-visual`` (``general_relation``, the one diagram test, also read through ``general_is_diagram`` and
+``general_diagram_ids``). An unreadable tree builds as its topic's own kind.
+
 Delete this patch, and its entry in scripts/sync_html_it_kit.sh, once a synced html-it release builds a general story
 itself.
 
@@ -115,6 +121,33 @@ section[data-topic-kind] :is(.eyebrow,.node .k,.compare-card .label,.iact .in,.i
 section[data-topic-kind] .iact .in{color:var(--on-ground)}
 html.htmlit-capture section[data-topic-kind] .detail-open{display:none!important}
 @media print{section[data-topic-kind] .detail-open{display:none!important}}
+section[data-topic-kind] .hero.vis{gap:0; align-items:stretch}
+section[data-topic-kind] .hero.vis > *{flex:1 1 auto; min-width:0}
+section[data-topic-kind] .hero.vis > .node{flex:0 1 auto; width:min(100%, 480px)}
+section[data-topic-kind] .hero.vis :is(.stack,.compare){zoom:1; max-width:none}
+section[data-topic-kind] .hero.vis .node{min-width:0; min-height:0; padding:20px 18px}
+section[data-topic-kind] .hero.vis .node.quiet{background:transparent; border-style:dashed; box-shadow:none}
+section[data-topic-kind] .vrow{display:flex; flex-wrap:wrap; align-items:stretch; justify-content:center; gap:14px 48px; width:100%}
+section[data-topic-kind] .vrow > *{position:relative; flex:1 1 0; min-width:0}
+section[data-topic-kind] .vrow > .cap{flex:0 0 100%}
+section[data-topic-kind] .vrow.flow > * + *::before{content:"→"; position:absolute; left:-38px; top:50%; transform:translateY(-50%); font-size:30px; font-weight:500; color:var(--green)}
+section[data-topic-kind] .vrow.flow > .cap + *::before{content:none}
+section[data-topic-kind] .hero.vis .stack[aria-label]::after{content:attr(aria-label); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:center; color:var(--muted)}
+section[data-topic-kind] :is(.vrow,.vgrid) > .cap{font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:center; color:var(--muted)}
+section[data-topic-kind] .vgroup{display:grid; grid-template-columns:repeat(var(--cols,1), minmax(0,1fr)); gap:16px; align-content:start; width:100%}
+section[data-topic-kind] .vgroup > .cap{grid-column:1 / -1; margin-bottom:0}
+section[data-topic-kind] .icard.vgroup{height:auto}
+section[data-topic-kind] .vgroup.vgap-tight{gap:8px}
+section[data-topic-kind] .vgroup.vgap-loose{gap:28px}
+section[data-topic-kind] .icard.vgroup.vtone-sand{background:color-mix(in oklab, var(--sand) 38%, var(--paper))}
+section[data-topic-kind] .icard.vgroup.vtone-mint{background:color-mix(in oklab, var(--mint) 30%, var(--paper))}
+section[data-topic-kind] .vgrid{display:grid; grid-template-columns:minmax(120px, max-content) repeat(var(--cols,2), minmax(0,1fr)); gap:12px 16px; width:100%; align-items:stretch}
+section[data-topic-kind] .vgrid > .cap{grid-column:1 / -1}
+section[data-topic-kind] .vgrid > .vtick:first-child,section[data-topic-kind] .vgrid > .cap + .vtick{grid-column-start:2}
+section[data-topic-kind] .vtick{padding-bottom:6px; border-bottom:1px solid var(--line); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:center; color:var(--muted)}
+section[data-topic-kind] .vtrack{grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:stretch}
+section[data-topic-kind] .vlane{grid-column:1; align-self:center; font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:left; color:var(--accent-ink)}
+section[data-topic-kind] .vtrack > :not(.vlane){grid-column:span var(--span,1)}
 """
 
 
@@ -207,6 +240,313 @@ def _general_stage(body, panels):
             + "\n      </div>")
 
 
+# A content topic may carry a visual: a tree of the kit's parts (what slides are made of) that the renderer draws as
+# the topic's hero. A shape the parts cannot make is answered by adding a part or a layout setting here.
+# GENERAL_PARTS restates Tellr's htmlit_general.PART_KINDS (the kit never imports Tellr); a test pins the two equal.
+GENERAL_PARTS = ("node", "row", "group", "stack", "grid", "sides", "states")
+GENERAL_CONTENT_KINDS = ("points", "compare", "figures", "close")
+GENERAL_VISUAL_DEPTH = 4
+GENERAL_VISUAL_PARTS = 30
+# Each list's count bounds in the visual contract, as (part, field): (lowest, highest).
+_GENERAL_COUNTS = {("row", "parts"): (2, 6), ("group", "parts"): (1, 8), ("stack", "parts"): (2, 7),
+                   ("grid", "axis"): (2, 6), ("grid", "lanes"): (1, 5), ("states", "options"): (2, 4),
+                   ("states", "before"): (0, 3)}
+
+
+def _general_count(x, lo, hi):
+    return isinstance(x, list) and lo <= len(x) <= hi
+
+
+def _general_int(x, lo, hi):
+    return isinstance(x, int) and not isinstance(x, bool) and lo <= x <= hi
+
+
+def _general_children(p):
+    """A part's direct child parts in preorder: a grid's lane parts, a states part's before nodes, else its parts.
+    Anything that is not a dict is skipped (the same walk as Tellr's htmlit_general)."""
+    kind = p.get("part")
+    if kind == "grid":
+        lanes = p.get("lanes") if isinstance(p.get("lanes"), list) else []
+        kids = [c for lane in lanes if isinstance(lane, dict) and isinstance(lane.get("parts"), list)
+                for c in lane["parts"]]
+    elif kind == "states":
+        kids = p.get("before")
+    else:
+        kids = p.get("parts")
+    return [c for c in kids if isinstance(c, dict)] if isinstance(kids, list) else []
+
+
+def _general_preorder(p, out=None):
+    out = [] if out is None else out
+    out.append(p)
+    for c in _general_children(p):
+        _general_preorder(c, out)
+    return out
+
+
+def _general_fields_ok(p):
+    """A part's own fields: a known part, an integer step when set, its required fields typed and each list's count in
+    bounds. Its children are checked by the caller."""
+    kind = p.get("part")
+    if kind not in GENERAL_PARTS:
+        return False
+    if "step" in p and (isinstance(p["step"], bool) or not isinstance(p["step"], int)):
+        return False
+    for (k, field), (lo, hi) in _GENERAL_COUNTS.items():
+        if k == kind and not (field == "before" and field not in p) and not _general_count(p.get(field), lo, hi):
+            return False
+    if kind == "node":
+        return isinstance(p.get("value"), str)
+    if kind in ("row", "group", "stack"):
+        return all(isinstance(c, dict) for c in p["parts"])
+    if kind == "grid":
+        return all(isinstance(a, str) for a in p["axis"]) and all(
+            isinstance(lane, dict) and isinstance(lane.get("parts"), list)
+            and all(isinstance(c, dict) for c in lane["parts"]) for lane in p["lanes"])
+    if kind == "sides":
+        return all(isinstance(p.get(s), dict) and _general_count(p[s].get("points"), 1, 4) for s in ("left", "right"))
+    return (isinstance(p.get("default"), str) and all(isinstance(o, dict) for o in p["options"])
+            and all(isinstance(b, dict) and b.get("part") == "node" for b in p.get("before", [])))
+
+
+def general_visual_ok(visual):
+    """True only when the renderer can read the whole tree: a dict with a dict hero, every part known with its required
+    fields typed, every list's count in bounds, depth GENERAL_VISUAL_DEPTH or less (the hero is level 1), at most
+    GENERAL_VISUAL_PARTS parts, at most one states part, and no step inside a stepped part. String lengths, goto
+    targets, id uniqueness and URLs are left to the story check: the renderer escapes every string, so it draws those
+    trees safely. Never changes *visual*."""
+    if not isinstance(visual, dict) or not isinstance(visual.get("hero"), dict):
+        return False
+    if "chips" in visual and not _general_count(visual["chips"], 0, 5):
+        return False
+    if "callout" in visual and not isinstance(visual["callout"], dict):
+        return False
+    seen = {"parts": 0, "states": 0}
+
+    def ok(p, depth, stepped):
+        if depth > GENERAL_VISUAL_DEPTH or not _general_fields_ok(p):
+            return False
+        seen["parts"] += 1
+        seen["states"] += p["part"] == "states"
+        if seen["parts"] > GENERAL_VISUAL_PARTS or seen["states"] > 1 or ("step" in p and stepped):
+            return False
+        return all(ok(c, depth + 1, stepped or "step" in p) for c in _general_children(p))
+
+    return ok(visual["hero"], 1, False)
+
+
+def _part_relation(p):
+    kind = p.get("part") if isinstance(p, dict) else None
+    kids = [c for c in (p.get("parts") or []) if isinstance(c, dict)] if isinstance(p, dict) else []
+    if kind == "row" and p.get("flow", True) is not False and len(kids) >= 2:
+        return "order"
+    if kind == "stack" and len(kids) >= 2:
+        return "layers"
+    if kind == "sides" and isinstance(p.get("left"), dict) and isinstance(p.get("right"), dict):
+        return "sides"
+    if kind == "states" and len([o for o in p.get("options") or [] if isinstance(o, dict)]) >= 2:
+        return "states"
+    if kind == "grid":
+        placed = [c for lane in p.get("lanes") or [] if isinstance(lane, dict)
+                  for c in lane.get("parts") or [] if isinstance(c, dict)]
+        if len(p.get("axis") or []) >= 2 and len(placed) >= 2:
+            return "axis"
+        kids = placed
+    for c in kids:
+        r = _part_relation(c)
+        if r:
+            return r
+    return None
+
+
+def general_relation(t):
+    """The one diagram test: the relation a topic's slide draws, or None. A readable visual gives the first relation
+    in a preorder walk from its hero (a node or a group adds none itself); with no readable visual, compare is sides
+    and close with two or more points is order. Never changes *t*."""
+    if not isinstance(t, dict):
+        return None
+    v = t.get("visual")
+    if general_visual_ok(v):
+        return _part_relation(v["hero"])
+    if t.get("kind") == "compare":
+        return "sides"
+    if t.get("kind") == "close" and len([x for x in t.get("points") or [] if isinstance(x, str)]) >= 2:
+        return "order"
+    return None
+
+
+def general_is_diagram(t):
+    return general_relation(t) is not None
+
+
+def general_diagram_ids(story):
+    """The ids (general_topic_ids) of the story's content topics that pass the diagram test."""
+    topics = story.get("topics") if isinstance(story, dict) else None
+    topics = topics if isinstance(topics, list) else []
+    return frozenset(tid for t, tid in zip(topics, general_topic_ids(topics))
+                     if isinstance(t, dict) and t.get("kind") in GENERAL_CONTENT_KINDS and general_is_diagram(t))
+
+
+_GENERAL_A3_PARTS = ("node", "row", "group", "stack", "grid")
+
+
+def _general_a3_draws(visual):
+    """Ruling R-A3-guard (Task A4 deletes it once the renderer draws the rest): a readable tree is drawn only when
+    every part is a node, row, group, stack or grid, no node has a detail, goto or source, and the visual has no
+    chips and no callout. Any other tree builds as its topic's own kind."""
+    if "chips" in visual or "callout" in visual:
+        return False
+    return all(p.get("part") in _GENERAL_A3_PARTS
+               and not (p.get("part") == "node" and any(k in p for k in ("detail", "goto", "source")))
+               for p in _general_preorder(visual["hero"]))
+
+
+def _general_part_ids(hero):
+    """{id(part or lane): its build id}. A part keeps its own id when it is in id form and no earlier part kept it,
+    else it gets <part>-<n>, the smallest free n, in preorder; lanes follow as lane-<n>. These are the ids Tellr's
+    normalizer writes, so a tree that was never normalized builds with the same ids. Never changes the tree."""
+    parts = _general_preorder(hero)
+    lanes = [lane for p in parts if p.get("part") == "grid" and isinstance(p.get("lanes"), list)
+             for lane in p["lanes"] if isinstance(lane, dict)]
+    used, out = set(), {}
+    for items, prefix in ((parts, lambda p: p.get("part") if p.get("part") in GENERAL_PARTS else "part"),
+                          (lanes, lambda lane: "lane")):
+        kept, own = set(used), []
+        for x in items:
+            pid = x.get("id")
+            good = isinstance(pid, str) and _GENERAL_ID.fullmatch(pid) is not None and pid not in kept
+            own.append(good)
+            if good:
+                kept.add(pid)
+        used |= kept
+        for x, good in zip(items, own):
+            if good:
+                out[id(x)] = x["id"]
+                continue
+            name, n = prefix(x), 1
+            while f"{name}-{n}" in used:
+                n += 1
+            out[id(x)] = f"{name}-{n}"
+            used.add(out[id(x)])
+    return out
+
+
+def _general_at(attrs, style=""):
+    """Attributes for an opening tag, with a leading space; empty when there are none."""
+    joined = " ".join(x for x in (attrs, f'style="{style}"' if style else "") if x)
+    return " " + joined if joined else ""
+
+
+class _GeneralVisual:
+    """One visual tree drawn from the kit's parts. Steps, build ids and the spoken words are decided here, never by
+    the model; every model string goes through e() once, or vx() for a card value."""
+
+    def __init__(self, t, tid):
+        self.t, self.tid = t, tid
+        self.hero = t["visual"]["hero"]
+        self.ids = _general_part_ids(self.hero)
+        declared = [p for p in _general_preorder(self.hero) if "step" in p]
+        if declared:
+            # Only parts that carry a step are steps, ranked by their step value (gaps compact).
+            ranks = sorted({p["step"] for p in declared})
+            self.steps = {id(p): ranks.index(p["step"]) for p in declared}
+        else:
+            kind = self.hero.get("part")
+            kids = (self.hero["lanes"] if kind == "grid"
+                    else self.hero["parts"] if kind in ("row", "group", "stack") else [self.hero])
+            self.steps = {id(k): n for n, k in enumerate(kids)}
+        self.builds = {}
+
+    def words(self, x):
+        """A part's or a lane's spoken words, as sentences: a node is its label and value, then its sub; a container
+        is its label, then each of its parts' words."""
+        if x.get("part") == "node":
+            label, value, sub = (_general_text(x, k) for k in ("label", "value", "sub"))
+            head = f"{label}: {value}" if label and value else value or label
+            return " ".join(s for s in (_general_sentence(head), _general_sentence(sub)) if s)
+        if x.get("part") == "grid":
+            kids = x["lanes"]
+        elif "part" in x:
+            kids = _general_children(x)
+        else:
+            kids = [c for c in x.get("parts") or [] if isinstance(c, dict)]
+        said = [_general_sentence(_general_text(x, "label"))] + [self.words(c) for c in kids]
+        return " ".join(s for s in said if s)
+
+    def step(self, x):
+        """(attributes, is_step) for a part or lane: build_attrs with its own words when it is a step."""
+        if id(x) not in self.steps:
+            return "", False
+        b, bid = self.steps[id(x)], self.ids[id(x)]
+        say = self.words(x) or _general_sentence(_general_text(self.t, "title")) or bid
+        self.builds.setdefault(b, []).append(say)
+        return build_attrs(b, bid, say, say), True
+
+    def draw(self, p, style="", own=True):
+        """*p*'s markup. *style* is a grid lane's span; *own* is False when a wrapper already carries p's step."""
+        attrs, stepped = self.step(p) if own else ("", False)
+        kind = p["part"]
+        step = " step" if stepped else ""
+        label = _general_text(p, "label")
+        cap = f'<div class="cap">{e(label)}</div>' if label else ""
+        if kind == "node":
+            tone = p.get("tone")
+            cls = ("node" + step + (" outcome" if p.get("emphasis") is True else "")
+                   + (" source" if tone == "start" else "") + (" quiet" if tone == "quiet" else ""))
+            tags = [x.strip() for x in _general_list(p, "tags") if isinstance(x, str) and x.strip()]
+            extra = f'<span class="s m">{e(" · ".join(tags))}</span>' if tags else ""
+            return node(label, _general_text(p, "value"), _general_text(p, "sub"), extra=extra, cls=cls,
+                        attrs=_general_at(attrs, style).lstrip())
+        if kind == "row":
+            flow = " flow" if p.get("flow", True) is not False else ""
+            return (f'<div class="vrow{flow}{step}"{_general_at(attrs, style)}>' + cap
+                    + "".join(self.draw(c) for c in p["parts"]) + "</div>")
+        if kind == "group":
+            cols = p.get("columns") if _general_int(p.get("columns"), 1, 6) else min(len(p["parts"]), 4)
+            look = ({"tight": " vgap-tight", "loose": " vgap-loose"}.get(p.get("gap"), "")
+                    + {"sand": " vtone-sand", "mint": " vtone-mint"}.get(p.get("tone"), ""))
+            css = f"--cols:{cols}" + (f"; {style}" if style else "")
+            return (f'<div class="icard vgroup{look}{step}"{_general_at(attrs, css)}>' + cap
+                    + "".join(self.draw(c) for c in p["parts"]) + "</div>")
+        if kind == "stack":
+            layers = []
+            for c in p["parts"]:  # bottom first: the kit's .stack lays its children out bottom up
+                at, cs = self.step(c)
+                cstep = " step" if cs else ""
+                if c["part"] == "node":
+                    lc = ("layer" + (" used" if c.get("emphasis") is True else "")
+                          + (" quiet" if c.get("tone") == "quiet" else "") + cstep)
+                    layers.append(f'<div class="{lc}"{_general_at(at)}><span class="ln">{e(_general_text(c, "label"))}'
+                                  f'</span><span class="lp">{vx(_general_text(c, "value"))}</span></div>')
+                else:
+                    layers.append(f'<div class="vgroup{cstep}"{_general_at(at)}>{self.draw(c, own=False)}</div>')
+            # Every child of the kit's .stack is a layer, so its label names the group (shown by GENERAL_CSS).
+            named = f'role="group" aria-label="{e(label)}"' if label else ""
+            at = " ".join(x for x in (named, attrs) if x)
+            return f'<div class="stack{step}"{_general_at(at, style)}>' + "".join(layers) + "</div>"
+        if kind == "grid":
+            cells = [f'<div class="vtick">{e(a.strip())}</div>' for a in p["axis"]]
+            for lane in p["lanes"]:
+                at, ls = self.step(lane)
+                placed = "".join(self.draw(c, style=f"--span:{c['span']}" if _general_int(c.get("span"), 1, 6) else "")
+                                 for c in lane["parts"])
+                cells.append(f'<div class="vtrack{" step" if ls else ""}"{_general_at(at)}>'
+                             f'<div class="vlane">{e(_general_text(lane, "label"))}</div>{placed}</div>')
+            css = f"--cols:{len(p['axis'])}" + (f"; {style}" if style else "")
+            return f'<div class="vgrid{step}"{_general_at(attrs, css)}>' + cap + "".join(cells) + "</div>"
+        raise ValueError(f"the renderer does not draw a {kind!r} part yet")
+
+
+def render_visual(t, tid):
+    """(body, paragraphs, panels) for a content topic whose visual general_visual_ok reads: body is the div.hero.vis
+    element holding the hero part, paragraphs one spoken paragraph per build in build order, panels the detail
+    panels that follow it in the stage."""
+    drawn = _GeneralVisual(t, tid)
+    part = drawn.draw(drawn.hero)
+    body = '        <div class="hero vis">\n          ' + part + "\n        </div>"
+    return body, [" ".join(drawn.builds[b]) for b in sorted(drawn.builds)], []
+
+
 class GeneralDeck:
     """The sections of a general story, one per topic, by kind (one method per kind)."""
 
@@ -235,6 +575,11 @@ class GeneralDeck:
         out = []
         for i, t in enumerate(self.items):
             kind = t.get("kind") if isinstance(t, dict) else None
+            # A content topic whose visual the renderer reads draws its hero from the tree; every other topic (and an
+            # unreadable tree) builds by its kind, as before.
+            if kind in GENERAL_CONTENT_KINDS and general_visual_ok(t.get("visual")) and _general_a3_draws(t["visual"]):
+                out.append(self.visual_topic(t, self.ids[i], i))
+                continue
             if kind not in GENERAL_KINDS:
                 raise ValueError(f"topic {i + 1}: {kind!r} is not a general topic kind")
             render = getattr(self, kind, None)
@@ -243,11 +588,11 @@ class GeneralDeck:
             out.append(render(t, self.ids[i], i))
         return out
 
-    def _topic(self, t, tid, i, kind, label, caption, say, inner, cls):
+    def _topic(self, t, tid, i, kind, label, caption, say, inner, cls, hz=None):
         """topic() for a general section: its own say and cue win, the first section is the active one, and the
-        opening tag names the kind right after its id."""
+        opening tag names the kind right after its id. *hz* is the hero's fit (none writes no style)."""
         first = i == 0
-        section = topic(tid, label, caption, _general_text(t, "say") or say, inner,
+        section = topic(tid, label, caption, _general_text(t, "say") or say, inner, hz=hz,
                         cls=cls + (" active" if first else ""), settled_cue=_general_text(t, "cue") or None,
                         active=first)
         mark = f'data-slide-id="{tid}"'
@@ -283,6 +628,16 @@ class GeneralDeck:
         # its last paragraph, unless it already is the default text (T12d, B3).
         self.whole[tid] = say if not own or own == say else say + "\n\n" + own
         return self._topic(t, tid, i, kind, text, text, say, inner, "slide")
+
+    def visual_topic(self, t, tid, i):
+        """A content topic drawn from its visual tree (render_visual), in the same header, links, caption bar and
+        notes as every content kind. The opening tag names the diagram test's relation (data-visual, "none" when the
+        walk finds none) right after the kind."""
+        body, paragraphs, panels = render_visual(t, tid)
+        kind = t.get("kind")
+        section = self._content(t, tid, i, kind, _general_stage(body, panels), paragraphs)
+        mark = f' data-topic-kind="{kind}"'
+        return section.replace(mark, mark + f' data-visual="{general_relation(t) or "none"}"', 1)
 
     def points(self, t, tid, i):
         """One card of items: a plain item is div.iq, an item with a detail is button.iq (its panel follows the
