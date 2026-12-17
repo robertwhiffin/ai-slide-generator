@@ -13,8 +13,8 @@ What is pinned here:
 
 1. Builds select. ``save_builds_level`` to ``on``, ``off`` and ``medium`` rebuilds the served deck at that level
    (``effective_builds_level``, ``<body data-builds-level>`` and which topics keep a ``data-b``), and ``with_builds``
-   (and so ``save_story_edit``) gives the general fallback topics, which skip the title, the sections, the end and
-   the agenda.
+   (and so ``save_story_edit``) gives the general Medium topics: every topic that passes the diagram test (the two
+   compares and the close), never a title, section, end or points topic such as the agenda (decision 10).
 2. Edit and hand layout. ``with_layout``, ``with_added`` and ``with_deleted`` take ids on general topics, refuse a
    topic the deck lacks, and the built (and served) deck carries the ``tellr-layout``, ``tellr-added`` and
    ``tellr-deleted`` blocks with exactly what was saved.
@@ -169,8 +169,8 @@ def topic_by_id(story: dict, tid: str) -> dict:
 
 #: Every content topic of the fixture (the topics that have builds in the On deck).
 CONTENT_IDS = ("agenda", "reasons", "options", "inputs", "paths", "first-step", "reading")
-#: The Medium fallback: the first two built topics that are not a title, section, end or agenda (ruling 6).
-MEDIUM_TOPICS = ["reasons", "options"]
+#: The Medium topics (decision 10): every topic in ``general_diagram_ids``, in story order (correction 17).
+MEDIUM_TOPICS = ["options", "paths", "first-step"]
 
 _BODY_LEVEL = re.compile(r'<body\b[^>]*\sdata-builds-level="([^"]*)"')
 _DATA_B = re.compile(r'\sdata-b="\d+"')
@@ -527,7 +527,7 @@ def test_1_the_person_level_beats_the_story_own_builds_level():
     assert body_level(deck) == "off" and built_topics(deck) == set()
 
 
-def test_1_with_builds_gives_the_general_fallback_topics_never_the_agenda():
+def test_1_with_builds_gives_the_general_medium_topics_never_the_agenda():
     out, lines = htmlit_deck.with_builds(features_story())
     assert out["deck"]["builds"] == {"level": "medium", "topics": MEDIUM_TOPICS}
     assert lines == []
@@ -544,20 +544,17 @@ def test_1_with_builds_keeps_the_medium_list_at_every_level(level):
     assert lines == []
 
 
-def test_1_with_builds_falls_back_past_slides_that_never_build_and_says_so():
+def test_1_with_builds_ignores_named_slides_that_never_build_and_says_nothing():
+    """Decision 10: deck.builds.topics no longer chooses on a general deck, so naming slides that never build gives
+    the Medium topics and no line (no "never" and no "fallback" note)."""
     story = features_story()
     story["deck"] = {"builds": {"level": "medium", "topics": ["opening", "why", "thanks"]}}
     out, lines = htmlit_deck.with_builds(story)
     assert out["deck"]["builds"] == {"level": "medium", "topics": MEDIUM_TOPICS}
-    assert lines == [
-        "Builds: left out opening, which always shows whole.",
-        "Builds: left out why, which always shows whole.",
-        "Builds: left out thanks, which always shows whole.",
-        "Builds: no slide chosen can build, so these build: reasons, options.",
-    ]
+    assert lines == []
 
 
-def test_1_save_story_edit_stores_the_general_fallback_topics(app_client):
+def test_1_save_story_edit_stores_the_general_medium_topics(app_client):
     app = app_client
     v1 = app.store_via_save_story(features_story())
     edit = features_story()
