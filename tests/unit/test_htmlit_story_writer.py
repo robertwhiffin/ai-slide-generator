@@ -142,6 +142,12 @@ def _wrote(story) -> str:
     return f"Wrote the story and built the html-it deck: {htmlit_deck.topic_count(story)} topics."
 
 
+# Task A12 (R-check, R-advice; spec section 3, decision 13): with the visuals toggle off, a figure the request does not
+# state is listed under the reply's advice lead on a writer turn. GENERAL_EXAMPLE's "inputs" topic gives the number 3.
+EXAMPLE_ADVICE = ("\n\nA few ways to make the slides clearer:\n- Topic inputs gives the number 3, which is not in the "
+                  "REQUEST or DATA. Use only stated numbers, or say it without a number.")
+
+
 def _revised(story) -> str:
     return (
         f"Revised the story and rebuilt the html-it deck: {htmlit_deck.topic_count(story)} topics."
@@ -700,7 +706,7 @@ def test_a_schema_error_gets_one_retry_with_the_errors(writer_env):
     clean = writer_env.fresh().run(answers=[{"story": copy.deepcopy(good)}], intent="build")
     assert clean.model_calls == 1
     assert htmlit_deck.load(run.session_id)["story"] == htmlit_deck.load(clean.session_id)["story"]
-    assert run.replies[0].text == clean.replies[0].text == _wrote(good)
+    assert run.replies[0].text == clean.replies[0].text == _wrote(good) + EXAMPLE_ADVICE
 
 
 def test_gaps_get_one_retry_then_save_and_list(writer_env):
@@ -984,7 +990,7 @@ def test_an_answer_without_a_story_object_gets_the_retry(writer_env, make):
     clean = writer_env.fresh().run(answers=[{"story": copy.deepcopy(good)}], intent="build")
     assert clean.model_calls == 1
     assert stored["version"] == 1 and stored["story"] == htmlit_deck.load(clean.session_id)["story"]
-    assert run.replies[0].text == clean.replies[0].text == _wrote(good)
+    assert run.replies[0].text == clean.replies[0].text == _wrote(good) + EXAMPLE_ADVICE
 
 
 @pytest.mark.parametrize("make", list(NOT_STORY_ANSWERS.values()), ids=list(NOT_STORY_ANSWERS))
