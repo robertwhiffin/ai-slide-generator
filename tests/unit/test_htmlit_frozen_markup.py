@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import pathlib
 import re
 
 import pytest
@@ -47,9 +46,7 @@ FROZEN = FIXTURES / "frozen"
 REGEN = kinds_tests.REGEN
 
 _section_node = kinds_tests._section_node
-_paths = kinds_tests._paths
 _typeable = kinds_tests._typeable
-_shape = kinds_tests._shape
 
 GOLDEN_STORIES = ("example_story", "features_story", "stored_no_agenda_story")
 # The two golden stories that carry an agenda (a points topic whose items carry goto), so no map is ever added.
@@ -68,7 +65,6 @@ DENY_LIST = ("Databricks", "DoorDash", "Novartis", "Lakebase", "Unity Catalog", 
              "EventForge", "Solution Builder", "GMR")
 
 _BODY = re.compile(r"<body\b[^>]*>.*</body>", re.S)
-_SLIDE_ID = re.compile(r'\sdata-slide-id="([^"]*)"')
 
 
 @pytest.fixture(autouse=True)
@@ -151,14 +147,18 @@ def test_3_typeable_paths_are_the_same_at_every_level_and_equal_the_golden(name)
         assert builds_tests._body_level(deck) == level
     by_level = {level: builds_tests._sections(deck) for level, deck in decks.items()}
     ids = _own_ids(story)
-    paths = {}
+    typed = {}
     for level in builds_tests.LEVELS:
         absent = [tid for tid in ids if tid not in by_level[level]]
         assert not absent, f"{name}: the {level} deck has no section for {absent}"
-        paths[level] = {tid: sorted(_typeable(_section_node("<section{}>{}</section>".format(*by_level[level][tid]))))
+        typed[level] = {tid: _typeable(_section_node("<section{}>{}</section>".format(*by_level[level][tid])))
                         for tid in ids}
-    assert paths["medium"] == paths["on"] == paths["off"], f"{name}: every typeable unit keeps its path at every level"
-    _check_goldens({FROZEN / name / "paths.json": _paths_json(paths["on"])})
+    # Compare the whole typeable map ({path: ((tag, classes), text)}), as test_7 does, not only the path keys: two
+    # siblings swapped at Medium or Off keep the same key set, but put different text at each path.
+    for tid in ids:
+        assert typed["medium"][tid] == typed["on"][tid] == typed["off"][tid], (
+            f"{name}/{tid}: every typeable unit keeps its path, shape and text at every level")
+    _check_goldens({FROZEN / name / "paths.json": _paths_json({tid: sorted(typed["on"][tid]) for tid in ids})})
 
 
 # ---------------------------------------------------------------------------------------------------------------
