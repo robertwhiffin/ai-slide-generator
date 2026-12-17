@@ -294,7 +294,8 @@ def test_1_renderer_owned_ids_reads_the_markup_in_deck_order():
     markup = ('<section class="slide" data-slide-id="opening" aria-label="Title"><h1>A</h1></section>\n'
               '<section class="slide" data-slide-id="map" data-topic-kind="map" data-renderer-owned '
               'aria-label="Map"><p>data-renderer-owned</p></section>\n'
-              '<section class="slide" data-slide-id="ideas" aria-label="Ideas"><p>data-renderer-owned</p></section>\n'
+              '<section class="slide" data-slide-id="ideas" aria-label="Ideas"><p>data-renderer-owned</p>'
+              '<p>Words with data-renderer-owned in them</p><span class="x" data-renderer-owned></span></section>\n'
               '<section class="slide" data-slide-id="later" data-renderer-owned="" aria-label="Later"></section>')
     assert _renderer_owned_ids()(markup) == ["map", "later"]
 
