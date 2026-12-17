@@ -675,7 +675,8 @@ def _derived_points(topic: dict) -> List[str]:
 
 def _visual_errors(i: int, topic: dict, topics: list, cache: dict) -> List[str]:
     """What the schema cannot state about a topic's ``visual``: depth, part count, one ``states``, unique ids, step
-    nesting, a ``default`` that names an option, spans, and ``goto``."""
+    nesting, a ``default`` that names an option, spans, ``goto``, and a part id that repeats a sides or states build
+    id."""
     visual = topic.get("visual")
     hero = visual.get("hero") if isinstance(visual, dict) else None
     if not isinstance(hero, dict):
@@ -709,6 +710,17 @@ def _visual_errors(i: int, topic: dict, topics: list, cache: dict) -> List[str]:
             if pid in seen:
                 errors.append(f"{where} repeats the id {pid!r}; give each part its own id")
             seen.add(pid)
+    # A sides part's cards and a states part's output build under ids made from the part's own id; another part
+    # holding one of those ids would repeat a build id.
+    for p in parts:
+        pid = p.get("id")
+        if not isinstance(pid, str) or not pid:
+            continue
+        made = {"sides": ("left", "change", "right"), "states": ("out",)}.get(p.get("part"), ())
+        for build in (f"{pid}-{suffix}" for suffix in made):
+            if build in seen:
+                errors.append(f"{where} has a part id {build!r} that repeats a build id of {p.get('part')!r} part "
+                              f"{pid!r}; give that part another id")
     for p in states:
         keys = [o.get("key") for o in p.get("options", []) if isinstance(o, dict)] if isinstance(
             p.get("options"), list) else []

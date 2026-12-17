@@ -1316,6 +1316,14 @@ section[data-topic-kind] .vtick{padding-bottom:6px; border-bottom:1px solid var(
 section[data-topic-kind] .vtrack{grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:stretch}
 section[data-topic-kind] .vlane{grid-column:1; align-self:center; font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:left; color:var(--accent-ink)}
 section[data-topic-kind] .vtrack > :not(.vlane){grid-column:span var(--span,1)}
+section[data-topic-kind] .hero.vis:has(> [data-sim-output]){gap:72px}
+section[data-topic-kind] .vstates{display:flex; align-items:stretch; justify-content:center; gap:14px 48px; width:100%}
+section[data-topic-kind] .vstates > *{position:relative; flex:1 1 0; min-width:0}
+section[data-topic-kind] .vstates > * + *::before{content:"→"; position:absolute; left:-38px; top:50%; transform:translateY(-50%); font-size:30px; font-weight:500; color:var(--green)}
+section[data-topic-kind] button.layer{width:100%; font:inherit; color:currentColor; text-align:left; cursor:pointer}
+section[data-topic-kind] .node .s a{color:var(--accent-ink); text-decoration:none; border-bottom:1px dotted currentColor}
+section[data-topic-kind] .vchips{flex:none; display:flex; flex-wrap:wrap; justify-content:center; gap:8px; padding-top:8px}
+section[data-topic-kind] .vchip{padding:6px 14px; border:1px solid var(--line-strong); border-radius:999px; background:var(--paper); color:var(--ink-2); font-size:14px; font-weight:600}
 """
 
 
@@ -1389,6 +1397,13 @@ def _general_point(p):
     if isinstance(p, dict):
         return tuple(_general_text(p, k) for k in ("text", "sub", "goto", "detail"))
     return (p.strip() if isinstance(p, str) else "", "", "", "")
+
+
+def _general_side_say(s):
+    """A compare side's spoken words: its label, then each point as a sentence."""
+    label = _general_text(s, "label")
+    pts = [p.strip() for p in _general_list(s, "points") if isinstance(p, str)]
+    return label + ": " + " ".join(_general_sentence(p) for p in pts) if pts else label
 
 
 def _general_links(t):
@@ -1555,18 +1570,76 @@ def general_diagram_ids(story):
                      if isinstance(t, dict) and t.get("kind") in GENERAL_CONTENT_KINDS and general_is_diagram(t))
 
 
-_GENERAL_A3_PARTS = ("node", "row", "group", "stack", "grid")
+# The automatic fit (--hz on the section): the most parts side by side anywhere in the hero sets W, the most parts
+# stacked anywhere sets H, and the fit is the smaller, less a little when a chips row or a callout shares the stage.
+GENERAL_FIT_W = {1: 1.35, 2: 1.30, 3: 1.20, 4: 1.05, 5: 0.95, 6: 0.88}
+GENERAL_FIT_H = {1: 1.35, 2: 1.25, 3: 1.10, 4: 1.00, 5: 0.92, 6: 0.85}
+GENERAL_FIT_EXTRAS = 0.05
+GENERAL_FIT_RANGE = (0.80, 1.40)
 
 
-def _general_a3_draws(visual):
-    """Ruling R-A3-guard (Task A4 deletes it once the renderer draws the rest): a readable tree is drawn only when
-    every part is a node, row, group, stack or grid, no node has a detail, goto or source, and the visual has no
-    chips and no callout. Any other tree builds as its topic's own kind."""
-    if "chips" in visual or "callout" in visual:
-        return False
-    return all(p.get("part") in _GENERAL_A3_PARTS
-               and not (p.get("part") == "node" and any(k in p for k in ("detail", "goto", "source")))
-               for p in _general_preorder(visual["hero"]))
+def _general_chips(visual):
+    return [c.strip() for c in _general_list(visual, "chips") if isinstance(c, str) and c.strip()]
+
+
+def _general_callout(visual):
+    """The visual's callout as (kind, label, text), or None when it has no text. The default label is the kit's own
+    words for each callout kind."""
+    c = visual.get("callout") if isinstance(visual, dict) else None
+    text = _general_text(c, "text")
+    if not text:
+        return None
+    ask = c.get("kind") == "ask"
+    return ("ask" if ask else "note", _general_text(c, "label") or ("Worth confirming" if ask else "Good to know"),
+            text)
+
+
+def _general_extent(p):
+    """(width, height) of a part: the most parts it places side by side and the most it stacks, at any depth (the
+    largest single container wins; nothing is multiplied)."""
+    kind, kids = p.get("part"), _general_children(p)
+    w = h = 1
+    if kind == "row":
+        w = max(1, len(kids))
+    elif kind == "stack":
+        h = max(1, len(kids))
+    elif kind == "group" and kids:
+        cols = p["columns"] if _general_int(p.get("columns"), 1, 6) else min(len(kids), 4)
+        w, h = min(cols, len(kids)), -(-len(kids) // cols)
+    elif kind == "grid":
+        axis, lanes = p.get("axis"), p.get("lanes")
+        w = max(1, len(axis) if isinstance(axis, list) else 0)
+        h = (len(lanes) if isinstance(lanes, list) else 0) + 1
+    elif kind == "sides":
+        sides = [p.get(s) for s in ("left", "right")]
+        w = 3 if _general_text(p, "change") else 2
+        h = max([1] + [len(_general_list(s, "points")) for s in sides])
+    elif kind == "states":
+        # The before nodes and the output side by side, the option buttons under them.
+        w, h = len(kids) + 1, 2
+    for c in kids:
+        cw, ch = _general_extent(c)
+        w, h = max(w, cw), max(h, ch)
+    return w, h
+
+
+def general_fit(visual):
+    """The hero's fit, written as the section's --hz: min(W, H) from GENERAL_FIT_W and GENERAL_FIT_H (6 or more
+    reads as 6), less GENERAL_FIT_EXTRAS with a chips row or a callout, rounded to two decimals and kept inside
+    GENERAL_FIT_RANGE. Never changes *visual*."""
+    hero = visual.get("hero") if isinstance(visual, dict) else None
+    w, h = _general_extent(hero) if isinstance(hero, dict) else (1, 1)
+    less = GENERAL_FIT_EXTRAS if _general_chips(visual) or _general_callout(visual) else 0
+    lo, hi = GENERAL_FIT_RANGE
+    return float(min(hi, max(lo, round(min(GENERAL_FIT_W[min(w, 6)], GENERAL_FIT_H[min(h, 6)]) - less, 2))))
+
+
+def _general_source_link(src):
+    """A node source's new-tab link; only an http or https address becomes a link, any other gives its label alone."""
+    url, label = _general_text(src, "url"), _general_text(src, "label")
+    if not re.match(r"https?://", url, re.I):
+        return e(label)
+    return f'<a href="{e(url)}" target="_blank" rel="noopener">{e(label or url)} ↗</a>'
 
 
 def _general_part_ids(hero):
@@ -1613,25 +1686,58 @@ class _GeneralVisual:
         self.t, self.tid = t, tid
         self.hero = t["visual"]["hero"]
         self.ids = _general_part_ids(self.hero)
+        # Detail panels in drawing order, and the one states part's controls (a direct child of .stage).
+        self.panels, self.controls = [], ""
+        # True when a sides hero steps its own cards: left, change, right.
+        self.cards = False
         declared = [p for p in _general_preorder(self.hero) if "step" in p]
+        kind = self.hero.get("part")
         if declared:
             # Only parts that carry a step are steps, ranked by their step value (gaps compact).
             ranks = sorted({p["step"] for p in declared})
             self.steps = {id(p): ranks.index(p["step"]) for p in declared}
+        elif kind == "sides":
+            self.steps, self.cards = {}, True
+        elif kind == "states":
+            # The before nodes, then the output (keyed apart from the part itself).
+            before = _general_children(self.hero)
+            self.steps = {id(b): n for n, b in enumerate(before)}
+            self.steps[("out", id(self.hero))] = len(before)
         else:
-            kind = self.hero.get("part")
             kids = (self.hero["lanes"] if kind == "grid"
                     else self.hero["parts"] if kind in ("row", "group", "stack") else [self.hero])
             self.steps = {id(k): n for n, k in enumerate(kids)}
         self.builds = {}
 
+    @staticmethod
+    def _option(p):
+        """A states part's keyed options, and the default one (the first when the default names none)."""
+        opts = [o for o in p["options"] if _general_text(o, "key")]
+        default = next((o for o in opts if _general_text(o, "key") == p["default"]), opts[0] if opts else {})
+        return opts, default
+
+    def _out_words(self, p):
+        """A states output's spoken words: the states label and the default option's value, then its sub."""
+        _, d = self._option(p)
+        label, value, sub = _general_text(p, "label"), _general_text(d, "value"), _general_text(d, "sub")
+        head = f"{label}: {value}" if label and value else value or label
+        return " ".join(s for s in (_general_sentence(head), _general_sentence(sub)) if s)
+
     def words(self, x):
-        """A part's or a lane's spoken words, as sentences: a node is its label and value, then its sub; a container
-        is its label, then each of its parts' words."""
+        """A part's or a lane's spoken words, as sentences: a node is its label and value, then its sub; a sides part
+        its label, the left side, the change, then the right side; a states part its before nodes, then its output; a container is its label, then
+        each of its parts' words."""
         if x.get("part") == "node":
             label, value, sub = (_general_text(x, k) for k in ("label", "value", "sub"))
             head = f"{label}: {value}" if label and value else value or label
             return " ".join(s for s in (_general_sentence(head), _general_sentence(sub)) if s)
+        if x.get("part") == "sides":
+            said = [_general_text(x, "label"), _general_side_say(x["left"]), _general_text(x, "change"),
+                    _general_side_say(x["right"])]
+            return " ".join(_general_sentence(s) for s in said if s)
+        if x.get("part") == "states":
+            said = [self.words(c) for c in _general_children(x)] + [self._out_words(x)]
+            return " ".join(s for s in said if s)
         if x.get("part") == "grid":
             kids = x["lanes"]
         elif "part" in x:
@@ -1663,8 +1769,21 @@ class _GeneralVisual:
                    + (" source" if tone == "start" else "") + (" quiet" if tone == "quiet" else ""))
             tags = [x.strip() for x in _general_list(p, "tags") if isinstance(x, str) and x.strip()]
             extra = f'<span class="s m">{e(" · ".join(tags))}</span>' if tags else ""
-            return node(label, _general_text(p, "value"), _general_text(p, "sub"), extra=extra, cls=cls,
-                        attrs=_general_at(attrs, style).lstrip())
+            value, sub = _general_text(p, "value"), _general_text(p, "sub")
+            trigger, tag = self.trigger(p, label or value), "div"
+            if trigger:
+                attrs, tag = " ".join(x for x in (attrs, trigger) if x), "button"
+            s_html = None
+            if isinstance(p.get("source"), dict):
+                s_html = " ".join(x for x in (e(sub), _general_source_link(p["source"])) if x)
+            out = node(label, value, sub, extra=extra, cls=cls, tag=tag, attrs=_general_at(attrs, style).lstrip(),
+                       s_html=s_html)
+            # A jump is no disclosure, so its button carries no aria-expanded.
+            return out.replace(' aria-expanded="false"', "", 1) if "data-goto=" in trigger else out
+        if kind == "sides":
+            return self.sides(p, attrs, step, style)
+        if kind == "states":
+            return self.states(p, attrs, step, style)
         if kind == "row":
             flow = " flow" if p.get("flow", True) is not False else ""
             return (f'<div class="vrow{flow}{step}"{_general_at(attrs, style)}>' + cap
@@ -1684,8 +1803,13 @@ class _GeneralVisual:
                 if c["part"] == "node":
                     lc = ("layer" + (" used" if c.get("emphasis") is True else "")
                           + (" quiet" if c.get("tone") == "quiet" else "") + cstep)
-                    layers.append(f'<div class="{lc}"{_general_at(at)}><span class="ln">{e(_general_text(c, "label"))}'
-                                  f'</span><span class="lp">{vx(_general_text(c, "value"))}</span></div>')
+                    trigger = self.trigger(c, _general_text(c, "label") or _general_text(c, "value"))
+                    tag = "button" if trigger else "div"
+                    if trigger:
+                        at = " ".join(x for x in (at, 'type="button"', trigger) if x)
+                        at += "" if "data-goto=" in trigger else ' aria-expanded="false"'
+                    layers.append(f'<{tag} class="{lc}"{_general_at(at)}><span class="ln">{e(_general_text(c, "label"))}'
+                                  f'</span><span class="lp">{vx(_general_text(c, "value"))}</span></{tag}>')
                 else:
                     layers.append(f'<div class="vgroup{cstep}"{_general_at(at)}>{self.draw(c, own=False)}</div>')
             # Every child of the kit's .stack is a layer, so its label names the group (shown by GENERAL_CSS).
@@ -1702,17 +1826,92 @@ class _GeneralVisual:
                              f'<div class="vlane">{e(_general_text(lane, "label"))}</div>{placed}</div>')
             css = f"--cols:{len(p['axis'])}" + (f"; {style}" if style else "")
             return f'<div class="vgrid{step}"{_general_at(attrs, css)}>' + cap + "".join(cells) + "</div>"
-        raise ValueError(f"the renderer does not draw a {kind!r} part yet")
+        raise ValueError(f"the renderer does not draw a {kind!r} part")
+
+    def trigger(self, p, name):
+        """A node's trigger attribute: data-inspect naming its detail panel (<tid>-<part id>, the panel added to the
+        stage), else data-goto naming its topic; empty with neither. A node does one or the other (the story check)."""
+        more, goto = _general_text(p, "detail"), _general_text(p, "goto")
+        if more:
+            panel = f"{self.tid}-{self.ids[id(p)]}"
+            self.panels.append(detail(panel, name + " detail", e(more)))
+            return f'data-inspect="{e(panel)}"'
+        return f'data-goto="{e(goto)}"' if goto else ""
+
+    def sides(self, p, attrs, step, style):
+        """The kit's compare markup, its cards from GeneralDeck._side. A sides hero steps its cards (left, change,
+        right, build ids <id>-left, <id>-change, <id>-right); anywhere else the part is one step or none, and its cards
+        take no build. Panel ids are <tid>-<id>-left and <tid>-<id>-right, so two sides parts never share one."""
+        pid, change = self.ids[id(p)], _general_text(p, "change")
+        own = self.cards and p is self.hero
+        builds = (0, 1, 2 if change else 1) if own else (None, None, None)
+        lead = "step " if own else ""
+        left, left_say, left_panel = GeneralDeck._side(self.tid, f"{pid}-left", p["left"], builds[0], f"{pid}-left",
+                                                       lead + "compare-card")
+        right, right_say, right_panel = GeneralDeck._side(self.tid, f"{pid}-right", p["right"], builds[2],
+                                                          f"{pid}-right", lead + "compare-card future")
+        if change and own:
+            middle = (f'<article class="step change-card" {build_attrs(1, f"{pid}-change", change, change)}>\n'
+                      f'            <span><span class="v">{vx(change)}</span></span>\n          </article>')
+        elif change:
+            middle = (f'<article class="change-card">\n            <span><span class="v">{vx(change)}</span></span>\n'
+                      "          </article>")
+        else:
+            middle = ('<article class="change-card" hidden>\n            <span><span class="v"></span></span>\n'
+                      "          </article>")
+        if own:
+            for b, say in ((0, left_say), (1, change), (builds[2], right_say)):
+                if say:
+                    self.builds.setdefault(b, []).append(_general_sentence(say))
+        self.panels += [x for x in (left_panel, right_panel) if x]
+        label = _general_text(p, "label")
+        named = f'role="group" aria-label="{e(label)}"' if label else ""
+        at = " ".join(x for x in (named, attrs) if x)
+        return (f'<div class="compare{"" if change else " two"}{step}"{_general_at(at, style)}>\n          {left}\n'
+                f"          {middle}\n          {right}\n        </div>")
+
+    def states(self, p, attrs, step, style):
+        """The shell's simulate markup: the before nodes, then the output (node outcome with data-sim-output, -default
+        and -map, its v and s fields showing the default option) and the option buttons, kept for the stage. A states
+        hero steps its before nodes, then its output (<id>-out); anywhere else the part is one step or none, its
+        nodes and output inside div.vstates."""
+        pid, label = self.ids[id(p)], _general_text(p, "label")
+        before = "".join(self.draw(b) for b in _general_children(p))
+        opts, d = self._option(p)
+        key = _general_text(d, "key")
+        sim = json.dumps({_general_text(o, "key"): {"v": _general_text(o, "value"), "s": _general_text(o, "sub")}
+                          for o in opts})
+        out_at, out_cls = "", "node outcome"
+        if ("out", id(p)) in self.steps:
+            b, say = self.steps[("out", id(p))], self._out_words(p) or f"{pid}-out"
+            self.builds.setdefault(b, []).append(say)
+            out_at, out_cls = build_attrs(b, f"{pid}-out", say, say), "step node outcome"
+        sim_at = f'data-sim-output="{e(pid)}" data-sim-default="{e(key)}" data-sim-map="{e(sim)}"'
+        out = (f'<div class="{out_cls}"{_general_at(" ".join(x for x in (out_at, sim_at) if x))}>'
+               f'<span><span class="k">{e(label)}</span>'
+               f'<span class="v" data-sim-field="v">{e(_general_text(d, "value"))}</span>'
+               f'<span class="s" data-sim-field="s">{e(_general_text(d, "sub"))}</span></span></div>')
+        buttons = "".join(
+            f'\n          <button type="button" data-simulate="{e(pid)}" data-simulate-value="{e(_general_text(o, "key"))}"'
+            f' aria-pressed="{"true" if o is d else "false"}">{e(_general_text(o, "label"))}</button>' for o in opts)
+        self.controls = (f'        <div class="sim-controls" role="group" aria-label="{e("Choose " + label)}">\n'
+                         f'          <span class="sim-label">{e(label)}</span>{buttons}\n        </div>')
+        if p is self.hero and not step:
+            return before + out
+        return f'<div class="vstates{step}"{_general_at(attrs, style)}>' + before + out + "</div>"
 
 
 def render_visual(t, tid):
     """(body, paragraphs, panels) for a content topic whose visual general_visual_ok reads: body is the div.hero.vis
-    element holding the hero part, paragraphs one spoken paragraph per build in build order, panels the detail
-    panels that follow it in the stage."""
+    element holding the hero part, then a states part's div.sim-controls (a direct child of .stage, as the shell's
+    stage padding rule needs), paragraphs one spoken paragraph per build in build order, panels the detail panels
+    that follow it in the stage."""
     drawn = _GeneralVisual(t, tid)
     part = drawn.draw(drawn.hero)
     body = '        <div class="hero vis">\n          ' + part + "\n        </div>"
-    return body, [" ".join(drawn.builds[b]) for b in sorted(drawn.builds)], []
+    if drawn.controls:
+        body += "\n" + drawn.controls
+    return body, [" ".join(drawn.builds[b]) for b in sorted(drawn.builds)], drawn.panels
 
 
 class GeneralDeck:
@@ -1745,7 +1944,7 @@ class GeneralDeck:
             kind = t.get("kind") if isinstance(t, dict) else None
             # A content topic whose visual the renderer reads draws its hero from the tree; every other topic (and an
             # unreadable tree) builds by its kind, as before.
-            if kind in GENERAL_CONTENT_KINDS and general_visual_ok(t.get("visual")) and _general_a3_draws(t["visual"]):
+            if kind in GENERAL_CONTENT_KINDS and general_visual_ok(t.get("visual")):
                 out.append(self.visual_topic(t, self.ids[i], i))
                 continue
             if kind not in GENERAL_KINDS:
@@ -1783,10 +1982,10 @@ class GeneralDeck:
                  + notes(tid, "Mark the turn", _general_text(t, "notes")))
         return self._topic(t, tid, i, "section", text, text, text, inner, "slide section-topic")
 
-    def _content(self, t, tid, i, kind, stage, paragraphs):
+    def _content(self, t, tid, i, kind, stage, paragraphs, hz=None):
         """A content section: the header, the stage, the links, the caption bar and the notes. Its default settled
         script is the headline as one sentence, then each item as its own paragraph (R-whole). The whole-slide
-        script adds the topic's own say last."""
+        script adds the topic's own say last. *hz* is the hero's fit, passed to _topic."""
         text = _general_text(t, "title")
         inner = (_general_hd(_general_text(t, "eyebrow"), general_headline(t)) + "\n" + stage + "\n"
                  + _general_links(t) + f"\n{CAPTIONBAR}\n      " + notes(tid, "Talk track", _general_text(t, "notes")))
@@ -1795,15 +1994,28 @@ class GeneralDeck:
         # At Medium and Off the whole-slide script replaces the settled one, so the topic's own say rides along as
         # its last paragraph, unless it already is the default text (T12d, B3).
         self.whole[tid] = say if not own or own == say else say + "\n\n" + own
-        return self._topic(t, tid, i, kind, text, text, say, inner, "slide")
+        return self._topic(t, tid, i, kind, text, text, say, inner, "slide", hz=hz)
 
     def visual_topic(self, t, tid, i):
         """A content topic drawn from its visual tree (render_visual), in the same header, links, caption bar and
-        notes as every content kind. The opening tag names the diagram test's relation (data-visual, "none" when the
-        walk finds none) right after the kind."""
+        notes as every content kind. After the stage come the chips row (div.vchips) and the callout (the shell's
+        div.discovery.one), before the links. The opening tag carries the fit (style="--hz:<general_fit>") and names
+        the diagram test's relation (data-visual, "none" when the walk finds none) right after the kind."""
+        visual = t["visual"]
         body, paragraphs, panels = render_visual(t, tid)
+        stage = _general_stage(body, panels)
+        chips = _general_chips(visual)
+        if chips:
+            stage += ('\n      <div class="vchips">' + "".join(f'<span class="vchip">{e(c)}</span>' for c in chips)
+                      + "</div>")
+        callout = _general_callout(visual)
+        if callout:
+            ask, label, text = callout
+            cls = "worth-confirming" if ask == "ask" else "good-to-know"
+            stage += (f'\n      <div class="discovery one">\n        <div class="callout {cls}"><span class="lbl">'
+                      f'{e(label)}</span><span class="q">{e(text)}</span></div>\n      </div>')
         kind = t.get("kind")
-        section = self._content(t, tid, i, kind, _general_stage(body, panels), paragraphs)
+        section = self._content(t, tid, i, kind, stage, paragraphs, hz=f"{general_fit(visual):.2f}")
         mark = f' data-topic-kind="{kind}"'
         return section.replace(mark, mark + f' data-visual="{general_relation(t) or "none"}"', 1)
 
@@ -1833,17 +2045,20 @@ class GeneralDeck:
                 + "".join(f"            {x}\n" for x in items) + "          </div>\n        </div>")
         return self._content(t, tid, i, "points", _general_stage(body, panels), paragraphs)
 
-    def _side(self, tid, side, s, b, bid, cls):
+    @staticmethod
+    def _side(tid, side, s, b, bid, cls):
         """One compare card: its label, its title (empty when unset) and one p per point; a side with a detail
-        ends with its Details button."""
+        ends with its Details button. Its panel id is <tid>-<side>. With *b* None the card takes no build (a sides
+        part inside a stepped part); the compare kind and a visual's sides part share this one source."""
         label, title, more = (_general_text(s, k) for k in ("label", "title", "detail"))
         pts = [p.strip() for p in _general_list(s, "points") if isinstance(p, str)]
-        say = label + ": " + " ".join(_general_sentence(p) for p in pts) if pts else label
+        say = _general_side_say(s)
         parts = [f'<div class="label">{e(label)}</div>', f"<h2>{e(title)}</h2>"] + [f"<p>{e(p)}</p>" for p in pts]
         if more:
             parts.append(f'<button type="button" class="detail-open" data-inspect="{e(tid)}-{side}" '
                          'aria-expanded="false">Details</button>')
-        card = (f'<article class="{cls}" {build_attrs(b, bid, say, say)}>\n            '
+        at = "" if b is None else " " + build_attrs(b, bid, say, say)
+        card = (f'<article class="{cls}"{at}>\n            '
                 + "\n            ".join(parts) + "\n          </article>")
         return card, say, (detail(f"{tid}-{side}", label + " detail", e(more)) if more else None)
 

@@ -10,11 +10,10 @@ The ``topic_kinds`` kit patch (``scripts/html_it_kit_patches/topic_kinds.py``, T
 * ``render_visual(t, tid) -> (body, paragraphs, panels)``, ``body`` being the ``div.hero.vis`` element (correction 9).
 * ``GENERAL_PARTS`` (equal to ``GEN.PART_KINDS``), ``GeneralDeck.visual_topic`` and new ``GENERAL_CSS`` rules.
 
-Supervisor ruling R-A3-guard: in A3 a topic goes to ``visual_topic`` only when ``general_visual_ok`` holds, every part
-is one A3 draws (node, row, group, stack, grid), no node carries ``detail``, ``goto`` or ``source``, and the visual has
-no ``chips`` and no ``callout``. A4 deletes that guard, so nothing here pins how those A4-feature trees fall back. In
-``visual_story.json`` only ``foundation`` (a stack) and ``first-weeks`` (a grid) render visually at A3; test 1 skips
-``borrow-path``, ``opening-day``, ``lending`` and ``shift-size`` by id. Every other A3 case is a small synthetic
+Task A4 adds the interaction parts (``sides``, ``states``, a node's ``detail``, ``goto`` and ``source``), the
+``chips`` row, the ``callout`` and the automatic fit ``general_fit(visual)`` (the section's ``style="--hz:<fit>"``),
+tests 11 to 18. A4 deletes A3's guard (``_general_a3_draws``, ruling R-A3-guard), so every visual topic in
+``visual_story.json`` now renders from its tree, and test 1 covers all six. Every other case is a small synthetic
 general story in this file, normalized with ``normalize_general`` and built through ``htmlit_deck``.
 
 Steps and build ids are read from ``htmlit_deck.on_deck`` (every build kept), so A6's Medium rules never move them.
@@ -40,9 +39,10 @@ from tests.unit import test_htmlit_topic_kinds as kinds_tests
 REPO = pathlib.Path(__file__).resolve().parents[2]
 VISUAL_STORY = REPO / "tests/unit/fixtures/htmlit_general/visual_story.json"
 
-# Fixture topics whose trees use A4 features (sides, states, a node's detail/goto/source, chips, callout): R-A3-guard.
-A4_FEATURE_IDS = {"borrow-path", "opening-day", "lending", "shift-size"}
-# Fixture topics A3 draws from their tree, with the relation R-diagram gives each.
+# Every fixture visual topic, with the relation R-diagram gives it (A4: no topic falls back any more).
+FIXTURE_VISUALS = {"borrow-path": "order", "foundation": "layers", "first-weeks": "axis", "opening-day": "order",
+                   "lending": "sides", "shift-size": "states"}
+# The fixture topics A3 already drew (a stack and a grid); several A3 tests read only these two.
 A3_FIXTURE_VISUALS = {"foundation": "layers", "first-weeks": "axis"}
 
 DENY_LIST = ("Databricks", "DoorDash", "Novartis", "Lakebase", "Unity Catalog", "NextGen", "BR ", "Integra",
@@ -60,10 +60,10 @@ def _fresh_cache():
 # Helpers
 # =====================================================================================================================
 def _k(name):
-    """A name Task A3 adds to the kit module; a missing one fails this test by name."""
+    """A name Task A3 or A4 adds to the kit module; a missing one fails this test by name."""
     mod = htmlit_deck.kit()["deck"]
     if not hasattr(mod, name):
-        pytest.fail(f"the vendored builder has no {name!r} yet (Task A3: scripts/html_it_kit_patches/topic_kinds.py)")
+        pytest.fail(f"the vendored builder has no {name!r} yet (Tasks A3, A4: scripts/html_it_kit_patches/topic_kinds.py)")
     return getattr(mod, name)
 
 
@@ -293,13 +293,14 @@ def test_0_synthetic_stories_pass_check_story_and_hold_no_deny_list_word():
                 assert word not in s, f"{word!r} in {s!r}"
 
 
-def test_0_the_fixture_has_the_a3_topics_and_the_a4_ones_this_file_skips():
+def test_0_the_fixture_has_every_visual_topic_this_file_reads():
     topics = {t["id"]: t for t in GEN.normalize_general(_visual_story())["topics"]}
-    assert set(A3_FIXTURE_VISUALS) | A4_FEATURE_IDS <= set(topics)
-    assert topics["foundation"]["visual"]["hero"]["part"] == "stack"
-    assert topics["first-weeks"]["visual"]["hero"]["part"] == "grid"
+    assert {tid for tid, t in topics.items() if "visual" in t} == set(FIXTURE_VISUALS)
+    heroes = {tid: topics[tid]["visual"]["hero"]["part"] for tid in FIXTURE_VISUALS}
+    assert heroes == {"borrow-path": "row", "foundation": "stack", "first-weeks": "grid", "opening-day": "group",
+                      "lending": "sides", "shift-size": "states"}
     sections = _on(GEN.normalize_general(_visual_story()))
-    assert set(A3_FIXTURE_VISUALS) <= set(sections)
+    assert set(FIXTURE_VISUALS) <= set(sections)
 
 
 def test_0_the_synthetic_stories_render_visual_sections_so_no_test_here_passes_vacuously():
@@ -320,12 +321,11 @@ def test_1_fixture_visual_topics_carry_data_visual_equal_to_general_relation():
     secs = _deck_sections(story)
     for t in story["topics"]:
         tid = t["id"]
-        if tid in A4_FEATURE_IDS:
-            continue  # R-A3-guard: A4 draws these; their A3 fallback is not pinned
         if "visual" in t:
-            assert relation(t) == A3_FIXTURE_VISUALS[tid]
+            assert relation(t) == FIXTURE_VISUALS[tid]
             assert _attr(secs[tid], "data-visual") == relation(t), tid
-            assert _attr(secs[tid], "data-topic-kind") == "points", tid
+            assert _attr(secs[tid], "data-topic-kind") == t["kind"], tid
+            assert t["kind"] == ("compare" if tid == "lending" else "points"), tid
         else:
             assert _attr(secs[tid], "data-visual") is None, tid
 
@@ -345,8 +345,8 @@ def test_1_synthetic_visual_topics_carry_their_kind_and_relation_or_none():
 
 def test_1_data_visual_sits_right_after_data_topic_kind_and_the_rest_of_the_chrome_is_today_s():
     """Section contract: the opening tag is the plain kind's with data-visual inserted right after data-topic-kind
-    (whole-slide script aside); .hd, div.links, the caption bar, the notes aside and .pnum are byte-equal to the same
-    topic rendered without its visual."""
+    and (A4) one style="--hz:<fit>" (whole-slide script aside); .hd, div.links, the caption bar, the notes aside and
+    .pnum are byte-equal to the same topic rendered without its visual."""
     topic = VT("flow-row", FLOW_ROW, title="How a member borrows a tool", say="A member signs up, picks and returns.",
                eyebrow="The member path", notes="Point at each step.",
                links=[{"label": "Library rules", "url": "https://example.org/rules"}])
@@ -360,7 +360,14 @@ def test_1_data_visual_sits_right_after_data_topic_kind_and_the_rest_of_the_chro
 
     want = no_whole(_opening(plain_html)).replace('data-topic-kind="points"',
                                                   'data-topic-kind="points" data-visual="order"', 1)
-    assert no_whole(_opening(vis_html)) == want
+    # A4: the visual section's opening tag also carries the fit (three nodes in a row: 1.20), exactly once; the plain
+    # topic carries none (correction 11).
+    fit = f'{_k("general_fit")(_topic(story, "flow-row")["visual"]):.2f}'
+    assert fit == "1.20"
+    vis_open = no_whole(_opening(vis_html))
+    assert vis_open.count(" style=") == 1 and f' style="--hz:{fit}"' in vis_open, vis_open
+    assert " style=" not in _opening(plain_html)
+    assert vis_open.replace(f' style="--hz:{fit}"', "", 1) == want
     vis, pl = _el(vis_html), _el(plain_html)
     shape = [(c.tag, sorted(_cls(c))) for c in _kids(vis)]
     assert shape == [("header", ["hd"]), ("div", ["stage"]), ("div", ["links"]), ("div", ["captionbar"]),
@@ -970,3 +977,676 @@ def test_8_general_visual_ok_never_changes_its_argument():
 # =====================================================================================================================
 def test_10_general_parts_equal_gen_part_kinds():
     assert _k("GENERAL_PARTS") == GEN.PART_KINDS
+
+
+# =====================================================================================================================
+# A4: synthetic stories for the interaction parts, chips and callout (neutral words)
+# =====================================================================================================================
+def VTV(tid, visual, title=None, **kw):
+    """A kind-less topic with a whole visual (hero plus chips or callout)."""
+    return {"id": tid, "title": title or f"About {tid.replace('-', ' ')}", "visual": copy.deepcopy(visual), **kw}
+
+
+RULES_TOPIC = {"kind": "points", "id": "house-rules", "title": "The house rules", "points": ["Borrow up to three tools"]}
+
+SWAP = {"part": "sides", "id": "swap",
+        "left": {"label": "Today", "title": "Every home buys its own",
+                 "points": ["Each home buys a drill", "Most tools sit unused"]},
+        "change": "Share, do not buy",
+        "right": {"label": "Next", "title": "Members share",
+                  "points": ["One drill serves many homes", "Tools get used every week", "Fewer tools to store"],
+                  "detail": "A shared tool is used by many homes in a month, so each one gets more use."}}
+PAIR = {"part": "sides", "id": "pair",
+        "left": {"label": "Alone", "points": ["Buy a ladder"], "detail": "A ladder used twice a year fills a shed."},
+        "right": {"label": "Together", "points": ["Borrow a ladder"]}}
+TWIN = GROUP(SIDES(id="first", left={"label": "Before", "points": ["Buy"], "detail": "The first detail."}),
+             SIDES(id="second", left={"label": "Before", "points": ["Store"], "detail": "The second detail."}),
+             columns=1)
+NESTED_SIDES = GROUP(N("Why we share", id="goal", label="Goal"), SIDES(id="inner"), columns=2)
+SHIFT = {"part": "states", "id": "shift", "label": "Shift size", "default": "medium",
+         "options": [{"key": "small", "label": "Small", "value": "2 volunteers", "sub": "Quiet mornings"},
+                     {"key": "medium", "label": "Medium", "value": "3 volunteers", "sub": "Busy evenings"},
+                     {"key": "large", "label": "Large", "value": "4 volunteers"}],
+         "before": [N("40 members", id="expected", label="Expected", sub="In the first month"),
+                    N("Six days a week", id="open-days")]}
+CREW = ROW(N("Members arrive", id="arrive"), STATES(2, id="crew"))
+EXTRAS = ROW(N("Ask at the desk", id="ask", label="Help", detail="A volunteer shows how each tool works."),
+             N("Read the house rules", id="rules-link", goto="house-rules", tone="quiet"),
+             N("Read the tool guide", id="guide", sub="Ten short pages",
+               source={"label": "Tool guide", "url": "https://example.org/tool-guide"}))
+NOTE_VISUAL = {"hero": N("Open in spring", label="Goal"), "chips": ["Free to join", "Open six days"],
+               "callout": {"kind": "note", "text": "A member can renew a tool once."}}
+ASK_VISUAL = {"hero": ROW(N("Book the room"), N("Train the team")),
+              "callout": {"kind": "ask", "label": "Open question", "text": "Which day suits the first opening?"}}
+ASK_PLAIN = {"hero": N("Pick a day"), "callout": {"kind": "ask", "text": "Which evening is quietest?"}}
+NOTE_LABELLED = {"hero": N("Open in spring"), "chips": ["Free"],
+                 "callout": {"kind": "note", "label": "Keep in mind", "text": "The room needs a key."}}
+
+A4_TOPICS = (
+    VTV("change-view", {"hero": SWAP}, title="How sharing changes tool use"),
+    VTV("pair-view", {"hero": PAIR}, title="One ladder or many"),
+    VTV("twin", {"hero": TWIN}, title="Two choices side by side"),
+    VTV("nested-sides", {"hero": NESTED_SIDES}, title="Why we share"),
+    VTV("shift", {"hero": SHIFT}, title="Pick the size of each shift"),
+    VTV("crew", {"hero": CREW}, title="Who runs the desk"),
+    VTV("extras", {"hero": EXTRAS}, title="Where members get help"),
+    VTV("note", NOTE_VISUAL, title="The goal for spring",
+        links=[{"label": "Library rules", "url": "https://example.org/rules"}]),
+    VTV("ask", ASK_VISUAL, title="What we do first"),
+    VTV("ask-plain", ASK_PLAIN, title="When we open"),
+    VTV("note-labelled", NOTE_LABELLED, title="Before we open"),
+    RULES_TOPIC,
+)
+A4_VISUAL_IDS = [t["id"] for t in A4_TOPICS if "visual" in t]
+
+
+def _a4_story():
+    return _story(*A4_TOPICS)
+
+
+def _sec(section_html):
+    return _el(section_html)
+
+
+def _stage_of(sec):
+    stages = [c for c in _kids(sec) if "stage" in _cls(c)]
+    assert len(stages) == 1, "one .stage directly under the section"
+    return stages[0]
+
+
+def _hero_vis_of(sec):
+    heroes = [c for c in _kids(_stage_of(sec)) if {"hero", "vis"} <= _cls(c)]
+    assert len(heroes) == 1, "one .hero.vis directly under .stage"
+    return heroes[0]
+
+
+def _panels_of(sec):
+    """{panel id: panel}: every detail panel is a direct child of .stage, after .hero.vis, and none sits elsewhere."""
+    kids = _kids(_stage_of(sec))
+    hero_at = kids.index(_hero_vis_of(sec))
+    panels = [c for c in kids if "detail-panel" in _cls(c)]
+    for p in panels:
+        assert kids.index(p) > hero_at, "a detail panel follows .hero.vis in .stage"
+    anywhere = [d for d in _desc(sec) if d.get("data-detail-panel") is not None]
+    assert anywhere == panels, "every detail panel is a direct child of .stage"
+    ids = [p.get("data-detail-panel") for p in panels]
+    assert len(ids) == len(set(ids)), f"panel ids repeat: {ids}"
+    return dict(zip(ids, panels))
+
+
+def _assert_panel(panel, words):
+    """detail()'s markup: div.detail-panel[role=region][aria-hidden=true], a close button first, then the words."""
+    assert panel.tag == "div" and _cls(panel) == {"detail-panel"}
+    assert panel.get("role") == "region" and panel.get("aria-hidden") == "true"
+    close = _kids(panel)[0]
+    assert close.tag == "button" and "close" in _cls(close) and close.get("type") == "button"
+    assert close.get("data-close-detail") is not None
+    assert words in _text(panel)
+
+
+def _assert_card(card, side, *, cls, b, bid, inspect=None):
+    """GeneralDeck._side's card: article, div.label, h2 (empty with no title), one p per point in order, and a
+    button.detail-open naming its panel when the side has a detail."""
+    assert card.tag == "article" and _cls(card) == cls, (card.tag, sorted(_cls(card)))
+    assert card.get("data-b") == b and card.get("data-build-id") == bid
+    kids = _kids(card)
+    want = ([("div", {"label"}), ("h2", set())] + [("p", set())] * len(side["points"])
+            + ([("button", {"detail-open"})] if side.get("detail") else []))
+    assert [(k.tag, _cls(k)) for k in kids] == want
+    assert kids[0].text_content() == side["label"]
+    assert kids[1].text_content() == side.get("title", "")
+    assert [k.text_content() for k in kids[2:2 + len(side["points"])]] == side["points"]
+    if side.get("detail"):
+        btn = kids[-1]
+        assert btn.get("type") == "button" and btn.get("data-inspect") == inspect
+        assert btn.get("aria-expanded") == "false"
+
+
+def _shape(el):
+    """(tag, classes, own text, hidden) for *el* and everything below it, in document order; attributes aside."""
+    return [(d.tag, sorted(_cls(d)), " ".join((d.text or "").replace(" ", " ").split()),
+             d.get("hidden") is not None) for d in _desc(el)]
+
+
+def test_0_the_a4_story_passes_check_story_and_holds_no_deny_list_word():
+    story = _a4_story()
+    assert htmlit_deck.check_story(story).errors == []
+    for s in _strings(story):
+        for word in DENY_LIST:
+            assert word not in s, f"{word!r} in {s!r}"
+
+
+def test_0_every_a4_visual_topic_renders_from_its_tree_so_no_test_here_passes_vacuously():
+    secs = _deck_sections(_a4_story())
+    assert [tid for tid, s in secs.items() if _attr(s, "data-visual") is not None] == A4_VISUAL_IDS
+    for tid in A4_VISUAL_IDS:
+        hero = _hero_vis_of(_sec(secs[tid]))
+        assert not _with(hero, "points"), f"{tid}: .hero.vis holds the points fallback"
+
+
+# =====================================================================================================================
+# 11. sides: the kit's compare markup, the cards from GeneralDeck._side
+# =====================================================================================================================
+def test_11_sides_with_a_change_is_div_compare_of_three_cards_in_build_order():
+    sec = _sec(_on(_a4_story())["change-view"])
+    compare = _kids(_hero_vis_of(sec))
+    assert len(compare) == 1, ".hero.vis holds the compare only"
+    compare = compare[0]
+    assert compare.tag == "div" and _cls(compare) == {"compare"}
+    left, middle, right = _kids(compare)
+    _assert_card(left, SWAP["left"], cls={"step", "compare-card"}, b="0", bid="swap-left")
+    assert middle.tag == "article" and _cls(middle) == {"step", "change-card"}
+    assert middle.get("data-b") == "1" and middle.get("data-build-id") == "swap-change"
+    assert middle.get("hidden") is None
+    assert [_vx_text(SWAP["change"])] == [v.text_content() for v in _with(middle, "v")]
+    _assert_card(right, SWAP["right"], cls={"step", "compare-card", "future"}, b="2", bid="swap-right",
+                 inspect="change-view-swap-right")
+    _assert_step_rules(_on(_a4_story())["change-view"])
+
+
+def test_11_sides_with_no_change_is_compare_two_and_a_hidden_change_card_with_no_build():
+    sec = _sec(_on(_a4_story())["pair-view"])
+    (compare,) = _kids(_hero_vis_of(sec))
+    assert compare.tag == "div" and _cls(compare) == {"compare", "two"}
+    left, middle, right = _kids(compare)
+    _assert_card(left, PAIR["left"], cls={"step", "compare-card"}, b="0", bid="pair-left",
+                 inspect="pair-view-pair-left")
+    assert middle.tag == "article" and _cls(middle) == {"change-card"}
+    assert middle.get("hidden") is not None
+    assert middle.get("data-b") is None and middle.get("data-build-id") is None
+    _assert_card(right, PAIR["right"], cls={"step", "compare-card", "future"}, b="1", bid="pair-right")
+
+
+@pytest.mark.parametrize("tid, hero", [("change-view", SWAP), ("pair-view", PAIR)])
+def test_11_sides_markup_has_the_compare_kind_s_shape(tid, hero):
+    """One source for the compare markup: the sides tree draws the same elements, classes and words as a compare topic
+    with the same sides (build ids and panel ids aside)."""
+    plain = _story({"kind": "compare", "id": tid, "title": "Compare",
+                    **{k: copy.deepcopy(hero[k]) for k in ("left", "change", "right") if k in hero}})
+    plain_compare = next(d for d in _desc(_stage_of(_sec(_on(plain)[tid]))) if "compare" in _cls(d))
+    (vis_compare,) = _kids(_hero_vis_of(_sec(_on(_a4_story())[tid])))
+    assert _shape(vis_compare) == _shape(plain_compare)
+
+
+def test_11_a_side_detail_has_its_panel_in_the_stage_after_the_hero():
+    sec = _sec(_on(_a4_story())["change-view"])
+    panels = _panels_of(sec)
+    assert list(panels) == ["change-view-swap-right"]
+    _assert_panel(panels["change-view-swap-right"], SWAP["right"]["detail"])
+    triggers = [d for d in _desc(sec) if d.get("data-inspect") is not None]
+    assert [t.get("data-inspect") for t in triggers] == ["change-view-swap-right"]
+
+
+def test_11_two_sides_parts_in_one_visual_never_share_a_panel_id():
+    """Correction 12: the panel and data-inspect id is <tid>-<pid>-left / -right."""
+    sec = _sec(_on(_a4_story())["twin"])
+    panels = _panels_of(sec)
+    assert list(panels) == ["twin-first-left", "twin-second-left"]
+    _assert_panel(panels["twin-first-left"], "The first detail.")
+    _assert_panel(panels["twin-second-left"], "The second detail.")
+    triggers = [d.get("data-inspect") for d in _desc(sec) if d.get("data-inspect") is not None]
+    assert triggers == ["twin-first-left", "twin-second-left"]
+    compares = [d for d in _desc(_hero_vis_of(sec)) if "compare" in _cls(d)]
+    assert len(compares) == 2
+
+
+def test_11_sides_inside_a_group_is_one_step_and_its_cards_take_no_build():
+    story = _a4_story()
+    html_ = _on(story)["nested-sides"]
+    _assert_step_rules(html_)
+    hero = _topic(story, "nested-sides")["visual"]["hero"]
+    assert _step_table(html_) == [("0", "goal"), ("1", "inner")]
+    sec = _sec(html_)
+    inner = next(s for s in _steps(_hero_vis_of(sec)) if s.get("data-build-id") == "inner")
+    compares = [d for d in _desc(inner) if "compare" in _cls(d)]
+    assert len(compares) == 1, "the sides part's .compare is the step or inside it"
+    cards = [d for d in _desc(compares[0]) if d.tag == "article"]
+    assert len(cards) == 3 and all(c.get("data-b") is None for c in cards)
+    assert [p.text_content() for p in _desc(compares[0]) if p.tag == "p"] == \
+        hero["parts"][1]["left"]["points"] + hero["parts"][1]["right"]["points"]
+
+
+# =====================================================================================================================
+# 12. states: the shell's simulate markup (SHELL:747-761)
+# =====================================================================================================================
+def _sim_output(sec, sid):
+    outs = [d for d in _desc(sec) if d.get("data-sim-output") is not None]
+    assert [o.get("data-sim-output") for o in outs] == [sid], "one output per states part, named by its id"
+    return outs[0]
+
+
+def _sim_map(section_html):
+    raw = re.findall(r'\sdata-sim-map="([^"]*)"', section_html)
+    assert len(raw) == 1, "one data-sim-map"
+    return json.loads(html.unescape(raw[0]))
+
+
+def _sim_controls(sec):
+    stage = _stage_of(sec)
+    kids = _kids(stage)
+    controls = [c for c in kids if "sim-controls" in _cls(c)]
+    assert len(controls) == 1, "one .sim-controls, a direct child of .stage"
+    anywhere = [d for d in _desc(sec) if "sim-controls" in _cls(d)]
+    assert anywhere == controls
+    hero_at = kids.index(_hero_vis_of(sec))
+    assert kids.index(controls[0]) == hero_at + 1, ".sim-controls follows .hero.vis directly"
+    return controls[0]
+
+
+def test_12_states_draws_the_before_nodes_then_the_output_with_the_simulate_attributes():
+    story = _a4_story()
+    html_ = _on(story)["shift"]
+    sec = _sec(html_)
+    hero = _hero_vis_of(sec)
+    nodes = _with(hero, "node")
+    assert len(nodes) == 3, "two before nodes and the output"
+    for el, part in zip(nodes[:2], SHIFT["before"]):
+        _assert_node(el, part, step=True)
+    out = _sim_output(sec, "shift")
+    assert nodes[2] is out, "the output comes after the before nodes"
+    assert out.tag == "div" and {"step", "node", "outcome"} <= _cls(out)
+    assert out.get("data-sim-default") == "medium"
+    assert _step_table(html_) == [("0", "expected"), ("1", "open-days"), ("2", "shift-out")]
+    _assert_step_rules(html_)
+    fields = [d for d in _desc(out) if d.get("data-sim-field") is not None]
+    assert [(f.tag, _cls(f), f.get("data-sim-field")) for f in fields] == [("span", {"v"}, "v"), ("span", {"s"}, "s")]
+    assert _text(fields[0]) == "3 volunteers" and _text(fields[1]) == "Busy evenings"
+    assert _sim_map(html_) == {"small": {"v": "2 volunteers", "s": "Quiet mornings"},
+                               "medium": {"v": "3 volunteers", "s": "Busy evenings"},
+                               "large": {"v": "4 volunteers", "s": ""}}
+
+
+def test_12_states_controls_are_one_button_per_option_with_only_the_default_pressed():
+    sec = _sec(_on(_a4_story())["shift"])
+    controls = _sim_controls(sec)
+    assert controls.tag == "div" and _cls(controls) == {"sim-controls"}
+    assert controls.get("role") == "group" and controls.get("aria-label") == "Choose Shift size"
+    kids = _kids(controls)
+    assert kids[0].tag == "span" and _cls(kids[0]) == {"sim-label"} and kids[0].text_content() == "Shift size"
+    buttons = kids[1:]
+    assert [(b.tag, b.get("type"), b.get("data-simulate"), b.get("data-simulate-value"), b.get("aria-pressed"),
+             b.text_content()) for b in buttons] == [
+        ("button", "button", "shift", "small", "false", "Small"),
+        ("button", "button", "shift", "medium", "true", "Medium"),
+        ("button", "button", "shift", "large", "false", "Large")]
+
+
+def test_12_states_inside_a_row_keeps_its_controls_on_the_stage_and_its_output_takes_no_build():
+    story = _a4_story()
+    html_ = _on(story)["crew"]
+    sec = _sec(html_)
+    _assert_step_rules(html_)
+    assert _step_table(html_) == [("0", "arrive"), ("1", "crew")]
+    out = _sim_output(sec, "crew")
+    assert out.get("data-b") is None and "step" not in _cls(out)
+    assert out.get("data-sim-default") == "small"
+    buttons = [b for b in _kids(_sim_controls(sec)) if b.tag == "button"]
+    assert [(b.get("data-simulate"), b.get("data-simulate-value"), b.get("aria-pressed")) for b in buttons] == [
+        ("crew", "small", "true"), ("crew", "medium", "false")]
+
+
+def test_12_the_fixture_states_topic_draws_its_output_and_controls():
+    story = GEN.normalize_general(_visual_story())
+    html_ = _on(story)["shift-size"]
+    states = _topic(story, "shift-size")["visual"]["hero"]
+    sec = _sec(html_)
+    out = _sim_output(sec, states["id"])
+    assert out.get("data-sim-default") == "medium"
+    assert _sim_map(html_) == {o["key"]: {"v": o["value"], "s": o.get("sub", "")} for o in states["options"]}
+    buttons = [b for b in _kids(_sim_controls(sec)) if b.tag == "button"]
+    assert [(b.get("data-simulate-value"), b.get("aria-pressed")) for b in buttons] == [
+        ("small", "false"), ("medium", "true"), ("large", "false")]
+    assert _step_table(html_) == [("0", states["before"][0]["id"]), ("1", f'{states["id"]}-out')]
+
+
+# =====================================================================================================================
+# 13. A node's detail, goto and source
+# =====================================================================================================================
+def _node_inner(el):
+    inner = _kids(el)
+    assert len(inner) == 1 and inner[0].tag == "span" and not _cls(inner[0])
+    return _kids(inner[0])
+
+
+def test_13_a_node_with_detail_is_a_button_with_its_panel_after_the_hero():
+    sec = _sec(_on(_a4_story())["extras"])
+    ask = next(n for n in _with(_hero_vis_of(sec), "node") if n.get("data-build-id") == "ask")
+    assert ask.tag == "button" and ask.get("type") == "button" and {"node", "step"} <= _cls(ask)
+    assert ask.get("data-inspect") == "extras-ask" and ask.get("aria-expanded") == "false"
+    spans = _node_inner(ask)
+    assert [(s.tag, _cls(s)) for s in spans] == [("span", {"k"}), ("span", {"v"}), ("span", {"s"})]
+    assert spans[0].text_content() == "Help" and spans[1].text_content() == _vx_text("Ask at the desk")
+    panels = _panels_of(sec)
+    assert list(panels) == ["extras-ask"]
+    _assert_panel(panels["extras-ask"], "A volunteer shows how each tool works.")
+
+
+def test_13_a_node_with_goto_is_a_button_that_names_its_topic():
+    sec = _sec(_on(_a4_story())["extras"])
+    link = next(n for n in _with(_hero_vis_of(sec), "node") if n.get("data-build-id") == "rules-link")
+    assert link.tag == "button" and link.get("type") == "button" and {"node", "step", "quiet"} <= _cls(link)
+    assert link.get("data-goto") == "house-rules"
+    assert link.get("data-inspect") is None
+    assert _node_inner(link)[1].text_content() == _vx_text("Read the house rules")
+
+
+def test_13_a_node_with_source_links_it_inside_its_s_line():
+    sec = _sec(_on(_a4_story())["extras"])
+    guide = next(n for n in _with(_hero_vis_of(sec), "node") if n.get("data-build-id") == "guide")
+    assert guide.tag == "div" and {"node", "step"} <= _cls(guide)
+    spans = _node_inner(guide)
+    assert [(s.tag, _cls(s)) for s in spans] == [("span", {"k"}), ("span", {"v"}), ("span", {"s"})]
+    links = [d for d in _desc(guide) if d.tag == "a"]
+    assert len(links) == 1
+    a = links[0]
+    assert a.getparent() is spans[2] or spans[2] in a.iterancestors(), "the link sits inside the .s line"
+    assert a.get("href") == "https://example.org/tool-guide"
+    assert a.get("target") == "_blank" and a.get("rel") == "noopener"
+    assert "Tool guide" in _text(a)
+    assert "Ten short pages" in _text(spans[2]), "the sub stays on the .s line"
+
+
+def test_13_every_inspect_and_goto_trigger_in_a_visual_topic_is_a_button():
+    found = 0
+    for story in (_a4_story(), GEN.normalize_general(_visual_story())):
+        for tid, s in _on(story).items():
+            if _attr(s, "data-visual") is None:
+                continue
+            for d in _desc(_sec(s)):
+                if d.get("data-inspect") is not None or d.get("data-goto") is not None:
+                    found += 1
+                    assert d.tag == "button" and d.get("type") == "button", (tid, d.tag, d.get("type"))
+    assert found >= 8, f"only {found} triggers drawn"
+
+
+# =====================================================================================================================
+# 14. chips and callout
+# =====================================================================================================================
+def _section_shape(sec):
+    return [(c.tag, _cls(c)) for c in _kids(sec)]
+
+
+def _assert_callout(el, *, cls, label, text):
+    assert el.tag == "div" and _cls(el) == {"discovery", "one"}
+    (callout,) = _kids(el)
+    assert callout.tag == "div" and _cls(callout) == {"callout", cls}
+    spans = _kids(callout)
+    assert [(s.tag, _cls(s)) for s in spans] == [("span", {"lbl"}), ("span", {"q"})]
+    assert spans[0].text_content() == label and spans[1].text_content() == text
+
+
+def test_14_chips_and_a_note_callout_sit_after_the_stage_and_before_the_links():
+    story = _a4_story()
+    assert "label" not in _topic(story, "note")["visual"]["callout"], "the default label is the renderer's alone"
+    sec = _sec(_on(story)["note"])
+    assert _section_shape(sec) == [("header", {"hd"}), ("div", {"stage"}), ("div", {"vchips"}),
+                                   ("div", {"discovery", "one"}), ("div", {"links"}), ("div", {"captionbar"}),
+                                   ("aside", {"notes"}), ("span", {"pnum"})]
+    chips = _kids(sec)[2]
+    assert [(c.tag, _cls(c), c.text_content()) for c in _kids(chips)] == [
+        ("span", {"vchip"}, "Free to join"), ("span", {"vchip"}, "Open six days")]
+    _assert_callout(_kids(sec)[3], cls="good-to-know", label="Good to know", text="A member can renew a tool once.")
+    assert [a.get("href") for a in _desc(_kids(sec)[4]) if a.tag == "a"] == ["https://example.org/rules"]
+
+
+def test_14_a_labelled_note_keeps_its_label():
+    sec = _sec(_on(_a4_story())["note-labelled"])
+    assert [c[1] for c in _section_shape(sec)][1:4] == [{"stage"}, {"vchips"}, {"discovery", "one"}]
+    _assert_callout(_kids(sec)[3], cls="good-to-know", label="Keep in mind", text="The room needs a key.")
+
+
+def test_14_an_ask_callout_is_worth_confirming_with_its_label_or_the_kit_s_words():
+    secs = _on(_a4_story())
+    sec = _sec(secs["ask"])
+    assert _section_shape(sec)[1:4] == [("div", {"stage"}), ("div", {"discovery", "one"}), ("div", {"links"})]
+    _assert_callout(_kids(sec)[2], cls="worth-confirming", label="Open question",
+                    text="Which day suits the first opening?")
+    sec = _sec(secs["ask-plain"])
+    _assert_callout(_kids(sec)[2], cls="worth-confirming", label="Worth confirming", text="Which evening is quietest?")
+    assert not [d for d in _desc(sec) if "vchips" in _cls(d)], "no chips row with no chips"
+
+
+@pytest.mark.parametrize("cls", [".vchips", ".vchip"])
+def test_14_general_css_styles_the_chips_row(cls):
+    pat = re.compile(re.escape(cls) + r"(?![\w-])")
+    assert any(pat.search(sel) and "section[data-topic-kind" in sel
+               for selectors, _, _ in _css_rules() for sel in selectors), f"no GENERAL_CSS rule styles {cls}"
+
+
+# =====================================================================================================================
+# 15. The automatic fit: general_fit(visual) and the section's style="--hz:<fit>"
+# =====================================================================================================================
+def _nodes(n, prefix="n"):
+    return [N(f"{prefix}{i}") for i in range(n)]
+
+
+# (case, visual, fit). W by width {1: 1.35, 2: 1.30, 3: 1.20, 4: 1.05, 5: 0.95, 6: 0.88}, H by height {1: 1.35,
+# 2: 1.25, 3: 1.10, 4: 1.00, 5: 0.92, 6: 0.85}; fit = min(W, H) less 0.05 with chips or a callout, in 0.80..1.40.
+FIT_CASES = [
+    ("lone-node", {"hero": N("a")}, 1.35),                                       # W1 H1
+    ("row-of-2", {"hero": ROW(*_nodes(2))}, 1.30),                               # W2
+    ("row-of-3", {"hero": ROW(*_nodes(3))}, 1.20),                               # W3
+    ("row-of-4", {"hero": ROW(*_nodes(4))}, 1.05),                               # W4
+    ("row-of-5", {"hero": ROW(*_nodes(5))}, 0.95),                               # W5
+    ("row-of-6", {"hero": ROW(*_nodes(6))}, 0.88),                               # W6
+    ("plain-row-of-4", {"hero": ROW(*_nodes(4), flow=False)}, 1.05),
+    ("stack-of-2", {"hero": STACK(*_nodes(2))}, 1.25),                           # H2
+    ("stack-of-3", {"hero": STACK(*_nodes(3))}, 1.10),                           # H3
+    ("stack-of-4", {"hero": STACK(*_nodes(4))}, 1.00),                           # H4
+    ("stack-of-5", {"hero": STACK(*_nodes(5))}, 0.92),                           # H5
+    ("stack-of-6", {"hero": STACK(*_nodes(6))}, 0.85),                           # H6
+    ("stack-of-7", {"hero": STACK(*_nodes(7))}, 0.85),                           # height 7 reads as 6
+    ("grid-2-axis-1-lane", {"hero": GRID(["x", "y"], {"parts": [N("a")]})}, 1.25),  # W2, H 1 + 1
+    ("grid-3-axis-2-lanes", {"hero": GRID(["x", "y", "z"], {"parts": [N("a")]}, {"parts": [N("b")]})}, 1.10),
+    ("grid-6-axis-5-lanes", {"hero": GRID([f"a{i}" for i in range(6)],
+                                          *[{"parts": [N(f"n{i}")]} for i in range(5)])}, 0.85),  # W6 0.88, H6 0.85
+    ("group-2-columns-4-parts", {"hero": GROUP(*_nodes(4), columns=2)}, 1.25),   # W2, two rows
+    ("group-1-column-3-parts", {"hero": GROUP(*_nodes(3), columns=1)}, 1.10),    # W1, three rows
+    ("group-4-columns-4-parts", {"hero": GROUP(*_nodes(4), columns=4)}, 1.05),   # W4, one row
+    ("stack-holding-a-row-of-5", {"hero": STACK(N("a"), ROW(*_nodes(5)), N("b"))}, 0.95),  # W5 anywhere, H3
+    ("row-holding-a-stack-of-4", {"hero": ROW(STACK(*_nodes(4)), N("a"))}, 1.00),          # W2, H4 anywhere
+    ("lone-node-with-chips", {"hero": N("a"), "chips": ["One", "Two"]}, 1.30),
+    ("row-of-3-with-a-callout", {"hero": ROW(*_nodes(3)), "callout": {"kind": "note", "text": "A note."}}, 1.15),
+    ("row-of-4-with-chips", {"hero": ROW(*_nodes(4)), "chips": ["One"]}, 1.00),
+    ("stack-of-7-chips-and-callout-once", {"hero": STACK(*_nodes(7)), "chips": ["One"],
+                                           "callout": {"kind": "ask", "text": "A question?"}}, 0.80),  # the floor
+]
+
+
+@pytest.mark.parametrize("case, visual, want", FIT_CASES, ids=[c[0] for c in FIT_CASES])
+def test_15_general_fit_follows_the_table(case, visual, want):
+    fit = _k("general_fit")
+    before = copy.deepcopy(visual)
+    got = fit(visual)
+    assert isinstance(got, float)
+    assert got == pytest.approx(want, abs=1e-9), (case, got)
+    assert round(got, 2) == got, "two decimals"
+    assert 0.80 <= got <= 1.40
+    assert visual == before, "general_fit never changes its argument"
+
+
+@pytest.mark.parametrize("case, visual, want", FIT_CASES, ids=[c[0] for c in FIT_CASES])
+def test_15_the_section_opening_carries_the_fit_with_two_decimals(case, visual, want):
+    story = _story(VTV("fit", visual, title="A slide to fit"))
+    for read in (_on, _deck_sections):
+        sec = read(story)["fit"]
+        assert _attr(sec, "data-visual") is not None, case
+        assert _opening(sec).count(" style=") == 1, _opening(sec)
+        assert _attr(sec, "style") == f"--hz:{want:.2f}", (case, _attr(sec, "style"))
+
+
+def test_15_a_topic_outside_visual_topic_keeps_no_style():
+    """Correction 11: only visual_topic passes a fit; every other section's opening has no style at all."""
+    story = _story(*PARTS_STORY_TOPICS,
+                   {"kind": "compare", "id": "plain-compare", "title": "Two ways",
+                    "left": {"label": "Today", "points": ["Buy"]}, "right": {"label": "Next", "points": ["Share"]}},
+                   {"kind": "close", "id": "plain-close", "title": "Next", "points": ["Book", "Train", "Open"]},
+                   {"id": "broken", "title": "A tree that cannot be read", "visual": {"hero": ROW()}})
+    for read in (_on, _deck_sections):
+        secs = read(story)
+        plain = [tid for tid, s in secs.items() if _attr(s, "data-visual") is None]
+        assert {"opening", "house-rules", "plain-compare", "plain-close", "broken", "thanks"} <= set(plain)
+        for tid in plain:
+            assert " style=" not in _opening(secs[tid]), tid
+        for tid in PARTS_RELATIONS:
+            assert _attr(secs[tid], "style") == f'--hz:{_k("general_fit")(_topic(story, tid)["visual"]):.2f}', tid
+
+
+# =====================================================================================================================
+# 16. Every part in visual_story.json renders (no fallback)
+# =====================================================================================================================
+def test_16_every_fixture_visual_topic_renders_from_its_tree_with_its_fit():
+    fit = _k("general_fit")
+    story = GEN.normalize_general(_visual_story())
+    secs = _deck_sections(story)
+    for tid, relation in FIXTURE_VISUALS.items():
+        html_ = secs[tid]
+        assert _attr(html_, "data-visual") == relation, tid
+        assert _attr(html_, "data-visual") != "none"
+        hero = _hero_vis_of(_sec(html_))
+        assert not [d for d in _desc(hero) if {"icard", "points"} <= _cls(d)], f"{tid}: .hero.vis holds .icard.points"
+        want = fit(_topic(story, tid)["visual"])
+        assert 0.80 <= want <= 1.40
+        assert _attr(html_, "style") == f"--hz:{want:.2f}", tid
+
+
+def test_16_the_fixture_s_interaction_parts_chips_and_callout_render():
+    story = GEN.normalize_general(_visual_story())
+    secs = _on(story)
+    # borrow-path: a source link, a detail button and panel, two chips and a note callout.
+    t = _topic(story, "borrow-path")
+    sec = _sec(secs["borrow-path"])
+    last = next(p for p in t["visual"]["hero"]["parts"] if "detail" in p)
+    triggers = [d for d in _desc(sec) if d.get("data-inspect") is not None]
+    assert [(d.tag, d.get("data-inspect")) for d in triggers] == [("button", f"borrow-path-{last['id']}")]
+    _assert_panel(_panels_of(sec)[f"borrow-path-{last['id']}"], last["detail"])
+    assert [a.get("href") for a in _desc(_hero_vis_of(sec)) if a.tag == "a"] == ["https://example.org/library-rules"]
+    shape = _section_shape(sec)
+    assert shape[1:5] == [("div", {"stage"}), ("div", {"vchips"}), ("div", {"discovery", "one"}), ("div", {"links"})]
+    assert [c.text_content() for c in _kids(_kids(sec)[2])] == t["visual"]["chips"]
+    _assert_callout(_kids(sec)[3], cls="good-to-know", label="Good to know", text=t["visual"]["callout"]["text"])
+    # opening-day: a node that jumps to the house rules.
+    gotos = [d for d in _desc(_sec(secs["opening-day"])) if d.get("data-goto") is not None]
+    assert [(g.tag, g.get("data-goto")) for g in gotos] == [("button", "house-rules")]
+    # lending: the right side's detail panel.
+    sides = _topic(story, "lending")["visual"]["hero"]
+    assert list(_panels_of(_sec(secs["lending"]))) == [f"lending-{sides['id']}-right"]
+
+
+# =====================================================================================================================
+# 17. Escaping of the A4 fields: each payload escaped exactly once (Review Focus 5)
+# =====================================================================================================================
+SOURCE_URL = "https://example.org/guide?q=" + _payload("source-url")
+
+
+def _escape_a4_story():
+    P = _payload
+    states = {"part": "states", "id": "esc-states", "label": P("states-label"), "default": "one",
+              "options": [{"key": "one", "label": P("option-label"), "value": P("option-value"),
+                           "sub": P("option-sub")},
+                          {"key": "two", "label": "Two", "value": P("other-value")}]}
+    guide = N("Read the guide", id="guide", source={"label": P("source-label"), "url": SOURCE_URL})
+    helper = N("Ask at the desk", id="helper", detail=P("node-detail"))
+    sides = {"part": "sides", "id": "esc-sides", "change": P("side-change"),
+             "left": {"label": P("side-label"), "title": P("side-title"), "points": [P("side-point")],
+                      "detail": P("side-detail")},
+             "right": {"label": "Next", "points": ["Members share"]}}
+    one = {"hero": GROUP(states, guide, helper, columns=3), "chips": [P("chip")],
+           "callout": {"kind": "ask", "label": P("callout-label"), "text": P("callout-text")}}
+    note = {"hero": N("Plain"), "callout": {"kind": "note", "text": P("note-text")}}
+    return _story(VTV("esc-one", one, title="Escaped states"), VTV("esc-sides", {"hero": sides}, title="Escaped sides"),
+                  VTV("esc-note", note, title="Escaped note"))
+
+
+ESCAPE_A4_FIELDS = {
+    "states-label": "esc-one", "option-label": "esc-one", "option-value": "esc-one", "option-sub": "esc-one",
+    "chip": "esc-one", "callout-label": "esc-one", "callout-text": "esc-one", "source-label": "esc-one",
+    "source-url": "esc-one", "node-detail": "esc-one", "side-label": "esc-sides", "side-title": "esc-sides",
+    "side-point": "esc-sides", "side-detail": "esc-sides", "side-change": "esc-sides", "note-text": "esc-note"}
+
+
+def _assert_escaped_once(section_html, value, field):
+    flat = _normalised(section_html)
+    assert html.escape(value) in flat, f"{field}: the escaped payload is missing"
+    assert value not in flat and "<script>" not in flat and "<img" not in flat
+    for double in ("&amp;lt;", "&amp;gt;", "&amp;quot;", "&amp;#x27;", "&amp;amp;amp;"):
+        assert double not in flat, f"{field}: {double} is a double escape"
+
+
+@pytest.mark.parametrize("field", list(ESCAPE_A4_FIELDS))
+def test_17_every_a4_string_is_escaped_once(field):
+    tid = ESCAPE_A4_FIELDS[field]
+    sec = _on(_escape_a4_story())[tid]
+    assert _attr(sec, "data-visual") is not None, f"{tid} must render from its tree"
+    _assert_escaped_once(sec, SOURCE_URL if field == "source-url" else _payload(field), field)
+
+
+def test_17_the_escaped_words_land_in_their_own_elements():
+    """The payloads are text, never markup: each element holds its words once unescaped."""
+    P = _payload
+    secs = _on(_escape_a4_story())
+    sec = _sec(secs["esc-one"])
+    controls = _sim_controls(sec)
+    assert controls.get("aria-label") == "Choose " + P("states-label")
+    assert _kids(controls)[0].text_content() == P("states-label")
+    assert [b.text_content() for b in _kids(controls)[1:]] == [P("option-label"), "Two"]
+    out = _sim_output(sec, "esc-states")
+    fields = {f.get("data-sim-field"): f for f in _desc(out) if f.get("data-sim-field")}
+    assert _text(fields["v"]) == " ".join(P("option-value").split())
+    assert _text(fields["s"]) == " ".join(P("option-sub").split())
+    assert [c.text_content() for c in _desc(sec) if "vchip" in _cls(c)] == [P("chip")]
+    lbl = next(d for d in _desc(sec) if "lbl" in _cls(d))
+    assert lbl.text_content() == P("callout-label")
+    a = next(d for d in _desc(_hero_vis_of(sec)) if d.tag == "a")
+    assert a.get("href") == SOURCE_URL and P("source-label") in a.text_content()
+    side = _sec(secs["esc-sides"])
+    assert [p.text_content() for p in _desc(side) if p.tag == "p" and "compare-card" in _cls(p.getparent())] == \
+        [P("side-point"), "Members share"]
+
+
+def test_17_the_sim_map_is_escaped_once_and_parses_back_to_the_option_words():
+    P = _payload
+    html_ = _on(_escape_a4_story())["esc-one"]
+    assert _sim_map(html_) == {"one": {"v": P("option-value"), "s": P("option-sub")},
+                               "two": {"v": P("other-value"), "s": ""}}
+    raw = re.findall(r'\sdata-sim-map="([^"]*)"', html_)[0]
+    assert "&amp;quot;" not in raw and "&amp;lt;" not in raw and "<" not in raw
+
+
+# =====================================================================================================================
+# 18. A part id that repeats a sides or states build id is a check error (supervisor ruling, Addendum A2)
+# =====================================================================================================================
+CLASH_CASES = [
+    ("sides-left", GROUP(SIDES(id="swap"), N("A note", id="swap-left")), "swap-left"),
+    ("sides-change", GROUP(SIDES(id="swap", change="Share"), N("A note", id="swap-change")), "swap-change"),
+    ("sides-right", GROUP(N("A note", id="swap-right"), SIDES(id="swap")), "swap-right"),
+    ("states-out", GROUP(STATES(2, id="shift"), N("A note", id="shift-out")), "shift-out"),
+    ("states-out-on-a-before-node", STATES(2, id="shift", before=[N("A note", id="shift-out")]), "shift-out"),
+    ("sides-filled-id", GROUP(SIDES(), N("A note", id="sides-1-left")), "sides-1-left"),
+    ("sides-right-deeper", GROUP(ROW(N("x"), N("y", id="pair-right")), SIDES(id="pair")), "pair-right"),
+]
+CLEAN_CASES = [
+    ("sides-other-id", GROUP(SIDES(id="swap"), N("A note", id="swap-later"))),
+    ("states-other-id", GROUP(STATES(2, id="shift"), N("A note", id="shift-output"))),
+    ("states-left-is-no-build-id", GROUP(STATES(2, id="shift"), N("A note", id="shift-left"))),
+    ("sides-out-is-no-build-id", GROUP(SIDES(id="swap"), N("A note", id="swap-out"))),
+]
+
+
+def _clash_story(hero):
+    return _story(VT("clash", hero, title="A slide with a clash"), RULES_TOPIC)
+
+
+@pytest.mark.parametrize("case, hero, clash", CLASH_CASES, ids=[c[0] for c in CLASH_CASES])
+def test_18_a_part_id_equal_to_a_build_id_is_a_check_error(case, hero, clash):
+    story = _clash_story(hero)
+    ids = [p.get("id") for p in GEN.visual_parts(_topic(story, "clash")["visual"])]
+    assert clash in ids and len(ids) == len(set(ids)), "the clash is not a plain repeated id"
+    errors = htmlit_deck.check_story(story).errors
+    hits = [e for e in errors if e.startswith(("topics[1].visual", "topics/1/visual")) and clash in e]
+    assert hits, f"{case}: no topics[1].visual error names {clash!r}; got {errors}"
+
+
+@pytest.mark.parametrize("case, hero", CLEAN_CASES, ids=[c[0] for c in CLEAN_CASES])
+def test_18_a_visual_without_the_clash_passes(case, hero):
+    assert htmlit_deck.check_story(_clash_story(hero)).errors == []
