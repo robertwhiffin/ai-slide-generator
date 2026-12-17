@@ -234,7 +234,7 @@ def _build_all(story: dict) -> dict:
     try:
         built = _as_selected(story)
         deck_html = k["deck"].build(built, PRESENTER_NAME)
-        deck_html = _with_lines_block(deck_html, whole_topic_lines(deck_html, lines(story)))
+        deck_html = _with_lines_block(deck_html, deck_lines(deck_html, lines(story)))
         deck_html = _with_text_block(deck_html, texts(story))
         deck_html = _with_layout_block(deck_html, layouts(story))
         deck_html = _with_hand_blocks(deck_html, added(story), deleted(story))
@@ -490,9 +490,10 @@ def export_documents(story: Any) -> List[Dict[str, str]]:
     """One ``{"html", "notes"}`` per topic of a story, the shape ``build_pptx_huashu`` takes. Each ``html`` is the
     deck opened on that topic settled (:func:`_topic_document`); ``notes`` is what the presenter reads for it,
     with a person's saved lines in place of the deck's own."""
-    deck_html = branded(story, render(story, "deck.html"))
-    # A whole topic reads one line, as the deck and the single file do (whole_topic_lines).
-    saved = whole_topic_lines(deck_html, lines(story))
+    built = render(story, "deck.html")
+    deck_html = branded(story, built)
+    # Stored lines under the deck's wire ids; a whole topic reads one line, as the deck and the single file do.
+    saved = deck_lines(built, lines(story))
     documents: List[Dict[str, str]] = []
     for m in _SECTION.finditer(deck_html):
         attrs, body = m.group(1), m.group(2)
@@ -1012,6 +1013,9 @@ def save_point_snapshot(story: dict) -> dict:
 LINE_MAX = 20000
 LINES_BLOCK_ID = "tellr-lines"
 _LINE_ID = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,79})/(\d{1,3}|settled|whole|notes)$")
+# How a build's line on a visual topic (a section with ``data-visual``) is stored: ``<topic>/@<build id>``, so the
+# line stays on its part when a revise moves the part to another build. Never sent on the wire (R-lines).
+_BUILD_LINE_ID = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_-]{0,79})/@([a-z0-9][a-z0-9-]{0,39})$")
 _STEP_TAG = re.compile(r"<[a-zA-Z][^>]*\bdata-b=\"(\d+)\"[^>]*>")
 _STEP_CLASS = re.compile(r'\sclass="(?:[^"]*\s)?step(?:\s[^"]*)?"')
 
@@ -1114,7 +1118,7 @@ def single_file_html(story: dict) -> str:
     inside as base64 (the patch single_file_presenter.py reads it). Opens from ``file://`` and presents from itself.
     Raises ValueError when the deck lacks the one placeholder or the one presenter link the patches write."""
     built = render(story, "deck.html")
-    deck = bake_lines(built, whole_topic_lines(built, lines(story)))
+    deck = bake_lines(built, deck_lines(built, lines(story)))
     quoted = f"'{PRESENTER_B64_PLACEHOLDER}'"
     if deck.count(_NOTES_URL_ATTR) != 1 or deck.count(quoted) != 1:
         raise ValueError("the built deck does not carry its presenter link and placeholder exactly once")
@@ -1138,10 +1142,76 @@ def line_ids(deck_html: str) -> set:
     return out
 
 
+#: One topic's steps as ``_steps_by_topic`` reads them: ``(build number, data-build-id or None, holds a data-say)``.
+_Step = Tuple[int, Optional[str], bool]
+
+
+def _steps_by_topic(deck_html: str) -> Dict[str, Tuple[bool, List[_Step]]]:
+    """Per topic of a built deck: whether its section carries ``data-visual``, and each of its ``.step`` elements
+    with a ``data-b``, in markup order."""
+    out: Dict[str, Tuple[bool, List[_Step]]] = {}
+    for m in _SECTION.finditer(deck_html):
+        attrs, body = m.group(1), m.group(2)
+        sid = _ATTR("data-slide-id").search(attrs)
+        if not sid:
+            continue
+        steps: List[_Step] = []
+        for tag in _STEP_TAG.finditer(body):
+            opening = tag.group(0)
+            if not _STEP_CLASS.search(opening):
+                continue
+            bid = _ATTR("data-build-id").search(opening)
+            steps.append((int(tag.group(1)), _html.unescape(bid.group(1)) if bid else None,
+                          bool(_ATTR("data-say").search(opening))))
+        out[sid.group(1)] = (bool(_ATTR("data-visual").search(attrs)), steps)
+    return out
+
+
+def _chosen_build_id(steps: List[_Step], n: int) -> Optional[str]:
+    """The build id of build *n*: the first of its steps holding a ``data-say``, else its first step, the step
+    ``_bake_build`` writes the line on. None when the topic has no build *n* or that step has no build id."""
+    in_build = [s for s in steps if s[0] == n]
+    said = [s for s in in_build if s[2]]
+    return (said or in_build)[0][1] if in_build else None
+
+
+def build_id_for(deck_html: str, tid: str, n: int) -> Optional[str]:
+    """The ``data-build-id`` that names build *n* of topic *tid* in *deck_html* (see ``_chosen_build_id``), or None
+    for a topic or build the deck lacks."""
+    found = _steps_by_topic(deck_html).get(tid)
+    return _chosen_build_id(found[1], n) if found else None
+
+
+def deck_lines(deck_html: str, found: Dict[str, str]) -> Dict[str, str]:
+    """The stored lines *found* under wire ids for *deck_html*, the deck as built: each ``<topic>/@<build id>`` key
+    becomes ``<topic>/<n>`` for the build that step is on now, then ``whole_topic_lines`` applies. A build key whose
+    build id this deck lacks is left out (the stored line stays stored). Every other key is kept as stored; a build
+    key wins over an index key for the same build, and the step that names a build wins over another step of it."""
+    plain = {k: v for k, v in found.items() if not _BUILD_LINE_ID.match(k)}
+    keyed = sorted(k for k in found if _BUILD_LINE_ID.match(k))
+    picked: Dict[str, str] = {}
+    if keyed:
+        topics = _steps_by_topic(deck_html)
+        for key in keyed:
+            tid, bid = _BUILD_LINE_ID.match(key).groups()
+            steps = topics.get(tid, (False, []))[1]
+            n = next((b for b, step_id, _ in steps if step_id == bid), None)
+            if n is None:
+                continue
+            wire = f"{tid}/{n}"
+            if wire in picked and _chosen_build_id(steps, n) != bid:
+                continue
+            picked[wire] = found[key]
+    return whole_topic_lines(deck_html, {**plain, **picked})
+
+
 def with_line(story: dict, line_id: Any, text: Any) -> dict:
     """A copy of *story* with one line set in ``deck.lines``, as plain text. An empty (or blank) text deletes the
     key, and the last one deletes the map, so the line falls back to the model's. Raises ValueError for an id the
-    built deck does not have, a text that is not a string, or one over ``LINE_MAX`` characters."""
+    built deck does not have, a text that is not a string, or one over ``LINE_MAX`` characters.
+
+    *line_id* is a wire id (``<topic>/<n>``, ``settled``, ``whole`` or ``notes``); a stored ``@`` id is refused. A
+    build's line on a visual topic (``data-visual``) is stored under its build id, ``<topic>/@<build id>``."""
     if not isinstance(line_id, str) or not _LINE_ID.match(line_id):
         raise ValueError("That is not a line of this deck.")
     if not isinstance(text, str):
@@ -1150,10 +1220,18 @@ def with_line(story: dict, line_id: Any, text: Any) -> dict:
     if len(text) > LINE_MAX:
         raise ValueError(f"A line is at most {LINE_MAX} characters.")
     # An id is checked against the On deck, so a line for a build Medium shows whole is kept (Task 17a).
-    if line_id not in line_ids(on_deck(story)):
+    on = on_deck(story)
+    if line_id not in line_ids(on):
         raise ValueError("That is not a line of this deck.")
     ids = [line_id]
+    gone: List[str] = []
     topic, part = line_id.split("/")
+    if part.isdigit():
+        visual, steps = _steps_by_topic(on).get(topic, (False, []))
+        bid = _chosen_build_id(steps, int(part)) if visual else None
+        if bid is not None and _BUILD_LINE_ID.match(f"{topic}/@{bid}"):
+            # The line follows its part across a revise; an older index key for this build goes.
+            ids, gone = [f"{topic}/@{bid}"], [line_id]
     if part in ("settled", "whole") and not any(
             i.startswith(topic + "/") and i.split("/")[1].isdigit() for i in line_ids(render(story, "deck.html"))):
         # A topic with no builds in the deck as built has one line: its whole-slide and settled scripts are one.
@@ -1161,6 +1239,8 @@ def with_line(story: dict, line_id: Any, text: Any) -> dict:
     out = copy.deepcopy(story)
     deck = out.setdefault("deck", {})
     found = dict(lines(out))
+    for one in gone:
+        found.pop(one, None)
     for one in ids:
         if text.strip():
             found[one] = text
@@ -1319,7 +1399,8 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
     """*story* with the stored story's lines put back: a model never replaces, adds or drops a person's line.
 
     A written or revised story keeps only the stored lines; any ``deck.lines`` the model wrote goes. A pasted story
-    keeps its own lines under the stored ones. A stored line whose id the new deck no longer has is dropped."""
+    keeps its own lines under the stored ones. A stored line whose id the new deck no longer has is dropped; a build
+    key (``<topic>/@<build id>``) is kept while that topic in the new On deck still has a step with that build id."""
     stored = lines(current)
     own = lines(story) if pasted else {}
     merged = {**own, **stored}
@@ -1329,7 +1410,11 @@ def keep_lines(story: dict, current: Optional[dict], *, pasted: bool) -> dict:
         return out
     deck.pop("lines", None)
     if merged:
-        valid = line_ids(on_deck(out))
+        on = on_deck(out)
+        valid = line_ids(on)
+        if any(_BUILD_LINE_ID.match(k) for k in merged):
+            valid |= {f"{tid}/@{bid}" for tid, (_, steps) in _steps_by_topic(on).items()
+                      for _, bid, _ in steps if bid is not None}
         merged = {k: v for k, v in merged.items() if k in valid}
     if merged:
         deck["lines"] = merged
@@ -1348,7 +1433,11 @@ def keep_person_edits(story: dict, current: Optional[dict], *, pasted: bool) -> 
     """*story* with every stored person edit put back: ``keep_lines`` first, then each other ``PERSON_EDIT_KEYS`` key.
 
     A stored value replaces whatever the new story has. A key the stored story lacks is removed from a written story,
-    and a pasted story keeps its own value for it. Neither argument is changed."""
+    and a pasted story keeps its own value for it. Neither argument is changed.
+
+    A topic whose visual changed shape (``_visual_shape``) loses its stored ``layout``, ``added`` and ``deleted``
+    entries: their keys are child-index paths with no ``old`` guard, so on a new shape they would land on another
+    element. Typed text keeps its own ``old`` guard (R-layout)."""
     stored_deck = current.get("deck") if isinstance(current, dict) else None
     stored_deck = stored_deck if isinstance(stored_deck, dict) else {}
     base = copy.deepcopy(story)
@@ -1358,14 +1447,51 @@ def keep_person_edits(story: dict, current: Optional[dict], *, pasted: bool) -> 
     deck = out.get("deck")
     if not isinstance(deck, dict):
         return out
+    reshaped = _reshaped_topics(story, current)
     for key in PERSON_EDIT_KEYS:
         if key == "lines":
             continue
         if key in stored_deck:
-            deck[key] = copy.deepcopy(stored_deck[key])
+            value = copy.deepcopy(stored_deck[key])
+            if reshaped and key in _PATH_KEYED_EDITS and isinstance(value, dict):
+                value = {k: v for k, v in value.items()
+                         if not (isinstance(k, str) and k.split("/", 1)[0] in reshaped)}
+                if not value:
+                    deck.pop(key, None)
+                    continue
+            deck[key] = value
         elif not pasted:
             deck.pop(key, None)
     return out
+
+
+# The person edits keyed by an element's place in its topic (``<topic>/<path>`` or ``<topic>/h<n>``).
+_PATH_KEYED_EDITS = ("layout", "added", "deleted")
+
+
+def _visual_shape(topic: Any) -> tuple:
+    """A topic's visual structure: ``GEN.visual_signature`` plus, in part order, each ``sides`` side's point count
+    and each ``states`` part's option count. Those counts change the markup but not the signature."""
+    visual = topic.get("visual") if isinstance(topic, dict) else None
+    counts = []
+    for part in GEN.visual_parts(visual):
+        if part.get("part") == "sides":
+            counts.append(tuple(len(side.get("points") or []) if isinstance(side, dict) else 0
+                                for side in (part.get("left"), part.get("right"))))
+        elif part.get("part") == "states":
+            options = part.get("options")
+            counts.append(len(options) if isinstance(options, list) else 0)
+    return GEN.visual_signature(topic), tuple(counts)
+
+
+def _reshaped_topics(story: Any, current: Any) -> set:
+    """Ids of topics in both stories whose visual shape differs between them."""
+    def by_id(s):
+        topics = s.get("topics") if isinstance(s, dict) else None
+        return {t["id"]: t for t in topics or [] if isinstance(t, dict) and isinstance(t.get("id"), str)}
+
+    old = by_id(current)
+    return {tid for tid, t in by_id(story).items() if tid in old and _visual_shape(t) != _visual_shape(old[tid])}
 
 
 def story_for_editing(story: dict) -> dict:
@@ -1481,7 +1607,8 @@ def save_line(session_id: str, line_id: str, text: str, *, expected_version: Opt
             raise HtmlitStoryNotBuiltError(["This deck has no html-it story yet."])
         if expected_version is not None and row.version != expected_version:
             raise VersionConflictError(row.version, expected_version)
-        story = with_line(json.loads(row.story_json), line_id, text)
+        stored = json.loads(row.story_json)
+        story = with_line(stored, line_id, text)
         checked = check_story(story)
         if checked.errors:
             raise ValueError("The deck could not be built with that line.")
@@ -1496,7 +1623,10 @@ def save_line(session_id: str, line_id: str, text: str, *, expected_version: Opt
             object_type="deck",
             object_id=line_id.split("/", 1)[0],
         )
-        return {"id": line_id, "text": lines(story).get(line_id, ""), "version": version}
+        # Read back under the wire id, against the On deck with_line checked it on (a line of a build Medium shows
+        # whole reads back too). The line itself does not change the deck's steps, so that deck is the cached one.
+        saved = deck_lines(on_deck(stored), lines(story))
+        return {"id": line_id, "text": saved.get(line_id, ""), "version": version}
 
 
 def save_text(session_id: str, text_id: str, old: str, text: str, *, expected_version: Optional[int]) -> dict:
