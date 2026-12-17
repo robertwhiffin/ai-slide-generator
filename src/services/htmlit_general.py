@@ -8,6 +8,7 @@ structure rules and one worked example. The preset writer prompt in
 """
 import copy
 import json
+import re
 from typing import List, Optional
 
 MAX_TOPICS = 40
@@ -298,6 +299,79 @@ _LINK = {"type": "object", "required": ["label", "url"], "properties": {"label":
 
 _OBJECT = {"type": "object"}
 
+# The parts a visual tree is made of (what slides are made of). A new part is appended here and given a rule below.
+PART_KINDS = ("node", "row", "group", "stack", "grid", "sides", "states")
+
+_ID_PATTERN = "^[a-z0-9][a-z0-9-]{0,39}$"
+_PART_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+MAX_VISUAL_DEPTH = 4
+MAX_VISUAL_PARTS = 30
+MAX_DERIVED_POINTS = 6
+MAX_POINT_CHARS = 120
+
+_ID = {"type": "string", "pattern": _ID_PATTERN}
+_PART_REF = {"$ref": "#/$defs/part"}
+
+
+def _part_rule(part, required=(), **properties) -> dict:
+    then = {}
+    if required:
+        then["required"] = list(required)
+    if properties:
+        then["properties"] = properties
+    return {"if": {"properties": {"part": {"const": part}}, "required": ["part"]}, "then": then}
+
+
+def _visual_side() -> dict:
+    return {"type": "object", "required": ["label", "points"], "properties": {
+        "label": _str(40, 1), "title": _str(60), "detail": _str(400), "points": _list(_str(120, 1), 1, 4)}}
+
+
+VISUAL_SCHEMA = {"$defs": {
+    "visual": {
+        "type": "object",
+        "required": ["hero"],
+        "properties": {
+            "hero": _PART_REF,
+            "chips": _list(_str(40, 1), 0, 5),
+            "callout": {"type": "object", "required": ["kind", "text"], "properties": {
+                "kind": {"enum": ["note", "ask"]}, "label": _str(30), "text": _str(160, 1)}},
+        },
+    },
+    "part": {
+        "type": "object",
+        "required": ["part"],
+        "properties": {
+            "part": {"enum": list(PART_KINDS)},
+            "id": _ID,
+            "step": {"type": "integer", "minimum": 0, "maximum": 20},
+            "emphasis": {"type": "boolean"},
+            "label": _str(40),
+            "span": {"type": "integer", "minimum": 1, "maximum": 6},
+        },
+        "allOf": [
+            _part_rule("node", ["value"], value=_str(90, 1), sub=_str(140), tags=_list(_str(30, 1), 0, 4),
+                       tone={"enum": ["plain", "start", "quiet"]}, detail=_str(400), goto=_str(1000, 1),
+                       source={"type": "object", "required": ["label", "url"],
+                               "properties": {"label": _str(60, 1), "url": _str(None, 1)}}),
+            _part_rule("row", ["parts"], parts=_list(_PART_REF, 2, 6), flow={"type": "boolean"}),
+            _part_rule("group", ["parts"], parts=_list(_PART_REF, 1, 8),
+                       columns={"type": "integer", "minimum": 1, "maximum": 6},
+                       gap={"enum": ["tight", "normal", "loose"]}, tone={"enum": ["plain", "sand", "mint"]}),
+            _part_rule("stack", ["parts"], parts=_list(_PART_REF, 2, 7)),
+            _part_rule("grid", ["axis", "lanes"], axis=_list(_str(30, 1), 2, 6),
+                       lanes=_list({"type": "object", "required": ["parts"], "properties": {
+                           "id": _ID, "label": _str(40), "parts": _list(_PART_REF, 1, 6)}}, 1, 5)),
+            _part_rule("sides", ["left", "right"], left=_visual_side(), right=_visual_side(), change=_str(60)),
+            _part_rule("states", ["label", "options", "default"], label=_str(30, 1),
+                       options=_list({"type": "object", "required": ["key", "label", "value"], "properties": {
+                           "key": _ID, "label": _str(30, 1), "value": _str(90, 1), "sub": _str(140)}}, 2, 4),
+                       default=_ID, before=_list(_PART_REF, 0, 3)),
+        ],
+    },
+}}
+
+
 GENERAL_SCHEMA = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -343,6 +417,21 @@ GENERAL_SCHEMA = {
         },
     },
 }
+
+
+# `visual` sits under the topic's properties only (no allOf entry), last; the root `$defs` come last.
+GENERAL_SCHEMA["properties"]["topics"]["items"]["properties"]["visual"] = {"$ref": "#/$defs/visual"}
+GENERAL_SCHEMA["$defs"] = VISUAL_SCHEMA["$defs"]
+
+
+def prompt_schema(*, visuals: bool) -> dict:
+    """A copy of ``GENERAL_SCHEMA``. With *visuals* false it is today's schema: no topic ``visual`` property and no
+    root ``$defs``. Never changes ``GENERAL_SCHEMA``."""
+    out = copy.deepcopy(GENERAL_SCHEMA)
+    if not visuals:
+        del out["properties"]["topics"]["items"]["properties"]["visual"]
+        del out["$defs"]
+    return out
 
 
 def is_general(story) -> bool:
@@ -476,6 +565,176 @@ def _reference_errors(topics) -> List[str]:
     return errors
 
 
+
+# ---------------------------------------------------------------------------
+# Visual trees: walking, checking, ids, plain points
+# ---------------------------------------------------------------------------
+def _lanes(part: dict) -> list:
+    lanes = part.get("lanes") if part.get("part") == "grid" else None
+    return [lane for lane in lanes if isinstance(lane, dict)] if isinstance(lanes, list) else []
+
+
+def _children(part: dict) -> list:
+    """The direct child parts of *part*, in preorder: a grid's lane parts, a states part's ``before`` nodes, else
+    ``parts``. Anything that is not a dict is skipped."""
+    kind = part.get("part")
+    if kind == "grid":
+        kids = [c for lane in _lanes(part) if isinstance(lane.get("parts"), list) for c in lane["parts"]]
+    elif kind == "states":
+        kids = part.get("before")
+    else:
+        kids = part.get("parts")
+    return [c for c in kids if isinstance(c, dict)] if isinstance(kids, list) else []
+
+
+def _walk(part: dict, out: list) -> None:
+    out.append(part)
+    for child in _children(part):
+        _walk(child, out)
+
+
+def visual_parts(visual) -> List[dict]:
+    """Every part dict of a visual tree, in preorder (the same dict objects). A ``sides`` part's sides, a grid's lanes
+    and a states part's options are not parts."""
+    out: List[dict] = []
+    hero = visual.get("hero") if isinstance(visual, dict) else None
+    if isinstance(hero, dict):
+        _walk(hero, out)
+    return out
+
+
+def visual_signature(topic) -> str:
+    """JSON of a topic's visual tree with only ``part``, ``id`` and nesting: the same for two trees that differ only in
+    strings, different when a part is added, removed, moved or changes its ``part``."""
+    def sig(part: dict) -> dict:
+        out = {"part": part.get("part"), "id": part.get("id")}
+        if part.get("part") == "grid":
+            out["lanes"] = [{"id": lane.get("id"), "parts": [sig(c) for c in lane["parts"] if isinstance(c, dict)]
+                             if isinstance(lane.get("parts"), list) else []} for lane in _lanes(part)]
+        elif part.get("part") == "states":
+            out["before"] = [sig(c) for c in _children(part)]
+        else:
+            out["parts"] = [sig(c) for c in _children(part)]
+        return out
+
+    visual = topic.get("visual") if isinstance(topic, dict) else None
+    hero = visual.get("hero") if isinstance(visual, dict) else None
+    return json.dumps(sig(hero) if isinstance(hero, dict) else None, sort_keys=True, separators=(",", ":"))
+
+
+def _fill_ids(items: List[dict], prefix, used: set) -> None:
+    """Keep each item's own id when it is in id form and unused; give the others ``<prefix>-<n>`` (smallest free n)."""
+    own, kept = [], set(used)
+    for item in items:
+        pid = item.get("id")
+        ok = isinstance(pid, str) and _PART_ID.fullmatch(pid) is not None and pid not in kept
+        own.append(ok)
+        if ok:
+            kept.add(pid)
+    used |= kept
+    for item, ok in zip(items, own):
+        if not ok:
+            name = prefix(item)
+            n = 1
+            while f"{name}-{n}" in used:
+                n += 1
+            item["id"] = f"{name}-{n}"
+            used.add(item["id"])
+
+
+def _fill_part_ids(visual: dict) -> None:
+    parts = visual_parts(visual)
+    used: set = set()
+    _fill_ids(parts, lambda p: p.get("part") if p.get("part") in PART_KINDS else "part", used)
+    _fill_ids([lane for p in parts for lane in _lanes(p)], lambda lane: "lane", used)
+
+
+def _derived_points(topic: dict) -> List[str]:
+    """Plain points from a visual tree (R-plain): a node's value (``<label>: <value>`` with a label), each side's
+    label, each states option's label, in preorder; the first six, each cut to 120; the title when none read."""
+    found: List[str] = []
+    for p in visual_parts(topic.get("visual")):
+        kind = p.get("part")
+        if kind == "node":
+            value, label = p.get("value"), p.get("label")
+            if isinstance(value, str) and value:
+                found.append(f"{label}: {value}" if isinstance(label, str) and label else value)
+        elif kind == "sides":
+            for side in ("left", "right"):
+                label = p[side].get("label") if isinstance(p.get(side), dict) else None
+                if isinstance(label, str) and label:
+                    found.append(label)
+        elif kind == "states" and isinstance(p.get("options"), list):
+            found += [o["label"] for o in p["options"]
+                      if isinstance(o, dict) and isinstance(o.get("label"), str) and o["label"]]
+    points = [f[:MAX_POINT_CHARS] for f in found[:MAX_DERIVED_POINTS]]
+    title = topic.get("title")
+    return points or ([title] if isinstance(title, str) and title else [])
+
+
+def _visual_errors(i: int, topic: dict, topics: list, cache: dict) -> List[str]:
+    """What the schema cannot state about a topic's ``visual``: depth, part count, one ``states``, unique ids, step
+    nesting, a ``default`` that names an option, spans, and ``goto``."""
+    visual = topic.get("visual")
+    hero = visual.get("hero") if isinstance(visual, dict) else None
+    if not isinstance(hero, dict):
+        return []
+    where = f"topics[{i}].visual"
+    errors: List[str] = []
+    parts = visual_parts(visual)
+    if len(parts) > MAX_VISUAL_PARTS:
+        errors.append(f"{where} has {len(parts)} parts; the most allowed is {MAX_VISUAL_PARTS}")
+    states = [p for p in parts if p.get("part") == "states"]
+    if len(states) > 1:
+        errors.append(f"{where} has {len(states)} 'states' parts; a visual may hold at most one")
+    deepest = [0]
+
+    def walk(part: dict, depth: int, stepped: bool) -> None:
+        deepest[0] = max(deepest[0], depth)
+        has_step = "step" in part
+        if has_step and stepped:
+            errors.append(f"{where} part {part.get('id') or part.get('part')!r} sets 'step' inside a part that "
+                          "already has one; only the outer part takes a step")
+        for child in _children(part):
+            walk(child, depth + 1, stepped or has_step)
+
+    walk(hero, 1, False)
+    if deepest[0] > MAX_VISUAL_DEPTH:
+        errors.append(f"{where} is {deepest[0]} levels deep; the depth limit is {MAX_VISUAL_DEPTH} (the hero is level 1)")
+    seen: set = set()
+    for item in parts + [lane for p in parts for lane in _lanes(p)]:
+        pid = item.get("id")
+        if isinstance(pid, str) and pid:
+            if pid in seen:
+                errors.append(f"{where} repeats the id {pid!r}; give each part its own id")
+            seen.add(pid)
+    for p in states:
+        keys = [o.get("key") for o in p.get("options", []) if isinstance(o, dict)] if isinstance(
+            p.get("options"), list) else []
+        default = p.get("default")
+        if isinstance(default, str) and keys and default not in keys:
+            errors.append(f"{where} 'states' has a 'default' that names no option key: {default!r}")
+    for p in parts:
+        if p.get("part") == "grid" and isinstance(p.get("axis"), list):
+            for lane in _lanes(p):
+                spans = sum(c.get("span", 1) if isinstance(c.get("span", 1), int) else 1
+                            for c in lane.get("parts", []) if isinstance(c, dict)) if isinstance(
+                                lane.get("parts"), list) else 0
+                if spans > len(p["axis"]):
+                    errors.append(f"{where} a grid lane's spans add up to {spans}, past its {len(p['axis'])} "
+                                  "axis labels")
+        if p.get("part") == "node" and "goto" in p:
+            if "detail" in p:
+                errors.append(f"{where} node {p.get('id') or p.get('value')!r} has both 'goto' and 'detail'; "
+                              "a node does one or the other")
+            if "targets" not in cache:
+                cache["targets"] = _goto_targets(topics)
+            if not (isinstance(p["goto"], str) and p["goto"] in cache["targets"]):
+                errors.append(f"{where} node {p.get('id') or p.get('value')!r} has a 'goto' that names no topic "
+                              f"id: {p['goto']!r}")
+    return errors
+
+
 def check_general_story(story) -> List[str]:
     """Plain error strings; empty when the story is valid."""
     topics = story.get("topics") if isinstance(story, dict) else None
@@ -492,7 +751,12 @@ def check_general_story(story) -> List[str]:
     errors: List[str] = []
     for i, topic in enumerate(topics):
         errors += _check_topic(i, topic)
-    return errors + _structure_errors(topics) + _reference_errors(topics)
+    errors += _structure_errors(topics) + _reference_errors(topics)
+    cache: dict = {}
+    for i, topic in enumerate(topics):
+        if isinstance(topic, dict) and "visual" in topic:
+            errors += _visual_errors(i, topic, topics, cache)
+    return errors
 
 
 def _end_position(topics) -> int:
@@ -523,6 +787,15 @@ def normalize_general(story) -> dict:
         topics.insert(0, {"kind": "title", "title": story_title})
     if not any(isinstance(t, dict) and t.get("kind") == "end" for t in topics):
         topics.insert(_end_position(topics), {"kind": "end"})
+    for t in topics:  # a visual topic keeps a kind old code reads, with plain points; every part gets an id
+        if isinstance(t, dict) and "visual" in t:
+            if not t.get("kind"):
+                t["kind"] = "points"
+            derived = _derived_points(t) if t["kind"] == "points" else None
+            if derived:
+                t["points"] = derived
+            if isinstance(t["visual"], dict):
+                _fill_part_ids(t["visual"])
     old_own = [t.get("id") for t in topics if isinstance(t, dict) and isinstance(t.get("id"), str)]
     dicts = [t for t in topics if isinstance(t, dict)]
     renamed = {}
@@ -586,7 +859,7 @@ def build_general_prompt(payload: dict, errors: Optional[List[str]] = None) -> s
     preset_ids = "Never use one of these ids: " + ", ".join(htmlit_deck.kit()["deck"].PRESET_IDS) + "."
     rules = GENERAL_RULES.replace("__PRESET_IDS__", preset_ids).replace("__PARTS__", parts_rule)
     parts = [rules, "WRITING RULES:\n" + writing_rules_text(),
-             "SCHEMA:\n" + json.dumps(GENERAL_SCHEMA, separators=(",", ":"))]
+             "SCHEMA:\n" + json.dumps(prompt_schema(visuals=False), separators=(",", ":"))]
     parts.append(EXAMPLE_LABEL + "\n" + json.dumps(GENERAL_EXAMPLE, separators=(",", ":")))
     current = payload.get("current_story")
     if current is not None:

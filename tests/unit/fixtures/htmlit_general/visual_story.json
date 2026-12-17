@@ -1,0 +1,181 @@
+{
+  "mode": "general",
+  "request": "Make a short deck for the town council about opening a tool library. Members borrow a tool for 7 days and may hold up to 3 tools at once. The library is open 6 days a week and holds 120 tools. Plan the first three weeks. A desk shift needs 2, 3 or 4 volunteers. We expect 40 members in the first month.",
+  "title": "Open the town tool library",
+  "topics": [
+    {
+      "kind": "title",
+      "id": "opening",
+      "eyebrow": "Council briefing",
+      "title": "Open the town tool library",
+      "accent": "tool library",
+      "subtitle": "Presenter name, and the date",
+      "say": "Thank you for the time. Today we look at opening a tool library for the town."
+    },
+    {
+      "kind": "section",
+      "id": "how-it-works",
+      "title": "How the library works",
+      "say": "First, how the library works."
+    },
+    {
+      "id": "borrow-path",
+      "eyebrow": "The member path",
+      "title": "How a member borrows a tool",
+      "accent": "borrows a tool",
+      "visual": {
+        "hero": {
+          "part": "row",
+          "parts": [
+            {"part": "node", "label": "First", "value": "Sign up at the desk", "tags": ["Free", "Once a year"]},
+            {"part": "node", "id": "pick", "label": "Then", "value": "Pick a tool from the shelf", "emphasis": true},
+            {"part": "node", "label": "Next", "value": "Borrow it for 7 days",
+             "source": {"label": "Library rules", "url": "https://example.org/library-rules"}},
+            {"part": "node", "label": "Last", "value": "Bring it back clean",
+             "detail": "Members wipe each tool and bring it to the desk. A volunteer checks it before it goes back on the shelf."}
+          ]
+        },
+        "chips": ["No fee to join", "Open 6 days a week"],
+        "callout": {"kind": "note", "label": "Good to know", "text": "A member can renew a tool once when nobody is waiting for it."}
+      },
+      "say": "A member signs up, picks a tool, borrows it for a week and brings it back clean."
+    },
+    {
+      "id": "foundation",
+      "eyebrow": "What it stands on",
+      "title": "What the library is built on",
+      "visual": {
+        "hero": {
+          "part": "stack",
+          "label": "From the room up",
+          "parts": [
+            {"part": "node", "value": "A dry room in the town hall"},
+            {"part": "node", "value": "Shelves for 120 tools"},
+            {"part": "node", "value": "A desk run by volunteers", "emphasis": true}
+          ]
+        }
+      },
+      "say": "The library stands on a dry room, shelves for the tools and a desk run by volunteers."
+    },
+    {
+      "id": "first-weeks",
+      "eyebrow": "The plan",
+      "title": "The first three weeks",
+      "accent": "three weeks",
+      "visual": {
+        "hero": {
+          "part": "grid",
+          "axis": ["First week", "Second week", "Third week"],
+          "lanes": [
+            {"label": "Volunteers", "parts": [
+              {"part": "node", "value": "Train the desk team", "span": 2},
+              {"part": "node", "value": "Run the desk", "span": 1, "emphasis": true}
+            ]},
+            {"label": "Members", "parts": [
+              {"part": "node", "value": "Open sign up", "span": 1},
+              {"part": "node", "value": "Borrow and return", "span": 2}
+            ]}
+          ]
+        }
+      },
+      "say": "Volunteers train first while members sign up. By the third week the desk runs on its own."
+    },
+    {
+      "kind": "section",
+      "id": "choices",
+      "title": "What we decide",
+      "say": "Next, the choices we make together."
+    },
+    {
+      "id": "opening-day",
+      "eyebrow": "Opening day",
+      "title": "Who does what on opening day",
+      "visual": {
+        "hero": {
+          "part": "group",
+          "label": "Opening day",
+          "columns": 2,
+          "gap": "normal",
+          "tone": "sand",
+          "parts": [
+            {"part": "row", "label": "At the desk", "parts": [
+              {"part": "node", "value": "Greet each visitor", "emphasis": true},
+              {"part": "node", "value": "Check out the tools"}
+            ]},
+            {"part": "node", "label": "See also", "value": "Read the house rules", "goto": "house-rules", "tone": "quiet"}
+          ]
+        }
+      },
+      "say": "At the desk, volunteers greet each visitor and check out the tools. The house rules sit one slide later."
+    },
+    {
+      "kind": "compare",
+      "id": "lending",
+      "eyebrow": "Before and after",
+      "title": "How sharing changes tool use",
+      "accent": "tool use",
+      "left": {"label": "Today", "title": "Every home buys its own", "points": ["Each home buys a drill", "Most tools sit unused"]},
+      "change": "Share, do not buy",
+      "right": {"label": "Next", "title": "Members share", "points": ["One drill serves many homes", "Tools get used every week"]},
+      "visual": {
+        "hero": {
+          "part": "sides",
+          "left": {"label": "Today", "title": "Every home buys its own", "points": ["Each home buys a drill", "Most tools sit unused"]},
+          "change": "Share, do not buy",
+          "right": {"label": "Next", "title": "Members share", "points": ["One drill serves many homes", "Tools get used every week"],
+                    "detail": "A shared tool is used by many homes in a month, so the town buys fewer tools and each one gets more use."}
+        }
+      },
+      "say": "Today every home buys its own tools. Next, members share them."
+    },
+    {
+      "kind": "points",
+      "id": "shift-size",
+      "eyebrow": "One choice",
+      "title": "Pick the size of each desk shift",
+      "points": ["Shift size"],
+      "visual": {
+        "hero": {
+          "part": "states",
+          "label": "Shift size",
+          "options": [
+            {"key": "small", "label": "Small", "value": "2 volunteers", "sub": "Quiet weekday mornings"},
+            {"key": "medium", "label": "Medium", "value": "3 volunteers", "sub": "Busy evenings"},
+            {"key": "large", "label": "Large", "value": "4 volunteers", "sub": "Saturday mornings"}
+          ],
+          "default": "medium",
+          "before": [
+            {"part": "node", "label": "Expected", "value": "40 members in the first month"}
+          ]
+        }
+      },
+      "say": "We expect forty members in the first month. Pick how many volunteers each shift needs."
+    },
+    {
+      "kind": "points",
+      "id": "house-rules",
+      "eyebrow": "House rules",
+      "title": "The house rules",
+      "points": [
+        "Borrow up to 3 tools at once",
+        {"text": "Bring each tool back within 7 days", "sub": "Renew once when nobody waits"},
+        "Tell the desk about any damage"
+      ],
+      "say": "Three short rules keep the shelves full."
+    },
+    {
+      "kind": "close",
+      "id": "next-step",
+      "eyebrow": "Next step",
+      "title": "Agree the opening date",
+      "points": ["Book the room", "Train the volunteers", "Open sign up"],
+      "say": "The next step is to agree the opening date."
+    },
+    {
+      "kind": "end",
+      "id": "thanks",
+      "title": "Thank you",
+      "subtitle": "Questions and next steps"
+    }
+  ]
+}
