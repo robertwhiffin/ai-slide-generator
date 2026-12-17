@@ -1293,7 +1293,7 @@ _GENERAL_KIND_ID = re.compile(r"[a-z][a-z0-9-]{0,29}")
 GENERAL_CSS = """
 html:not([data-theme="dark"]) section[data-topic-kind]{--on-ground:var(--paper)}
 html[data-theme="dark"] section[data-topic-kind]{--on-ground:var(--ink)}
-section[data-topic-kind].slide.title-topic,section[data-topic-kind].slide.section-topic,section[data-topic-kind].slide.end-topic{color:var(--on-ground); --logo-mark:var(--accent); --logo-word:var(--on-ground)}
+section[data-topic-kind].slide.title-topic,section[data-topic-kind].slide.section-topic,section[data-topic-kind].slide.end-topic{background:var(--ground, var(--navy)); color:var(--on-ground); --logo-mark:var(--accent); --logo-word:var(--on-ground)}
 section[data-topic-kind].title-topic h1,section[data-topic-kind].section-topic h1{color:var(--on-ground)}
 section[data-topic-kind].title-topic .eyebrow,section[data-topic-kind].section-topic .eyebrow{color:color-mix(in oklab, var(--accent) 45%, var(--on-ground))}
 section[data-topic-kind].title-topic .byline{color:color-mix(in oklab, var(--on-ground) 78%, var(--navy))}

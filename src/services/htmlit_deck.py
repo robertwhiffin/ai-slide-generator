@@ -428,6 +428,9 @@ def _default_look_id(db) -> Optional[int]:
     return row.id if row else None
 
 
+_HOUSE_LOCKUP = object()  # `branded`: a marked install with no look shows html-it's own lockup
+
+
 def branded(story: dict, html: str, *, db=None, fonts: bool = True) -> str:
     """*html* with the look the story names (``deck.look``), or unchanged.
 
@@ -448,7 +451,7 @@ def branded(story: dict, html: str, *, db=None, fonts: bool = True) -> str:
             from src.services import workspace_settings
 
             if workspace_settings.databricks_install_db(s):
-                return None
+                return _HOUSE_LOCKUP
             did = _default_look_id(s)
             if did is None:
                 return None
@@ -462,6 +465,8 @@ def branded(story: dict, html: str, *, db=None, fonts: bool = True) -> str:
 
             with get_db_session() as s:
                 brand = _brand(s)
+        if brand is _HOUSE_LOCKUP:
+            return htmlit_brand.with_house_lockup(html)
         if brand is not None and not fonts:
             brand = dataclasses.replace(brand, font_faces=())
         return htmlit_brand.apply_brand(html, brand)
