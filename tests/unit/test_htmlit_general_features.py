@@ -937,7 +937,8 @@ def model_guard(monkeypatch):
 def test_4_with_line_saves_notes_settled_and_build_lines_on_general_topics():
     out = _with_saved_lines(features_story())
     # A whole topic has one line: its settled and whole scripts are one (with_line writes both).
-    assert htmlit_deck.lines(out) == {**SAVED_LINES, "inputs/whole": SAVED_LINES["inputs/settled"]}
+    assert htmlit_deck.lines(out) == {**SAVED_LINES, "inputs/whole": SAVED_LINES["inputs/settled"],
+                                      "reasons/whole": SAVED_LINES["reasons/settled"]}
     assert out["topics"] == features_story()["topics"], "a line never changes the topics"
     deck = htmlit_deck.render(out, "deck.html")
     assert json_block(deck, htmlit_deck.LINES_BLOCK_ID) == htmlit_deck.lines(out)
@@ -969,8 +970,11 @@ def test_4_the_single_file_carries_each_saved_line_in_its_markup():
     single = htmlit_deck.single_file_html(_with_saved_lines(features_story()))
     reasons = _section_tag(single, "reasons")
     assert htmlit_deck._attr_of(reasons, "data-settled-say") == SAVED_LINES["reasons/settled"]
+    # reasons (points) is whole at Medium (decision 10), so its build line shows in the On single file.
+    assert 'data-b="' not in htmlit_deck.topic_sections(single)["reasons"]
+    single_on = htmlit_deck.single_file_html(htmlit_deck.with_builds_level(_with_saved_lines(features_story()), "on"))
     build_one = re.findall(r'<[a-z]+\b[^>]*\sdata-b="1"[^>]*\sdata-say="([^"]*)"',
-                           htmlit_deck.topic_sections(single)["reasons"])
+                           htmlit_deck.topic_sections(single_on)["reasons"])
     assert build_one == [SAVED_LINES["reasons/1"]]
     for tid in ("reasons", "inputs", "reading"):
         assert _notes_paragraphs(single, tid) == [SAVED_LINES[f"{tid}/notes"]]
@@ -1008,7 +1012,8 @@ def test_4_save_line_on_a_general_deck_serves_the_lines(app_client):
     for line_id, text in SAVED_LINES.items():
         version = htmlit_deck.save_line(app.sid, line_id, text, expected_version=version)["version"]
     loaded = htmlit_deck.load(app.sid)["story"]
-    assert htmlit_deck.lines(loaded) == {**SAVED_LINES, "inputs/whole": SAVED_LINES["inputs/settled"]}
+    assert htmlit_deck.lines(loaded) == {**SAVED_LINES, "inputs/whole": SAVED_LINES["inputs/settled"],
+                                         "reasons/whole": SAVED_LINES["reasons/settled"]}
     r = app.get_file("deck.html")
     assert r.status_code == 200, r.text
     assert json_block(r.text, htmlit_deck.LINES_BLOCK_ID) == htmlit_deck.lines(loaded)
