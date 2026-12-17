@@ -79,8 +79,16 @@ function pathLabel(path: Path): string {
 /** A slide's id, kind and every goto name other slides: renaming one would orphan saved lines or links. */
 function isLocked(path: Path): boolean {
   const last = path[path.length - 1];
+  if (isVisualPath(path)) return last === 'id' || last === 'goto';
   if (path[0] === 'deck' && path[1] === 'builds' && path[2] === 'topics') return true;
   return path[0] === 'topics' && (last === 'id' || last === 'kind' || last === 'goto');
+}
+
+/** Structure fields under a topic's `visual`: the deck's layout settings, hidden because words are all a Story edit changes. */
+export const VISUAL_HIDDEN_KEYS = ['part', 'step', 'emphasis', 'tone', 'columns', 'gap', 'span', 'flow', 'default', 'kind', 'key'];
+
+function isVisualPath(path: Path): boolean {
+  return path[0] === 'topics' && typeof path[1] === 'number' && path[2] === 'visual';
 }
 
 function Topics({ topics, ctx }: { topics: unknown[]; ctx: Ctx }) {
@@ -89,7 +97,9 @@ function Topics({ topics, ctx }: { topics: unknown[]; ctx: Ctx }) {
       {topics.map((topic, index) => (
         <li key={index} className="space-y-1">
           <div className="text-xs font-semibold">
-            {`Slide ${index + 1} \u00b7 ${isObject(topic) && typeof topic.kind === 'string' ? topic.kind : ''}`}
+            {`Slide ${index + 1} \u00b7 ${
+              isObject(topic) && 'visual' in topic ? 'visual' : isObject(topic) && typeof topic.kind === 'string' ? topic.kind : ''
+            }`}
           </div>
           <Value value={topic} path={['topics', index]} ctx={ctx} />
         </li>
@@ -146,7 +156,12 @@ function Entries({
 }) {
   return (
     <div className="space-y-2">
-      {orderedKeys(obj, order).map((key) => (
+      {orderedKeys(obj, order)
+        .filter((key) => {
+          if (isVisualPath(path) && VISUAL_HIDDEN_KEYS.includes(key)) return false;
+          return !(path.length === 2 && path[0] === 'topics' && 'visual' in obj && key === 'points');
+        })
+        .map((key) => (
         <div key={key}>
           <div className="text-xs font-medium text-muted-foreground">{labelOf(key)}</div>
           <div className={isObject(obj[key]) ? 'border-l border-border pl-3' : undefined}>

@@ -776,3 +776,166 @@ def test_8_visual_story_holds_no_deny_list_word():
     text = VISUAL_STORY.read_text(encoding="utf-8")
     found = [w for w in DENY_LIST if w in text]
     assert not found, f"visual_story.json holds deny-list words: {found}"
+
+
+# =====================================================================================================================
+# 9. Task A11: a Story-view save of a visual story (the existing save path checks the tree)
+# =====================================================================================================================
+# The save fixtures of ``tests/unit/test_htmlit_routes.py``: ``app_client`` on the rollback suite's real, file-backed
+# SQLite ``env``. Imported here, as ``test_htmlit_general_scripts.py`` does.
+from tests.unit.test_generation_rollback import (  # noqa: E402,F401  (fixtures)
+    _no_request_id_in_context,
+    env,
+)
+from tests.unit.test_htmlit_routes import app_client  # noqa: E402,F401  (a fixture)
+
+#: The node a person edits in the Story view: the borrow-path topic's second hero node.
+A11_TOPIC = "borrow-path"
+A11_OLD = "Pick a tool from the shelf"
+A11_NEW = "Choose a tool from the shelf"
+A11_STEP_ERROR = "sets 'step' inside a part that already has one"
+
+
+def _a11_topic(story, topic_id):
+    found = [t for t in story["topics"] if t.get("id") == topic_id]
+    assert len(found) == 1, topic_id
+    return found[0]
+
+
+def _a11_edit_node_value(story):
+    """*story* with the one node value edited, as the Story view sends it (``setAt`` copies, nothing else moves)."""
+    out = copy.deepcopy(story)
+    node = _a11_topic(out, A11_TOPIC)["visual"]["hero"]["parts"][1]
+    assert node["value"] == A11_OLD
+    node["value"] = A11_NEW
+    return out
+
+
+def test_9_a_story_view_edit_of_one_node_value_saves_and_every_structure_field_is_kept(app_client):  # noqa: F811
+    """GUARD (expected green at HEAD 4615a9fb): ``save_story_edit`` already normalizes and runs ``check_story``.
+
+    SABOTAGE: drop a structure field in the save path (for example strip ``emphasis``) -> RED (visual differs)."""
+    app = app_client
+    stored = GEN.normalize_general(_visual_story())
+    v1 = app.store_via_save_story(copy.deepcopy(stored))
+    edit = _a11_edit_node_value(stored)
+    assert htmlit_deck.save_story_edit(app.sid, copy.deepcopy(edit), expected_version=v1) == {"version": v1 + 1}
+    loaded = htmlit_deck.load(app.sid)["story"]
+    # The edited topic's tree is the edit exactly: the one value changed, every part, id, step, emphasis, tone,
+    # span and option key as stored.
+    assert _a11_topic(loaded, A11_TOPIC)["visual"] == _a11_topic(edit, A11_TOPIC)["visual"]
+    assert _a11_topic(loaded, A11_TOPIC)["visual"]["hero"]["parts"][1]["value"] == A11_NEW
+    # Every other topic's tree is untouched.
+    for t in stored["topics"]:
+        if "visual" in t and t["id"] != A11_TOPIC:
+            assert _a11_topic(loaded, t["id"])["visual"] == t["visual"], t["id"]
+
+
+def test_9_a_story_view_save_of_a_broken_tree_raises_value_error_carrying_the_check_s_error(app_client):  # noqa: F811
+    """A ``step`` on a part nested inside a stepped part is refused by the save, with the check's own words, and the
+    stored story keeps its version. GUARD (expected green at HEAD 4615a9fb): the save path runs ``check_story``.
+
+    SABOTAGE: skip ``check_story`` in ``save_story_edit`` -> RED (no ValueError)."""
+    app = app_client
+    stored = GEN.normalize_general(_visual_story())
+    v1 = app.store_via_save_story(copy.deepcopy(stored))
+    broken = _a11_edit_node_value(stored)
+    hero = _a11_topic(broken, A11_TOPIC)["visual"]["hero"]
+    hero["step"] = 1
+    hero["parts"][0]["step"] = 2
+    with pytest.raises(ValueError) as caught:
+        htmlit_deck.save_story_edit(app.sid, broken, expected_version=v1)
+    assert A11_STEP_ERROR in str(caught.value), str(caught.value)
+    assert htmlit_deck.load(app.sid)["version"] == v1
+    kept = _a11_topic(htmlit_deck.load(app.sid)["story"], A11_TOPIC)["visual"]["hero"]["parts"][1]
+    assert kept["value"] == A11_OLD
+
+
+# =====================================================================================================================
+# 10. Task A11: the Story view's VISUAL_HIDDEN_KEYS is derived from the visual schema (correction 32)
+# =====================================================================================================================
+STORY_VIEW_TSX = REPO / "frontend/src/components/HtmlitDeck/HtmlitStoryView.tsx"
+#: The derivation's answer at c3cf2bbc plus A2 (A5 added no part or setting), pinned so a derivation bug shows on its
+#: own and not only as a mismatch with the frontend.
+A11_EXPECTED_HIDDEN = {"part", "step", "emphasis", "tone", "columns", "gap", "span", "flow", "default", "kind", "key"}
+
+
+def _a11_resolve(schema, defs):
+    seen = 0
+    while isinstance(schema, dict) and "$ref" in schema:
+        ref = schema["$ref"]
+        assert ref.startswith("#/$defs/"), ref
+        schema = defs[ref[len("#/$defs/"):]]
+        seen += 1
+        assert seen < 10, "a $ref loop"
+    return schema
+
+
+def _a11_properties(node):
+    """Every ``(name, schema)`` a ``properties`` map declares anywhere under *node*: in ``properties`` themselves, in
+    ``items``, ``allOf`` and ``if``/``then``. A ``$ref`` is not followed here (each ``$defs`` entry is walked itself)."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _a11_properties(item)
+        return
+    if not isinstance(node, dict):
+        return
+    props = node.get("properties")
+    if isinstance(props, dict):
+        for name, sub in props.items():
+            yield name, sub
+            yield from _a11_properties(sub)
+    for key, value in node.items():
+        if key != "properties":
+            yield from _a11_properties(value)
+
+
+def _a11_is_hidden_scalar(schema):
+    """Correction 32: a scalar that is not a free string. A boolean, integer or number, or a string (or a typeless
+    scalar) carrying a ``pattern``, ``enum`` or ``const``. Objects and arrays are never hidden: the view recurses."""
+    if not isinstance(schema, dict):
+        return False
+    kind = schema.get("type")
+    if kind in ("object", "array"):
+        return False
+    if kind in ("boolean", "integer", "number"):
+        return True
+    return any(k in schema for k in ("pattern", "enum", "const"))
+
+
+def _a11_derived_hidden_keys():
+    defs = GEN.VISUAL_SCHEMA["$defs"]
+    hidden = {name for name, sub in _a11_properties(defs) if _a11_is_hidden_scalar(_a11_resolve(sub, defs))}
+    return (hidden | {"part"}) - {"id", "goto"}
+
+
+def _a11_story_view_hidden_keys():
+    text = STORY_VIEW_TSX.read_text(encoding="utf-8")
+    found = re.findall(r"^export const VISUAL_HIDDEN_KEYS\s*=\s*\[([^\]\n]*)\](?:\s*as const)?\s*;?\s*$", text, re.M)
+    if len(found) != 1:
+        pytest.fail(f"{STORY_VIEW_TSX.name} has no one-line `export const VISUAL_HIDDEN_KEYS = [...]` array literal "
+                    f"(found {len(found)}; Task A11)")
+    members = re.findall(r"'([^']*)'|\"([^\"]*)\"", found[0])
+    keys = [a or b for a, b in members]
+    assert len(keys) == len(set(keys)), f"VISUAL_HIDDEN_KEYS repeats a key: {keys}"
+    return set(keys)
+
+
+def test_10_the_derivation_gives_the_eleven_structure_fields_today():
+    """GUARD on the derivation itself (green at HEAD): correction 32's rule over ``VISUAL_SCHEMA["$defs"]``.
+
+    A part or setting added later with a non-free-string scalar field changes this set; update the pin and the
+    Story view together."""
+    derived = _a11_derived_hidden_keys()
+    assert derived == A11_EXPECTED_HIDDEN, (sorted(derived - A11_EXPECTED_HIDDEN), sorted(A11_EXPECTED_HIDDEN - derived))
+    # The free strings stay editable; the locked ones are removed by name.
+    for free in ("value", "sub", "label", "url", "text", "title", "detail", "change", "id", "goto"):
+        assert free not in derived, free
+
+
+def test_10_the_story_view_hides_exactly_the_derived_structure_fields():
+    """RED at HEAD: ``VISUAL_HIDDEN_KEYS`` does not exist yet.
+
+    SABOTAGE: drop ``span`` from ``VISUAL_HIDDEN_KEYS`` -> RED; add a part setting with an integer field to the schema
+    without hiding it -> RED."""
+    assert _a11_story_view_hidden_keys() == _a11_derived_hidden_keys()
