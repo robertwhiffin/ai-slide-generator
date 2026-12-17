@@ -43,6 +43,7 @@ from tests.unit.test_htmlit_story_writer import (  # noqa: F401 (fixtures, stori
     writer_env,
     _revised,
     _wrote,
+    EXAMPLE_ADVICE,
 )
 
 WARNINGS_LEAD = "html-it's writing check still flags these on the slides or the talk track:"
@@ -468,7 +469,7 @@ def test_a_story_with_errors_retries_on_its_errors_alone(writer_env):
     assert run.built[1].errors == errors
     assert DMA_LINE not in run.built[1].errors
     assert htmlit_deck.load(run.session_id)["story"] == _stored(GENERAL)
-    assert run.replies[0].text == _wrote(GENERAL)
+    assert run.replies[0].text == _wrote(GENERAL) + EXAMPLE_ADVICE
 
 
 def _gaps(story: dict) -> list:
@@ -482,13 +483,14 @@ _NO_WS_DMA = _dma(NO_WS)
     "answers, feedback, saved, reply_tail",
     [
         # T12c (ruling M4): after a malformed first answer the retry must be general.
-        pytest.param([BROKEN, GENERAL_DMA], "errors", GENERAL_DMA, _warnings_block(DMA_PLAIN),
+        pytest.param([BROKEN, GENERAL_DMA], "errors", GENERAL_DMA, _warnings_block(DMA_PLAIN) + EXAMPLE_ADVICE,
                      id="errors-then-warnings"),
         pytest.param([_NO_WS_DMA, _NO_WS_DMA], "gaps+warnings", _NO_WS_DMA, "gaps+warnings", id="gaps-plus-warnings"),
         pytest.param([DMA, BROKEN], [DMA_LINE], DMA, _warnings_block(DMA_PLAIN), id="warnings-then-errors"),
         pytest.param([DMA, DMA], [DMA_LINE], DMA, _warnings_block(DMA_PLAIN), id="warnings-twice"),
         pytest.param([DMA, SPINE], [DMA_LINE], SPINE, _warnings_block(SPINE_PLAIN), id="warnings-then-other-warnings"),
-        pytest.param([DMA, NO_WS], [DMA_LINE], NO_WS, "gaps", id="warnings-then-gaps"),
+        # Task A12 (R-check): the better answer is kept. DMA has one finding, NO_WS more gaps than that, so DMA stays.
+        pytest.param([DMA, NO_WS], [DMA_LINE], DMA, _warnings_block(DMA_PLAIN), id="warnings-then-gaps"),
     ],
 )
 def test_the_retry_is_never_more_than_one(writer_env, answers, feedback, saved, reply_tail):
@@ -506,8 +508,6 @@ def test_the_retry_is_never_more_than_one(writer_env, answers, feedback, saved, 
     gaps_block = "\n\n" + GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in _gaps(saved))
     if reply_tail == "gaps+warnings":
         reply_tail = gaps_block + _warnings_block(DMA_PLAIN)
-    elif reply_tail == "gaps":
-        reply_tail = gaps_block
     [reply] = run.replies
     assert reply.text == _wrote(saved) + reply_tail
 
