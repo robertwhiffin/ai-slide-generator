@@ -947,15 +947,17 @@ class CandidateRunOutcome:
 class RunObservation:
     """What one #267 test run handed the model, and what came back.
 
-    A public, test-run-only recorder: ``run_candidate`` and
-    ``run_published_baseline`` fill it when given one.  ``prompt`` is the exact
+    A public recorder: ``run_candidate`` and ``run_published_baseline`` fill it
+    when given one, and so does ``run_code_owned_prompt``, which the story
+    writer calls with one in production to log each turn's output tokens and
+    latency.  ``prompt`` is the exact
     assembled prompt passed to the model adapter (``None`` when assembly failed
     before the call); ``raw_output`` is the JSON-safe top-level keys the provider
     supplied, observed before validation; ``model_latency_ms`` is the adapter
     call's duration, recorded whether it returned or raised.
     ``input_tokens``/``output_tokens`` are the provider's reported usage for
     the call, each ``None`` when the provider reported none (#267 I-1, P9).
-    ``run`` never takes one, so production behaviour is unchanged.
+    ``run`` never takes one.
     """
 
     def __init__(self) -> None:
@@ -966,9 +968,10 @@ class RunObservation:
         self.output_tokens: int | None = None
 
 
-#: The observation of the #267 test run whose model call is in flight, set only
-#: around that one adapter call by ``_run_resolved``; ``None`` everywhere else,
-#: including every production ``run``.
+#: The observation of the call in flight, a #267 test run or the story writer's
+#: code-owned call, set only around that one adapter call by ``_run_resolved``;
+#: ``None`` everywhere else, including every ``run`` and every code-owned call
+#: that passes no observation.
 _OBSERVED_TEST_RUN: ContextVar[RunObservation | None] = ContextVar(
     "observed_test_run", default=None
 )
@@ -1116,6 +1119,8 @@ class AgentRuntime:
         prompt: str,
         schema: type[BaseModel],
         assembly_context: AgentAssemblyContext,
+        *,
+        observation: RunObservation | None = None,
     ) -> AgentInvocationResult:
         """Send a code-owned prompt and schema through a pinned definition's model.
 
@@ -1125,7 +1130,9 @@ class AgentRuntime:
         definition's endpoint and limits are used: the registry's schema
         composition and the prompt assembly are skipped, the prompt goes to the
         model as given, the answer is validated against ``schema``, and the
-        identity record carries ``prompt_owner="htmlit"``.  No tools run.
+        identity record carries ``prompt_owner="htmlit"``.  No tools run.  An
+        optional ``observation`` is filled as for a test run (prompt, token usage,
+        model latency).
         """
         if agent_key not in _MODEL_DRIVEN_AGENT_KEY_SET:
             raise UnknownAgentKeyError(
@@ -1142,7 +1149,9 @@ class AgentRuntime:
             raise PersistedConfigurationUnavailableError(
                 code="invalid_persisted_definition"
             ) from exc
-        return self._run_resolved(definition, {}, assembly_context, _code_owned=(prompt, schema))
+        return self._run_resolved(
+            definition, {}, assembly_context, _code_owned=(prompt, schema), _observation=observation
+        )
 
     def run_candidate(
         self,

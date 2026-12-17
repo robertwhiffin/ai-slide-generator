@@ -58,6 +58,8 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import re
+import time
 from typing import Any, Dict, Optional
 
 from src.api.schemas.streaming import StreamEventType
@@ -168,40 +170,62 @@ def _with_docs(story: Any, current: Optional[dict]) -> Any:
         databricks=htmlit_general.is_general(story) and htmlit_deck.databricks_install())
 
 
-def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
+def _call(state: dict, prompt: str, current: Optional[dict], calls: Optional[list] = None) -> Optional[dict]:
     """One model call; the story, or None when the answer is not one story object. A general answer is normalized
     (:func:`htmlit_general.normalize_general`) before its docs links are set.
 
     An answer the runtime cannot parse or validate into ``StoryAnswer`` is a
     failed check, not a crash: it gets the retry. Every other error (an
     unavailable model is ``PinnedInvocationEndpointError``) reaches the turn as
-    it does from every node."""
+    it does from every node.
+
+    When *calls* is a list, this call appends one record to it, whatever the outcome: ``out_tokens`` (the provider's
+    reported output tokens, or None), ``out_chars`` (the characters of the validated answer's story as JSON, or None
+    when there is none) and ``latency_ms`` (the model call's own duration, else this call's). Numbers only, for the
+    turn's log line."""
     from src.services import agent_runtime
     from src.services.agent_schema_registry import AgentOutputValidationError
 
+    observation = agent_runtime.RunObservation()
+    record: Dict[str, Optional[int]] = {"out_tokens": None, "out_chars": None, "latency_ms": None}
+    started = time.perf_counter()
     try:
-        result = agent_runtime.get_agent_runtime().run_code_owned_prompt(
-            "builder",
-            state["graph_release_id"],
-            prompt,
-            htmlit_deck.StoryAnswer,
-            _assembly_context(False, state.get("root_session_id"), state.get("actor_session_id")),
-        )
-    except AgentOutputValidationError:
-        logger.info("The story writer's answer was not one story object: a failed check")
-        return None
-    except Exception as exc:
-        if agent_runtime.is_provider_parse_error(exc):
-            logger.info("The story writer's answer did not parse; it counts as a failed check")
+        try:
+            result = agent_runtime.get_agent_runtime().run_code_owned_prompt(
+                "builder",
+                state["graph_release_id"],
+                prompt,
+                htmlit_deck.StoryAnswer,
+                _assembly_context(False, state.get("root_session_id"), state.get("actor_session_id")),
+                observation=observation,
+            )
+        except AgentOutputValidationError:
+            logger.info("The story writer's answer was not one story object: a failed check")
             return None
-        raise
-    story = result.output.story
-    if htmlit_general.is_general(story):
-        # save_story does not normalize, so a written general story gets its mode, title, end topic and ids here.
-        story = htmlit_general.normalize_general(story)
-    # Every product's docs link is set from its name in code, before the checks,
-    # so the links never depend on the model.
-    return _with_docs(story, current)
+        except Exception as exc:
+            if agent_runtime.is_provider_parse_error(exc):
+                logger.info("The story writer's answer did not parse; it counts as a failed check")
+                return None
+            raise
+        story = result.output.story
+        try:
+            record["out_chars"] = len(json.dumps(story, ensure_ascii=False, default=str))
+        except Exception:  # a count for the log only
+            record["out_chars"] = None
+        if htmlit_general.is_general(story):
+            # save_story does not normalize, so a written general story gets its mode, title, end topic and ids here.
+            story = htmlit_general.normalize_general(story)
+        # Every product's docs link is set from its name in code, before the checks,
+        # so the links never depend on the model.
+        return _with_docs(story, current)
+    finally:
+        record["out_tokens"] = observation.output_tokens
+        latency = observation.model_latency_ms
+        if latency is None:
+            latency = (time.perf_counter() - started) * 1000
+        record["latency_ms"] = int(round(latency))
+        if calls is not None:
+            calls.append(record)
 
 
 def visuals_on() -> bool:
@@ -236,6 +260,75 @@ def _check(story: Optional[dict], *, sources: Optional[str] = None, visuals: boo
     if story is None:
         return htmlit_deck.StoryCheck([NOT_A_STORY], [])
     return _with_findings(htmlit_deck.check_story(story, links=True), story, sources=sources, visuals=visuals)
+
+
+_GATE_URL = ("links are allowed", "a link must be an absolute https: or http: URL")
+_LINT_LINE = re.compile(r'^(?:deck|runbook): ([a-z-]+) "')
+_SCHEMA_LINE = re.compile(r"^(\(top level\)|[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*): ")
+
+
+def problem_code(line: str, *, where: str) -> str:
+    """A short code for one check line, for the turn's log line. *where* is ``"error"``, ``"gap"`` or ``"warning"``
+    (the ``StoryCheck`` list the line came from). First match wins; the only text copied out of a line is the
+    ``lint:<rule>`` rule name."""
+    if where == "gap":
+        return "gap"
+    for constant, code in ((NOT_A_STORY, "not-a-story"), (NOT_GENERAL, "not-general"),
+                           (STRAY_STORY_KEY, "stray-story-key")):
+        if line == constant:
+            return code
+    if any(marker in line for marker in _GATE_URL):
+        return "url"
+    if line.startswith("build: "):
+        return "build"
+    found = htmlit_quality.codes([line])
+    if found:
+        return found[0]
+    lint = _LINT_LINE.match(line)
+    if lint:
+        return f"lint:{lint.group(1)}"
+    if where == "warning":
+        return "advice"
+    if _SCHEMA_LINE.match(line):
+        return "schema"
+    return "structure"
+
+
+def _joined(values: list) -> str:
+    return ",".join("na" if v is None else str(v) for v in values) if values else "none"
+
+
+def turn_log_line(*, route: str, visuals: bool, retried: bool, codes: list, stats: dict, calls: list) -> str:
+    """The one log line of a story-writer turn: fixed field names, codes, counts and numbers, and no story text."""
+    parts = stats.get("parts") or {}
+    return (
+        f"html-it turn: route={route} visuals={'on' if visuals else 'off'} retry={'yes' if retried else 'no'} "
+        f"codes={','.join(codes) if codes else 'none'} content={stats.get('content', 0)} "
+        f"diagrams={stats.get('diagrams', 0)} share={float(stats.get('diagram_share') or 0.0):.2f} "
+        f"parts={','.join(f'{k}:{parts[k]}' for k in sorted(parts, key=str)) if parts else 'none'} "
+        f"calls={len(calls)} out_tokens={_joined([c.get('out_tokens') for c in calls])} "
+        f"out_chars={_joined([c.get('out_chars') for c in calls])} "
+        f"latency_ms={_joined([c.get('latency_ms') for c in calls])}"
+    )
+
+
+def _log_turn(turn: dict, visuals: bool) -> None:
+    """Log the turn's one line. Never raises."""
+    try:
+        codes: list = []
+        for check in turn["checks"]:
+            for lines, where in ((check.errors, "error"), (check.gaps, "gap"), (check.warnings, "warning")):
+                for line in lines:
+                    code = problem_code(line, where=where)
+                    if code not in codes:
+                        codes.append(code)
+        story = turn["story"]
+        stats = htmlit_quality.stats(story) if isinstance(story, dict) else {}
+        logger.info("%s", turn_log_line(route=turn["route"], visuals=visuals, retried=turn["retried"], codes=codes,
+                                        stats=stats, calls=turn["calls"]))
+    except Exception:
+        logger.warning("html-it turn log failed", exc_info=True)
+
 
 
 def sources_text(payload: Any) -> str:
@@ -356,13 +449,24 @@ def _builds_select_line(session_id: str, asked: Optional[str], current: Optional
 
 
 def story_writer_node(state: dict) -> Dict[str, Any]:
+    """Write or revise the story for the turn, and log the turn's one line (:func:`turn_log_line`) whether it saves
+    or raises."""
+    turn: Dict[str, Any] = {"route": None, "retried": False, "checks": [], "story": None, "calls": []}
+    visuals = visuals_on()
+    try:
+        return _write_story(state, turn, visuals)
+    finally:
+        if turn["route"] is not None:
+            _log_turn(turn, visuals)
+
+
+def _write_story(state: dict, turn: dict, visuals: bool) -> Dict[str, Any]:
     turn_id = state["turn_id"]
     session_id = state.get("actor_session_id") or state["session_id"]
     report_phase(TurnPhase.WRITING_STORY)
     loaded = htmlit_deck.load(session_id)
     current = loaded["story"] if loaded else None
 
-    visuals = visuals_on()
     sources: Optional[str] = None  # a paste has no request to check figures against
     pasted = htmlit_deck.story_in_message(scoped_vals(state, "user_request"))
     if pasted is not None:
@@ -371,6 +475,8 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
             pasted, keep_from=pasted,
             databricks=htmlit_general.is_general(pasted) and htmlit_deck.databricks_install())
         check = _with_findings(htmlit_deck.check_story(story, links=True), story, sources=None, visuals=visuals)
+        turn.update(route="paste", story=story)
+        turn["checks"].append(check)
         verb = WROTE
     else:
         payload = story_payload(state, current)
@@ -379,7 +485,10 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         # Module attributes at call time, never `from` imports, so a recorder on either builder sees the call.
         build = htmlit_general.build_general_prompt if general else htmlit_deck.build_prompt
         sources = sources_text(payload)
-        story = _call(state, build(payload), current)
+        turn["route"] = "general" if general else "preset"
+        story = _call(state, build(payload), current, turn["calls"])
+        if isinstance(story, dict):
+            turn["story"] = story
         check = _answer_check(story, sources=sources, visuals=visuals)
         # General route, malformed first answer: check it as general so the retry carries the general errors, and
         # require the retry to be general too (a preset-shaped retry is never saved as a new deck).
@@ -399,20 +508,27 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         # A general deck's structure advice is listed in the reply, never retried or fed back (C-main-1).
         advice = set(htmlit_deck.advice(story)) if isinstance(story, dict) else set()
         findings = [w for w in check.warnings if w not in advice]
+        turn["checks"].append(check)
         if check.errors or check.gaps or findings:
             feedback = check.errors + check.gaps + findings
-            retry = _call(state, build(payload, feedback), current)
+            turn["retried"] = True
+            retry = _call(state, build(payload, feedback), current, turn["calls"])
+            if isinstance(retry, dict):
+                turn["story"] = retry
             retry_check = _answer_check(retry, sources=sources, visuals=visuals)
             # A retry that is not one story object already fails with NOT_A_STORY.
             if require_general and isinstance(retry, dict) and not htmlit_general.is_general(retry):
                 own = _check(dict(retry, mode="general"), sources=sources, visuals=visuals).errors
                 retry_check = htmlit_deck.StoryCheck([NOT_GENERAL] + own, [])
+            turn["checks"].append(retry_check)
             # Keep the first story when it built (gaps or findings only) and the retry broke it. When both built,
             # the answer with fewer gaps plus findings is kept, and a tie keeps the retry.
             if retry_check.ok or not check.ok:
                 if not (check.ok and retry_check.ok and not _better(check, story, retry_check, retry)):
                     story, check = retry, retry_check
         verb = REVISED if current is not None else WROTE
+        if isinstance(story, dict):
+            turn["story"] = story  # the saved answer, not just the last one
 
     if check.errors:
         raise htmlit_deck.HtmlitStoryNotBuiltError(check.errors)
