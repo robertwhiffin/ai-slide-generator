@@ -485,19 +485,18 @@ def _without_builds(story):
     return out
 
 
+# Decision 10: the Medium list is every diagram topic (the compare and the close), whatever deck.builds.topics names.
 @pytest.mark.parametrize("builds,topics,lines", [
-    (None, ["options", "inputs"], []),
-    ({"level": "medium"}, ["options", "inputs"], []),
-    ({"level": "medium", "topics": []}, ["options", "inputs"], []),
-    # An explicit entry naming the agenda is honoured (ruling 6).
-    ({"level": "medium", "topics": ["agenda"]}, ["agenda"], []),
-    # A section always shows whole; the fallback then skips the agenda.
-    ({"level": "medium", "topics": ["how-it-works"]}, ["options", "inputs"], [
-        "Builds: left out how-it-works, which always shows whole.",
-        "Builds: no slide chosen can build, so these build: options, inputs."]),
-    ({"level": "on"}, ["options", "inputs"], []),
+    (None, ["options", "first-step"], []),
+    ({"level": "medium"}, ["options", "first-step"], []),
+    ({"level": "medium", "topics": []}, ["options", "first-step"], []),
+    # An explicit entry naming the agenda (a points topic) does not make it build.
+    ({"level": "medium", "topics": ["agenda"]}, ["options", "first-step"], []),
+    # A section always shows whole, and naming it says nothing.
+    ({"level": "medium", "topics": ["how-it-works"]}, ["options", "first-step"], []),
+    ({"level": "on"}, ["options", "first-step"], []),
 ], ids=["no-builds", "level-only", "empty-topics", "explicit-agenda", "never-kind", "on"])
-def test_6_with_builds_on_a_general_story_uses_the_general_fallback(builds, topics, lines):
+def test_6_with_builds_on_a_general_story_gives_every_diagram_topic(builds, topics, lines):
     story = _without_builds(EXAMPLE)
     if builds is not None:
         story["deck"]["builds"] = copy.deepcopy(builds)
@@ -522,9 +521,10 @@ AGENDA_LOOKALIKE = {"mode": "general", "title": "Markup words", "topics": [
 ]}
 
 
-def test_6_with_builds_skips_a_real_agenda_but_not_text_that_mentions_data_goto():
+def test_6_with_builds_skips_a_real_agenda_and_text_that_mentions_data_goto():
+    """Decision 10: both points topics (the real agenda and the look-alike) are whole; the compare builds."""
     out, said = htmlit_deck.with_builds(copy.deepcopy(AGENDA_LOOKALIKE))
-    assert out["deck"]["builds"] == {"level": "medium", "topics": ["words", "sides"]}
+    assert out["deck"]["builds"] == {"level": "medium", "topics": ["sides"]}
     assert said == []
 
 
@@ -533,11 +533,11 @@ def _section(deck_html, sid):
 
 
 def test_6_the_built_medium_deck_picks_the_same_topics_as_with_builds():
-    """The kit's own Medium picks (``_general_levels``) read the agenda the same way: the look-alike builds."""
+    """The kit's own Medium picks (``general_levels``) are the same as with_builds': only the compare builds."""
     deck = htmlit_deck.kit()["deck"].build(copy.deepcopy(AGENDA_LOOKALIKE), htmlit_deck.PRESENTER_NAME)
     assert 'data-builds-level="medium"' in deck
     built = {sid for sid, sec in htmlit_deck.topic_sections(deck).items() if re.search(r'\sdata-b="\d+"', sec)}
-    assert built == {"words", "sides"}
+    assert built == {"sides"}
 
 
 # --- 7. the T1 contract test (edited in test_htmlit_general_contract.py) ----------------------
