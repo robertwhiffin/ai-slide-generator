@@ -1,6 +1,6 @@
 # html-it general decks at reference quality: design
 
-Date: 2026-12-16. Branch `feat/htmlit-tellr-export` (PR #416, draft), base `8ec0375a`.
+Date: 2026-12-16. Branch `feat/htmlit-tellr-export` (GitHub pull request #416, draft), base `8ec0375a`.
 Approved by Morgan Williams on 2026-12-16: sections 1 to 3 one by one, then the whole design ("go ahead with the design as we've discussed"). See `DECISIONS.md` items 14, 16 and 17.
 
 ## Goal
@@ -9,20 +9,16 @@ Every general deck Tellr builds with html-it reaches the quality of Morgan's fla
 
 The trigger was a devloop deck ("Geodistance on Databricks for Air Traffic Control") that Morgan called "uncompelling, boring, and poorly visualized", with a gray end slide carrying a dark logo.
 
-Evidence and reasoning:
-- Evaluation pack: `/Users/morgan.williams/tellr-loop/2026-12-16-htmlit-deck-quality/` (`README.md`, `METRICS.md`, screenshots, contact sheets).
-- Round 1 study: `concepts_brief.md` in that folder (root causes).
-- Round 2 study: `concepts_brief_2.md` in that folder (what makes html-it work, constraints verified in code, architectures compared).
-- Morgan's answers: `DECISIONS.md` in that folder, items 1 to 16. This spec follows them; where they differ, `DECISIONS.md` wins.
+Evidence lives in `/Users/morgan.williams/tellr-loop/2026-12-16-htmlit-deck-quality/`: the evaluation pack (`README.md`, `METRICS.md`, screenshots), two studies (`concepts_brief.md`, `concepts_brief_2.md`), and Morgan's answers (`DECISIONS.md`, items 1 to 17), which win over this spec on any conflict.
 
 ## What changes
 
 - **Look and logo:** the logo decides whether title, section and end slides are dark or light, and a look's text colour never paints a ground.
-- **Visuals:** content slides are built from a `visual` tree of the kit's own parts, drawn by one renderer that owns builds, fit and escaping. There is no list of slide types.
+- **Visuals:** content slides are mainly built from a `visual` tree of the kit's own parts, drawn by one renderer that owns builds, fit and escaping. There is no list of slide types.
 - **Think, then check:** the architect may ask one question before the first build, and a check with no model call feeds the existing single retry.
 - **Rollout:** two releases, the renderer first and the prompt second.
 
-Terms used below: EGM is the multi-reviewer study run on this design; DOM (Document Object Model) is the rendered HTML (HyperText Markup Language) tree; SVG is Scalable Vector Graphics; PR is a GitHub pull request; "I7" is the existing rule that brands a general deck with no look in the org's default design system.
+Terms used below: EGM (the Goldfish multi-lens review swarm) is the multi-reviewer study run on this design; DOM (Document Object Model) is the rendered HTML (HyperText Markup Language) tree; SVG is Scalable Vector Graphics; PR is a GitHub pull request; "I7" is the existing rule that brands a general deck with no look in the org's default design system.
 
 ## Settled constraints (not re-opened)
 
@@ -43,7 +39,7 @@ Terms used below: EGM is the multi-reviewer study run on this design; DOM (Docum
 
 ## Section 1: look and logo
 
-- **No look picked.** On a customer install, a general deck takes the org's default design system when one is set (I7 stays, as `branded` in `htmlit_deck.py` already applies it only when the install is not marked `databricks_install`). Otherwise it wears html-it's own look.
+- **No look picked.** On a customer install, a general deck takes the org's default design system when one is set (I7 stays, as `branded` in `htmlit_deck.py` already applies it only when the install is not marked `databricks_install`). On a `databricks_install` install, or with no org default, it wears html-it's own look.
 - **The logo decides the ground** of title, section and end slides:
   - Look has a light or "on dark" logo, or no logo: those slides are dark. They use the look's darkest brand colour if white text passes a 4.5:1 contrast check on it, otherwise html-it navy `#1B3139`.
   - Look's only logo is dark: those slides go light, on the look's background with its dark text and accent. The logo is never recoloured or plated.
@@ -59,7 +55,7 @@ Terms used below: EGM is the multi-reviewer study run on this design; DOM (Docum
 - A content topic gains an optional `visual` field: a tree of the kit's own parts, nested and combined freely. The vocabulary is the parts the vendored shell (`src/vendor/html_it/examples/demo-package/DEMO_DECK.html`) already styles and drives: nodes (key, value, subtitle, role label), emphasis, order in a row (connectors are implied, never routed), layers and groups, compare sides, states (simulate), detail panels (inspect), callouts and chips, plus layout settings (columns, rows, spans, gap) as checked values.
 - Each part may carry a `step` number for builds, a role label and an emphasis flag. The model states the relationship ("four steps, step three is the point"); the renderer decides spacing and size.
 - No list of slide types exists. A shape the parts cannot draw is answered by adding a kit part or layout setting, the way fe-html-it grows.
-- Today's seven kinds stay valid for every story, new or stored. Title, section and end always use them. The model may still write `compare`, `figures` (only with sourced numbers) and `close`, and a `points` topic for a real list (decision 7), never for a sequence or a structure. For content, `visual` is what the prompt teaches first.
+- Today's seven kinds stay valid for every story, new or stored. Title, section and end always use them. Stories that use `compare`, `figures` (sourced numbers only), `close` or `points` still build and render as today. A real list may stay `points` (decision 7); a sequence or a structure never does. For content, `visual` is what the prompt teaches first.
 - `GENERAL_SCHEMA` already allows extra topic fields, so old code ignores `visual` and degrades safely.
 
 **Renderer.**
@@ -83,13 +79,21 @@ Terms used below: EGM is the multi-reviewer study run on this design; DOM (Docum
 
 **Builds (decision 10).**
 - On general decks, Medium is the default and every topic that passes the diagram test builds piece by piece with spotlight then settle. `points`, title, section and end show whole. Off and On keep their meaning.
-- A general-only builds constant replaces the shared `BUILDS_MAX_TOPICS = 2` (vendored `build_demo_deck.py`) for general decks. The preset keeps its current Medium.
+- A general-only builds constant replaces the shared `BUILDS_MAX_TOPICS = 2` (vendored `build_demo_deck.py`) for general decks only.
 - The reply text `story_writer._BUILDS_DOES["medium"]` ("one or two slides") changes to match.
 
 **Opening (decision 9).** A general deck with five or more content slides opens with a map (goal, path, decision) right after the title, with a jump to each part. It replaces the points agenda. The map is renderer-owned. Shorter decks go straight to content.
 
 **Prompt.**
-- Replace the kinds prose in `GENERAL_RULES` and `GENERAL_EXAMPLE` with: rules for matching a shape to an idea (a sequence gets order in a row; a difference is shown side by side with rows aligned; a choice or what-if becomes states; one hero, one emphasised point; short words in nodes, the spoken line in the script), the kit parts, and two or three worked example stories rebuilt from the template's topics. The examples show how a shape is chosen from the content, not shapes to reuse. About 6,000 to 8,000 characters in total.
+- Replace the kinds prose in `GENERAL_RULES` and `GENERAL_EXAMPLE` with three things, about 6,000 to 8,000 characters in total:
+  - Rules for matching a shape to an idea:
+    - a sequence gets order in a row;
+    - a difference is shown side by side, rows aligned;
+    - a choice or what-if becomes states;
+    - one hero per slide, one emphasised point;
+    - short words in nodes, the spoken line in the script.
+  - The kit parts.
+  - Two or three worked example stories rebuilt from the template's topics. They show how a shape is chosen from the content, not shapes to reuse.
 - The prompt says what slides are made of, never which slides may exist.
 
 ## Section 3: think first, then check
@@ -105,7 +109,7 @@ Terms used below: EGM is the multi-reviewer study run on this design; DOM (Docum
   - a sequence written as points (numbered, or "first, then, finally" items);
   - a figure with no source in the request or data.
   These enter as **findings**, not hard errors. If the retry still fails them, the better answer is kept and the turn still builds; they never block a Story view save of a stored deck.
-- **Advice, listed after the build and never retried:** diagram share under about 60%, words per node over the template's limits, too many nodes in a row, not exactly one emphasised part, a long text block, two points slides in a row, and a missing map on a deck of five or more content slides.
+- **Advice, listed after the build and never retried:** diagram share under about 60%, words per node over the template's limits, too many nodes in a row, not exactly one emphasised part, a long text block, and two points slides in a row. (The opening map is renderer-owned, so its absence is a test failure, not advice.)
 - **A dark logo on a dark slide** cannot come from the model, because section 1 decides the ground. It is a browser test, not a trigger.
 
 ## Section 4: proof and scope
@@ -114,7 +118,7 @@ Terms used below: EGM is the multi-reviewer study run on this design; DOM (Docum
 - **Openness test:** one hero panel from each of Morgan's nine flagged reference decks must be expressible as a `visual` tree. A failure adds a kit part, not a slide type.
 - **Same requests, side by side:** rerun the geodistance and school-board requests on devloop, plus two varied ones, and compare with today's decks.
 - **Metrics rerun** with the evaluation pack's scripts. The bar: at least 60% diagram topics by the diagram test, no gray or dark-logo grounds, a map opening on decks of five or more content slides.
-- **Turn time:** measure writer output size and turn time on five requests; Morgan sees the numbers before the prompt release ships. (Moved from "before the spec is final" in `DECISIONS.md` item 16, because Morgan approved the design without another round; see item 17.)
+- **Turn time:** measure writer output size and turn time on five requests; Morgan sees the numbers before the prompt release ships.
 - **Fresh EGM study** on the new decks against the references.
 - **Morgan's sign-off** on real decks before #416 leaves draft.
 
@@ -134,7 +138,6 @@ Each release is its own dev build on devloop. A rollback to code without the rea
 **Later work (not limits on what html-it draws):**
 - Moving the tree schema and `render_visual()` upstream into fe-html-it as its general mode, then deleting the Tellr patch.
 - Deck types through Deck Prompts.
-- The preset's own Medium.
 - A sanitised raw-markup escape hatch, only if the openness test finds a whole class of heroes the parts cannot draw.
 
 **On hold:** message 2 to Robert Whiffin, until Morgan signs off on the new decks.
