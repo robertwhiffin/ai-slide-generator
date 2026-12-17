@@ -79,7 +79,7 @@ Terms used below: EGM (the Goldfish multi-lens review swarm) is the multi-review
 
 **Builds (decision 10).**
 - On general decks, Medium is the default and every topic that passes the diagram test builds piece by piece with spotlight then settle. `points`, title, section and end show whole. Off and On keep their meaning.
-- A general-only builds constant replaces the shared `BUILDS_MAX_TOPICS = 2` (vendored `build_demo_deck.py`) for general decks only.
+- The Medium rules live in the patch `scripts/html_it_kit_patches/builds_level.py` (never the vendored copy, which a kit sync overwrites). Its `BUILDS_MAX_TOPICS = 2` and `BUILDS_MAX_STEPS = 2` (the merge of each built topic into two builds) stay for the preset. On general decks there is no topic cap and no step merge: every step a passing topic declares builds.
 - The reply text `story_writer._BUILDS_DOES["medium"]` ("one or two slides") changes to match.
 
 **Opening (decision 9).** A general deck with five or more content slides opens with a map (goal, path, decision) right after the title, with a jump to each part. It replaces the points agenda. The map is renderer-owned. Shorter decks go straight to content.
@@ -109,7 +109,7 @@ Terms used below: EGM (the Goldfish multi-lens review swarm) is the multi-review
   - a sequence written as points (numbered, or "first, then, finally" items);
   - a figure with no source in the request or data.
   These enter as **findings**, not hard errors. If the retry still fails them, the better answer is kept and the turn still builds; they never block a Story view save of a stored deck.
-- **Advice, listed after the build and never retried:** diagram share under about 60%, words per node over the template's limits, too many nodes in a row, not exactly one emphasised part, a long text block, and two points slides in a row. (The opening map is renderer-owned, so its absence is a test failure, not advice.)
+- **Advice, listed after the build and never retried:** diagram share under about 60%, a node heading over about 20 characters or a subtitle over about 30 (fe-html-it's "Fit the card" rule), more than five nodes in one row, not exactly one emphasised part, any on-screen string over 120 characters, and two points slides in a row. (The opening map is renderer-owned, so its absence is a test failure, not advice.)
 - **A dark logo on a dark slide** cannot come from the model, because section 1 decides the ground. It is a browser test, not a trigger.
 
 ## Section 4: proof and scope
