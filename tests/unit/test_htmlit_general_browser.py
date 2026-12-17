@@ -1162,8 +1162,11 @@ def _look_want(t: dict, v: dict) -> dict:
     """What topic *t* must compute under the values *v* (``LOOK`` or ``HOUSE``)."""
     kind = t["kind"]
     want = {"h1 font": v["family"]}
-    if kind in GROUND_KINDS:   # the Navy ground is the look's ink, its headline the look's surface
-        want.update({"ground": _rgb(v["ink"]), "h1": _rgb(v["surface"])})
+    if kind in GROUND_KINDS:
+        # Decisions 1 and 2 (A8): the ground is the look's darkest passing brand colour, else html-it navy, never the
+        # look's ink; the headline is on_ground, white on a dark ground. Neither HOUSE nor the hand-built
+        # ``_look_brand()`` has a ground (correction 24), so both give navy with white.
+        want.update({"ground": _rgb(v.get("ground", "#1B3139")), "h1": _rgb(v.get("on_ground", "#FFFFFF"))})
     else:
         want["h1"] = _rgb(v["ink"])
     if kind not in ("section", "end"):   # every title and content headline carries the accent span
