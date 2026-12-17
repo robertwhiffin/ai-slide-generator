@@ -235,11 +235,12 @@ def test_2_save_line_save_text_and_save_story_edit_on_a_general_deck(app_client)
     assert [t["kind"] for t in saved["topics"]] == [t["kind"] for t in EXAMPLE["topics"]]
     assert saved["topics"][-1] == {"kind": "end", "id": "end-1"}  # put back by the normalizer, before the checks
     assert saved["topics"][4]["title"] == "What the first month takes"
-    assert saved["deck"]["builds"] == {"level": "medium", "topics": ["options"]}
+    assert saved["deck"]["builds"] == {"level": "medium", "topics": ["options", "first-step"]}
     # The stored person edits are put back over the edit.
     assert htmlit_deck.lines(saved) == {"options/settled": "My own settled line."}
     assert htmlit_deck.texts(saved) == {"options/0.1": {"old": old, "text": "Change the answer"}}
     expected = copy.deepcopy(G.normalize_general(edit))
+    expected["deck"]["builds"] = {"level": "medium", "topics": ["options", "first-step"]}  # with_builds' Medium list
     expected["deck"]["lines"] = {"options/settled": "My own settled line."}
     expected["deck"]["text"] = {"options/0.1": {"old": old, "text": "Change the answer"}}
     assert saved == expected
