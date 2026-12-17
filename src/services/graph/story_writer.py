@@ -330,7 +330,6 @@ def _log_turn(turn: dict, visuals: bool) -> None:
         logger.warning("html-it turn log failed", exc_info=True)
 
 
-
 def sources_text(payload: Any) -> str:
     """What a figure may be taken from: the request, the data, and the current story's own strings."""
     payload = payload if isinstance(payload, dict) else {}
