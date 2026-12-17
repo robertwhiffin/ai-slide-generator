@@ -421,7 +421,8 @@ def test_brand_is_a_frozen_dataclass_with_the_brief_s_fields():
     mod = _brand_module()
     assert dataclasses.is_dataclass(mod.Brand)
     assert [f.name for f in dataclasses.fields(mod.Brand)] == [
-        "design_system_id", "name", "light", "accent_dark", "font_family", "font_faces", "logo_data_url"]
+        "design_system_id", "name", "light", "accent_dark", "font_family", "font_faces", "logo_data_url",
+        "logo_tone", "ground", "on_ground", "ground_tone"]
     b = mod.Brand(design_system_id=1, name="Acme", light={}, accent_dark=None, font_family=None, font_faces=(),
                   logo_data_url=None)
     with pytest.raises(dataclasses.FrozenInstanceError):
