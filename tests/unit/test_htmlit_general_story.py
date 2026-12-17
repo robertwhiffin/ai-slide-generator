@@ -291,7 +291,8 @@ def test_3_architect_view_on_a_bare_general_story_with_an_audience():
     spec = htmlit_deck.architect_view(story, None)
     assert (spec.title, spec.audience, spec.purpose, spec.argument, spec.call_to_action) == (
         "Bare deck", "The board", "", "Bare deck", "The last point")
-    assert len(spec.slides) == len(story["topics"]) == 7
+    # Decision 9: five content topics and no agenda, so the deck opens with the renderer-owned map, one more slide.
+    assert len(spec.slides) == len(story["topics"]) + 1 == 8
     assert [(f.key, f.value) for f in spec.resolved_data.figures] == [("A", "1"), ("B", "2"), ("C", "3")]
 
 
