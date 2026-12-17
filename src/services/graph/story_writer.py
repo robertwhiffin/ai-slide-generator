@@ -56,11 +56,12 @@ its checks, for the save.
 from __future__ import annotations
 
 import copy
+import json
 import logging
 from typing import Any, Dict, Optional
 
 from src.api.schemas.streaming import StreamEventType
-from src.services import htmlit_deck, htmlit_general
+from src.services import htmlit_deck, htmlit_general, htmlit_quality
 from src.services.graph import nodes
 from src.services.graph.nodes import _assembly_context
 from src.services.graph.progress import TurnPhase, report_phase
@@ -88,6 +89,7 @@ DOCS_GAPS_LEAD = (
     "These names on the platform slide have no docs page in Tellr's list, so they "
     "show without a link:"
 )
+ADVICE_LEAD = "A few ways to make the slides clearer:"
 WARNINGS_LEAD = "html-it's writing check still flags these on the slides or the talk track:"
 NOTHING_CHANGED = "Nothing on the slides changed."
 
@@ -202,27 +204,54 @@ def _call(state: dict, prompt: str, current: Optional[dict]) -> Optional[dict]:
     return _with_docs(story, current)
 
 
-def _answer_check(story: Optional[dict]) -> htmlit_deck.StoryCheck:
+def visuals_on() -> bool:
+    """Whether the workspace's visuals toggle is on. ``False`` until B1 reads the toggle here."""
+    return False
+
+
+def _answer_check(story: Optional[dict], *, sources: Optional[str], visuals: bool = False) -> htmlit_deck.StoryCheck:
     """:func:`_check` on a model answer as it came. A general answer with a stray ``story`` key also fails with
     :data:`STRAY_STORY_KEY`: the kit builds it as general, but the stray preset content would be stored and read back
     into the next revise's prompt."""
-    check = _check(story)
+    check = _check(story, sources=sources, visuals=visuals)
     if htmlit_general.is_general(story) and "story" in story:
         return htmlit_deck.StoryCheck([STRAY_STORY_KEY] + check.errors, [])
     return check
 
 
-def _with_findings(check: htmlit_deck.StoryCheck, story: dict) -> htmlit_deck.StoryCheck:
-    """*check* with html-it's findings on the story attached, only when the story built."""
+def _with_findings(check: htmlit_deck.StoryCheck, story: dict, *, sources: Optional[str] = None,
+                   visuals: bool = False) -> htmlit_deck.StoryCheck:
+    """*check* with html-it's findings on the story attached, only when the story built. A general story also gets
+    the quality findings, which are writer-fixable warnings, never errors."""
     if check.errors:
         return check
-    return htmlit_deck.StoryCheck(check.errors, check.gaps, htmlit_deck.warnings(story))
+    warnings = htmlit_deck.warnings(story)
+    if htmlit_general.is_general(story):
+        warnings = warnings + htmlit_quality.findings(
+            htmlit_general.normalize_general(story), sources=sources, visuals=visuals)
+    return htmlit_deck.StoryCheck(check.errors, check.gaps, warnings)
 
 
-def _check(story: Optional[dict]) -> htmlit_deck.StoryCheck:
+def _check(story: Optional[dict], *, sources: Optional[str] = None, visuals: bool = False) -> htmlit_deck.StoryCheck:
     if story is None:
         return htmlit_deck.StoryCheck([NOT_A_STORY], [])
-    return _with_findings(htmlit_deck.check_story(story, links=True), story)
+    return _with_findings(htmlit_deck.check_story(story, links=True), story, sources=sources, visuals=visuals)
+
+
+def sources_text(payload: Any) -> str:
+    """What a figure may be taken from: the request, the data, and the current story's own strings."""
+    payload = payload if isinstance(payload, dict) else {}
+    parts = [str(payload.get("request") or ""), json.dumps(payload.get("data"), default=str)]
+    parts.append(json.dumps(payload.get("current_story"), default=str) if payload.get("current_story") else "")
+    return "\n".join(parts)
+
+
+def _better(first: htmlit_deck.StoryCheck, first_story: Any, retry: htmlit_deck.StoryCheck, retry_story: Any) -> bool:
+    """True when the retry is kept: fewer gaps plus findings wins, a tie keeps the retry. Advice never counts."""
+    def cost(check, story):
+        advice = set(htmlit_deck.advice(story)) if isinstance(story, dict) else set()
+        return len(check.gaps) + len([w for w in check.warnings if w not in advice])
+    return cost(retry, retry_story) <= cost(first, first_story)
 
 
 def _deck_or_empty(story: Optional[dict]) -> str:
@@ -333,6 +362,8 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
     loaded = htmlit_deck.load(session_id)
     current = loaded["story"] if loaded else None
 
+    visuals = visuals_on()
+    sources: Optional[str] = None  # a paste has no request to check figures against
     pasted = htmlit_deck.story_in_message(scoped_vals(state, "user_request"))
     if pasted is not None:
         # The paste's own links on names Tellr does not list are kept; every listed name gets its own page.
@@ -347,14 +378,15 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         general = current is None or htmlit_general.is_general(current)
         # Module attributes at call time, never `from` imports, so a recorder on either builder sees the call.
         build = htmlit_general.build_general_prompt if general else htmlit_deck.build_prompt
+        sources = sources_text(payload)
         story = _call(state, build(payload), current)
-        check = _answer_check(story)
+        check = _answer_check(story, sources=sources, visuals=visuals)
         # General route, malformed first answer: check it as general so the retry carries the general errors, and
         # require the retry to be general too (a preset-shaped retry is never saved as a new deck).
         must_be_general = (general and isinstance(story, dict) and not htmlit_general.is_general(story)
                            and bool(check.errors))
         if must_be_general:
-            check = _check(dict(story, mode="general"))
+            check = _check(dict(story, mode="general"), sources=sources, visuals=visuals)
             if check.ok:
                 # Topics beside a stray "story" key pass the general re-check but are still not general: never saved
                 # as is (the kit would build them as preset), so the answer gets the general retry. Its feedback
@@ -370,14 +402,16 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
         if check.errors or check.gaps or findings:
             feedback = check.errors + check.gaps + findings
             retry = _call(state, build(payload, feedback), current)
-            retry_check = _answer_check(retry)
+            retry_check = _answer_check(retry, sources=sources, visuals=visuals)
             # A retry that is not one story object already fails with NOT_A_STORY.
             if require_general and isinstance(retry, dict) and not htmlit_general.is_general(retry):
-                own = _check(dict(retry, mode="general")).errors
+                own = _check(dict(retry, mode="general"), sources=sources, visuals=visuals).errors
                 retry_check = htmlit_deck.StoryCheck([NOT_GENERAL] + own, [])
-            # Keep the first story when it built (gaps or findings only) and the retry broke it.
-            if not (check.ok and not retry_check.ok):
-                story, check = retry, retry_check
+            # Keep the first story when it built (gaps or findings only) and the retry broke it. When both built,
+            # the answer with fewer gaps plus findings is kept, and a tie keeps the retry.
+            if retry_check.ok or not check.ok:
+                if not (check.ok and retry_check.ok and not _better(check, story, retry_check, retry)):
+                    story, check = retry, retry_check
         verb = REVISED if current is not None else WROTE
 
     if check.errors:
@@ -404,7 +438,14 @@ def story_writer_node(state: dict) -> Dict[str, Any]:
     if docs_gaps:
         reply += "\n\n" + DOCS_GAPS_LEAD + "\n" + "\n".join(f"- {g}" for g in docs_gaps)
     if check.warnings:
-        reply += "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {w}" for w in htmlit_deck.plain_warnings(story))
+        listed = htmlit_deck.plain_warnings(story) + [
+            w for w in check.warnings if htmlit_quality.codes([w]) and w not in htmlit_deck.plain_warnings(story)]
+        reply += "\n\n" + WARNINGS_LEAD + "\n" + "\n".join(f"- {w}" for w in listed)
+    quality_advice = htmlit_quality.advice(
+        htmlit_general.normalize_general(story) if htmlit_general.is_general(story) else story,
+        sources=sources, visuals=visuals)
+    if quality_advice:
+        reply += "\n\n" + ADVICE_LEAD + "\n" + "\n".join(f"- {a}" for a in quality_advice)
     if builds_lines:
         reply += "\n\n" + "\n".join(builds_lines)
     line = _builds_select_line(session_id, asked_level, current)
