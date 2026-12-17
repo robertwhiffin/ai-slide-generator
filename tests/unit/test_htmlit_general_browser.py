@@ -268,24 +268,22 @@ def _expected_walk(level: str) -> list:
     for t in STORY["topics"]:
         tid = t["id"]
         if t["kind"] in CONTENT_KINDS and (level == "on" or (level == "medium" and tid in MEDIUM_TOPICS)):
-            n = 2 if level == "medium" else _item_count(t)
-            out += [(tid, b) for b in range(n)]
+            out += [(tid, b) for b in range(_item_count(t))]
         out.append((tid, "settled"))
     return out
 
 
 def _revealed(t: dict, level: str, build: int) -> set:
-    """The build ids shown at *build*: at On each item is its own build; at Medium the first item is build 0 and the
-    rest are build 1 (a general id is never a turn topic, so the merge splits after the first item)."""
+    """The build ids shown at *build*: each item is its own build, at On and for a Medium pick alike (decision 10: a
+    general Medium pick keeps every build, no merge)."""
     ids = _build_ids(t)
-    upto = build + 1 if level == "on" else (1 if build == 0 else len(ids))
-    return set(ids[:upto])
+    return set(ids[:build + 1])
 
 
 @pytest.mark.parametrize("level", ["medium", "on", "off"])
 def test_1_right_steps_the_picked_topics_builds_and_shows_every_other_topic_whole(level, present_server, context):
     assert htmlit_deck.with_builds(copy.deepcopy(STORY))[0]["deck"]["builds"] == MEDIUM["deck"]["builds"], \
-        "with_builds picks the first two built topics that are not an agenda"
+        "with_builds picks every diagram topic (decision 10)"
     story = MEDIUM if level == "medium" else htmlit_deck.with_builds_level(MEDIUM, level)
     session = _put(f"t13a-builds-{level}", story)
     page, deck = _present_host(present_server, context, f"?session={session}&builds=on")
