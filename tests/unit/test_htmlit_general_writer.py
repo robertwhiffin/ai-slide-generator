@@ -400,7 +400,8 @@ def test_i_a_clean_answer_that_draws_advice_makes_one_call_and_lists_the_advice(
     assert run.model_calls == 1, "general structure advice spent the retry"
     _assert_route(run, routes, ["general"])
     reply = _the_reply(run)
-    assert reply.startswith("Wrote the story and built the html-it deck: 12 topics.")
+    # Decision 9: nine content topics and no goto agenda, so the deck counts the renderer-owned map too.
+    assert reply.startswith("Wrote the story and built the html-it deck: 13 topics.")
     assert "\n\n" + WARNINGS_LEAD + "\n- " + PARTS_ADVICE in reply
     _assert_normalized(_saved(run))
 
