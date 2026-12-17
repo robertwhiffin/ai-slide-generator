@@ -317,6 +317,18 @@ def topic_count(story: dict) -> int:
     return len(topics(story))
 
 
+def renderer_owned_ids(deck_html: str) -> List[str]:
+    """The ids of the sections the renderer added (their opening tag carries ``data-renderer-owned``), in deck order.
+    Only the opening tag counts: words in a section's text never do."""
+    out: List[str] = []
+    for m in re.finditer(r"<section\b([^>]*)>", deck_html):
+        attrs = m.group(1)
+        sid = _ATTR("data-slide-id").search(attrs)
+        if sid and re.search(r"\sdata-renderer-owned(?=[\s=>]|$)", attrs):
+            out.append(sid.group(1))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Editable PowerPoint and Google Slides: one document per topic
 # ---------------------------------------------------------------------------

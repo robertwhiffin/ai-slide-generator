@@ -55,6 +55,7 @@ its checks, for the save.
 
 from __future__ import annotations
 
+import copy
 import logging
 from typing import Any, Dict, Optional
 
@@ -91,6 +92,33 @@ WARNINGS_LEAD = "html-it's writing check still flags these on the slides or the 
 NOTHING_CHANGED = "Nothing on the slides changed."
 
 
+def _story_positions(changes: Any, current: Optional[dict]) -> Any:
+    """*changes* with ``target_positions`` in story order. The architect counts deck topics, and a deck with an opening
+    map has one the story does not. A copy is mapped: the state's own object stays in deck order, because
+    ``change_lines`` reads it (R-positions). A first build, a preset story or a deck that cannot be built maps
+    nothing."""
+    if (not isinstance(changes, dict) or not changes.get("target_positions") or not isinstance(current, dict)
+            or not htmlit_general.is_general(current)):
+        return changes
+    try:
+        deck = htmlit_deck.render(current, "deck.html")
+        owned = htmlit_deck.renderer_owned_ids(deck)
+        deck_ids = list(htmlit_deck.topic_sections(deck))
+    except Exception:  # a deck that does not build leaves the positions as they are
+        return changes
+    out = copy.deepcopy(changes)
+    mapped = []
+    for pos in out["target_positions"]:
+        if not isinstance(pos, int) or not 0 <= pos < len(deck_ids):
+            mapped.append(pos)
+        elif deck_ids[pos] in owned:
+            continue
+        else:
+            mapped.append(pos - sum(1 for i in owned if deck_ids.index(i) < pos))
+    out["target_positions"] = mapped
+    return out
+
+
 def story_payload(state: dict, current: Optional[dict]) -> Dict[str, Any]:
     """What the story writer's prompt is built from, read from the turn's state.
 
@@ -111,7 +139,7 @@ def story_payload(state: dict, current: Optional[dict]) -> Dict[str, Any]:
     return {
         "request": scoped_vals(state, "user_request"),
         "outline": outline,
-        "changes": scoped_vals(state, "htmlit_changes"),
+        "changes": _story_positions(scoped_vals(state, "htmlit_changes"), current),
         "data": {
             "figures": figures,
             "synthesis": "\n\n".join(scoped_vals(state, "analyst_synthesis")),

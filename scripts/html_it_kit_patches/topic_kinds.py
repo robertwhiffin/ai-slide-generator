@@ -122,6 +122,11 @@ section[data-topic-kind] .links a:hover{color:var(--accent)}
 section[data-topic-kind] .qs:empty,section[data-topic-kind] .is:empty,section[data-topic-kind] .node .s:empty,section[data-topic-kind] .compare-card h2:empty,section[data-topic-kind] .links:empty,section[data-topic-kind] .compare.two .change-card{display:none}
 section[data-topic-kind] :is(.eyebrow,.node .k,.compare-card .label,.iact .in,.iact .ig){font-family:inherit}
 section[data-topic-kind] .iact .in{color:var(--on-ground)}
+section[data-topic-kind] .icard.decide{background:var(--ground, var(--navy)); border-color:var(--ground, var(--navy))}
+html[data-theme="dark"] section[data-topic-kind] .icard.decide{border-color:var(--line-strong)}
+section[data-topic-kind] .icard.decide .cap{color:color-mix(in oklab, var(--on-ground) 75%, transparent)}
+section[data-topic-kind] .icard.decide .idec{color:var(--on-ground); border-top-color:color-mix(in oklab, var(--on-ground) 12%, transparent)}
+section[data-topic-kind] .icard.decide .idec .ck{color:var(--on-ground); border-color:var(--on-ground)}
 html.htmlit-capture section[data-topic-kind] .detail-open{display:none!important}
 @media print{section[data-topic-kind] .detail-open{display:none!important}}
 section[data-topic-kind] .hero.vis{gap:0; align-items:stretch}
@@ -1076,6 +1081,77 @@ class GeneralDeck:
         body = '        <div class="hero">\n' + "".join(f"          {c}\n" for c in cards) + "        </div>"
         return self._content(t, tid, i, "close", _general_stage(body, []), [_general_sentence(p) for p in pts])
 
+    def map_id(self):
+        """The id of the opening map when this deck gets one (R-map), else None. A general deck with five or more
+        content topics and no agenda (no points item with goto) opens with the map, id map or the first free map-N."""
+        content = [t for t in self.items if isinstance(t, dict) and t.get("kind") in GENERAL_CONTENT_KINDS]
+        if len(content) < 5:
+            return None
+        for t in content:
+            if t.get("kind") == "points" and any(isinstance(p, dict) and _general_text(p, "goto")
+                                                 for p in _general_list(t, "points")):
+                return None
+        n, mid = 1, "map"
+        while mid in self.ids:
+            n += 1
+            mid = f"map-{n}"
+        return mid
+
+    def map_topic(self, mid):
+        """The renderer-owned opening map: a goal card, a path card with a jump to each part, and a decide card, in the
+        shell's intro markup. It has no build step, so it shows whole at every level. Each path number is the target's
+        deck position (the map sits right after the first topic, so later topics shift by one)."""
+        items = [t for t in self.items if isinstance(t, dict)]
+        content = [t for t in items if t.get("kind") in GENERAL_CONTENT_KINDS]
+        title = next((t for t in items if t.get("kind") == "title"), {})
+        goal = _general_text(title, "subtitle") or _general_text(self.s, "title")
+        end_at = next((n for n, t in enumerate(self.items) if isinstance(t, dict) and t.get("kind") == "end"),
+                      len(self.items))
+        pos = {tid: (n + 1 if n == 0 else n + 2) for n, tid in enumerate(self.ids)}
+        sections = [(self.ids[n], t) for n, t in enumerate(self.items[:end_at])
+                    if isinstance(t, dict) and t.get("kind") == "section"]
+        path = sections or [(self.ids[n], t) for n, t in enumerate(self.items)
+                            if isinstance(t, dict) and t.get("kind") in GENERAL_CONTENT_KINDS][:6]
+        closes = [t for t in content if t.get("kind") == "close"]
+        if closes:
+            rows = [x for x in (_general_point(p)[0] for p in _general_list(closes[-1], "points")) if x]
+        else:
+            rows = [_general_text(content[-1], "title")] if content else []
+        buttons = "".join(
+            f'\n                <button type="button" class="iact" data-goto="{e(tid)}"><span class="in">{pos[tid]}</span>'
+            f'<span><span class="it">{e(_general_text(t, "title"))}</span><span class="is"></span></span>'
+            '<span class="ig">&#9656;</span></button>' for tid, t in path)
+        decide = "".join(f'\n                <div class="idec"><span class="ck">&#10003;</span>{e(x)}</div>'
+                         for x in rows)
+        inner = (_general_hd("", headline("The", "plan")) + f"""
+      <div class="stage">
+        <div class="hero">
+          <div class="intro">
+            <div class="icard goal">
+              <span class="cap">The goal</span>
+              <div class="iq"><span class="qt">{e(goal)}</span></div>
+            </div>
+            <div class="farrow" aria-hidden="true">&#8594;</div>
+            <div class="icard path">
+              <span class="cap">The path</span>{buttons}
+            </div>
+            <div class="farrow" aria-hidden="true">&#8594;</div>
+            <div class="icard decide">
+              <span class="cap">What we decide</span>{decide}
+            </div>
+          </div>
+        </div>
+      </div>
+{CAPTIONBAR}
+      """ + notes(mid, "Open with the plan", ""))
+        parts = " ".join(_general_sentence(_general_text(t, "title")) for _, t in path)
+        self.whole[mid] = (f"Here is the plan: {_general_sentence(goal)} {parts} By the end: "
+                           f"{', '.join(rows)}.")
+        section = topic(mid, "Map", "The goal, the path, and what we decide.",
+                        "That is the plan. Which part would you like to start with?", inner, cls="slide")
+        mark = f'data-slide-id="{mid}"'
+        return section.replace(mark, mark + ' data-topic-kind="map" data-renderer-owned', 1)
+
     def end(self, t, tid, i):
         text = _general_text(t, "title") or GENERAL_END["title"]
         subtitle = _general_text(t, "subtitle") or GENERAL_END["subtitle"]
@@ -1104,7 +1180,12 @@ def _general_build(story, notes_name):
     if style.get("shimmer") is False:
         head = head.replace('<html lang="en" data-theme="warm">', '<html lang="en" data-theme="warm" class="no-shimmer">', 1)
     general = GeneralDeck(story)
-    topics = "\n\n    ".join(general.topics())
+    parts = general.topics()
+    # The opening map (R-map) goes right after the first topic, the title.
+    map_id = general.map_id()
+    if map_id and parts:
+        parts.insert(1, general.map_topic(map_id))
+    topics = "\n\n    ".join(parts)
     # Every content topic gets a whole-slide script: the story's deck.whole_say entry when it has one, else its
     # default settled say (R-whole). One map, so add_whole_say writes one attribute per section.
     whole = deck.get("whole_say")
