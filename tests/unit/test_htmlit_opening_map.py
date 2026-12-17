@@ -428,6 +428,16 @@ def test_3_the_map_s_whole_say_names_the_goal_and_the_decision():
     assert "Pick the first book" in whole
 
 
+def test_3_the_map_s_whole_say_ends_one_sentence_when_close_points_end_with_a_full_stop():
+    story = _two_closes()
+    last = next(t for t in story["topics"] if t["id"] == "last-close")
+    last["points"] = ["Order seeds.", "Name a lead."]
+    _, node = _the_map(_deck(story))
+    whole = node.get("data-whole-say")
+    assert whole.endswith("By the end: Order seeds, Name a lead.")
+    assert ".." not in whole and "., " not in whole
+
+
 @pytest.mark.parametrize("name", ["visual_story", "stored_no_agenda_story"])
 def test_3_every_map_jump_lands_on_a_story_topic_section(name):
     story = _fixture(name)

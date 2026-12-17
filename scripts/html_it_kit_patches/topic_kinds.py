@@ -1145,8 +1145,8 @@ class GeneralDeck:
 {CAPTIONBAR}
       """ + notes(mid, "Open with the plan", ""))
         parts = " ".join(_general_sentence(_general_text(t, "title")) for _, t in path)
-        self.whole[mid] = (f"Here is the plan: {_general_sentence(goal)} {parts} By the end: "
-                           f"{', '.join(rows)}.")
+        decision = _general_sentence(", ".join(x.rstrip(".") for x in rows))
+        self.whole[mid] = f"Here is the plan: {_general_sentence(goal)} {parts} By the end: {decision}"
         section = topic(mid, "Map", "The goal, the path, and what we decide.",
                         "That is the plan. Which part would you like to start with?", inner, cls="slide")
         mark = f'data-slide-id="{mid}"'
