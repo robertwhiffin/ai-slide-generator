@@ -366,7 +366,8 @@ VISUAL_SCHEMA = {"$defs": {
             _part_rule("states", ["label", "options", "default"], label=_str(30, 1),
                        options=_list({"type": "object", "required": ["key", "label", "value"], "properties": {
                            "key": _ID, "label": _str(30, 1), "value": _str(90, 1), "sub": _str(140)}}, 2, 4),
-                       default=_ID, before=_list(_PART_REF, 0, 3)),
+                       default=_ID, before=_list({"allOf": [_PART_REF, {"properties": {"part": {"const": "node"}}}]},
+                                                 0, 3)),
         ],
     },
 }}
@@ -711,6 +712,9 @@ def _visual_errors(i: int, topic: dict, topics: list, cache: dict) -> List[str]:
     for p in states:
         keys = [o.get("key") for o in p.get("options", []) if isinstance(o, dict)] if isinstance(
             p.get("options"), list) else []
+        named = [k for k in keys if isinstance(k, str)]
+        if len(set(named)) < len(named):
+            errors.append(f"{where} 'states' repeats an option key; give each option its own key")
         default = p.get("default")
         if isinstance(default, str) and keys and default not in keys:
             errors.append(f"{where} 'states' has a 'default' that names no option key: {default!r}")
@@ -810,6 +814,9 @@ def normalize_general(story) -> dict:
                 for p in t["points"]:
                     if isinstance(p, dict) and isinstance(p.get("goto"), str) and p["goto"] in renamed:
                         p["goto"] = renamed[p["goto"]]
+            for p in visual_parts(t.get("visual")):  # a node's goto follows a renamed topic too
+                if p.get("part") == "node" and isinstance(p.get("goto"), str) and p["goto"] in renamed:
+                    p["goto"] = renamed[p["goto"]]
         deck = out.get("deck")
         if isinstance(deck, dict):
             builds = deck.get("builds")

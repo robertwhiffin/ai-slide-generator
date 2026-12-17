@@ -270,6 +270,14 @@ def _m_id_form(s):
     _hero(s, 1)["parts"][1]["id"] = "Not An Id"
 
 
+def _m_before_not_a_node(s):
+    _hero(s, 3)["parts"][1]["before"] = [ROW(N("Members"), N("Volunteers"))]
+
+
+def _m_repeated_option_key(s):
+    _hero(s, 3)["parts"][1]["options"][1]["key"] = "small"
+
+
 # (case id, topic index, mutation, field words: an error must name one of them)
 LIMITS = [
     ("row-of-7", 1, _m_row7, ("parts",)),
@@ -288,6 +296,8 @@ LIMITS = [
     ("two-states", 3, _m_two_states, ("states",)),
     ("javascript-source-url", 1, _m_javascript, ("url",)),
     ("id-not-in-id-form", 1, _m_id_form, ("id",)),
+    ("before-holds-a-non-node", 3, _m_before_not_a_node, ("before", "part")),  # A2 review: `before` is [<node>]
+    ("repeated-option-key", 3, _m_repeated_option_key, ("key",)),  # A2 review
 ]
 
 
@@ -545,6 +555,22 @@ def test_4_correction_4_a_visual_on_another_content_kind_leaves_its_own_fields_u
     if "points" not in fields:
         assert "points" not in out
     assert GEN.check_general_story(GEN.normalize_general({"topics": [{"kind": "title", "title": "T"}, topic]})) == []
+
+
+def test_3_a_node_goto_follows_a_topic_id_the_normalizer_renames():
+    """A2 review: an agenda item's goto is rewritten when the normalizer replaces its target's own id, and a visual
+    node's goto is rewritten the same way, so the normalized story still passes its check."""
+    story = {"topics": [
+        {"kind": "title", "title": "T"},
+        {"kind": "points", "id": "flow", "title": "A", "points": ["x"],
+         "visual": {"hero": ROW(N("Read the rules", goto="House Rules"), N("Borrow"))}},
+        {"kind": "points", "id": "House Rules", "title": "The house rules", "points": ["y"]},
+        {"kind": "end"}]}
+    out = GEN.normalize_general(story)
+    target = out["topics"][2]["id"]
+    assert target != "House Rules", "the normalizer replaces an id not in id form"
+    assert out["topics"][1]["visual"]["hero"]["parts"][0]["goto"] == target
+    assert GEN.check_general_story(out) == []
 
 
 def test_4_guard_a_points_topic_with_no_visual_keeps_its_points():
