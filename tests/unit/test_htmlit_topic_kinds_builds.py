@@ -6,11 +6,13 @@ content topic (``points``, ``compare``, ``figures``, ``close``) carries one ``.s
 * R-whole: every content topic gets a whole-slide script (``data-whole-say``) through ``add_whole_say``: the story's
   ``deck.whole_say[id]`` when set, else the same default text as the topic's default settled say (the headline as one
   sentence, then each item as its own paragraph, a blank line between).
-* ``general_builds_choice(value, ids, built, kinds, agenda=frozenset())`` in the kit, with ``builds_choice``'s return
-  shape and notes: never for ``title``, ``section`` and ``end`` ids; the Medium fallback is the first two built topics
-  in deck order, skipping the agenda ids (an explicit ``deck.builds.topics`` entry naming an agenda is honoured).
-* The general ``build`` applies ``deck.builds`` as the ``builds_level`` wrapper does (merge the Medium picks to builds 0
-  and 1, make every other built topic whole, keep every build at On, strip them all at Off), then writes
+* ``general_builds_choice(value, ids, built, kinds, *, diagrams)`` in the kit (Task A6, decision 10; the rules live in
+  the ``builds_level`` patch's block), with ``builds_choice``'s return shape: the Medium picks are every id in deck
+  order that passes the diagram test (``general_diagram_ids``), has builds in the On deck and is not a ``title``,
+  ``section``, ``end`` or ``map`` topic, with no cap. ``deck.builds.topics`` never chooses; its only notes are
+  ``("level",)`` and ``("unknown", entry)``.
+* The general ``build`` applies ``deck.builds`` through ``general_levels`` (a Medium pick keeps every build, no merge;
+  every other built topic is whole; every build is kept at On and stripped at Off), then writes
   ``data-builds-level`` on ``<body>``.
 
 Until Task 8b, ``render`` and the story-level readers cannot build a general story (plan correction 5), so every deck
@@ -62,7 +64,7 @@ def _need(name):
 
 
 # A six-topic general deck: four content topics, each with three builds or more (the compare has a change), so a
-# Medium merge is visible and the general split (the first item, then the rest) differs from the turn split (all
+# merge at Medium would be visible and the general split (the first item, then the rest) differs from the turn split (all
 # but the last, then the last). No acronyms anywhere, so every spoken pass leaves the text as written.
 SIX = {
     "mode": "general",
@@ -207,19 +209,16 @@ def _topic(story, tid):
     return next(t for t in story["topics"] if t.get("id") == tid)
 
 
-def _assert_merged(medium, on, tid):
-    """The Medium section of *tid* has exactly builds 0 and 1: the On deck's first item alone in build 0, every
-    later item in build 1, in the same order, with build 1's script the later items' scripts joined by one space."""
+def _assert_every_build(medium, on, tid):
+    """The Medium section of *tid* keeps every build of the On deck (decision 10: no merge): the same steps, in the
+    same order, each with its own build number and its own script."""
     on_steps = _builds_of(on, tid)
     steps = _builds_of(medium, tid)
-    assert len(on_steps) > 2, f"{tid}: the fixture needs more than two builds for the merge to show"
-    assert [s[0] for s in steps] == [s[0] for s in on_steps], f"{tid}: the merge keeps every step, in order"
-    assert [s[1] for s in steps] == [0] + [1] * (len(on_steps) - 1), (
-        f"{tid}: the first item alone in build 0, the rest in build 1 (the general split), got {steps!r}")
-    assert steps[0][2] == on_steps[0][2], f"{tid}: build 0 keeps the first item's own script"
-    later = list(dict.fromkeys(s[2] for s in on_steps[1:] if s[2] is not None))
-    carriers = [s[2] for s in steps[1:] if s[2] is not None]
-    assert carriers == [" ".join(later)], f"{tid}: build 1 reads the later items once, joined by one space"
+    assert len(on_steps) > 2, f"{tid}: the fixture needs more than two builds for a merge to show"
+    assert [s[0] for s in steps] == [s[0] for s in on_steps], f"{tid}: every step is kept, in order"
+    assert [s[1] for s in steps] == [s[1] for s in on_steps] == list(range(len(on_steps))), (
+        f"{tid}: each item keeps its own build at Medium (no merge to two), got {steps!r}")
+    assert [s[2] for s in steps] == [s[2] for s in on_steps], f"{tid}: each build keeps its own script"
 
 
 def _assert_whole(deck_html, tid):
@@ -228,68 +227,75 @@ def _assert_whole(deck_html, tid):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# 1. Medium with no deck.builds.topics: the first two built topics merge, the rest are whole
+# 1. Medium with no deck.builds.topics: every diagram topic keeps every build, the rest are whole (decision 10)
 # ---------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("deck", ["no-deck", "level-only"])
-def test_1_medium_merges_the_first_two_built_topics_and_leaves_every_other_whole(deck):
+def test_1_medium_builds_every_diagram_topic_with_every_step_and_leaves_every_other_whole(deck):
     story = copy.deepcopy(SIX) if deck == "no-deck" else _with_builds(SIX, "medium")
     on = _build(_with_builds(SIX, "on"))
     medium = _build(story)
     ids, built, _, _ = _on_facts(SIX)
-    first_two = [t for t in ids if t in built][:2]
-    assert first_two == ["plan", "sizing"], "the fixture's first two built topics"
+    diagrams = [t for t in ids if t in built and t in _kit().general_diagram_ids(SIX)]
+    assert diagrams == ["options", "next"], "the fixture's diagram topics (a compare and a three-point close)"
     assert _body_level(medium) == "medium"
     for tid in ids:
-        if tid in first_two:
-            _assert_merged(medium, on, tid)
+        if tid in diagrams:
+            _assert_every_build(medium, on, tid)
         else:
             _assert_whole(medium, tid)
 
 
-def test_1_general_builds_choice_never_picks_a_title_section_or_end_id_as_a_fallback():
-    """The fallback reads the kinds: a never kind is never a Medium pick, even if it reached the built set."""
+def test_1_general_builds_choice_never_picks_a_title_section_or_end_id():
+    """The choice reads the kinds: a never kind is never a Medium pick, even if it reached the built and diagram
+    sets."""
     choose = _need("general_builds_choice")
     ids, built, kinds, agenda = _on_facts(SIX)
     assert kinds == {"opening": "title", "plan": "points", "sizing": "figures", "options": "compare",
                      "next": "close", "thanks": "end"}
+    diagrams = _kit().general_diagram_ids(SIX)
+    assert diagrams == {"options", "next"}
     for value in (None, {"level": "medium"}):
-        assert choose(copy.deepcopy(value), ids, set(built), dict(kinds), agenda) == ("medium", ["plan", "sizing"], [])
-        level, topics, _ = choose(copy.deepcopy(value), ids, set(built) | {"opening", "thanks"}, dict(kinds), agenda)
-        assert (level, topics) == ("medium", ["plan", "sizing"]), "a title or end id is never a Medium fallback pick"
+        assert choose(copy.deepcopy(value), ids, set(built), dict(kinds), diagrams=diagrams) == (
+            "medium", ["options", "next"], [])
+        level, topics, _ = choose(copy.deepcopy(value), ids, set(built) | {"opening", "thanks"}, dict(kinds),
+                                  diagrams=frozenset(diagrams) | {"opening", "thanks"})
+        assert (level, topics) == ("medium", ["options", "next"]), "a title or end id is never a Medium pick"
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# 2. The Medium fallback skips an agenda; an explicit deck.builds.topics entry naming the agenda is honoured
+# 2. The agenda is a points topic, so it is whole at Medium whatever deck.builds.topics names (decision 10)
 # ---------------------------------------------------------------------------------------------------------------
-def test_2_the_medium_fallback_skips_the_agenda():
+def test_2_the_agenda_is_whole_at_medium():
     on = _build(_with_builds(AGENDA, "on"))
     medium = _build(copy.deepcopy(AGENDA))
     ids, built, _, agenda = _on_facts(AGENDA)
     assert agenda == {"agenda"} and built == {"agenda", "options", "sizing"}
     assert _body_level(medium) == "medium"
     _assert_whole(medium, "agenda")
-    _assert_merged(medium, on, "options")
-    _assert_merged(medium, on, "sizing")
+    _assert_every_build(medium, on, "options")
+    _assert_whole(medium, "sizing")
     for tid in ("opening", "thanks"):
         _assert_whole(medium, tid)
 
 
-def test_2_deck_builds_topics_naming_the_agenda_builds_it():
+def test_2_deck_builds_topics_naming_the_agenda_leaves_it_whole():
     on = _build(_with_builds(AGENDA, "on"))
     medium = _build(_with_builds(AGENDA, "medium", ["agenda"]))
-    _assert_merged(medium, on, "agenda")
-    _assert_whole(medium, "options")
+    _assert_whole(medium, "agenda")
+    _assert_every_build(medium, on, "options")
     _assert_whole(medium, "sizing")
 
 
-def test_2_general_builds_choice_skips_agenda_ids_only_in_the_fallback():
+def test_2_general_builds_choice_never_picks_the_agenda():
     choose = _need("general_builds_choice")
     ids, built, kinds, agenda = _on_facts(AGENDA)
-    assert choose({"level": "medium"}, ids, set(built), dict(kinds), agenda) == ("medium", ["options", "sizing"], [])
-    assert choose({"level": "medium"}, ids, set(built), dict(kinds)) == ("medium", ["agenda", "options"], []), (
-        "with no agenda given, nothing is skipped")
-    assert choose({"level": "medium", "topics": ["agenda"]}, ids, set(built), dict(kinds), agenda) == (
-        "medium", ["agenda"], [])
+    diagrams = _kit().general_diagram_ids(AGENDA)
+    assert diagrams == {"options"}, "the agenda (points) and the figures fail the diagram test"
+    assert choose({"level": "medium"}, ids, set(built), dict(kinds), diagrams=diagrams) == ("medium", ["options"], [])
+    assert choose({"level": "medium"}, ids, set(built), dict(kinds), diagrams=frozenset(diagrams) | {"agenda"}) == (
+        "medium", ["agenda", "options"], []), "the choice reads only the diagram ids: nothing else is skipped"
+    assert choose({"level": "medium", "topics": ["agenda"]}, ids, set(built), dict(kinds), diagrams=diagrams) == (
+        "medium", ["options"], [])
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -311,7 +317,7 @@ def test_3_every_content_topic_carries_a_whole_slide_script_equal_to_its_default
         "Agree the first step.\n\nChoose the step.\n\nName the owner.\n\nSet a date.")
 
 
-@pytest.mark.parametrize("tid", ["options", "next"])
+@pytest.mark.parametrize("tid", ["plan", "sizing"])
 def test_3_a_whole_topic_at_medium_reads_its_headline_and_every_item_in_the_script_and_the_notes(tid):
     medium = _build(copy.deepcopy(SIX))
     attrs, body = _sections(medium)[tid]
@@ -327,46 +333,51 @@ def test_3_a_whole_topic_at_medium_reads_its_headline_and_every_item_in_the_scri
 
 def test_3_deck_whole_say_is_used_instead_of_the_default():
     own = "We agree one step today, with an owner and a date."
-    medium = _build(_with_builds(SIX, whole_say={"next": own}))
-    attrs, body = _sections(medium)["next"]
+    own_next = "We close on one step, its owner and its date."
+    medium = _build(_with_builds(SIX, whole_say={"plan": own, "next": own_next}))
+    # plan (points) is whole at Medium: its settled say and its notes read deck.whole_say.
+    attrs, body = _sections(medium)["plan"]
     assert _attr(attrs, "data-whole-say") == own, "deck.whole_say wins, and the section carries it once"
     assert _attr(attrs, "data-settled-say") == own
-    assert htmlit_deck._topic_notes(body, "next", attrs, {}).startswith(own)
+    assert htmlit_deck._topic_notes(body, "plan", attrs, {}).startswith(own)
+    # next (close) builds at Medium (decision 10), so only its whole-slide script reads deck.whole_say.
+    assert _attr(_sections(medium)["next"][0], "data-whole-say") == own_next
     other = _sections(medium)["options"][0]
     _assert_default_say(_attr(other, "data-whole-say"), _topic(SIX, "options"))
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# 4. deck.builds.topics: never, unknown and cap notes, and what the deck then builds
+# 4. deck.builds.topics: only unknown and level notes, and the deck builds every diagram topic whatever it names
 # ---------------------------------------------------------------------------------------------------------------
-def test_4_general_builds_choice_notes_never_unknown_and_cap():
+def test_4_general_builds_choice_notes_only_unknown_and_level():
     choose = _need("general_builds_choice")
     ids, built, kinds, agenda = _on_facts(PARTS)
     assert [kinds[t] for t in ids] == ["title", "section", "points", "figures", "section", "close", "end"]
+    diagrams = _kit().general_diagram_ids(PARTS)
+    assert diagrams == {"next"}
     value = {"level": "medium", "topics": ["opening", "part-one", "thanks", "nope", 5, "plan", "sizing", "next"]}
-    assert choose(copy.deepcopy(value), ids, set(built), dict(kinds), agenda) == (
-        "medium", ["plan", "sizing"],
-        [("never", "opening"), ("never", "part-one"), ("never", "thanks"), ("unknown", "nope"), ("unknown", 5),
-         ("cap", ["plan", "sizing"], 3)])
-    assert choose({"level": "medium", "topics": ["part-two"]}, ids, set(built), dict(kinds), agenda) == (
-        "medium", ["plan", "sizing"], [("never", "part-two"), ("fallback", ["plan", "sizing"])])
-    assert choose({"level": "loud"}, ids, set(built), dict(kinds), agenda) == ("medium", ["plan", "sizing"],
-                                                                              [("level",)])
+    assert choose(copy.deepcopy(value), ids, set(built), dict(kinds), diagrams=diagrams) == (
+        "medium", ["next"], [("unknown", "nope"), ("unknown", 5)])
+    assert choose({"level": "medium", "topics": ["part-two"]}, ids, set(built), dict(kinds), diagrams=diagrams) == (
+        "medium", ["next"], [])
+    assert choose({"level": "loud"}, ids, set(built), dict(kinds), diagrams=diagrams) == ("medium", ["next"],
+                                                                                         [("level",)])
     for level in ("on", "off"):
-        got = choose({"level": level, "topics": ["opening", "nope"]}, ids, set(built), dict(kinds), agenda)
+        got = choose({"level": level, "topics": ["opening", "nope"]}, ids, set(built), dict(kinds),
+                     diagrams=diagrams)
         assert got[0] == level and got[2] == [], "notes are Medium only"
 
 
-def test_4_the_deck_drops_never_and_unknown_entries_and_caps_at_two():
+def test_4_the_deck_builds_every_diagram_topic_whatever_deck_builds_topics_names():
     on = _build(_with_builds(PARTS, "on"))
     medium = _build(_with_builds(PARTS, "medium", ["opening", "part-one", "nope", "next"]))
-    _assert_merged(medium, on, "next")
+    _assert_every_build(medium, on, "next")
     for tid in ("opening", "part-one", "plan", "sizing", "part-two", "thanks"):
         _assert_whole(medium, tid)
-    capped = _build(_with_builds(PARTS, "medium", ["next", "plan", "sizing"]))
-    _assert_merged(capped, on, "next")
-    _assert_merged(capped, on, "plan")
-    _assert_whole(capped, "sizing")
+    named = _build(_with_builds(PARTS, "medium", ["next", "plan", "sizing"]))
+    _assert_every_build(named, on, "next")
+    _assert_whole(named, "plan")
+    _assert_whole(named, "sizing")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -509,9 +520,11 @@ def _preset_case():
 
 def _general_case():
     choose = _need("general_builds_choice")
-    ids, built, kinds, agenda = _on_facts(EXAMPLE)
-    level, topics, _ = choose(copy.deepcopy(EXAMPLE["deck"]["builds"]), ids, set(built), dict(kinds), agenda)
-    assert (level, topics) == ("medium", ["options"]), "example_story.json names options for Medium"
+    ids, built, kinds, _ = _on_facts(EXAMPLE)
+    level, topics, _ = choose(copy.deepcopy(EXAMPLE["deck"]["builds"]), ids, set(built), dict(kinds),
+                              diagrams=_kit().general_diagram_ids(EXAMPLE))
+    assert (level, topics) == ("medium", ["options", "first-step"]), (
+        "example_story.json's diagram topics (a compare and a close) are its Medium picks")
     return copy.deepcopy(EXAMPLE), ids, built, topics
 
 
@@ -527,8 +540,16 @@ def test_8_the_general_path_runs_the_preset_passes_in_the_same_order(which, monk
     rail = max(i for i, n in enumerate(names) if n == "generate_rail")
     builds = [(i, n, sid) for i, (n, sid) in enumerate(calls) if n in BUILDS]
     assert all(i > rail for i, _, _ in builds), f"{which}: every builds call comes after generate_rail"
-    assert [sid for _, _, sid in builds] == [t for t in ids if t in built], (
-        f"{which}: exactly one builds call per section with builds in the On deck, in deck order")
-    for _, n, sid in builds:
-        assert n == ("_builds_merged" if sid in topics else "_builds_whole"), (
-            f"{which}: {sid} is {'a Medium pick' if sid in topics else 'whole'}, so it goes through the other call")
+    if which == "preset-pov":
+        assert [sid for _, _, sid in builds] == [t for t in ids if t in built], (
+            f"{which}: exactly one builds call per section with builds in the On deck, in deck order")
+        for _, n, sid in builds:
+            assert n == ("_builds_merged" if sid in topics else "_builds_whole"), (
+                f"{which}: {sid} is {'a Medium pick' if sid in topics else 'whole'}, so it goes through the other call")
+    else:
+        # Decision 10: a general Medium pick keeps every data-b, so it goes through no builds call.
+        assert topics and set(topics) <= built
+        assert [sid for _, _, sid in builds] == [t for t in ids if t in built and t not in topics], (
+            f"{which}: exactly one builds call per built section that is not a Medium pick, in deck order")
+        for _, n, sid in builds:
+            assert n == "_builds_whole", f"{which}: {sid} is whole, so it goes through _builds_whole"
