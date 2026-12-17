@@ -585,3 +585,42 @@ def test_6_guard_a_revise_with_no_change_keeps_everything():
     revised = _revise(stored, lambda story: None)
     for tid in _TOPICS_WITH_HAND_EDITS:
         _assert_kept(stored, revised, tid)
+
+
+# =====================================================================================================================
+# Review additions: the branches the tests above leave open (each one was green under a sabotage of its line)
+# =====================================================================================================================
+def test_review_with_line_refuses_a_build_key_sent_on_the_wire():
+    story = htmlit_deck.with_line(_story(), "borrow/2", "U line.")
+    for wire in ("borrow/@use", "borrow/@ask", "rules/@point-1"):
+        with pytest.raises(ValueError):
+            htmlit_deck.with_line(story, wire, "A stored key is never a wire id.")
+
+
+def test_review_with_line_on_a_visual_build_drops_the_older_index_key_for_that_build():
+    story = _story()
+    story.setdefault("deck", {})["lines"] = {"borrow/2": "Old line, stored by number.", "borrow/1": "Pick line."}
+    out = htmlit_deck.with_line(story, "borrow/2", "New line for using it.")
+    assert _stored_lines(out) == {"borrow/@use": "New line for using it.", "borrow/1": "Pick line."}
+
+
+def test_review_deck_lines_a_build_key_wins_over_an_index_key_for_the_same_build():
+    deck_html = htmlit_deck.render(_story(), "deck.html")
+    found = {"borrow/2": "Old line, stored by number.", "borrow/@use": "U line."}
+    assert htmlit_deck.deck_lines(deck_html, found)["borrow/2"] == "U line."
+
+
+def test_review_build_id_for_prefers_the_first_step_of_a_build_that_holds_a_data_say():
+    raw = {"mode": "general", "title": "Plan the tool library", "topics": [
+        {"kind": "title", "id": "opening", "title": "Plan the tool library"},
+        {"id": "pairs", "title": "Two then one", "visual": {"hero": {"part": "row", "parts": [
+            N("Ask", id="ask", step=0), N("Wait", id="wait", step=0), N("Borrow", id="lend", step=1)]}}},
+        {"kind": "end", "id": "thanks"}]}
+    on = htmlit_deck.on_deck(GEN.normalize_general(raw))
+    # The first step of build 0 loses its data-say, so the line belongs on the second (as _bake_build writes it).
+    tag = re.search(r'<[a-z]+\b[^>]*\bdata-build-id="ask"[^>]*>', on).group(0)
+    bare = re.sub(r'\sdata-say="[^"]*"', "", tag)
+    assert bare != tag, "the ask step carries a data-say to strip"
+    deck_html = on.replace(tag, bare, 1)
+    assert htmlit_deck.build_id_for(deck_html, "pairs", 0) == "wait"
+    assert htmlit_deck.build_id_for(on, "pairs", 0) == "ask"
