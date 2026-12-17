@@ -9,7 +9,9 @@ whole), in the light theme. On the visual topic's settled view:
 2. every drawn part of the hero (each node, stack layer, row, group, stack, grid and lane) has a box larger than 0 by 0
    that sits inside the stage, and there are at least as many of them as the tree has parts;
 3. the hero's box (``.hero.vis``) covers at least 45% of the stage's area;
-4. no two node boxes (``.node``, stack ``.layer``) overlap.
+4. no two node boxes (``.node``, stack ``.layer``) overlap;
+5. no word inside a node box breaks across lines (a word whose text range has line boxes at more than one height),
+   so a row's shares and the fit leave every word room on its line.
 
 With ``HTMLIT_OPENNESS_SHOTS`` set to a project folder, each test also saves one screenshot of the 1360 by 765 frame
 to disk, at a path from ``vibe-screenshots.sh name``, and adds a line to that folder's ``screenshots/MANIFEST.md``.
@@ -79,6 +81,20 @@ _GEOMETRY_JS = (
     " if (dx > 1 && dy > 1) out.overlaps.push(name(ns[i]) + ' x ' + name(ns[j])); }"
     " out.nodes = ns.length; return out; }")
 
+# The words inside the hero's node boxes that wrap mid-word: one Range per word of each shown text node, and a word
+# whose client rects sit at more than one height is broken across lines.
+_BROKEN_WORDS_JS = (
+    "([s, nodes]) => { var hero = document.querySelector(s).querySelector(':scope > .stage > .hero.vis'), out = [];"
+    " hero.querySelectorAll(nodes).forEach(function (el) {"
+    " var walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), t;"
+    " while ((t = walk.nextNode())) { var re = /\\S+/g, m;"
+    " while ((m = re.exec(t.data))) { var r = document.createRange(); r.setStart(t, m.index);"
+    " r.setEnd(t, m.index + m[0].length);"
+    " var tops = Array.prototype.filter.call(r.getClientRects(), function (b) { return b.width > 0 && b.height > 0; })"
+    ".map(function (b) { return b.top; });"
+    " if (tops.length > 1 && Math.max.apply(null, tops) - Math.min.apply(null, tops) > 2) out.push(m[0]); } } });"
+    " return out; }")
+
 
 def _tree_parts(part) -> int:
     return 1 + sum(_tree_parts(c) for c in _children(part))
@@ -123,3 +139,5 @@ def test_the_hero_fits_the_canvas_settled_in_the_light_theme(slug, server, conte
     assert got["outside"] == [], f"{slug}: parts outside the stage [left, top, right, bottom gap]: {got['outside']}"
     assert got["share"] >= HERO_SHARE, f"{slug}: the hero covers {got['share']:.0%} of the stage"
     assert got["overlaps"] == [], f"{slug}: node boxes overlap: {got['overlaps']}"
+    broken = deck.evaluate(_BROKEN_WORDS_JS, [_sec(tid), NODES])
+    assert broken == [], f"{slug}: words broken across lines inside a node: {broken}"

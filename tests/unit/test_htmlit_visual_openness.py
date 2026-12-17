@@ -209,3 +209,45 @@ def test_5_node_and_build_counts_equal_the_source_panel(slug):
     assert len(drawn) == nodes, f"{slug}: drawn node boxes {len(drawn)}"
     got = sorted({int(b) for b in re.findall(r'\sdata-b="(\d+)"', on)})
     assert got == list(range(builds)), f"{slug}: builds {got}, want {builds}"
+
+
+# 6. The fit's height check (A5 review). general_fit's height estimate (_general_tall) and the stage's room
+# (_general_room) are what lower the fit of a word-heavy hero, so their direction is pinned here: more words or a
+# narrower width give a taller estimate, a chips row or a callout leaves less room, and the fit steps down from its
+# table value for a word-heavy hero but never under the range's floor. A hero of the same shape with short words
+# keeps the table's fit.
+_SUB = "The guide drafts the plan with the member, then checks it against the plot list and the season's calendar"
+_WORDY = {"part": "node", "label": "Step 1", "value": "A longer stage name to wrap", "sub": _SUB,
+          "tags": ["Planning", "Checking"]}
+_SHORT = {"part": "node", "label": "Step 1", "value": "Plan"}
+
+
+def _two_columns(node, n):
+    """A row of two one-column groups, each *n* copies of *node*."""
+    group = {"part": "group", "columns": 1, "parts": [dict(node) for _ in range(n)]}
+    return {"part": "row", "parts": [copy.deepcopy(group), copy.deepcopy(group)]}
+
+
+def test_6_the_height_check_grows_with_words_steps_the_fit_down_and_keeps_the_floor():
+    mod = htmlit_deck.kit()["deck"]
+    tall, room, fit = mod._general_tall, mod._general_room, mod.general_fit
+    assert tall(_WORDY, 300) > tall(_SHORT, 300)
+    assert tall(_WORDY, 160) > tall(_WORDY, 380)
+    assert tall(_two_columns(_WORDY, 3), 700) > tall(_two_columns(_WORDY, 3), 1120)
+    assert tall(_two_columns(_WORDY, 3), 1120) > tall(_two_columns(_WORDY, 2), 1120)
+
+    bare = {"hero": _SHORT}
+    one = {**bare, "chips": ["One chip"]}
+    assert room(one) < room(bare)
+    assert room({**bare, "chips": ["A chip of some length"] * 12}) < room(one)
+    assert room({**bare, "callout": {"kind": "note", "text": "One line."}}) < room(bare)
+
+    lo = mod.GENERAL_FIT_RANGE[0]
+    for n, table in ((3, mod.GENERAL_FIT_H[3]), (4, mod.GENERAL_FIT_H[4])):
+        assert fit({"hero": _two_columns(_SHORT, n)}) == table, f"{n} short nodes a column keep the table's fit"
+    heavy = fit({"hero": _two_columns(_WORDY, 3)})
+    assert lo < heavy < mod.GENERAL_FIT_H[3], f"a word-heavy hero steps down from {mod.GENERAL_FIT_H[3]}: {heavy}"
+    floor = {"hero": _two_columns(_WORDY, 5)}
+    # Even at the floor the estimate is over the room, so only the range's floor stops the step-down.
+    assert tall(floor["hero"], mod.GENERAL_FIT_HERO_W / lo) * lo > room(floor) * mod.GENERAL_FIT_SLACK
+    assert fit(floor) == lo, "the fit never goes under the floor"
