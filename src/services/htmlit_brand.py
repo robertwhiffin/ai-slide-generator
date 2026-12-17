@@ -473,6 +473,7 @@ def brand_from_design_system(db, design_system_id: int) -> Optional[Brand]:
 
 _BRAND_TOPIC = "section[data-topic-kind]:is(.title-topic,.section-topic,.end-topic)"
 _DECIDE = "section[data-topic-kind] .icard.decide"
+_KIT_ACCENT_LIGHT, _KIT_ACCENT_DARK = "#FF3621", "#FF5F46"
 _THEMES = ('html:not([data-theme="dark"])', 'html[data-theme="dark"]')
 
 
@@ -492,6 +493,18 @@ def _style_block(brand: Brand, general: bool = False) -> str:
         for prefix in _THEMES:
             for base in (_BRAND_TOPIC, _DECIDE):
                 parts.append(f"{prefix} {base}{{--ground:{ground};--on-ground:{on_ground}}}")
+        # The accent words need 3:1 on the ground (large text). Where the look's accent is the ground itself or
+        # too close to it, the accent on a brand topic is the on-ground colour instead.
+        defaults = (_KIT_ACCENT_LIGHT, _KIT_ACCENT_DARK)
+        accents = ((brand.light or {}).get("--accent"), brand.accent_dark)
+        for prefix, accent, default in zip(_THEMES, accents, defaults):
+            try:
+                # A hand-built Brand (no ground computed) keeps the look's accent as it is.
+                low = brand.ground is not None and contrast(accent or default, ground) < 3.0
+            except ValueError:
+                low = False
+            if low:
+                parts.append(f"{prefix} {_BRAND_TOPIC}{{--accent:{on_ground}}}")
     return '<style id="tellr-brand">' + "\n".join(parts) + "</style>"
 
 

@@ -124,7 +124,7 @@ section[data-topic-kind] :is(.eyebrow,.node .k,.compare-card .label,.iact .in,.i
 section[data-topic-kind] .iact .in{color:var(--on-ground)}
 section[data-topic-kind] .icard.decide{background:var(--ground, var(--navy)); border-color:var(--ground, var(--navy))}
 html[data-theme="dark"] section[data-topic-kind] .icard.decide{border-color:var(--line-strong)}
-section[data-topic-kind] .icard.decide .cap{color:color-mix(in oklab, var(--on-ground) 75%, transparent)}
+section[data-topic-kind] .icard.decide .cap{color:var(--on-ground)}
 section[data-topic-kind] .icard.decide .idec{color:var(--on-ground); border-top-color:color-mix(in oklab, var(--on-ground) 12%, transparent)}
 section[data-topic-kind] .icard.decide .idec .ck{color:var(--on-ground); border-color:var(--on-ground)}
 html.htmlit-capture section[data-topic-kind] .detail-open{display:none!important}
