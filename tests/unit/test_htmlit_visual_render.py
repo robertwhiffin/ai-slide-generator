@@ -926,6 +926,7 @@ BOUNDS_BAD = [
     ("part-not-a-dict", {"hero": ROW(N("a"), "b")}),
     ("value-not-a-string", {"hero": ROW(N("a"), N(7))}),
     ("parts-not-a-list", {"hero": {"part": "row", "parts": "ab"}}),
+    ("depth-5", {"hero": _deep(5)}),  # one level past the bound: depth-4 is readable, depth-6 alone cannot pin it
     ("group-of-0", {"hero": GROUP()}),
     ("group-of-9", {"hero": GROUP(*[N(f"n{i}") for i in range(9)])}),
     ("stack-of-1", {"hero": STACK(N("a"))}),
