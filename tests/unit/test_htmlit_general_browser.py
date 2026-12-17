@@ -913,7 +913,8 @@ def test_8_every_item_count_under_the_maximum_fits_too(what, n, view, server, co
 
 SAVED_LINES = {
     "opening/settled": "MK-GENERAL-TITLE: a person's own welcome line, read from the downloaded file.",
-    "reasons/0": "MK-GENERAL-STEP: a person's own line for the first build of the reasons.",
+    # options (compare) builds at Medium; reasons (points) is whole there (decision 10).
+    "options/0": "MK-GENERAL-STEP: a person's own line for the first build of the options.",
     "inputs/whole": "MK-GENERAL-WHOLE: a person's own line for the whole figures topic.",
 }
 
