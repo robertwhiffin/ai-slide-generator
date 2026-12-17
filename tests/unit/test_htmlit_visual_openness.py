@@ -39,40 +39,34 @@ DENY_LIST = ("Databricks", "DoorDash", "Novartis", "Lakebase", "Unity Catalog", 
 
 # (nodes, builds) per slug, read from the source panel's HTML. "nodes" counts the panel's content boxes (each card,
 # stage or item with its own heading); "builds" counts the panel's distinct builds (data-b values, or the deck's own
-# step attribute). A reading-doc panel with no build markup shows whole: one build.
+# step attribute). A reading-doc panel with no build markup shows whole: one build. Each comment names the panel in
+# the slug's source deck; the deck paths are in the plan's A5 table, outside this repo, because they name clients.
 EXPECTED = {
-    # /Users/morgan.williams/Vibe/Novartis/shobert_br_evaluation/datafactory/paolo_call/data_factory_deck/
-    #   data_factory_on_databricks_BR_deck.html, data-slide-id="snapshot" (lines 1260-1324): 7 div.stg stages
+    # data-slide-id="snapshot" (lines 1260-1324): 7 div.stg stages
     #   (2 in the default lane, 2 in the ignition track, 3 in the data track); data-b="0" and data-b="1", one per lane.
     "br-data-factory": (7, 2),
-    # /Users/morgan.williams/Vibe/GTM_Accelerator/enrich/captures/doordash_ceo_deck_2026-11-18/deck_v4/deck/
-    #   doordash_ceo_pov_v4_client.html, data-slide-id="dated-force" (lines 735-788): 5 items (the lane-a card holds two
+    # data-slide-id="dated-force" (lines 735-788): 5 items (the lane-a card holds two
     #   in .pov-ind-row, then the two lane-b cards and the lane-c card); data-b 0, 1, 2, one per lane.
     "doordash-v4": (5, 3),
-    # /Users/morgan.williams/Vibe/GTM_Accelerator/PresentationLayer/Field_Code_Sharing/deck/fe_managed_repo_journey.html,
-    #   data-slide-id="journey" (lines 550-557): 7 .node.jnode boxes (steps 1 to 6 and the highlighted repo node);
+    # data-slide-id="journey" (lines 550-557): 7 .node.jnode boxes (steps 1 to 6 and the highlighted repo node);
     #   data-b 0 to 6, each arrow sharing the build of the node after it.
     "fe-repo-journey": (7, 7),
-    # /Users/morgan.williams/Vibe/GTM_Accelerator/PresentationLayer/SB_Touchbase/sb_eventforge_explainer.html,
-    #   data-slide-id="proof" (lines 211-233): 2 .lane cards and 4 .loop-card cards; 5 .step elements (the two lanes
+    # data-slide-id="proof" (lines 211-233): 2 .lane cards and 4 .loop-card cards; 5 .step elements (the two lanes
     #   are one step, "native", then one per loop card).
     "eventforge": (6, 5),
-    # /Users/morgan.williams/Vibe/GTM_Accelerator/PresentationLayer/LakebaseExecPreso/FINAL_lakebase_cdo_call/
-    #   lakebase_cdo_presentation.html, section id="s2" (lines 389-441): .prod, 3 .branch, .shared-layer and the 3
+    # section id="s2" (lines 389-441): .prod, 3 .branch, .shared-layer and the 3
     #   .branch-note items; no build markup (a reading doc), so one build.
     "lakebase-cdo": (8, 1),
-    # /Users/morgan.williams/Vibe/Novartis/br_sql_experience/client/br_sql_analyst_researcher.html, section id="s1"
+    # section id="s1"
     #   (lines 223-240): 4 article.pnode stages; no build markup, so one build.
     "br-sql-analyst": (4, 1),
-    # /Users/morgan.williams/Vibe/Integra/dabs_cicd/integra_dabs_cicd_for_susmit.html, div.sec id="s2"
+    # div.sec id="s2"
     #   (lines 211-296): 6 .var-frame boxes, two in each of the three columns; no build markup, so one build.
     "integra-dabs": (6, 1),
-    # /Users/morgan.williams/Vibe/Novartis/shobert_br_evaluation/data_mesh_recommendation/data_products/
-    #   br_data_products_recommendation_v3.html, section id="s2" (lines 527-557): 2 .sepcard zones and the .gov-bar
+    # section id="s2" (lines 527-557): 2 .sepcard zones and the .gov-bar
     #   layer; no build markup, so one build.
     "br-data-products": (3, 1),
-    # /Users/morgan.williams/Vibe/Novartis/br_nextgen_shared_capabilities/br_nextgen_shared_capabilities.html, the one
-    #   slide, overview scene (lines 280-372): 2 .srccard, 3 .gs git-flow items, the .pkg card and 2 .env-card, plus
+    # The one slide, overview scene (lines 280-372): 2 .srccard, 3 .gs git-flow items, the .pkg card and 2 .env-card, plus
     #   one node for build 5 (the "validate downstream, then prod" pills, which a node shown at build 4 cannot add
     #   later); data-step 1 to 5 (the zoom scene, STEPS step 6, and the details step 7 are other views).
     "br-nextgen": (9, 5),

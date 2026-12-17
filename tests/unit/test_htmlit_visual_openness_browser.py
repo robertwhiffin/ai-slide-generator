@@ -14,7 +14,7 @@ whole), in the light theme. On the visual topic's settled view:
    so a row's shares and the fit leave every word room on its line.
 
 With ``HTMLIT_OPENNESS_SHOTS`` set to a project folder, each test also saves one screenshot of the 1360 by 765 frame
-to disk, at a path from ``vibe-screenshots.sh name``, and adds a line to that folder's ``screenshots/MANIFEST.md``.
+to disk, at a path from ``<HTMLIT_SHOT_TOOL, default vibe-screenshots.sh> name``, and adds a line to that folder's ``screenshots/MANIFEST.md``.
 
 Attach-only: the module skips unless ``SHARED_BROWSER_CDP`` is set (the ``browser`` fixture of
 ``test_htmlit_general_browser.py``, never a launch); one new context per test, closed after it. Every CSP violation
@@ -53,7 +53,7 @@ pytestmark = [
 ]
 
 SHOTS = os.environ.get("HTMLIT_OPENNESS_SHOTS")
-SHOT_TOOL = "/Users/morgan.williams/Vibe/bin/vibe-screenshots.sh"
+SHOT_TOOL = os.environ.get("HTMLIT_SHOT_TOOL", "vibe-screenshots.sh")
 
 PARTS = ".node, .layer, .vrow, .vgroup, .stack, .vgrid, .vtrack, .compare, .vstates"
 NODES = ".node, .layer"
