@@ -1,0 +1,44 @@
+{
+  "mode": "general",
+  "request": "One slide on how one setup file resolves to its own values on each site, the test site and the live site.",
+  "title": "One setup file for every site",
+  "topics": [
+    {"kind": "title", "id": "opening", "title": "One setup file for every site", "accent": "every site"},
+    {
+      "id": "resolve",
+      "eyebrow": "How the setup file works",
+      "title": "One setup file, resolved per site with settings",
+      "accent": "with settings",
+      "visual": {
+        "hero": {
+          "part": "row",
+          "step": 0,
+          "parts": [
+            {"part": "group", "columns": 1, "parts": [
+              {"part": "node", "label": "Setup file", "value": "Each setting defined once", "emphasis": true,
+               "tags": ["room: east", "shelf: tools", "count: 500"]},
+              {"part": "node", "label": "Sites", "value": "Each site sets its own shelf",
+               "tags": ["test: test_shelf", "live: live_shelf"]}
+            ]},
+            {"part": "group", "columns": 1, "parts": [
+              {"part": "node", "label": "Restock job", "value": "Every job reads the settings",
+               "tags": ["room = setting", "shelf = setting", "count = setting"]},
+              {"part": "node", "label": "Worksheets", "value": "Worksheets read the same settings",
+               "tags": ["shelf = setting"]}
+            ]},
+            {"part": "group", "columns": 1, "parts": [
+              {"part": "node", "label": "Test site", "value": "Job ready on the test site",
+               "tags": ["shelf = test_shelf", "room = east", "count = 500"]},
+              {"part": "node", "label": "Live site", "value": "Job ready on the live site",
+               "tags": ["shelf = live_shelf", "room = east", "count = 500"]}
+            ]}
+          ]
+        },
+        "chips": ["Settings defined once", "Sites set their own shelf", "One reference style everywhere", "Same job, two sites"],
+        "callout": {"kind": "note", "label": "The single source of truth", "text": "Every setting reference points back to the one setup file. Change a setting and every reference follows."}
+      },
+      "say": "One setup file holds every setting. Each site sets its own shelf, and the same job lands ready on both sites."
+    },
+    {"kind": "end", "id": "thanks", "title": "Thank you"}
+  ]
+}

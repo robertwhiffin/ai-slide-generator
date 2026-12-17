@@ -1,0 +1,42 @@
+{
+  "mode": "general",
+  "request": "One slide on how parcels reach the shelf list: most arrive one at a time, and one batch must land whole.",
+  "title": "How parcels reach the shelf list",
+  "topics": [
+    {"kind": "title", "id": "opening", "title": "How parcels reach the shelf list", "accent": "the shelf list"},
+    {
+      "id": "batch",
+      "eyebrow": "The full-batch case",
+      "title": "One batch that must land whole",
+      "accent": "land whole",
+      "visual": {
+        "hero": {
+          "part": "group",
+          "columns": 1,
+          "parts": [
+            {"part": "group", "label": "Everyday lane", "columns": 1, "parts": [
+              {"part": "row", "parts": [
+                {"part": "node", "label": "Drop box", "value": "Parcels arrive one at a time", "sub": "Each parcel stands alone"},
+                {"part": "node", "label": "Shelf list", "value": "The list stays current", "sub": "New rows appear as parcels arrive"}
+              ]}
+            ]},
+            {"part": "group", "label": "Full-batch lane", "columns": 1, "tone": "sand", "parts": [
+              {"part": "row", "parts": [
+                {"part": "node", "label": "Signal folder", "value": "One signal note drops", "sub": "Names the finished batch"},
+                {"part": "node", "label": "Start button", "value": "Starts the batch run"}
+              ]},
+              {"part": "row", "parts": [
+                {"part": "node", "label": "Holding room", "value": "Batch parcels pile up", "sub": "Fills while the sender packs"},
+                {"part": "node", "label": "Full swap", "value": "Replace the whole list", "tags": ["In one step"], "emphasis": true},
+                {"part": "node", "label": "Back room", "value": "Store the loaded parcels", "sub": "The holding room is empty for the next run"}
+              ]}
+            ]}
+          ]
+        },
+        "callout": {"kind": "note", "label": "Good to know", "text": "Old parcels never load twice, because each batch is stored away after it loads."}
+      },
+      "say": "Most parcels fit the everyday lane. One batch must land whole, so it waits for a signal and then replaces the list in one step."
+    },
+    {"kind": "end", "id": "thanks", "title": "Thank you"}
+  ]
+}

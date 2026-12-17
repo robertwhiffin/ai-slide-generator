@@ -1,0 +1,36 @@
+{
+  "mode": "general",
+  "request": "One slide on teaching each baking track where the work happens, with the four-step practice loop.",
+  "title": "Practice where the work happens",
+  "topics": [
+    {"kind": "title", "id": "opening", "title": "Practice where the work happens", "accent": "the work happens"},
+    {
+      "id": "proof",
+      "eyebrow": "Native tracks and practice loop",
+      "title": "Teach in the room where the work happens",
+      "accent": "the work happens",
+      "visual": {
+        "hero": {
+          "part": "row",
+          "flow": false,
+          "parts": [
+            {"part": "group", "step": 0, "columns": 1, "parts": [
+              {"part": "node", "label": "Bread track", "value": "Bread room", "sub": "Learn where the bakers work"},
+              {"part": "node", "label": "Pastry track", "value": "Pastry bench", "sub": "Keep the pastry work in place"}
+            ]},
+            {"part": "row", "label": "Repeat until the checks pass", "parts": [
+              {"part": "node", "step": 1, "label": "01", "value": "Rebuild", "sub": "Make a clean practice set"},
+              {"part": "node", "step": 2, "label": "02", "value": "Check", "sub": "Check the expected results"},
+              {"part": "node", "step": 3, "label": "03", "value": "Clear", "sub": "Remove the part to learn"},
+              {"part": "node", "step": 4, "label": "04", "value": "Prove", "sub": "A helper fills it, and the checks pass"}
+            ]}
+          ]
+        },
+        "chips": ["Bread", "Pastry", "Cake decorating", "Bread shaping, next"],
+        "callout": {"kind": "note", "text": "Live practice covers the bread track and the pastry track. Cake decorating already runs."}
+      },
+      "say": "Each track learns in its own room. Every track goes through the same four steps until the checks pass."
+    },
+    {"kind": "end", "id": "thanks", "title": "Thank you"}
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "mode": "general",
+  "request": "One slide on running trial work in kitchen copies while the main kitchen stays safe, all over one shared pantry.",
+  "title": "Trial work in kitchen copies",
+  "topics": [
+    {"kind": "title", "id": "opening", "title": "Trial work in kitchen copies", "accent": "kitchen copies"},
+    {
+      "id": "copies",
+      "eyebrow": "More trial work, less risk",
+      "title": "Run more trial work while service stays safe",
+      "accent": "service stays safe",
+      "visual": {
+        "hero": {
+          "part": "group",
+          "step": 0,
+          "columns": 1,
+          "parts": [
+            {"part": "stack", "label": "Kitchen copies, kept apart", "parts": [
+              {"part": "node", "label": "Shared base", "value": "One shared, unchanged pantry",
+               "sub": "The main kitchen and every copy use the same pantry. Only later changes in a copy add room."},
+              {"part": "row", "label": "Copy from this point in time", "flow": false, "parts": [
+                {"part": "node", "label": "New dishes", "value": "Try more new dishes", "sub": "Own pantry notes for each trial", "tags": ["More dishes to choose from"]},
+                {"part": "node", "label": "Key menus", "value": "Move key menus forward", "sub": "Today's recipes with no shared bench", "tags": ["Shorter path to the menu"]},
+                {"part": "node", "label": "Safe service", "value": "Keep service safe", "sub": "Big tests stay off the line", "tags": ["Less risk to service"]}
+              ]},
+              {"part": "node", "label": "Protected main kitchen", "value": "Today's live recipes", "emphasis": true}
+            ]},
+            {"part": "row", "flow": false, "parts": [
+              {"part": "node", "value": "Start key work sooner", "sub": "A copy appears at once, whatever the pantry size"},
+              {"part": "node", "value": "Less upkeep", "sub": "Only changes in a copy take more room"},
+              {"part": "node", "value": "Keep tests off the line", "sub": "Each copy has its own stove time"}
+            ]}
+          ]
+        },
+        "chips": ["Move menus forward", "Add capacity", "Protect service"]
+      },
+      "say": "Each trial gets its own copy of the kitchen from one point in time, all over one shared pantry, while service stays safe."
+    },
+    {"kind": "end", "id": "thanks", "title": "Thank you"}
+  ]
+}

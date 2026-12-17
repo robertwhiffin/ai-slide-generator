@@ -69,6 +69,8 @@ _GENERAL_KIND_ID = re.compile(r"[a-z][a-z0-9-]{0,29}")
 # The general kinds' styles. Every colour is a kit variable, a color-mix() of them, transparent or currentColor, so a
 # look's colours reach the brand topics too. The shell's brand-topic rules hard-code their colours; each is restated
 # here for general sections, more specific and later. --on-ground is the light text on the Navy ground in both themes.
+# A hero that is one line of boxes (rows of nodes only, no row label) is at least 60% of the stage tall, its cards
+# stretched as the kit's own cards are, so a short line still fills the stage.
 GENERAL_CSS = """
 html:not([data-theme="dark"]) section[data-topic-kind]{--on-ground:var(--paper)}
 html[data-theme="dark"] section[data-topic-kind]{--on-ground:var(--ink)}
@@ -125,12 +127,14 @@ html.htmlit-capture section[data-topic-kind] .detail-open{display:none!important
 section[data-topic-kind] .hero.vis{gap:0; align-items:stretch}
 section[data-topic-kind] .hero.vis > *{flex:1 1 auto; min-width:0}
 section[data-topic-kind] .hero.vis > .node{flex:0 1 auto; width:min(100%, 480px)}
+section[data-topic-kind] .hero.vis:has(> .vrow):not(:has(.cap,.stack,.vgroup,.vgrid,.compare,.vstates)){min-height:60%}
 section[data-topic-kind] .hero.vis :is(.stack,.compare){zoom:1; max-width:none}
 section[data-topic-kind] .hero.vis .node{min-width:0; min-height:0; padding:20px 18px}
 section[data-topic-kind] .hero.vis .node.quiet{background:transparent; border-style:dashed; box-shadow:none}
 section[data-topic-kind] .vrow{display:flex; flex-wrap:wrap; align-items:stretch; justify-content:center; gap:14px 48px; width:100%}
-section[data-topic-kind] .vrow > *{position:relative; flex:1 1 0; min-width:0}
+section[data-topic-kind] .vrow > *{--grow:1; position:relative; flex:var(--grow) 1 0; min-width:0}
 section[data-topic-kind] .vrow > .cap{flex:0 0 100%}
+section[data-topic-kind] .vrow:has(> .cap){align-content:center}
 section[data-topic-kind] .vrow.flow > * + *::before{content:"→"; position:absolute; left:-38px; top:50%; transform:translateY(-50%); font-size:30px; font-weight:500; color:var(--green)}
 section[data-topic-kind] .vrow.flow > .cap + *::before{content:none}
 section[data-topic-kind] .hero.vis .stack[aria-label]::after{content:attr(aria-label); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:center; color:var(--muted)}
@@ -149,6 +153,7 @@ section[data-topic-kind] .vtick{padding-bottom:6px; border-bottom:1px solid var(
 section[data-topic-kind] .vtrack{grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:stretch}
 section[data-topic-kind] .vlane{grid-column:1; align-self:center; font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:left; color:var(--accent-ink)}
 section[data-topic-kind] .vtrack > :not(.vlane){grid-column:span var(--span,1)}
+section[data-topic-kind] .vtrack > .node{max-width:none}
 section[data-topic-kind] .hero.vis:has(> [data-sim-output]){gap:72px}
 section[data-topic-kind] .vstates{display:flex; align-items:stretch; justify-content:center; gap:14px 48px; width:100%}
 section[data-topic-kind] .vstates > *{position:relative; flex:1 1 0; min-width:0}
@@ -403,12 +408,21 @@ def general_diagram_ids(story):
                      if isinstance(t, dict) and t.get("kind") in GENERAL_CONTENT_KINDS and general_is_diagram(t))
 
 
-# The automatic fit (--hz on the section): the most parts side by side anywhere in the hero sets W, the most parts
-# stacked anywhere sets H, and the fit is the smaller, less a little when a chips row or a callout shares the stage.
+# The automatic fit (--hz on the section): the hero's width in node boxes sets W and its height sets H, each added up
+# through nesting (_general_extent), and the fit is the smaller, less a little when a chips row or a callout shares
+# the stage.
 GENERAL_FIT_W = {1: 1.35, 2: 1.30, 3: 1.20, 4: 1.05, 5: 0.95, 6: 0.88}
 GENERAL_FIT_H = {1: 1.35, 2: 1.25, 3: 1.10, 4: 1.00, 5: 0.92, 6: 0.85}
 GENERAL_FIT_EXTRAS = 0.05
 GENERAL_FIT_RANGE = (0.80, 1.40)
+# The fit's height check: the kit's type sizes and boxes, in the hero's own pixels, so general_fit can estimate how
+# tall the drawn hero is at a zoom from its parts' own words, and lower the zoom until the stage holds it.
+GENERAL_FIT_HERO_W = 1120        # the .hero max-width on the canvas, at any zoom
+GENERAL_FIT_ROOM = 573           # the stage's height for the hero, with no chips row and no callout below it
+GENERAL_FIT_CHIPS = (40, 36)     # a chips row's height: its first line, then each further line
+GENERAL_FIT_CALLOUT = (74, 23)   # a callout's height: its first line of text, then each further line
+GENERAL_FIT_SLACK = 0.94         # the estimate's margin: the hero may fill this share of the room
+GENERAL_FIT_STEP = 0.01
 
 
 def _general_chips(visual):
@@ -428,43 +442,156 @@ def _general_callout(visual):
 
 
 def _general_extent(p):
-    """(width, height) of a part: the most parts it places side by side and the most it stacks, at any depth (the
-    largest single container wins; nothing is multiplied)."""
+    """(width, height) of a part in node boxes, added up through nesting the way the parts lay out: a row places its
+    parts side by side (widths add, the tallest sets the height), a stack piles them (heights add, the widest sets
+    the width), a group is a grid of equal columns (columns times its widest part, each grid row as tall as its
+    tallest part), and a grid is its axis wide and its tick row plus each lane's tallest part tall."""
     kind, kids = p.get("part"), _general_children(p)
-    w = h = 1
-    if kind == "row":
-        w = max(1, len(kids))
-    elif kind == "stack":
-        h = max(1, len(kids))
-    elif kind == "group" and kids:
-        cols = p["columns"] if _general_int(p.get("columns"), 1, 6) else min(len(kids), 4)
-        w, h = min(cols, len(kids)), -(-len(kids) // cols)
-    elif kind == "grid":
+    ext = [_general_extent(c) for c in kids]
+    if kind == "row" and ext:
+        return sum(w for w, _ in ext), max(h for _, h in ext)
+    if kind == "stack" and ext:
+        return max(w for w, _ in ext), sum(h for _, h in ext)
+    if kind == "group" and ext:
+        cols = min(p["columns"] if _general_int(p.get("columns"), 1, 6) else 4, len(ext))
+        rows = [ext[i:i + cols] for i in range(0, len(ext), cols)]
+        return cols * max(w for w, _ in ext), sum(max(h for _, h in r) for r in rows)
+    if kind == "grid":
         axis, lanes = p.get("axis"), p.get("lanes")
         w = max(1, len(axis) if isinstance(axis, list) else 0)
-        h = (len(lanes) if isinstance(lanes, list) else 0) + 1
-    elif kind == "sides":
+        h = 1
+        for lane in lanes if isinstance(lanes, list) else []:
+            placed = lane.get("parts") if isinstance(lane, dict) and isinstance(lane.get("parts"), list) else []
+            placed = [c for c in placed if isinstance(c, dict)]
+            h += max([1] + [_general_extent(c)[1] for c in placed])
+        return w, h
+    if kind == "sides":
         sides = [p.get(s) for s in ("left", "right")]
-        w = 3 if _general_text(p, "change") else 2
-        h = max([1] + [len(_general_list(s, "points")) for s in sides])
-    elif kind == "states":
+        return 3 if _general_text(p, "change") else 2, max([1] + [len(_general_list(s, "points")) for s in sides])
+    if kind == "states":
         # The before nodes and the output side by side, the option buttons under them.
-        w, h = len(kids) + 1, 2
-    for c in kids:
-        cw, ch = _general_extent(c)
-        w, h = max(w, cw), max(h, ch)
-    return w, h
+        return sum(w for w, _ in ext) + 1, max([1] + [h for _, h in ext]) + 1
+    return 1, 1
+
+
+def _general_lines(text, em, px, width):
+    """How many lines *text* wraps to at a *px* font in *width* pixels, each character *em* wide on average (a greedy
+    fill, a word longer than the line taking as many lines as it spans)."""
+    if not text:
+        return 0
+    char, n, used = em * px, 1, 0.0
+    for word in text.split():
+        w = len(word) * char
+        if w > width:
+            n += (1 if used else 0) + int(w // max(width, 1))
+            used = w % max(width, 1)
+            continue
+        if used and used + 0.3 * px + w > width:
+            n, used = n + 1, w
+        else:
+            used = used + 0.3 * px + w if used else w
+    return n
+
+
+def _general_node_tall(p, width):
+    """A node box's height in *width* pixels: the kit's .node padding and border, its label, value, sub (with its
+    source label) and tags lines."""
+    w = width - 39
+    sub = " ".join(x for x in (_general_text(p, "sub"), _general_text(p.get("source"), "label")) if x)
+    tags = " · ".join(x.strip() for x in _general_list(p, "tags") if isinstance(x, str) and x.strip())
+    h = 43 + (14.4 if _general_text(p, "label") else 0)
+    h += 9 + 30.5 * max(1, _general_lines(_general_text(p, "value"), 0.55, 24, w))
+    h += 7 + 20.7 * _general_lines(sub, 0.5, 16, w) if sub else 0
+    h += 10 + 15.6 * _general_lines(tags, 0.58, 12, w) if tags else 0
+    return h
+
+
+def _general_tall(p, width, spanned=False):
+    """The estimated height of part *p* drawn *width* pixels wide, in the hero's own pixels (before its zoom), from
+    the kit's and GENERAL_CSS's sizes: a row's parts share its width by --grow, a group's columns split it, a stack
+    piles its layers, a grid's lanes stack under its tick row. *spanned* is a grid cell, whose node fills its span."""
+    kind, kids = p.get("part"), _general_children(p)
+    cap = 26 if _general_text(p, "label") else 0
+    if kind == "node":
+        return _general_node_tall(p, width if spanned else min(width, 380))
+    if kind == "row" and kids:
+        grow = [_general_extent(c)[0] for c in kids]
+        free = width - 48 * (len(kids) - 1)
+        return cap + max(_general_tall(c, free * g / sum(grow)) for c, g in zip(kids, grow))
+    if kind == "group" and kids:
+        cols = min(p["columns"] if _general_int(p.get("columns"), 1, 6) else 4, len(kids))
+        gap = {"tight": 8, "loose": 28}.get(p.get("gap"), 16)
+        cw = (width - 42 - gap * (cols - 1)) / cols
+        rows = [kids[i:i + cols] for i in range(0, len(kids), cols)]
+        return (38 + (12 + gap if cap else 0) + gap * (len(rows) - 1)
+                + sum(max(_general_tall(c, cw) for c in r) for r in rows))
+    if kind == "stack" and kids:
+        layers = [31 + max(14.4, 24 * _general_lines(_general_text(c, "value"), 0.55, 18, width - 325))
+                  if c.get("part") == "node" else _general_tall(c, width) for c in kids]
+        return sum(layers) + 10 * (len(layers) - 1) + (22 if cap else 0)
+    if kind == "grid":
+        axis, lanes = _general_list(p, "axis"), _general_list(p, "lanes")
+        cols = max(1, len(axis))
+        col = (width - 120 - 16 * cols) / cols
+        h = 22 + (24 if cap else 0)
+        for lane in lanes:
+            placed = [c for c in _general_list(lane, "parts") if isinstance(c, dict)]
+            spans = [c["span"] if _general_int(c.get("span"), 1, 6) else 1 for c in placed]
+            h += 12 + max([0] + [_general_tall(c, col * n + 16 * (n - 1), spanned=True) for c, n in zip(placed, spans)])
+        return h
+    if kind == "sides":
+        change = _general_text(p, "change")
+        cw = ((width - 258) if change else (width - 24)) / 2 - 59
+        cards = []
+        for side in (p.get("left"), p.get("right")):
+            pts = [x for x in _general_list(side, "points") if isinstance(x, str)]
+            cards.append(71 + (48 if _general_text(side, "title") else 0) + (40 if _general_text(side, "detail") else 0)
+                         + 25.6 * sum(_general_lines(x, 0.5, 18, cw) for x in pts))
+        return cap + max([250] + cards)
+    if kind == "states":
+        out = {"label": _general_text(p, "label")}
+        opts = [o for o in _general_list(p, "options") if isinstance(o, dict)]
+        d = next((o for o in opts if _general_text(o, "key") == p.get("default")), opts[0] if opts else {})
+        out.update(value=_general_text(d, "value"), sub=_general_text(d, "sub"))
+        boxes = kids + [dict(out, part="node")]
+        w = (width - 48 * (len(boxes) - 1)) / len(boxes)
+        return max(_general_tall(c, w) for c in boxes)
+    return 0
+
+
+def _general_room(visual):
+    """The stage's height left for the hero, in canvas pixels: GENERAL_FIT_ROOM less the chips row and the callout
+    under it, each by its estimated lines."""
+    room = GENERAL_FIT_ROOM
+    chips = _general_chips(visual)
+    if chips:
+        lines, used = 1, 0.0
+        for c in chips:
+            w = len(c) * 8.4 + 38
+            lines, used = (lines + 1, w) if used and used + w > 1180 else (lines, used + w)
+        room -= GENERAL_FIT_CHIPS[0] + GENERAL_FIT_CHIPS[1] * (lines - 1)
+    callout = _general_callout(visual)
+    if callout:
+        room -= GENERAL_FIT_CALLOUT[0] + GENERAL_FIT_CALLOUT[1] * (_general_lines(callout[2], 0.5, 16, 800) - 1)
+    return room
 
 
 def general_fit(visual):
     """The hero's fit, written as the section's --hz: min(W, H) from GENERAL_FIT_W and GENERAL_FIT_H (6 or more
     reads as 6), less GENERAL_FIT_EXTRAS with a chips row or a callout, rounded to two decimals and kept inside
-    GENERAL_FIT_RANGE. Never changes *visual*."""
+    GENERAL_FIT_RANGE. Then the height check: while the hero's estimated height at that zoom (_general_tall, at the
+    width the zoom leaves it) is more than GENERAL_FIT_SLACK of the stage's room, the fit steps down by
+    GENERAL_FIT_STEP, never under the range. Never changes *visual*."""
     hero = visual.get("hero") if isinstance(visual, dict) else None
     w, h = _general_extent(hero) if isinstance(hero, dict) else (1, 1)
     less = GENERAL_FIT_EXTRAS if _general_chips(visual) or _general_callout(visual) else 0
     lo, hi = GENERAL_FIT_RANGE
-    return float(min(hi, max(lo, round(min(GENERAL_FIT_W[min(w, 6)], GENERAL_FIT_H[min(h, 6)]) - less, 2))))
+    fit = min(hi, max(lo, round(min(GENERAL_FIT_W[min(w, 6)], GENERAL_FIT_H[min(h, 6)]) - less, 2)))
+    if isinstance(hero, dict):
+        room = _general_room(visual) * GENERAL_FIT_SLACK
+        while fit > lo and _general_tall(hero, GENERAL_FIT_HERO_W / fit) * fit > room:
+            fit = max(lo, round(fit - GENERAL_FIT_STEP, 2))
+    return float(fit)
 
 
 def _general_source_link(src):
@@ -590,7 +717,7 @@ class _GeneralVisual:
         return build_attrs(b, bid, say, say), True
 
     def draw(self, p, style="", own=True):
-        """*p*'s markup. *style* is a grid lane's span; *own* is False when a wrapper already carries p's step."""
+        """*p*'s markup. *style* is a grid lane's span or a row's share; *own* is False when a wrapper already carries p's step."""
         attrs, stepped = self.step(p) if own else ("", False)
         kind = p["part"]
         step = " step" if stepped else ""
@@ -621,8 +748,11 @@ class _GeneralVisual:
             return self.states(p, attrs, step, style)
         if kind == "row":
             flow = " flow" if p.get("flow", True) is not False else ""
+            # A part more than one box wide takes a matching share of the row (--grow, read by GENERAL_CSS).
+            grow = [_general_extent(c)[0] for c in p["parts"]]
             return (f'<div class="vrow{flow}{step}"{_general_at(attrs, style)}>' + cap
-                    + "".join(self.draw(c) for c in p["parts"]) + "</div>")
+                    + "".join(self.draw(c, style=f"--grow:{g}" if g > 1 else "") for c, g in zip(p["parts"], grow))
+                    + "</div>")
         if kind == "group":
             cols = p.get("columns") if _general_int(p.get("columns"), 1, 6) else min(len(p["parts"]), 4)
             look = ({"tight": " vgap-tight", "loose": " vgap-loose"}.get(p.get("gap"), "")

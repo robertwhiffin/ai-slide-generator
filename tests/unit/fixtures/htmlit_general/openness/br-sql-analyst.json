@@ -1,0 +1,33 @@
+{
+  "mode": "general",
+  "request": "One slide on how the sensor feed already maps to one clean table, one row per sensor, with a sample at each stage.",
+  "title": "From sensor feed to one clean table",
+  "topics": [
+    {"kind": "title", "id": "opening", "title": "From sensor feed to one clean table", "accent": "one clean table"},
+    {
+      "id": "pipeline",
+      "eyebrow": "Start with your table",
+      "title": "Your feed already maps to one clean table",
+      "accent": "one clean table",
+      "visual": {
+        "hero": {
+          "part": "row",
+          "step": 0,
+          "parts": [
+            {"part": "node", "tone": "start", "label": "Read the feed", "value": "Sensor feed",
+             "sub": "One reading per message, arriving out of order.", "tags": ["S190, temp, 6.31"]},
+            {"part": "node", "label": "Live table", "value": "Raw layer",
+             "sub": "Land raw readings as they come, and drop bad rows with the rules.", "tags": ["190, humidity, 41", "190, temp, 6.31"]},
+            {"part": "node", "label": "Live table", "value": "Clean layer",
+             "sub": "Keep the latest value of each reading, even when messages arrive out of order.", "tags": ["temp, 6.31", "humidity, 41"]},
+            {"part": "node", "label": "Saved view", "value": "One row per sensor", "emphasis": true,
+             "sub": "The table the analyst and the researcher can use.", "tags": ["S190, 558.7, 6.31", "S941, 493.6, 4.59"]}
+          ]
+        },
+        "callout": {"kind": "ask", "label": "Question for you", "text": "Does one row per sensor look like the right shape for this table in your data?"}
+      },
+      "say": "This is your pattern. One reading per message, landed as it comes, resolved to the latest value, then one row per sensor."
+    },
+    {"kind": "end", "id": "thanks", "title": "Thank you"}
+  ]
+}

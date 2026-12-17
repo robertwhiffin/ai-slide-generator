@@ -1,0 +1,132 @@
+{
+  "mode": "general",
+  "request": "One slide on shared garden parts and settings: kept in one project, released as versioned packages, and adopted by two gardens that each keep their own beds.",
+  "title": "Shared parts for two gardens",
+  "topics": [
+    {
+      "kind": "title",
+      "id": "opening",
+      "title": "Shared parts for two gardens",
+      "accent": "two gardens"
+    },
+    {
+      "id": "shared",
+      "eyebrow": "Two gardens, shared parts",
+      "title": "Shared parts, adopted from one place",
+      "accent": "one place",
+      "visual": {
+        "hero": {
+          "part": "row",
+          "parts": [
+            {
+              "part": "group",
+              "label": "Kept in one shared project",
+              "columns": 1,
+              "parts": [
+                {
+                  "part": "group",
+                  "step": 0,
+                  "label": "A versioned folder per part",
+                  "columns": 2,
+                  "parts": [
+                    {
+                      "part": "node",
+                      "label": "Parts",
+                      "value": "Pick a version",
+                      "tags": [
+                        "planting v1.4",
+                        "soil-check v2.1",
+                        "seed-list v0.9"
+                      ]
+                    },
+                    {
+                      "part": "node",
+                      "label": "Settings standard",
+                      "value": "One settings standard",
+                      "sub": "Kept as plain setup files, version 3",
+                      "tags": [
+                        "rules",
+                        "tools",
+                        "data",
+                        "site"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "part": "row",
+                  "step": 1,
+                  "label": "Review flow",
+                  "parts": [
+                    {
+                      "part": "node",
+                      "value": "Draft"
+                    },
+                    {
+                      "part": "node",
+                      "value": "Review and tests"
+                    },
+                    {
+                      "part": "node",
+                      "value": "Release"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "part": "node",
+              "step": 2,
+              "label": "Versioned packages",
+              "value": "Each garden pulls the version it adopts",
+              "sub": "Numbered releases in one store",
+              "emphasis": true
+            },
+            {
+              "part": "group",
+              "label": "Each keeps its own beds",
+              "columns": 1,
+              "parts": [
+                {
+                  "part": "node",
+                  "step": 3,
+                  "label": "North garden",
+                  "value": "Same standard on both",
+                  "tags": [
+                    "planting v1.5",
+                    "North-only code"
+                  ]
+                },
+                {
+                  "part": "node",
+                  "step": 3,
+                  "label": "South garden",
+                  "value": "Same standard on both",
+                  "tags": [
+                    "planting v1.4",
+                    "South-only code"
+                  ]
+                },
+                {
+                  "part": "node",
+                  "step": 4,
+                  "value": "Each checks downstream, then plants for real"
+                }
+              ]
+            }
+          ]
+        },
+        "callout": {
+          "kind": "note",
+          "text": "One shared project, governed once. Each garden still owns how it adopts a version and ships it."
+        }
+      },
+      "say": "Parts and settings live in one project, go through review, ship as versioned packages, and each garden adopts the version it picks."
+    },
+    {
+      "kind": "end",
+      "id": "thanks",
+      "title": "Thank you"
+    }
+  ]
+}

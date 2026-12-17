@@ -1,0 +1,44 @@
+{
+  "mode": "general",
+  "request": "One slide on what is coming over the next three years, outside the library, for us, and for our booking system.",
+  "title": "What is coming for the library",
+  "topics": [
+    {"kind": "title", "id": "opening", "title": "What is coming for the library", "accent": "the library"},
+    {
+      "id": "ahead",
+      "eyebrow": "What is coming",
+      "title": "Big steps ahead, for the town and for us",
+      "accent": "for us",
+      "visual": {
+        "hero": {
+          "part": "grid",
+          "axis": ["First year", "Second year", "Third year"],
+          "lanes": [
+            {"label": "Outside", "parts": [
+              {"part": "group", "label": "Outside, from the first year", "columns": 2, "span": 3, "parts": [
+                {"part": "node", "value": "Neighbours now ask for longer evening hours", "sub": "In their words",
+                 "source": {"label": "Source: town survey, page 4", "url": "https://example.org/town-survey#page=4"}},
+                {"part": "node", "value": "New county rules on volunteer hours start by the end of the first year", "sub": "Including sign-in records",
+                 "source": {"label": "Source: county notice, section 29", "url": "https://example.org/county-notice"}}
+              ]}
+            ]},
+            {"label": "Us", "parts": [
+              {"part": "node", "label": "Autumn, first year", "value": "The book cart began its rounds", "span": 1,
+               "source": {"label": "Source: library news, autumn", "url": "https://example.org/library-news"}},
+              {"part": "node", "label": "Second or third year", "value": "Second branch: opening expected", "span": 2,
+               "source": {"label": "Source: council minutes, page 3", "url": "https://example.org/council-minutes#page=3"}}
+            ]},
+            {"label": "Our systems", "parts": [
+              {"part": "node", "label": "Now, and the work ahead", "value": "Finish moving to the new booking system", "span": 3,
+               "sub": "Our view: the cart and the branch each add handoffs to the desk.",
+               "source": {"label": "Source: council minutes, page 2", "url": "https://example.org/council-minutes#page=2"}}
+            ]}
+          ]
+        },
+        "callout": {"kind": "ask", "text": "Which shapes the plan most in the year ahead: the new rules, the cart, or the branch?"}
+      },
+      "say": "Big steps are ahead, for the town and for us. Which one shapes the plan most?"
+    },
+    {"kind": "end", "id": "thanks", "title": "Thank you"}
+  ]
+}

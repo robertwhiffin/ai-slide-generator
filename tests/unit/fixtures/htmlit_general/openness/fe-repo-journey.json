@@ -1,0 +1,44 @@
+{
+  "mode": "general",
+  "request": "One slide on a member's path through the community garden, from the first visit to a full season, with the one thing the path needs.",
+  "title": "A member's path through the garden",
+  "topics": [
+    {"kind": "title", "id": "opening", "title": "A member's path through the garden", "accent": "the garden"},
+    {
+      "id": "journey",
+      "eyebrow": "The member path",
+      "title": "One path, from first visit to full bloom",
+      "accent": "full bloom",
+      "visual": {
+        "hero": {
+          "part": "row",
+          "parts": [
+            {"part": "row", "parts": [
+              {"part": "node", "step": 0, "label": "Step 1", "value": "First visit", "tags": ["Checking"],
+               "sub": "Checks the plot list with the guide",
+               "source": {"label": "Plot list", "url": "https://example.org/plot-list"}},
+              {"part": "node", "step": 1, "label": "Step 2", "value": "Plot plan", "tags": ["Planning"],
+               "sub": "The guide drafts it from visit one"},
+              {"part": "node", "step": 2, "label": "Step 3", "value": "Sample bed", "tags": ["Trying"],
+               "sub": "The planner builds a sample bed"}
+            ]},
+            {"part": "node", "step": 3, "label": "The need", "value": "Shared tool shed", "emphasis": true,
+             "sub": "Open it to see the need",
+             "detail": "Steps 4 and 5 both need one shared tool shed, with a locker for each member. Members leave their soil samples in it, and the planner leaves the finished plan there."},
+            {"part": "row", "parts": [
+              {"part": "node", "step": 4, "label": "Step 4", "value": "Their soil", "tags": ["Confirming"],
+               "sub": "The planner matches the plan to it"},
+              {"part": "node", "step": 5, "label": "Step 5", "value": "Plant the bed", "tags": ["Starting"],
+               "sub": "Sample seeds out, real seeds in"},
+              {"part": "node", "step": 6, "label": "Step 6", "value": "In full bloom", "tags": ["Growing"],
+               "sub": "Moves from trial to the full season"}
+            ]}
+          ]
+        },
+        "chips": ["Tags show the member's stage"]
+      },
+      "say": "A member visits, gets a plan and a sample bed, then plants for real. Steps 4 and 5 both need a shared tool shed."
+    },
+    {"kind": "end", "id": "thanks", "title": "Thank you"}
+  ]
+}

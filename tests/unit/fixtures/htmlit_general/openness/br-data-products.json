@@ -1,0 +1,35 @@
+{
+  "mode": "general",
+  "request": "One slide on two zones with different needs, each served well, over one shared rule layer.",
+  "title": "Two zones, each served well",
+  "topics": [
+    {"kind": "title", "id": "opening", "title": "Two zones, each served well", "accent": "served well"},
+    {
+      "id": "zones",
+      "eyebrow": "Built for how the work runs",
+      "title": "Different needs, each served well",
+      "accent": "served well",
+      "visual": {
+        "hero": {
+          "part": "stack",
+          "step": 0,
+          "label": "Two zones, one shared standard",
+          "parts": [
+            {"part": "node", "label": "Shared layer", "value": "One shared rule layer for both zones", "emphasis": true,
+             "sub": "One standard for names, history, access and audit"},
+            {"part": "row", "flow": false, "parts": [
+              {"part": "node", "label": "Research zone", "value": "Research pace, broad data",
+               "tags": ["Open study", "Mixed data", "Fast change", "Shared products"]},
+              {"part": "node", "label": "Release zone", "value": "Checked, curated products",
+               "tags": ["Checked steps", "Safety first", "Planned releases", "Shared products"]}
+            ]}
+          ]
+        },
+        "chips": ["Different work cycles", "One zone runs under formal checks", "Linked by shared rules"],
+        "callout": {"kind": "note", "text": "Both zones build curated products. The certified ones cross between them."}
+      },
+      "say": "The two zones work at different paces, and one shared rule layer connects them."
+    },
+    {"kind": "end", "id": "thanks", "title": "Thank you"}
+  ]
+}
