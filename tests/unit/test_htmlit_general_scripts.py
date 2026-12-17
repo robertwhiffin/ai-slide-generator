@@ -3,7 +3,7 @@
 
 Source: ruling M5 on ``REVIEW-midbuild-T11.md`` B3, I2 and I5.
 
-1. At Medium (the default) and at Off, a content topic that does not build reads one whole-slide script: its
+1. At a level where it does not build, a content topic reads one whole-slide script: its
    headline as one sentence, then each item as its own paragraph, then the topic's own ``say`` as the last paragraph.
    The section's ``data-whole-say`` and ``data-settled-say``, ``_topic_says``, the single file and the
    ``export_documents`` notes all carry it. Acronyms in the own ``say`` are spelled out by the kit's own pass, so the
@@ -15,9 +15,10 @@ Source: ruling M5 on ``REVIEW-midbuild-T11.md`` B3, I2 and I5.
    writer's ``check_story`` still refuses the stale accent (a guard: the writer keeps the error).
 5. The vendored builder's docstring says "For a demo or POV story, the", never "For either kind".
 
-The fixture is ``tests/unit/fixtures/htmlit_general/features_story.json`` (Task 12a), whose Medium picks are
-``reasons`` and ``options``. Its ``agenda`` (a points topic of path cards) has its own ``say``; this file gives the
-``first-step`` close topic one too, with an acronym in it. Neither is a Medium pick.
+The fixture is ``tests/unit/fixtures/htmlit_general/features_story.json`` (Task 12a), whose Medium picks are its
+diagram topics ``options``, ``paths`` and ``first-step`` (decision 10). Its ``agenda`` (a points topic of path cards)
+has its own ``say``; this file gives the ``first-step`` close topic one too, with an acronym in it. The agenda is whole
+at Medium and Off; ``first-step`` builds at Medium (decision 10), so it is whole at Off only.
 
 Guards that pass before the change: test 2's "equals the default" and ``deck.whole_say`` cases, test 3, and test 4's
 ``check_story`` half.
@@ -114,13 +115,15 @@ def _expected() -> dict:
 # ---------------------------------------------------------------------------------------------------------------
 # The fixture
 # ---------------------------------------------------------------------------------------------------------------
-def test_the_two_topics_with_their_own_say_are_content_topics_that_never_build_at_medium():
+def test_the_two_topics_with_their_own_say_are_content_topics_and_only_the_close_builds_at_medium():
     story = scripts_story()
     assert topic_by_id(story, "agenda")["say"] == AGENDA_SAY
     deck = htmlit_deck.render(story, "deck.html")
     assert built_topics(deck) == set(MEDIUM_TOPICS)
+    assert "agenda" not in MEDIUM_TOPICS
+    assert "first-step" in MEDIUM_TOPICS and "first-step" in built_topics(deck), (
+        "decision 10: the close topic passes the diagram test and builds at Medium")
     for tid in ("agenda", "first-step"):
-        assert tid not in MEDIUM_TOPICS
         assert htmlit_deck._attr_of(_tag(deck, tid), "data-topic-kind") in ("points", "close")
     assert _spoken(CLOSE_SAY) != CLOSE_SAY, "the close topic's say holds an acronym the kit spells out"
     assert "ROI" not in htmlit_deck.render(features_story(), "deck.html"), "its first use is in that say"
@@ -129,8 +132,11 @@ def test_the_two_topics_with_their_own_say_are_content_topics_that_never_build_a
 # ---------------------------------------------------------------------------------------------------------------
 # 1. A whole content topic's script keeps every item and its own say, at Medium and Off
 # ---------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("level", ["medium", "off"])
-@pytest.mark.parametrize("tid", ["agenda", "first-step"])
+#: (level, tid) where the topic is whole: the agenda at Medium and Off, the close at Off only (decision 10).
+WHOLE_CASES = [("medium", "agenda"), ("off", "agenda"), ("off", "first-step")]
+
+
+@pytest.mark.parametrize("level, tid", WHOLE_CASES)
 def test_1_the_whole_say_and_settled_say_are_the_headline_each_item_then_the_own_say(level, tid):
     deck = htmlit_deck.render(at_level(scripts_story(), level), "deck.html")
     assert tid not in built_topics(deck)
@@ -141,8 +147,7 @@ def test_1_the_whole_say_and_settled_say_are_the_headline_each_item_then_the_own
     assert want.split("\n\n")[-1] == _spoken(topic_by_id(scripts_story(), tid)["say"]), "the own say is last"
 
 
-@pytest.mark.parametrize("level", ["medium", "off"])
-@pytest.mark.parametrize("tid", ["agenda", "first-step"])
+@pytest.mark.parametrize("level, tid", WHOLE_CASES)
 def test_1_topic_says_and_the_single_file_read_the_items_and_the_own_say(level, tid):
     story = at_level(scripts_story(), level)
     want = _expected()[tid]
@@ -157,8 +162,10 @@ def test_1_export_notes_carry_each_item_and_the_own_say(env, level):
     notes = _notes(at_level(scripts_story(), level))
     want = _expected()
     assert notes["agenda"].startswith(want["agenda"] + "\n\n") and notes["agenda"].endswith(AGENDA_NOTES)
-    assert notes["first-step"].startswith(want["first-step"])
-    for tid, items in (("agenda", AGENDA_DEFAULT), ("first-step", CLOSE_DEFAULT)):
+    if level == "off":
+        assert notes["first-step"].startswith(want["first-step"])
+    cases = (("agenda", AGENDA_DEFAULT), ("first-step", CLOSE_DEFAULT))
+    for tid, items in (c for c in cases if (level, c[0]) in WHOLE_CASES):
         at = 0
         for part in items + [_spoken(topic_by_id(scripts_story(), tid)["say"])]:
             found = notes[tid].find(part, at)
