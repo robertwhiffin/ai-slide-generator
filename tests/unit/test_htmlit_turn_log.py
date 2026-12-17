@@ -350,6 +350,31 @@ def test_5_out_tokens_reads_na_when_the_provider_reports_none(writer_env, turn_l
     assert (line["calls"], line["out_tokens"], line["latency_ms"]) == ("1", "na", "3000")
 
 
+def test_5_a_call_that_never_reaches_the_model_logs_its_own_duration(writer_env, turn_log, monkeypatch):
+    """The pinned definition cannot be read, so the model is never called and the observation holds no latency:
+    ``latency_ms`` is the ``time.perf_counter()`` duration of the ``_call`` (0.5 s on the fake clock), and the line
+    is logged as the error leaves the node."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from src.services.persisted_graph_release import PersistedConfigurationUnavailableError
+
+    clock = [1000.0]
+    monkeypatch.setattr(time, "perf_counter", lambda: clock[0])
+
+    def resolve(graph_release_id, agent_key):
+        clock[0] += 0.5
+        raise SQLAlchemyError("lakebase down")
+
+    monkeypatch.setattr(writer_env.base.rt.loader, "resolve", resolve)
+
+    run = writer_env.run(answers=[], intent="build", raises=PersistedConfigurationUnavailableError)
+
+    assert run.model_calls == 0
+    line = _one_turn_line(turn_log)
+    assert (line["route"], line["retry"], line["codes"], line["calls"]) == ("general", "no", "none", "1")
+    assert (line["out_tokens"], line["out_chars"], line["latency_ms"]) == ("na", "na", "500")
+
+
 # ---------------------------------------------------------------------------
 # 6b. problem_code: one case per code, each from a real line
 # ---------------------------------------------------------------------------
