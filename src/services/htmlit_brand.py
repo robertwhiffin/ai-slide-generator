@@ -219,6 +219,7 @@ _LIGHT_WORDS = {"white", "light", "reverse", "reversed", "inverse", "inverted", 
 _DARK_WORDS = {"black", "dark", "positive"}
 _RGB_FN = re.compile(r"(rgba?)\(\s*([0-9.%]+)[\s,]+([0-9.%]+)[\s,]+([0-9.%]+)(?:[\s,/]+[0-9.%]+)?\s*\)", re.I)
 _NAMED = {"white": (255, 255, 255), "black": (0, 0, 0)}
+_SVG_STYLE_PAINT = re.compile(r"(?<![\w-])(?:fill|stroke)\s*:\s*([^;}!]+)", re.I)
 
 
 def _rgb(value: Any) -> Optional[Tuple[int, int, int]]:
@@ -309,6 +310,9 @@ def _svg_tone(data: bytes) -> str:
     lums: List[float] = []
     for el in root.iter():
         values = [el.get("fill"), el.get("stroke")]
+        if isinstance(el.tag, str) and etree.QName(el).localname == "style":
+            # An editor export often sets the colours in a <style> block, by class.
+            values.extend(m.group(1) for m in _SVG_STYLE_PAINT.finditer(el.text or ""))
         for decl in (el.get("style") or "").split(";"):
             key, _, val = decl.partition(":")
             if key.strip() in ("fill", "stroke"):
@@ -350,8 +354,8 @@ def _logo_asset(assets: List[Any]):
     return valid[0], tones[0]
 
 
-def _logo_data_url(assets: List[Any]) -> Optional[str]:
-    a, _ = _logo_asset(assets)
+def _logo_data_url(a) -> Optional[str]:
+    """The data URL of the logo :func:`_logo_asset` chose, or None."""
     if a is None:
         return None
     return f"data:{a.mime};base64,{base64.b64encode(a.data).decode('ascii')}"
@@ -412,7 +416,7 @@ def _build(db, row) -> Brand:
         accent_dark=accent,
         font_family=family["family"] if family else None,
         font_faces=faces,
-        logo_data_url=_logo_data_url(assets),
+        logo_data_url=_logo_data_url(logo),
         logo_tone=tone,
         ground=ground,
         on_ground=on_ground,

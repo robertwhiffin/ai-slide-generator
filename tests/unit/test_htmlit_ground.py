@@ -31,6 +31,7 @@ import html as _html
 import io
 import json
 import pathlib
+import re
 from types import SimpleNamespace
 
 import bs4
@@ -682,3 +683,48 @@ def test_6_a_branded_preset_story_still_swaps_the_lockup_for_the_logo(env):
     assert len(_all_logos(out)) == 2, "both html-it lockups became the look's logo"
     assert out == _brand_module().apply_brand(plain, _brand_of(env, ds_id))
     assert "--ground" not in _brand_css(out)
+
+
+# ---------------------------------------------------------------------------
+# Review additions (A8 quality review)
+# ---------------------------------------------------------------------------
+STYLED_LIGHT_SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><style>'
+                    b'.cls-1{fill:#fff;}.cls-2{stroke:#FFFFFF}</style></defs>'
+                    b'<path class="cls-1" d="M0 0h10v10H0z"/><path class="cls-2" d="M0 0L10 10"/></svg>')
+STYLED_DARK_SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><style>.a { fill: #000 }</style>'
+                   b'<path class="a" d="M0 0h10v10H0z"/></svg>')
+
+
+@pytest.mark.parametrize("data,tone", [(STYLED_LIGHT_SVG, "light"), (STYLED_DARK_SVG, "dark")],
+                         ids=["style-block-white", "style-block-black"])
+def test_4_an_svg_s_style_block_fill_and_stroke_count(data, tone):
+    """An SVG that sets its colours in a ``<style>`` block (a common editor export) is read by those colours."""
+    assert _brand_module().logo_tone(_a("mark.svg", data, "image/svg+xml")) == tone
+
+
+_CSS_RULE = re.compile(r"([^{}@]+)\{([^{}]*)\}")
+
+
+def test_1_general_css_paints_the_brand_topics_with_the_ground_variable():
+    """The style block's ``--ground`` reaches the title, section and end grounds: every GENERAL_CSS rule that sets
+    a background on one of them reads ``var(--ground, var(--navy))``."""
+    css = htmlit_deck.kit()["deck"].GENERAL_CSS
+    soup = bs4.BeautifulSoup(_general_deck(), "html.parser")
+    kinds = ("title-topic", "section-topic", "end-topic")
+    topics = [s for s in soup.select("section[data-topic-kind]") if set(kinds) & set(s.get("class") or [])]
+    assert {k for t in topics for k in kinds if k in (t.get("class") or [])} == {
+        "title-topic", "section-topic", "end-topic"}, "positive control: the deck has all three brand topics"
+    seen = {id(t): [] for t in topics}
+    for m in _CSS_RULE.finditer(css):
+        decls = dict((k.strip(), v.strip()) for k, _, v in (d.partition(":") for d in m.group(2).split(";"))
+                     if k.strip())
+        bg = decls.get("background", decls.get("background-color"))
+        if bg is None:
+            continue
+        for part in _split_list(m.group(1)):
+            for el in soup.select(part):
+                if id(el) in seen:
+                    seen[id(el)].append(" ".join(bg.split()))
+    for t in topics:
+        assert seen[id(t)], f"GENERAL_CSS paints the {t.get('data-topic-kind')} ground"
+        assert set(seen[id(t)]) == {"var(--ground, var(--navy))"}, (t.get("data-topic-kind"), seen[id(t)])
