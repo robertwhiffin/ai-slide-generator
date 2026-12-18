@@ -1560,6 +1560,43 @@ def test_16_a_tall_group_gets_a_lower_fit_under_a_two_line_title_than_under_a_on
     assert _TALL_GROUP == before, "general_fit never changes its argument"
 
 
+# A14 re-review (the supervisor's ruling: a short hero grows past W, but its biggest words stay smaller than the 48 px
+# headline). The sizes are read from the kit's own CSS (the template copy), so the fit's table cannot drift from what
+# the browser draws. With today's sizes the bound is met with room to spare (a node's 24 px value at 1.80 is 43 px; a
+# sides hero stops at 1.42 on its 250 px floor), so the last block raises a size to make the bound the one that stops.
+_TEMPLATE = REPO / "tests/unit/fixtures/htmlit_general/template-present-deck.html"
+
+
+def _css_px(rule):
+    m = re.search(r"(?m)^" + re.escape(rule) + r"\{[^}]*?font-size:(\d+)px", _TEMPLATE.read_text())
+    assert m, f"the template has no {rule!r} font size"
+    return int(m.group(1))
+
+
+def test_16_a_hero_s_biggest_words_stay_under_the_48_px_headline(monkeypatch):
+    mod = htmlit_deck.kit()["deck"]
+    fit, title_px = _k("general_fit"), mod._general_title_px
+    head, node, side = _css_px("h1"), _css_px(".node .v"), _css_px(".compare-card h2")
+    assert (head, node, side) == (48, 24, 32), "the kit's headline, node value and side title sizes"
+    assert mod.GENERAL_FIT_HEADLINE[1] == head
+    assert mod.GENERAL_FIT_TITLE == {"node": node, "states": node, "sides": side}
+    trees = (N("a"), STATES(), SIDES(), ROW(N("a"), SIDES()), GROUP(ROW(N("a"), N("b"))), STACK(N("a"), N("b")))
+    assert [title_px(p) for p in trees] == [24, 24, 32, 32, 24, 24], "a tree's biggest words are its biggest part's"
+    css = {"node": node, "states": node, "sides": side}
+    story = GEN.normalize_general(_visual_story())
+    visuals = [(c, v) for c, v, _ in FIT_CASES] + [(tid, _topic(story, tid)["visual"]) for tid in FIXTURE_VISUALS]
+    for case, visual in visuals:
+        big = max(css.get(p.get("part"), 0) for p in GEN.visual_parts(visual))
+        assert big and fit(visual) * big < head, (case, fit(visual), big)
+    # The bound is the one that stops: a node value of 35 px may grow only to 1.37 (35 x 1.38 is past 48), and a side
+    # title of 35 px stops a sides hero there too, under the 1.42 its height alone allows.
+    assert (fit({"hero": N("a")}), fit({"hero": SIDES()})) == (1.80, 1.42), "the fits the title bound must lower"
+    monkeypatch.setitem(mod.GENERAL_FIT_TITLE, "node", 35)
+    monkeypatch.setitem(mod.GENERAL_FIT_TITLE, "sides", 35)
+    assert fit({"hero": N("a")}) == 1.37, "a lone node's words stay under the headline"
+    assert fit({"hero": SIDES()}) == 1.37, "a sides hero's titles stay under the headline"
+
+
 # =====================================================================================================================
 # 17. Escaping of the A4 fields: each payload escaped exactly once (Review Focus 5)
 # =====================================================================================================================

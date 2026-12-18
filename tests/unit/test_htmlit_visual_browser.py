@@ -375,6 +375,16 @@ _TEXT_FILL_JS = (
     "    low = low === null ? q.bottom : Math.max(low, q.bottom); }); }"
     "  return {card: c.className + ': ' + c.textContent.replace(/\\s+/g, ' ').trim().slice(0, 40),"
     "   nested: !!c.parentElement.closest(sel), h: b.height, fill: low === null ? null : (low - b.top) / b.height}; }); }")
+# The biggest rendered words in the hero and the headline's size, each its computed font size times its CSS zoom (the
+# fit is a zoom on the hero), skipping text that is not drawn (A14 re-review: the hero's words stay under the headline).
+_TEXT_PX_JS = (
+    "(s) => { var sec = document.querySelector(s), h = sec.querySelector(':scope > .stage > .hero.vis');"
+    " function px(e) { return parseFloat(getComputedStyle(e).fontSize) * (e.currentCSSZoom || 1); }"
+    " var w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT), n, top = {px: 0, text: ''};"
+    " while ((n = w.nextNode())) { var e = n.parentElement; if (!n.data.trim() || !e.getClientRects().length) continue;"
+    "  if (px(e) > top.px) top = {px: px(e), text: n.data.trim().slice(0, 40)}; }"
+    " return {h1: px(sec.querySelector('.hd h1')), top: top, zoom: h.currentCSSZoom,"
+    " hz: parseFloat(getComputedStyle(sec).getPropertyValue('--hz'))}; }")
 
 
 def _leaf_cards(topic: dict) -> int:
@@ -422,6 +432,9 @@ def test_2_every_visual_topic_settled_fits_the_canvas_and_its_hero_fills_45_perc
     assert worst["fill"] >= TEXT_FILL, (
         f"{tid} ({headline}): the words of {len(cards)} cards stay small at the top; the worst card's last line ends "
         f"{worst['fill']:.0%} down its {worst['h']:.0f} px ({worst['card']})")
+    size = deck.evaluate(_TEXT_PX_JS, _sec(tid))
+    assert size["zoom"] == pytest.approx(size["hz"], abs=0.005), f"the size read misses the fit's zoom: {size}"
+    assert size["top"]["px"] < size["h1"], f"{tid} ({headline}): a hero word reaches the headline's size: {size}"
 
 
 # --- test 3: inspect --------------------------------------------------------------------------------------------------
