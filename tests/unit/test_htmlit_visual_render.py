@@ -1536,6 +1536,28 @@ def test_16_the_fixture_s_interaction_parts_chips_and_callout_render():
     assert list(_panels_of(_sec(secs["lending"]))) == [f"lending-{sides['id']}-right"]
 
 
+# A14 (Addendum A5, the review's minor): the fit reads the headline. A tall group, whose height already lowers its
+# fit under the table, gets a lower fit still when its title wraps to two lines, since the second line takes room.
+_TALL_GROUP = {"hero": GROUP(*[N("Train the next group of desk volunteers", label=f"Week {n}",
+                                 sub="Two evenings, with a lead volunteer on hand") for n in range(1, 7)], columns=2)}
+_ONE_LINE = "How the desk team trains"
+_TWO_LINES = "How the desk team trains, step by step, as the town council asked us to show it to the room"
+
+
+def test_16_a_tall_group_gets_a_lower_fit_under_a_two_line_title_than_under_a_one_line_one():
+    mod = htmlit_deck.kit()["deck"]
+    fit, lines = _k("general_fit"), mod._general_lines
+    em, px, width, _ = mod.GENERAL_FIT_HEADLINE
+    assert (lines(_ONE_LINE, em, px, width), lines(_TWO_LINES, em, px, width)) == (1, 2), "the titles' line counts"
+    before = copy.deepcopy(_TALL_GROUP)
+    one, two = fit(_TALL_GROUP, _ONE_LINE), fit(_TALL_GROUP, _TWO_LINES)
+    table = min(mod.GENERAL_FIT_W[2], mod.GENERAL_FIT_H[3])
+    assert one < table, f"the group is tall: its height lowers its fit under the table's {table}: {one}"
+    assert mod.GENERAL_FIT_RANGE[0] <= two < one, f"a two-line title lowers the fit: {one} -> {two}"
+    assert fit(_TALL_GROUP) == one, "no title reads as a one-line title"
+    assert _TALL_GROUP == before, "general_fit never changes its argument"
+
+
 # =====================================================================================================================
 # 17. Escaping of the A4 fields: each payload escaped exactly once (Review Focus 5)
 # =====================================================================================================================
