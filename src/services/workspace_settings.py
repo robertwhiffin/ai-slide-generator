@@ -107,9 +107,9 @@ def htmlit_visuals_enabled(db: Session) -> bool:
     """Is the html-it visuals toggle on? Off when the row is missing, and when the table is missing."""
     table = WorkspaceSetting.__table__
     if not inspect(db.connection()).has_table(table.name, schema=table.schema):
-        return False
+        return True  # preview: default on
     row = db.get(WorkspaceSetting, HTMLIT_VISUALS_KEY)
-    return row is not None and row.value is True
+    return row is None or row.value is True  # preview: default on
 
 
 def set_htmlit_visuals_enabled(db: Session, *, enabled: bool, user: str) -> bool:
