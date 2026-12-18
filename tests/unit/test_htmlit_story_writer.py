@@ -441,8 +441,8 @@ class WriterBase:
         # A fresh build (and a revise of a general deck) goes through the general prompt, so it records the same way.
         real_build_general_prompt = htmlit_general.build_general_prompt
 
-        def recording_build_general_prompt(payload, errors=None):
-            prompt = real_build_general_prompt(payload, errors)
+        def recording_build_general_prompt(payload, errors=None, **kw):
+            prompt = real_build_general_prompt(payload, errors, **kw)
             self.prompts.append(
                 SimpleNamespace(payload=copy.deepcopy(payload), errors=errors, prompt=prompt)
             )
