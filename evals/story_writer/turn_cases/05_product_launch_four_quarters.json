@@ -1,0 +1,7 @@
+{
+  "label": "A representative request with a stated figure, written for this script. The figure is illustrative, not real data.",
+  "request": "Make a deck for a small company's leadership on a product launch over four quarters: preparing, a pilot with early customers, the wider release and the review. The illustrative goal is 500 pilot customers by the end of the second quarter.",
+  "analyst_figures": [
+    "500 pilot customers"
+  ]
+}

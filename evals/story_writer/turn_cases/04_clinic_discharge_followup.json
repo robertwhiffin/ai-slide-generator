@@ -1,0 +1,9 @@
+{
+  "label": "A representative request with stated figures, written for this script. The figures are illustrative, not real data.",
+  "request": "Build a deck for a clinic team on improving discharge follow-up calls. The figures here are illustrative: 62% of patients get a follow-up call within two days, the call takes 9 minutes, and 14% of patients return within 30 days. Show how the team could raise the share of timely calls and what a first step looks like.",
+  "analyst_figures": [
+    "62%",
+    "9 minutes",
+    "14%"
+  ]
+}

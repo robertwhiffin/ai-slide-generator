@@ -1,0 +1,5 @@
+{
+  "label": "A representative request, written for this script. It is not a real session.",
+  "request": "Make a deck about geodistance for air traffic control: which distance algorithms to use (haversine, Vincenty, Karney), how to index positions with H3, and how to run it at scale.",
+  "analyst_figures": []
+}
