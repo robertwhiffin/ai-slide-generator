@@ -56,6 +56,7 @@ its checks, for the save.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import logging
 import re
@@ -229,8 +230,17 @@ def _call(state: dict, prompt: str, current: Optional[dict], calls: Optional[lis
 
 
 def visuals_on() -> bool:
-    """Whether the workspace's visuals toggle is on. ``False`` until B1 reads the toggle here."""
-    return False
+    """Whether the workspace's html-it visuals toggle is on. Opens its own session and reads the stored toggle. Any
+    error reads as off and logs a warning, so a failed read never fails the turn."""
+    from src.core.database import get_db_session
+    from src.services.workspace_settings import htmlit_visuals_enabled
+
+    try:
+        with get_db_session() as db:
+            return htmlit_visuals_enabled(db)
+    except Exception:
+        logger.warning("html-it visuals toggle read failed; reading it as off", exc_info=True)
+        return False
 
 
 def _answer_check(story: Optional[dict], *, sources: Optional[str], visuals: bool = False) -> htmlit_deck.StoryCheck:
@@ -482,7 +492,13 @@ def _write_story(state: dict, turn: dict, visuals: bool) -> Dict[str, Any]:
         # A new deck on every install, and a revise of a general deck, are general; a stored preset story stays preset.
         general = current is None or htmlit_general.is_general(current)
         # Module attributes at call time, never `from` imports, so a recorder on either builder sees the call.
-        build = htmlit_general.build_general_prompt if general else htmlit_deck.build_prompt
+        # A general deck gets the visuals keyword only when the toggle is on; with it off the call is today's exactly.
+        if not general:
+            build = htmlit_deck.build_prompt
+        elif visuals:
+            build = functools.partial(htmlit_general.build_general_prompt, visuals=True)
+        else:
+            build = htmlit_general.build_general_prompt
         sources = sources_text(payload)
         turn["route"] = "general" if general else "preset"
         story = _call(state, build(payload), current, turn["calls"])

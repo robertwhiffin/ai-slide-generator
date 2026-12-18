@@ -877,8 +877,9 @@ def general_warnings(story) -> List[str]:
     return out
 
 
-def build_general_prompt(payload: dict, errors: Optional[List[str]] = None) -> str:
-    """Writer prompt for a general deck, from the payload ``story_writer.story_payload`` builds."""
+def build_general_prompt(payload: dict, errors: Optional[List[str]] = None, *, visuals: bool = False) -> str:
+    """Writer prompt for a general deck, from the payload ``story_writer.story_payload`` builds. ``visuals`` is the
+    workspace toggle; its prompt body lands in a later change, so both values build the same prompt for now."""
     from src.services import htmlit_deck  # lazy: htmlit_deck imports this module
     parts_rule = (f'Past about ten topics, group them into at least two parts, each opened by a "section" topic, '
                   f"with at most {PART_MAX_CONTENT} content topics in a row.")

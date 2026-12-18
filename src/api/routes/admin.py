@@ -97,6 +97,27 @@ def put_genie_one_default_setting(body: GenieOneDefaultUpdate, db: Session = Dep
     return {"enabled": enabled}
 
 
+class HtmlitVisualsUpdate(BaseModel):
+    """Request body for PUT /api/admin/htmlit-visuals."""
+
+    enabled: bool = Field(..., description="Let the html-it writer add visuals to general decks")
+
+
+@router.get("/htmlit-visuals")
+def get_htmlit_visuals_setting(db: Session = Depends(get_db)):
+    """Whether the html-it writer adds visuals to general decks in this workspace (off until an admin turns it on)."""
+    return {"enabled": workspace_settings.htmlit_visuals_enabled(db)}
+
+
+@router.put("/htmlit-visuals")
+def put_htmlit_visuals_setting(body: HtmlitVisualsUpdate, db: Session = Depends(get_db)):
+    """Turn the html-it visuals on or off. Read once per writer turn, so the next turn follows the change."""
+    user = get_current_user() or "unknown"
+    enabled = workspace_settings.set_htmlit_visuals_enabled(db, enabled=body.enabled, user=user)
+    logger.info("Admin updated htmlit_visuals", extra={"htmlit_visuals": enabled})
+    return {"enabled": enabled}
+
+
 class ImageGenerationUpdate(BaseModel):
     """Request body for PUT /api/admin/image-generation."""
 

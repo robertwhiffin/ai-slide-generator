@@ -96,3 +96,28 @@ def set_image_generation_enabled(db: Session, *, enabled: bool, user: str) -> bo
     row.updated_by = user
     db.commit()
     return image_generation_enabled(db)
+
+
+#: Let the html-it writer add visuals (figures and images) to a general deck. Off until an admin turns it on. Read
+#: fresh once per writer turn, never cached, so a change reaches the next turn.
+HTMLIT_VISUALS_KEY: Final = "htmlit_visuals"
+
+
+def htmlit_visuals_enabled(db: Session) -> bool:
+    """Is the html-it visuals toggle on? Off when the row is missing, and when the table is missing."""
+    table = WorkspaceSetting.__table__
+    if not inspect(db.connection()).has_table(table.name, schema=table.schema):
+        return False
+    row = db.get(WorkspaceSetting, HTMLIT_VISUALS_KEY)
+    return row is not None and row.value is True
+
+
+def set_htmlit_visuals_enabled(db: Session, *, enabled: bool, user: str) -> bool:
+    row = db.get(WorkspaceSetting, HTMLIT_VISUALS_KEY)
+    if row is None:
+        row = WorkspaceSetting(key=HTMLIT_VISUALS_KEY)
+        db.add(row)
+    row.value = enabled
+    row.updated_by = user
+    db.commit()
+    return htmlit_visuals_enabled(db)
