@@ -342,6 +342,47 @@ FIT_CASES = [(tid, headline) for headline in ("own headline", "two-line headline
 _HEADLINE_JS = ("(s) => { var h = document.querySelector(s + ' .hd h1'), c = getComputedStyle(h);"
                 " var lh = parseFloat(c.lineHeight) || parseFloat(c.fontSize) * 1.2;"
                 " return {h: h.getBoundingClientRect().height, line: lh}; }")
+# The hero's gap to each edge of the stage's content box (the stage less its padding), in CSS px. A centred hero taller
+# than the stage overflows into the padding at both ends, where neither scrollHeight nor a check against the stage's
+# padded box sees it (A14 review).
+_CONTENT_BOX_JS = (
+    "(s) => { var st = document.querySelector(s + ' > .stage'), h = st.querySelector(':scope > .hero.vis');"
+    " var a = st.getBoundingClientRect(), b = h.getBoundingClientRect(), c = getComputedStyle(st);"
+    " return {top: b.top - a.top - parseFloat(c.paddingTop), bottom: a.bottom - parseFloat(c.paddingBottom) - b.bottom,"
+    " left: b.left - a.left - parseFloat(c.paddingLeft), right: a.right - parseFloat(c.paddingRight) - b.right}; }")
+# Text fill (A14 review): a hero stretched to its min-height floor can still hold small words at the top of tall,
+# empty cards, the "slide floats small in an empty frame" look the share bar exists to stop. So every leaf card of a
+# settled hero must carry its last line of words at least this far down its own height.
+TEXT_FILL = 0.40
+# The leaf cards each part kind draws in the hero (the renderer's classes): a node is one .node (a .layer in a stack),
+# a sides part its two .compare-card and its .change-card when it has a change, a states part its output .node (its
+# before nodes are node parts of their own). Containers draw none. Keyed on every kind, so a new kind fails here.
+LEAF_CARDS = {"node": lambda p: 1,
+              "sides": lambda p: 2 + bool(isinstance(p.get("change"), str) and p["change"].strip()),
+              "states": lambda p: 1, "row": lambda p: 0, "group": lambda p: 0, "stack": lambda p: 0,
+              "grid": lambda p: 0}
+assert set(LEAF_CARDS) == set(GEN.PART_KINDS), "every part kind has a leaf-card rule"
+LEAF_SEL = ".node, .layer, .compare-card, .change-card"
+# Each shown leaf card of the hero: whether it sits inside another card, and how far down its height (0 top, 1 bottom)
+# the bottom of its last line of words lies (the union of its text nodes' client rects, read through a Range).
+_TEXT_FILL_JS = (
+    "([s, sel]) => { var h = document.querySelector(s + ' > .stage > .hero.vis'); if (!h) return {error: 'no hero'};"
+    " var r = document.createRange();"
+    " return Array.from(h.querySelectorAll(sel)).filter(function (c) { return !c.closest('[hidden]'); }).map(function (c) {"
+    "  var b = c.getBoundingClientRect(), w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT), low = null, n;"
+    "  while ((n = w.nextNode())) { if (!n.data.trim()) continue; r.selectNodeContents(n);"
+    "   Array.from(r.getClientRects()).forEach(function (q) { if (q.width > 0 && q.height > 0)"
+    "    low = low === null ? q.bottom : Math.max(low, q.bottom); }); }"
+    "  return {card: c.className + ': ' + c.textContent.replace(/\\s+/g, ' ').trim().slice(0, 40),"
+    "   nested: !!c.parentElement.closest(sel), h: b.height, fill: low === null ? null : (low - b.top) / b.height}; }); }")
+
+
+def _leaf_cards(topic: dict) -> int:
+    """How many leaf cards *topic*'s hero draws, read from the story's parts."""
+    parts = GEN.visual_parts(topic["visual"])
+    unknown = sorted({p.get("part") for p in parts} - set(LEAF_CARDS))
+    assert not unknown, f"a part kind with no leaf-card rule: {unknown}"
+    return sum(LEAF_CARDS[p["part"]](p) for p in parts)
 
 
 @pytest.mark.parametrize("tid, headline", FIT_CASES, ids=[f"{t}-{h.split()[0]}" for t, h in FIT_CASES])
@@ -368,6 +409,19 @@ def test_2_every_visual_topic_settled_fits_the_canvas_and_its_hero_fills_45_perc
     got = deck.evaluate(_GEOMETRY_JS, [_sec(tid), PARTS, NODES])
     assert "error" not in got, got
     assert got["share"] >= HERO_SHARE, f"{tid} ({headline}): the hero covers {got['share']:.0%} of the stage"
+    assert (got["empty"], got["outside"], got["overlaps"]) == ([], [], []), f"{tid} ({headline}): {got}"
+    gap = deck.evaluate(_CONTENT_BOX_JS, _sec(tid))
+    assert min(gap.values()) >= -1, f"{tid} ({headline}): the hero rides past the stage's content box (px): {gap}"
+    cards = deck.evaluate(_TEXT_FILL_JS, [_sec(tid), LEAF_SEL])
+    assert "error" not in cards, cards
+    want = _leaf_cards(_topic(story, tid))
+    assert len(cards) == want, f"{tid} ({headline}): the story's parts draw {want} leaf cards, the hero shows: {cards}"
+    assert not [c for c in cards if c["nested"]], f"{tid} ({headline}): a leaf card inside another card: {cards}"
+    assert not [c for c in cards if c["fill"] is None], f"{tid} ({headline}): a leaf card with no words: {cards}"
+    worst = min(cards, key=lambda c: c["fill"])
+    assert worst["fill"] >= TEXT_FILL, (
+        f"{tid} ({headline}): the words of {len(cards)} cards stay small at the top; the worst card's last line ends "
+        f"{worst['fill']:.0%} down its {worst['h']:.0f} px ({worst['card']})")
 
 
 # --- test 3: inspect --------------------------------------------------------------------------------------------------
