@@ -72,7 +72,8 @@ _GENERAL_KIND_ID = re.compile(r"[a-z][a-z0-9-]{0,29}")
 # Every visual hero is at least 62% of the stage tall, and its parts stretch into that height (a row's cards as the
 # kit's own cards are, a stack's layers, a group's and a grid's rows, the two sides' cards), so a short hero still
 # fills the stage; general_fit grows a short hero's words into it. A row's label sits above its boxes, out of the
-# flow, so the boxes take the row's whole height.
+# flow, so the boxes take the row's whole height. A hero taller than the stage starts at its top (safe center), so it
+# never rides up into the headline and its overflow shows below.
 GENERAL_CSS = """
 html:not([data-theme="dark"]) section[data-topic-kind]{--on-ground:var(--paper)}
 html[data-theme="dark"] section[data-topic-kind]{--on-ground:var(--ink)}
@@ -135,6 +136,7 @@ section[data-topic-kind] .hero.vis{gap:0; align-items:stretch}
 section[data-topic-kind] .hero.vis > *{flex:1 1 auto; min-width:0}
 section[data-topic-kind] .hero.vis > .node{flex:0 1 auto; width:min(100%, 480px)}
 section[data-topic-kind] .hero.vis{min-height:62%}
+section[data-topic-kind] .stage > .hero.vis{align-self:safe center}
 section[data-topic-kind] .hero.vis :is(.stack,.compare){zoom:1; max-width:none}
 section[data-topic-kind] .hero.vis .stack{justify-content:stretch}
 section[data-topic-kind] .hero.vis .stack > *{flex:1 1 auto}
