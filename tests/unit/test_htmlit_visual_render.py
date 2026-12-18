@@ -1422,6 +1422,9 @@ def _nodes(n, prefix="n"):
 
 # (case, visual, fit). W by width {1: 1.35, 2: 1.30, 3: 1.20, 4: 1.05, 5: 0.95, 6: 0.88}, H by height {1: 1.35,
 # 2: 1.25, 3: 1.10, 4: 1.00, 5: 0.92, 6: 0.85}; fit = min(W, H) less 0.05 with chips or a callout, in 0.80..1.40.
+# A14 (Addendum A5): a short hero then grows by 0.01 while its estimated height stays inside GENERAL_FIT_FILL (62%)
+# of the room, up to W less the extras, so a short stack, grid or group of one-word nodes reaches its width's fit
+# ("grows"), and a taller one stops on the way ("grows to the fill").
 FIT_CASES = [
     ("lone-node", {"hero": N("a")}, 1.35),                                       # W1 H1
     ("row-of-2", {"hero": ROW(*_nodes(2))}, 1.30),                               # W2
@@ -1430,21 +1433,21 @@ FIT_CASES = [
     ("row-of-5", {"hero": ROW(*_nodes(5))}, 0.95),                               # W5
     ("row-of-6", {"hero": ROW(*_nodes(6))}, 0.88),                               # W6
     ("plain-row-of-4", {"hero": ROW(*_nodes(4), flow=False)}, 1.05),
-    ("stack-of-2", {"hero": STACK(*_nodes(2))}, 1.25),                           # H2
-    ("stack-of-3", {"hero": STACK(*_nodes(3))}, 1.10),                           # H3
-    ("stack-of-4", {"hero": STACK(*_nodes(4))}, 1.00),                           # H4
-    ("stack-of-5", {"hero": STACK(*_nodes(5))}, 0.92),                           # H5
-    ("stack-of-6", {"hero": STACK(*_nodes(6))}, 0.85),                           # H6
-    ("stack-of-7", {"hero": STACK(*_nodes(7))}, 0.85),                           # height 7 reads as 6
-    ("grid-2-axis-1-lane", {"hero": GRID(["x", "y"], {"parts": [N("a")]})}, 1.25),  # W2, H 1 + 1
-    ("grid-3-axis-2-lanes", {"hero": GRID(["x", "y", "z"], {"parts": [N("a")]}, {"parts": [N("b")]})}, 1.10),
+    ("stack-of-2", {"hero": STACK(*_nodes(2))}, 1.35),                           # H2 1.25, grows to W1
+    ("stack-of-3", {"hero": STACK(*_nodes(3))}, 1.35),                           # H3 1.10, grows to W1
+    ("stack-of-4", {"hero": STACK(*_nodes(4))}, 1.35),                           # H4 1.00, grows to W1
+    ("stack-of-5", {"hero": STACK(*_nodes(5))}, 1.12),                           # H5 0.92, grows to the fill
+    ("stack-of-6", {"hero": STACK(*_nodes(6))}, 0.93),                           # H6 0.85, grows to the fill
+    ("stack-of-7", {"hero": STACK(*_nodes(7))}, 0.85),                           # height 7 reads as 6, no room
+    ("grid-2-axis-1-lane", {"hero": GRID(["x", "y"], {"parts": [N("a")]})}, 1.30),  # W2, H 1 + 1, grows to W2
+    ("grid-3-axis-2-lanes", {"hero": GRID(["x", "y", "z"], {"parts": [N("a")]}, {"parts": [N("b")]})}, 1.20),
     ("grid-6-axis-5-lanes", {"hero": GRID([f"a{i}" for i in range(6)],
                                           *[{"parts": [N(f"n{i}")]} for i in range(5)])}, 0.85),  # W6 0.88, H6 0.85
-    ("group-2-columns-4-parts", {"hero": GROUP(*_nodes(4), columns=2)}, 1.25),   # W2, two rows
-    ("group-1-column-3-parts", {"hero": GROUP(*_nodes(3), columns=1)}, 1.10),    # W1, three rows
+    ("group-2-columns-4-parts", {"hero": GROUP(*_nodes(4), columns=2)}, 1.30),   # W2, two rows, grows to W2
+    ("group-1-column-3-parts", {"hero": GROUP(*_nodes(3), columns=1)}, 1.11),    # W1, three rows, grows to the fill
     ("group-4-columns-4-parts", {"hero": GROUP(*_nodes(4), columns=4)}, 1.05),   # W4, one row
     ("stack-holding-a-row-of-5", {"hero": STACK(N("a"), ROW(*_nodes(5)), N("b"))}, 0.95),  # W5 anywhere, H3
-    ("row-holding-a-stack-of-4", {"hero": ROW(STACK(*_nodes(4)), N("a"))}, 1.00),          # W2, H4 anywhere
+    ("row-holding-a-stack-of-4", {"hero": ROW(STACK(*_nodes(4)), N("a"))}, 1.30),          # W2, H4, grows to W2
     ("lone-node-with-chips", {"hero": N("a"), "chips": ["One", "Two"]}, 1.30),
     ("row-of-3-with-a-callout", {"hero": ROW(*_nodes(3)), "callout": {"kind": "note", "text": "A note."}}, 1.15),
     ("row-of-4-with-chips", {"hero": ROW(*_nodes(4)), "chips": ["One"]}, 1.00),

@@ -69,8 +69,10 @@ _GENERAL_KIND_ID = re.compile(r"[a-z][a-z0-9-]{0,29}")
 # The general kinds' styles. Every colour is a kit variable, a color-mix() of them, transparent or currentColor, so a
 # look's colours reach the brand topics too. The shell's brand-topic rules hard-code their colours; each is restated
 # here for general sections, more specific and later. --on-ground is the light text on the Navy ground in both themes.
-# A hero that is one line of boxes (rows of nodes only, no row label) is at least 60% of the stage tall, its cards
-# stretched as the kit's own cards are, so a short line still fills the stage.
+# Every visual hero is at least 62% of the stage tall, and its parts stretch into that height (a row's cards as the
+# kit's own cards are, a stack's layers, a group's and a grid's rows, the two sides' cards), so a short hero still
+# fills the stage; general_fit grows a short hero's words into it. A row's label sits above its boxes, out of the
+# flow, so the boxes take the row's whole height.
 GENERAL_CSS = """
 html:not([data-theme="dark"]) section[data-topic-kind]{--on-ground:var(--paper)}
 html[data-theme="dark"] section[data-topic-kind]{--on-ground:var(--ink)}
@@ -132,19 +134,26 @@ html.htmlit-capture section[data-topic-kind] .detail-open{display:none!important
 section[data-topic-kind] .hero.vis{gap:0; align-items:stretch}
 section[data-topic-kind] .hero.vis > *{flex:1 1 auto; min-width:0}
 section[data-topic-kind] .hero.vis > .node{flex:0 1 auto; width:min(100%, 480px)}
-section[data-topic-kind] .hero.vis:has(> .vrow):not(:has(.cap,.stack,.vgroup,.vgrid,.compare,.vstates)){min-height:60%}
+section[data-topic-kind] .hero.vis{min-height:62%}
 section[data-topic-kind] .hero.vis :is(.stack,.compare){zoom:1; max-width:none}
+section[data-topic-kind] .hero.vis .stack{justify-content:stretch}
+section[data-topic-kind] .hero.vis .stack > *{flex:1 1 auto}
+section[data-topic-kind] .hero.vis .compare{align-items:stretch}
+section[data-topic-kind] .hero.vis .compare > .change-card{align-self:center}
 section[data-topic-kind] .hero.vis .node{min-width:0; min-height:0; padding:20px 18px}
 section[data-topic-kind] .hero.vis .node.quiet{background:transparent; border-style:dashed; box-shadow:none}
 section[data-topic-kind] .vrow{display:flex; flex-wrap:wrap; align-items:stretch; justify-content:center; gap:14px 48px; width:100%}
 section[data-topic-kind] .vrow > *{--grow:1; position:relative; flex:var(--grow) 1 0; min-width:0}
 section[data-topic-kind] .vrow > .cap{flex:0 0 100%}
-section[data-topic-kind] .vrow:has(> .cap){align-content:center}
+section[data-topic-kind] .vrow:has(> .cap){position:relative; padding-top:28px}
+section[data-topic-kind] .vrow > .cap{position:absolute; top:0; left:0; right:0}
 section[data-topic-kind] .vrow.flow > * + *::before{content:"→"; position:absolute; left:-38px; top:50%; transform:translateY(-50%); font-size:30px; font-weight:500; color:var(--green)}
 section[data-topic-kind] .vrow.flow > .cap + *::before{content:none}
 section[data-topic-kind] .hero.vis .stack[aria-label]::after{content:attr(aria-label); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:center; color:var(--muted)}
 section[data-topic-kind] :is(.vrow,.vgrid) > .cap{font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:center; color:var(--muted)}
 section[data-topic-kind] .vgroup{display:grid; grid-template-columns:repeat(var(--cols,1), minmax(0,1fr)); gap:16px; align-content:start; width:100%}
+section[data-topic-kind] .hero.vis > .vgroup{align-content:stretch}
+section[data-topic-kind] .hero.vis > .vgroup:has(> .cap){grid-template-rows:min-content}
 section[data-topic-kind] .vgroup > .cap{grid-column:1 / -1; margin-bottom:0}
 section[data-topic-kind] .icard.vgroup{height:auto}
 section[data-topic-kind] .vgroup.vgap-tight{gap:8px}
@@ -153,6 +162,8 @@ section[data-topic-kind] .icard.vgroup.vtone-sand{background:color-mix(in oklab,
 section[data-topic-kind] .icard.vgroup.vtone-mint{background:color-mix(in oklab, var(--mint) 30%, var(--paper))}
 section[data-topic-kind] .vgrid{display:grid; grid-template-columns:minmax(120px, max-content) repeat(var(--cols,2), minmax(0,1fr)); gap:12px 16px; width:100%; align-items:stretch}
 section[data-topic-kind] .vgrid > .cap{grid-column:1 / -1}
+section[data-topic-kind] .hero.vis > .vgrid{grid-template-rows:min-content; align-content:stretch}
+section[data-topic-kind] .hero.vis > .vgrid:has(> .cap){grid-template-rows:min-content min-content}
 section[data-topic-kind] .vgrid > .vtick:first-child,section[data-topic-kind] .vgrid > .cap + .vtick{grid-column-start:2}
 section[data-topic-kind] .vtick{padding-bottom:6px; border-bottom:1px solid var(--line); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; text-align:center; color:var(--muted)}
 section[data-topic-kind] .vtrack{grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:stretch}
@@ -427,7 +438,9 @@ GENERAL_FIT_ROOM = 573           # the stage's height for the hero, with no chip
 GENERAL_FIT_CHIPS = (40, 36)     # a chips row's height: its first line, then each further line
 GENERAL_FIT_CALLOUT = (74, 23)   # a callout's height: its first line of text, then each further line
 GENERAL_FIT_SLACK = 0.94         # the estimate's margin: the hero may fill this share of the room
+GENERAL_FIT_FILL = 0.62          # a short hero's words grow to this share of the room (GENERAL_CSS's 62% floor)
 GENERAL_FIT_STEP = 0.01
+GENERAL_FIT_HEADLINE = (0.5, 48, 1088, 56)  # the headline's width per character (em), size, width, and line height
 
 
 def _general_chips(visual):
@@ -564,10 +577,12 @@ def _general_tall(p, width, spanned=False):
     return 0
 
 
-def _general_room(visual):
-    """The stage's height left for the hero, in canvas pixels: GENERAL_FIT_ROOM less the chips row and the callout
-    under it, each by its estimated lines."""
-    room = GENERAL_FIT_ROOM
+def _general_room(visual, title=""):
+    """The stage's height left for the hero, in canvas pixels: GENERAL_FIT_ROOM less each headline line after the
+    first (the *title* wrapped at GENERAL_FIT_HEADLINE), and less the chips row and the callout under the stage, each
+    by its estimated lines."""
+    em, px, width, line = GENERAL_FIT_HEADLINE
+    room = GENERAL_FIT_ROOM - line * max(0, _general_lines(title, em, px, width) - 1)
     chips = _general_chips(visual)
     if chips:
         lines, used = 1, 0.0
@@ -581,21 +596,30 @@ def _general_room(visual):
     return room
 
 
-def general_fit(visual):
+def general_fit(visual, title=""):
     """The hero's fit, written as the section's --hz: min(W, H) from GENERAL_FIT_W and GENERAL_FIT_H (6 or more
     reads as 6), less GENERAL_FIT_EXTRAS with a chips row or a callout, rounded to two decimals and kept inside
-    GENERAL_FIT_RANGE. Then the height check: while the hero's estimated height at that zoom (_general_tall, at the
-    width the zoom leaves it) is more than GENERAL_FIT_SLACK of the stage's room, the fit steps down by
-    GENERAL_FIT_STEP, never under the range. Never changes *visual*."""
+    GENERAL_FIT_RANGE. Then the height check, against the stage's room under the topic's *title*: while the hero's
+    estimated height at that zoom (_general_tall, at the width the zoom leaves it) is more than GENERAL_FIT_SLACK of
+    the room, the fit steps down by GENERAL_FIT_STEP, never under the range. A short hero instead steps up, while
+    its estimate stays inside GENERAL_FIT_FILL of the room, to the width's own fit (W, less the extras) at most, so
+    its words grow into the stage GENERAL_CSS gives it. Never changes *visual*."""
     hero = visual.get("hero") if isinstance(visual, dict) else None
     w, h = _general_extent(hero) if isinstance(hero, dict) else (1, 1)
     less = GENERAL_FIT_EXTRAS if _general_chips(visual) or _general_callout(visual) else 0
     lo, hi = GENERAL_FIT_RANGE
     fit = min(hi, max(lo, round(min(GENERAL_FIT_W[min(w, 6)], GENERAL_FIT_H[min(h, 6)]) - less, 2)))
     if isinstance(hero, dict):
-        room = _general_room(visual) * GENERAL_FIT_SLACK
-        while fit > lo and _general_tall(hero, GENERAL_FIT_HERO_W / fit) * fit > room:
+        room = _general_room(visual, title)
+
+        def tall(z):
+            return _general_tall(hero, GENERAL_FIT_HERO_W / z) * z
+
+        while fit > lo and tall(fit) > room * GENERAL_FIT_SLACK:
             fit = max(lo, round(fit - GENERAL_FIT_STEP, 2))
+        top = min(hi, round(GENERAL_FIT_W[min(w, 6)] - less, 2))
+        while fit < top and tall(round(fit + GENERAL_FIT_STEP, 2)) <= room * GENERAL_FIT_FILL:
+            fit = round(fit + GENERAL_FIT_STEP, 2)
     return float(fit)
 
 
@@ -985,7 +1009,8 @@ class GeneralDeck:
             stage += (f'\n      <div class="discovery one">\n        <div class="callout {cls}"><span class="lbl">'
                       f'{e(label)}</span><span class="q">{e(text)}</span></div>\n      </div>')
         kind = t.get("kind")
-        section = self._content(t, tid, i, kind, stage, paragraphs, hz=f"{general_fit(visual):.2f}")
+        hz = f"{general_fit(visual, _general_text(t, 'title')):.2f}"
+        section = self._content(t, tid, i, kind, stage, paragraphs, hz=hz)
         mark = f' data-topic-kind="{kind}"'
         return section.replace(mark, mark + f' data-visual="{general_relation(t) or "none"}"', 1)
 

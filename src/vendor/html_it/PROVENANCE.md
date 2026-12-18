@@ -15,13 +15,13 @@ The checksums below are taken after the patches. Do not edit these files here: c
 | Source | fe-html-it plugin, skills/html-it/resources |
 | Version | 0.5.3 |
 | Commit | 32c31cfc36f96158d5190cb2afa91ee81c557dfa |
-| Synced | 2026-12-17 |
+| Synced | 2026-12-18 |
 
 ## Files
 
 | File | SHA-256 |
 |---|---|
-| `build_demo_deck.py` | `e234c1ea038bb33bfdc516287b679ed3849ff1dbd3631d762d59799daa0c5734` |
+| `build_demo_deck.py` | `78a4476b4b349d84510638dcb95eb582e2e0f95575d743374750f1fdd853a171` |
 | `build_demo_runbook.py` | `6697a91ef665c26faf5de7061444df349e23f668b53db25164707e7a4d8b8e24` |
 | `prose_lint.py` | `0e25fad1b5c32a65706d62ebf3140d3d59863e3f983a3025521abd7ebe64898d` |
 | `banned-words.txt` | `a4d73bdd76e92ece6db4b7b264c8a33d0098daa87da82dd4591f43f40a746b2b` |
