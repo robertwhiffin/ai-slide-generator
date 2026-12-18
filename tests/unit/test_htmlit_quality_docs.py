@@ -173,7 +173,8 @@ def test_3b_menu_checker_allows_a_negation():
 
 
 def _anchors(*needles, rx=()):
-    text = scope_text()
+    # The rules must be in the slide viewer's section itself: a README row that repeats an anchor never stands in.
+    text = slide_viewer_section()
     flat = re.sub(r"\s+", " ", text)
     missing = [n for n in needles if n not in flat]
     missing += [r for r in rx if not re.search(r, flat, re.I)]
