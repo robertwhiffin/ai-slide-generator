@@ -435,6 +435,179 @@ def prompt_schema(*, visuals: bool) -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# The writer prompt with the visual toggle on (B3). It teaches what slides are made of: rules that match a shape to
+# an idea, the parts, and worked examples that show a shape chosen from the content. It never lists slides or
+# diagram shapes as the things the writer may build. The toggle-off prompt (GENERAL_RULES, GENERAL_REVISE_RULES,
+# GENERAL_EXAMPLE) is unchanged.
+# ---------------------------------------------------------------------------
+GENERAL_RULES_VISUAL = """\
+You write ONE story file as JSON for a presenter. A separate builder turns it
+into the deck. You write only the story: never HTML, never styles.
+
+Write one topic per slide you need. Choose the number of topics that fits the content.
+Return one JSON object: {"mode": "general", "title": "...", "topics": [...], "deck": {...}}.
+Give each topic a short unique "id" of lowercase letters, digits and dashes.
+__PRESET_IDS__
+
+How a slide shows its idea:
+A content topic draws its idea in a "visual". Its "hero" is one part, and parts hold other parts.
+Read what the content is first. Then pick the parts that show its shape.
+A sequence gets order in a row.
+Layers that rest on each other go in a stack, bottom first.
+Work that lines up over time, lane by lane, goes in a grid.
+A difference is shown side by side, with the rows aligned.
+A choice or a what-if becomes states. Put the boxes that feed it in "before".
+A group holds parts that belong together.
+When the content is a true list with no order or structure, plain points are fine. A sequence or a structure is drawn from parts.
+A topic with a "visual" needs no "kind". A plain list is "kind": "points" with its "points".
+One hero per slide, and one emphasised point in it.
+Put short words in nodes, and the spoken line in say.
+Keep a node's "value" to about 20 characters and its "sub" to about 30. Put at most five parts in a row.
+Use only numbers stated in the REQUEST or DATA; never invent one, and never write an illustrative number.
+Use only names from the REQUEST and DATA. Never invent one.
+
+How the deck is built:
+The first topic is a "title" topic and the last is an "end" topic.
+A title, section or end topic carries only its words.
+The builder adds the opening map; never write an agenda.
+End on a conclusion: the last content topic before "end" is a "close" with one to three short "points".
+__PARTS__
+A "section" title states the outcome of its part, not a label.
+Keep a headline on one line. An "accent" is the exact last words of its "title".
+Every line on a slide reads on the first pass; put caveats and assumptions in "say" or "notes".
+Put every action for the presenter in "cue", never in "say" or "deck.whole_say".
+A question to the room offers two or three choices the slide already shows.
+Spell out every acronym at first use, then use the short form, and list each domain acronym in "deck.glossary" as {"ACRONYM": "the words it stands for"}.
+A link names its source plainly.
+Put extra reference topics in one appendix after "end", opened by a "section" topic with "eyebrow": "Appendix".
+"""
+
+# Each part is named once in double quotes; the test pins that every member of PART_KINDS is.
+VISUAL_PARTS_TEXT = (
+    "These are what a slide is made of. Combine and nest them freely.\n"
+    '"node": one box. "value" holds its short words, "sub" a line under them, "tags" small tags. "detail" opens '
+    'on request, "goto" jumps to a topic, "source" ({"label", "url"}) names where a fact came from.\n'
+    '"row": two to six parts in a line. They read in order, with arrows, unless "flow" is false.\n'
+    '"group": one to eight parts that belong together, set in "columns".\n'
+    '"stack": two to seven parts as layers, bottom first.\n'
+    '"grid": "axis" labels across the top and "lanes" of parts under them. Each lane has a "label", and a '
+    "part's \"span\" covers more than one axis label.\n"
+    '"sides": a "left" and a "right", each with a "label", an optional "title" and up to four "points" that line '
+    'up row by row. "change" names the one difference.\n'
+    '"states": a control with a "label" and two to four "options", each with a "key", "label" and "value". '
+    '"default" names the key shown first, and "before" holds up to three boxes that feed it.\n'
+    'Any part may carry a "label" (its role), "emphasis" (the one point) and "step" (when it appears).\n'
+    'Besides its "hero", a "visual" may carry "chips" (up to five short tags under it) and a "callout" '
+    '({"kind": "note" or "ask", "label", "text"}).\n'
+    f"A visual nests at most {MAX_VISUAL_DEPTH} levels deep and holds at most {MAX_VISUAL_PARTS} parts, with one "
+    "states part at most."
+)
+
+VISUAL_EXAMPLES_LABEL = ("WORKED EXAMPLES. Each shows how the content picks the parts. Copy the way of choosing, "
+                         "never the words or facts.")
+
+# Two or three worked examples: {"request", "story", "why"}. "why" maps each visual topic id to one short line that
+# names the property of the content that picked its parts. The why lines live in the prompt text only.
+VISUAL_EXAMPLES = (
+    {"request": ("For the library staff meeting. Every return goes through the front desk, and staff spend 2 "
+                 "hours a day scanning them. We propose a drop box by the door. Emptied once a "
+                 "day, books are back on the shelf the next morning. Emptied twice a day, they are back the same "
+                 "day. Ask staff to pick one."),
+     "story": {"mode": "general", "title": "A drop box for book returns", "topics": [
+         {"kind": "title", "id": "opening", "title": "A drop box for book returns", "accent": "book returns",
+          "subtitle": "Staff meeting"},
+         {"id": "return-path", "title": "How a return moves today",
+          "say": "Every return comes to the front desk. Staff scan each book, then shelve it.",
+          "visual": {"hero": {"part": "row", "parts": [
+              {"part": "node", "value": "Patron returns"},
+              {"part": "node", "value": "Staff scan", "sub": "2 hours a day", "emphasis": True},
+              {"part": "node", "value": "Back on shelf"}]}}},
+         {"id": "desk-or-box", "title": "The desk beside a drop box",
+          "say": "Only one thing changes: returns no longer wait for the desk.",
+          "visual": {"hero": {"part": "sides", "emphasis": True,
+                              "left": {"label": "Today", "title": "Front desk",
+                                       "points": ["Every return goes through the desk",
+                                                  "Staff scan each book on arrival"]},
+                              "change": "Returns skip the desk",
+                              "right": {"label": "Proposed", "title": "Drop box",
+                                        "points": ["Patrons drop books in a box",
+                                                   "Staff scan them when it is emptied"]}}}},
+         {"id": "how-often", "title": "How often we empty the box",
+          "say": "Emptied once a day, books are back the next morning. Twice a day, the same day. Which suits us?",
+          "cue": "Switch the options before you ask.",
+          "visual": {"hero": {"part": "states", "emphasis": True, "label": "Emptied", "default": "once",
+                              "before": [{"part": "node", "value": "Drop box"}],
+                              "options": [{"key": "once", "label": "Once a day", "value": "Next morning"},
+                                          {"key": "twice", "label": "Twice a day", "value": "Same day"}]}}},
+         {"kind": "close", "id": "agree", "title": "Agree the drop box plan",
+          "points": ["Pick once or twice a day", "Name who empties the box", "Choose a start date"]},
+         {"kind": "end", "id": "thanks"}]},
+     "why": {"return-path": "The steps happen in order, so a row of nodes; the slow step is emphasised.",
+             "desk-or-box": "Two ways of doing one job differ in one place, so sides with one change.",
+             "how-often": "One choice changes the result, so states, with the box as the node that feeds it."}},
+    {"request": ("Plan the first 3 weeks for new starters on the support team. Week 1 is setup: laptop, accounts "
+                 "and team tools. Week 2 is shadowing a buddy. Week 3 is taking their own tickets, with the buddy "
+                 "on hand for questions. Ask managers to book a buddy for each starter."),
+     "story": {"mode": "general", "title": "The first 3 weeks on the support team", "topics": [
+         {"kind": "title", "id": "opening", "title": "The first 3 weeks on the support team"},
+         {"id": "ready-to-work", "title": "What a starter needs, from the ground up",
+          "say": "Laptop and accounts come first, then team tools. Only then can a starter take tickets.",
+          "visual": {"hero": {"part": "stack", "parts": [
+              {"part": "node", "value": "Laptop and accounts"},
+              {"part": "node", "value": "Team tools"},
+              {"part": "node", "value": "Own tickets", "emphasis": True}]}}},
+         {"id": "first-weeks", "title": "Starter and buddy, week by week",
+          "say": "The starter sets up, shadows, then takes tickets. The buddy stays on hand throughout.",
+          "visual": {"hero": {"part": "grid", "axis": ["Week 1", "Week 2", "Week 3"], "lanes": [
+              {"label": "Starter", "parts": [{"part": "node", "value": "Set up"},
+                                             {"part": "node", "value": "Shadow"},
+                                             {"part": "node", "value": "Own tickets", "emphasis": True}]},
+              {"label": "Buddy", "parts": [{"part": "node", "value": "Show the tools"},
+                                           {"part": "node", "value": "Answer questions", "span": 2}]}]}}},
+         {"kind": "close", "id": "book-buddies", "title": "Book a buddy for each starter",
+          "points": ["Book a buddy for each starter", "Block week 2 for shadowing"]},
+         {"kind": "end", "id": "thanks"}]},
+     "why": {"ready-to-work": "Each need rests on the one below it, so a stack, bottom first.",
+             "first-weeks": "Two people's work lines up week by week, so a grid with one lane each."}},
+)
+
+
+def visual_examples_text() -> str:
+    """The worked examples as the visual prompt embeds them: each request, its story's compact JSON, and one why line
+    per visual topic. Reads ``VISUAL_EXAMPLES`` at call time."""
+    blocks = [VISUAL_EXAMPLES_LABEL]
+    for n, example in enumerate(VISUAL_EXAMPLES, 1):
+        why = "\n".join(f"- {tid}: {line}" for tid, line in example["why"].items())
+        blocks.append(f"Example {n}. Request: {example['request']}\n"
+                      f"Story: {json.dumps(example['story'], separators=(',', ':'))}\n"
+                      f"Why these parts:\n{why}")
+    return "\n\n".join(blocks)
+
+
+GENERAL_REVISE_RULES_VISUAL = (
+    "Revise the story below to do what the REQUEST asks.\n"
+    "Keep everything the request does not touch exactly as it is.\n"
+    "Keep every topic `id` and every part `id` exactly as they are; a new topic or part gets a new id.\n"
+    "When CHANGES names target positions, they count topics in story order from 0.\n"
+    "A topic with a \"visual\" gets its plain points from that visual, so change the visual, never its points.\n"
+    'Keep "deck" exactly as it is unless the REQUEST asks to change it.\n'
+    "Return ONLY the full revised JSON object."
+)
+
+
+def _without_derived_points(story):
+    """A copy of *story* for CURRENT STORY: each visual topic's derived ``points`` (R-plain) left out. A visual topic
+    of kind ``points`` (``normalize_general`` gives a kindless one that kind) has its points made from its visual.
+    Never changes *story*."""
+    out = copy.deepcopy(story)
+    topics = out.get("topics") if isinstance(out, dict) else None
+    for t in topics if isinstance(topics, list) else []:
+        if isinstance(t, dict) and "visual" in t and t.get("kind", "points") == "points":
+            t.pop("points", None)
+    return out
+
+
 def is_general(story) -> bool:
     """True for a general story: "mode" is "general", or "topics" is a list and there is no preset "story" object.
     Agrees with the kit's ``is_general`` (ruling 9)."""
@@ -879,19 +1052,30 @@ def general_warnings(story) -> List[str]:
 
 def build_general_prompt(payload: dict, errors: Optional[List[str]] = None, *, visuals: bool = False) -> str:
     """Writer prompt for a general deck, from the payload ``story_writer.story_payload`` builds. ``visuals`` is the
-    workspace toggle; its prompt body lands in a later change, so both values build the same prompt for now."""
+    workspace toggle. Off, it is A1's frozen prompt. On, it carries ``GENERAL_RULES_VISUAL``, the PARTS, the visual
+    schema and the worked examples, and a revise shows CURRENT STORY without the derived points of visual topics."""
     from src.services import htmlit_deck  # lazy: htmlit_deck imports this module
     parts_rule = (f'Past about ten topics, group them into at least two parts, each opened by a "section" topic, '
                   f"with at most {PART_MAX_CONTENT} content topics in a row.")
     preset_ids = "Never use one of these ids: " + ", ".join(htmlit_deck.kit()["deck"].PRESET_IDS) + "."
-    rules = GENERAL_RULES.replace("__PRESET_IDS__", preset_ids).replace("__PARTS__", parts_rule)
-    parts = [rules, "WRITING RULES:\n" + writing_rules_text(),
-             "SCHEMA:\n" + json.dumps(prompt_schema(visuals=False), separators=(",", ":"))]
-    parts.append(EXAMPLE_LABEL + "\n" + json.dumps(GENERAL_EXAMPLE, separators=(",", ":")))
+    rules = ((GENERAL_RULES_VISUAL if visuals else GENERAL_RULES)
+             .replace("__PRESET_IDS__", preset_ids).replace("__PARTS__", parts_rule))
+    parts = [rules, "WRITING RULES:\n" + writing_rules_text()]
+    if visuals:
+        parts += ["PARTS:\n" + VISUAL_PARTS_TEXT,
+                  "SCHEMA:\n" + json.dumps(prompt_schema(visuals=True), separators=(",", ":")),
+                  visual_examples_text()]
+    else:
+        parts.append("SCHEMA:\n" + json.dumps(prompt_schema(visuals=False), separators=(",", ":")))
+        parts.append(EXAMPLE_LABEL + "\n" + json.dumps(GENERAL_EXAMPLE, separators=(",", ":")))
     current = payload.get("current_story")
     if current is not None:
-        parts += [GENERAL_REVISE_RULES,
-                  "CURRENT STORY:\n" + json.dumps(current, indent=1)]
+        if visuals:
+            parts += [GENERAL_REVISE_RULES_VISUAL,
+                      "CURRENT STORY:\n" + json.dumps(_without_derived_points(current), indent=1)]
+        else:
+            parts += [GENERAL_REVISE_RULES,
+                      "CURRENT STORY:\n" + json.dumps(current, indent=1)]
         if payload.get("changes"):
             parts.append("CHANGES:\n" + json.dumps(payload["changes"], indent=1))
     elif payload.get("outline"):

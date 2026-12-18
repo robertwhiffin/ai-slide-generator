@@ -26,9 +26,13 @@ MODES = ("a", "b")
 
 
 def _example_chars(prompt: str) -> int:
-    """Length of the worked example the prompt embeds, read at call time. 0 when the prompt embeds none."""
+    """Length of the worked examples the prompt embeds, read at call time: the toggle-off ``GENERAL_EXAMPLE`` (mode
+    a), else the toggle-on ``visual_examples_text()`` (mode b). 0 when the prompt embeds neither."""
     example = json.dumps(htmlit_general.GENERAL_EXAMPLE, separators=(",", ":"))
-    return len(example) if example in prompt else 0
+    if example in prompt:
+        return len(example)
+    visual = htmlit_general.visual_examples_text()
+    return len(visual) if visual in prompt else 0
 
 
 def _offline_line(stem: str, mode: str, prompt: str) -> dict:
