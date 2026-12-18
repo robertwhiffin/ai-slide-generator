@@ -208,8 +208,10 @@ def test_4f_line_key_for_visual_topics():
 
 
 def test_4g_the_check_has_findings_and_advice_and_the_unsourced_figure_rule():
-    assert _anchors("`unsourced-figure`", "`htmlit_visuals`", "`htmlit_quality`",
-                    rx=(r"\bfindings?\b", r"\badvice\b")) == []
+    # The toggle's key arrives in Release B (B1); at HEAD the gate is story_writer.visuals_on().
+    assert "def visuals_on" in (ROOT / "src/services/graph/story_writer.py").read_text(encoding="utf-8")
+    assert _anchors("`unsourced-figure`", "`visuals_on`", "`htmlit_quality`",
+                    rx=(r"\bfindings?\b", r"\badvice\b", r"\btoggle\b")) == []
 
 
 def test_4h_the_log_line():
