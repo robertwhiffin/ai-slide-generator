@@ -1464,7 +1464,7 @@ def test_15_general_fit_follows_the_table(case, visual, want):
     assert isinstance(got, float)
     assert got == pytest.approx(want, abs=1e-9), (case, got)
     assert round(got, 2) == got, "two decimals"
-    assert 0.80 <= got <= 1.40
+    assert 0.80 <= got <= 1.80  # A14 ruling: a short hero may grow to 1.80
     assert visual == before, "general_fit never changes its argument"
 
 
@@ -1509,7 +1509,7 @@ def test_16_every_fixture_visual_topic_renders_from_its_tree_with_its_fit():
         hero = _hero_vis_of(_sec(html_))
         assert not [d for d in _desc(hero) if {"icard", "points"} <= _cls(d)], f"{tid}: .hero.vis holds .icard.points"
         want = fit(_topic(story, tid)["visual"])
-        assert 0.80 <= want <= 1.40
+        assert 0.80 <= want <= 1.80  # A14 ruling: a short hero may grow to 1.80
         assert _attr(html_, "style") == f"--hz:{want:.2f}", tid
 
 
