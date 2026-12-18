@@ -432,7 +432,7 @@ def general_diagram_ids(story):
 GENERAL_FIT_W = {1: 1.35, 2: 1.30, 3: 1.20, 4: 1.05, 5: 0.95, 6: 0.88}
 GENERAL_FIT_H = {1: 1.35, 2: 1.25, 3: 1.10, 4: 1.00, 5: 0.92, 6: 0.85}
 GENERAL_FIT_EXTRAS = 0.05
-GENERAL_FIT_RANGE = (0.80, 1.40)
+GENERAL_FIT_RANGE = (0.80, 1.80)
 # The fit's height check: the kit's type sizes and boxes, in the hero's own pixels, so general_fit can estimate how
 # tall the drawn hero is at a zoom from its parts' own words, and lower the zoom until the stage holds it.
 GENERAL_FIT_HERO_W = 1120        # the .hero max-width on the canvas, at any zoom
@@ -443,6 +443,8 @@ GENERAL_FIT_SLACK = 0.94         # the estimate's margin: the hero may fill this
 GENERAL_FIT_FILL = 0.62          # a short hero's words grow to this share of the room (GENERAL_CSS's 62% floor)
 GENERAL_FIT_STEP = 0.01
 GENERAL_FIT_HEADLINE = (0.5, 48, 1088, 56)  # the headline's width per character (em), size, width, and line height
+GENERAL_FIT_TITLE = {"node": 24, "states": 24, "sides": 32}  # each part's biggest words: a node's value, a side's title
+GENERAL_FIT_WORD = 1.15          # a whole word's margin over the average: bold words run wider than the estimate
 
 
 def _general_chips(visual):
@@ -494,14 +496,17 @@ def _general_extent(p):
     return 1, 1
 
 
-def _general_lines(text, em, px, width):
+def _general_lines(text, em, px, width, whole=False):
     """How many lines *text* wraps to at a *px* font in *width* pixels, each character *em* wide on average (a greedy
-    fill, a word longer than the line taking as many lines as it spans)."""
+    fill, a word longer than the line taking as many lines as it spans). With *whole*, a word longer than the line
+    (by GENERAL_FIT_WORD's margin) gives no count at all (infinity): the words wrap between words, never inside one."""
     if not text:
         return 0
     char, n, used = em * px, 1, 0.0
     for word in text.split():
         w = len(word) * char
+        if whole and w * GENERAL_FIT_WORD > width:
+            return float("inf")
         if w > width:
             n += (1 if used else 0) + int(w // max(width, 1))
             used = w % max(width, 1)
@@ -513,41 +518,42 @@ def _general_lines(text, em, px, width):
     return n
 
 
-def _general_node_tall(p, width):
+def _general_node_tall(p, width, whole=False):
     """A node box's height in *width* pixels: the kit's .node padding and border, its label, value, sub (with its
-    source label) and tags lines."""
+    source label) and tags lines. *whole* as in _general_lines."""
     w = width - 39
     sub = " ".join(x for x in (_general_text(p, "sub"), _general_text(p.get("source"), "label")) if x)
     tags = " · ".join(x.strip() for x in _general_list(p, "tags") if isinstance(x, str) and x.strip())
     h = 43 + (14.4 if _general_text(p, "label") else 0)
-    h += 9 + 30.5 * max(1, _general_lines(_general_text(p, "value"), 0.55, 24, w))
-    h += 7 + 20.7 * _general_lines(sub, 0.5, 16, w) if sub else 0
-    h += 10 + 15.6 * _general_lines(tags, 0.58, 12, w) if tags else 0
+    h += 9 + 30.5 * max(1, _general_lines(_general_text(p, "value"), 0.55, 24, w, whole))
+    h += 7 + 20.7 * _general_lines(sub, 0.5, 16, w, whole) if sub else 0
+    h += 10 + 15.6 * _general_lines(tags, 0.58, 12, w, whole) if tags else 0
     return h
 
 
-def _general_tall(p, width, spanned=False):
+def _general_tall(p, width, spanned=False, whole=False):
     """The estimated height of part *p* drawn *width* pixels wide, in the hero's own pixels (before its zoom), from
     the kit's and GENERAL_CSS's sizes: a row's parts share its width by --grow, a group's columns split it, a stack
-    piles its layers, a grid's lanes stack under its tick row. *spanned* is a grid cell, whose node fills its span."""
+    piles its layers, a grid's lanes stack under its tick row. *spanned* is a grid cell, whose node fills its span.
+    With *whole*, a word too long for its box makes the estimate infinite (see _general_lines)."""
     kind, kids = p.get("part"), _general_children(p)
     cap = 26 if _general_text(p, "label") else 0
     if kind == "node":
-        return _general_node_tall(p, width if spanned else min(width, 380))
+        return _general_node_tall(p, width if spanned else min(width, 380), whole)
     if kind == "row" and kids:
         grow = [_general_extent(c)[0] for c in kids]
         free = width - 48 * (len(kids) - 1)
-        return cap + max(_general_tall(c, free * g / sum(grow)) for c, g in zip(kids, grow))
+        return cap + max(_general_tall(c, free * g / sum(grow), whole=whole) for c, g in zip(kids, grow))
     if kind == "group" and kids:
         cols = min(p["columns"] if _general_int(p.get("columns"), 1, 6) else 4, len(kids))
         gap = {"tight": 8, "loose": 28}.get(p.get("gap"), 16)
         cw = (width - 42 - gap * (cols - 1)) / cols
         rows = [kids[i:i + cols] for i in range(0, len(kids), cols)]
         return (38 + (12 + gap if cap else 0) + gap * (len(rows) - 1)
-                + sum(max(_general_tall(c, cw) for c in r) for r in rows))
+                + sum(max(_general_tall(c, cw, whole=whole) for c in r) for r in rows))
     if kind == "stack" and kids:
-        layers = [31 + max(14.4, 24 * _general_lines(_general_text(c, "value"), 0.55, 18, width - 325))
-                  if c.get("part") == "node" else _general_tall(c, width) for c in kids]
+        layers = [31 + max(14.4, 24 * _general_lines(_general_text(c, "value"), 0.55, 18, width - 325, whole))
+                  if c.get("part") == "node" else _general_tall(c, width, whole=whole) for c in kids]
         return sum(layers) + 10 * (len(layers) - 1) + (22 if cap else 0)
     if kind == "grid":
         axis, lanes = _general_list(p, "axis"), _general_list(p, "lanes")
@@ -557,7 +563,8 @@ def _general_tall(p, width, spanned=False):
         for lane in lanes:
             placed = [c for c in _general_list(lane, "parts") if isinstance(c, dict)]
             spans = [c["span"] if _general_int(c.get("span"), 1, 6) else 1 for c in placed]
-            h += 12 + max([0] + [_general_tall(c, col * n + 16 * (n - 1), spanned=True) for c, n in zip(placed, spans)])
+            h += 12 + max([0] + [_general_tall(c, col * n + 16 * (n - 1), spanned=True, whole=whole)
+                                 for c, n in zip(placed, spans)])
         return h
     if kind == "sides":
         change = _general_text(p, "change")
@@ -566,7 +573,7 @@ def _general_tall(p, width, spanned=False):
         for side in (p.get("left"), p.get("right")):
             pts = [x for x in _general_list(side, "points") if isinstance(x, str)]
             cards.append(71 + (48 if _general_text(side, "title") else 0) + (40 if _general_text(side, "detail") else 0)
-                         + 25.6 * sum(_general_lines(x, 0.5, 18, cw) for x in pts))
+                         + 25.6 * sum(_general_lines(x, 0.5, 18, cw, whole) for x in pts))
         return cap + max([250] + cards)
     if kind == "states":
         out = {"label": _general_text(p, "label")}
@@ -575,8 +582,13 @@ def _general_tall(p, width, spanned=False):
         out.update(value=_general_text(d, "value"), sub=_general_text(d, "sub"))
         boxes = kids + [dict(out, part="node")]
         w = (width - 48 * (len(boxes) - 1)) / len(boxes)
-        return max(_general_tall(c, w) for c in boxes)
+        return max(_general_tall(c, w, whole=whole) for c in boxes)
     return 0
+
+
+def _general_title_px(p):
+    """The biggest words' size in part *p*'s tree, in the hero's own pixels (GENERAL_FIT_TITLE), 0 for none."""
+    return max([GENERAL_FIT_TITLE.get(p.get("part"), 0)] + [_general_title_px(c) for c in _general_children(p)])
 
 
 def _general_room(visual, title=""):
@@ -603,9 +615,10 @@ def general_fit(visual, title=""):
     reads as 6), less GENERAL_FIT_EXTRAS with a chips row or a callout, rounded to two decimals and kept inside
     GENERAL_FIT_RANGE. Then the height check, against the stage's room under the topic's *title*: while the hero's
     estimated height at that zoom (_general_tall, at the width the zoom leaves it) is more than GENERAL_FIT_SLACK of
-    the room, the fit steps down by GENERAL_FIT_STEP, never under the range. A short hero instead steps up, while
-    its estimate stays inside GENERAL_FIT_FILL of the room, to the width's own fit (W, less the extras) at most, so
-    its words grow into the stage GENERAL_CSS gives it. Never changes *visual*."""
+    the room, the fit steps down by GENERAL_FIT_STEP, never under the range. A short hero instead steps up, so its
+    words grow into the stage GENERAL_CSS gives it: while its estimate stays inside GENERAL_FIT_FILL of the room with
+    every word whole in its box (the estimate's *whole* mode, so the width holds too), and its biggest words
+    (_general_title_px) stay smaller than the headline, to the range's top at most. Never changes *visual*."""
     hero = visual.get("hero") if isinstance(visual, dict) else None
     w, h = _general_extent(hero) if isinstance(hero, dict) else (1, 1)
     less = GENERAL_FIT_EXTRAS if _general_chips(visual) or _general_callout(visual) else 0
@@ -613,15 +626,18 @@ def general_fit(visual, title=""):
     fit = min(hi, max(lo, round(min(GENERAL_FIT_W[min(w, 6)], GENERAL_FIT_H[min(h, 6)]) - less, 2)))
     if isinstance(hero, dict):
         room = _general_room(visual, title)
+        big = _general_title_px(hero)
 
-        def tall(z):
-            return _general_tall(hero, GENERAL_FIT_HERO_W / z) * z
+        def tall(z, whole=False):
+            return _general_tall(hero, GENERAL_FIT_HERO_W / z, whole=whole) * z
 
         while fit > lo and tall(fit) > room * GENERAL_FIT_SLACK:
             fit = max(lo, round(fit - GENERAL_FIT_STEP, 2))
-        top = min(hi, round(GENERAL_FIT_W[min(w, 6)] - less, 2))
-        while fit < top and tall(round(fit + GENERAL_FIT_STEP, 2)) <= room * GENERAL_FIT_FILL:
-            fit = round(fit + GENERAL_FIT_STEP, 2)
+        while fit < hi:
+            z = round(fit + GENERAL_FIT_STEP, 2)
+            if big * z >= GENERAL_FIT_HEADLINE[1] or tall(z, whole=True) > room * GENERAL_FIT_FILL:
+                break
+            fit = z
     return float(fit)
 
 
