@@ -311,7 +311,11 @@ def _check_live(fake: _Fake, lines: list[dict], *, expect_retry) -> None:
 
         assert ln["retry"] is bool(spent)
         assert ln["findings"] == spent
-        assert ln["codes"] == _codes(first["story"], case, mode)
+        # The turn's codes, as story_writer._log_turn counts them: the first answer's, then the retry's new ones.
+        turn_codes: list[str] = []
+        for c in mine:
+            turn_codes += [code for code in _codes(c["story"], case, mode) if code not in turn_codes]
+        assert ln["codes"] == turn_codes
         if spent:
             assert mine[1]["prompt"] == htmlit_general.build_general_prompt(payload, spent, visuals=(mode == "b"))
         for c in mine:
@@ -472,3 +476,16 @@ def test_live_retries_in_both_modes_on_a_sequence_written_as_points(live, capsys
     assert len(fake.calls) == 20
     for ln in lines:
         assert ln["retry"] is True and ln["codes"] == ["sequence-as-points"]
+
+
+def test_live_codes_hold_the_retry_answers_codes_too(live, capsys):
+    """``codes`` is the turn's codes, as ``story_writer._log_turn`` counts them: a retry answer's new code is listed."""
+    fake = live(_story_sequence(), _story_figure())
+    lines = _lines(capsys.readouterr().out)
+    _check_live(fake, lines, expect_retry=lambda mode: True)
+    assert len(fake.calls) == 20
+    for ln in lines:
+        if ln["mode"] == "a":  # the retry's figure is advice only with the toggle off
+            assert ln["codes"] == ["sequence-as-points"]
+        else:
+            assert ln["codes"] == ["sequence-as-points", "unsourced-figure"]
