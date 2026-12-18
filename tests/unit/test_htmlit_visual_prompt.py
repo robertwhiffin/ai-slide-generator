@@ -309,6 +309,14 @@ def test_4_each_example_has_one_short_why_line_per_visual_topic_in_the_prompt_te
                 f"example {n} {tid}: the why line names the part the content picked")
 
 
+def test_4_an_example_nests_one_part_inside_another():
+    """The parts text says the parts combine and nest freely; an example shows it, so no example set teaches "one
+    part per slide" (a menu of six shapes by another name)."""
+    nested = [t["id"] for e in _examples() for t in e["story"]["topics"] if isinstance(t, dict) and "visual" in t
+              and sum(p.get("part") != "node" for p in GEN.visual_parts(t["visual"])) >= 2]
+    assert nested, "no example nests a part (other than a node) inside another part"
+
+
 def test_4_the_examples_rebuild_the_templates_topics_with_neutral_words():
     template = TEMPLATE.read_text(encoding="utf-8")
     for tid in ("intro", "cover", "compare", "simulate", "close"):

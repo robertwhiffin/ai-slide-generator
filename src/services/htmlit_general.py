@@ -554,7 +554,8 @@ VISUAL_EXAMPLES = (
          {"id": "ready-to-work", "title": "What a starter needs, from the ground up",
           "say": "Laptop and accounts come first, then team tools. Only then can a starter take tickets.",
           "visual": {"hero": {"part": "stack", "parts": [
-              {"part": "node", "value": "Laptop and accounts"},
+              {"part": "group", "parts": [{"part": "node", "value": "Laptop"},
+                                          {"part": "node", "value": "Accounts"}]},
               {"part": "node", "value": "Team tools"},
               {"part": "node", "value": "Own tickets", "emphasis": True}]}}},
          {"id": "first-weeks", "title": "Starter and buddy, week by week",
@@ -568,7 +569,7 @@ VISUAL_EXAMPLES = (
          {"kind": "close", "id": "book-buddies", "title": "Book a buddy for each starter",
           "points": ["Book a buddy for each starter", "Block week 2 for shadowing"]},
          {"kind": "end", "id": "thanks"}]},
-     "why": {"ready-to-work": "Each need rests on the one below it, so a stack, bottom first.",
+     "why": {"ready-to-work": "Each need rests on the one below it, so a stack, bottom first; two share the base, so a group.",
              "first-weeks": "Two people's work lines up week by week, so a grid with one lane each."}},
 )
 
